@@ -1,8 +1,9 @@
 ---
 id: I0018
 from: [I0002, I0003, I0015]
+keywords: [low-bit weights, quantization, zero point, short digits, product reconstruction]
 ---
 
-# 低ビット重みを直接コミットできるか
+# Can we commit directly to low-bit weights?
 
-検討案4。量子化後の符号やゼロ点を含めて、保存した整数を短い桁として使える条件を調べる。再構成が元の積に一致するか。
+Proposal 4. Determine when the stored integers can serve as short digits, accounting for signs and zero points after quantization. Does reconstruction yield the original product?

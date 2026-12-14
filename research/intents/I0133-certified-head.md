@@ -1,52 +1,53 @@
 ---
 id: I0133
 from: [I0001, I0085, I0099, I0115, I0119, I0127, I0129, I0130, I0131, I0132, F0499, F0501, F0545, F0546, F0550, F0551]
+keywords: [vocabulary projection, greedy decoding, norm buckets, representative assignment, integer upper bound, weight opening, Qwen3-0.6B]
 ---
 
-# 後の予測を前の予測の代表に選び、上限値を一つも送らずに語彙の検査を減らせるか
+# Can a later prediction represent an earlier one and reduce vocabulary checks without transmitting any upper bounds?
 
-[I0132](I0132-head-metric.md)の両方向の割当を整数の推論証明に入れる。処理したい依頼の全ての出力 ID は既知。語彙と入力の行列を共有する Qwen3 に限り、既に入力として出現する集合 S について各予測で実際の内積を直接比較する。最終 ID が S に入らない場合、あるいは十分な数をまとめられない場合は、従来の [I0127](I0127-long-reply.md) の証明を使う。どちらの経路でも1,001個全ての勝者と同点規則を要求する。
+Use the bidirectional assignment from [I0132](I0132-head-metric.md) in the integer inference proof. All output IDs for the request are known. For Qwen3 with tied input and vocabulary matrices, directly compare the actual inner products at each prediction for the set S of rows already present as inputs. Fall back to the existing [I0127](I0127-long-reply.md) proof if the final ID lies outside S or too few predictions can be grouped. Both paths must establish all 1,001 winners and the tie rule.
 
-## 上限の作り方
+## Deriving the upper bounds
 
-未知の重みを登録されたノルムが128の倍数となる10群に分ける。M は群のノルムの上限。語彙の行 i に対する群番号は登録時のモデル定数に入れて固定する。S を除く各代表の未知のスコアに対し、まず自分の位置で丸めの同点にも負けない厳しい上限を要求する。これを Tⱼ=1024 zⱼ−513 とする。同点を許せば勝つはずの位置で、この補助条件のために証明できない場合がある。
+Divide unknown weights into 10 buckets with registered norm bounds in multiples of 128. Let M be the bucket's norm bound. Fix the bucket index of vocabulary row i among the model constants at registration. For each representative, first impose a strict upper bound on scores outside S that rules out even a rounding tie at its own position. Set Tⱼ=1024 zⱼ−513. This auxiliary condition may prevent a proof when the winner would have won a tie.
 
-代表 j と目標 i の割当を公開中間値に含め、最初の乱数の前に拘束する。代表自身は自分を指し、他の目標は代表を直接指す。p=1024、h は2個の公開ベクトルから両者が決定的に計算する非負整数。h が正なら、次の値を使う。
+Include the assignment of target i to representative j in the public intermediates and bind it before the first challenge. Each representative points to itself and each other target points directly to a representative. Use p=1024. Both parties compute the same nonnegative integer h deterministically from two public vectors. For positive h, use
 
     Lᵢⱼ = Σₖ (p xᵢₖ − h xⱼₖ)²
     Uⱼ(M) = min(Tⱼ, minᵢ floor((p Tᵢ − ceil(√(M² Lᵢⱼ))) / h))
 
-h=0 のときは M² Lᵢⱼ ≤ (p Tᵢ)² と Tᵢ≥0 が必要。この方式の最初の実験では h=0 の割当を使わない。上限の切捨てと平方根の切上げにより、U を信用したり送ったりする必要はない。証明者が別の方法で割当を見つけても、検証者は各参照先を1回ずつ調べればよい。
+For h=0, require M² Lᵢⱼ ≤ (p Tᵢ)² and Tᵢ≥0. The first experiment excludes assignments with h=0. Rounding the upper bound down and the square root up removes any need to trust or transmit U. Even if the prover uses a different assignment algorithm, the verifier need only check each reference once.
 
-## 共通の重み検査を保つ
+## Preserving a common weight check
 
-未知の行 k のときは代表ごとに Uⱼ(Mₖ)−⟨Wₖ,xⱼ⟩ を9桁で拘束する。S の行のときは U の場所に直接求めた積を入れる。既知の行の差は0。したがって左辺の重みは全候補共通で、列の縮約に使う入力は Σⱼ bⱼ xⱼ の1本だけでよい。bⱼ は元の因果列の位置に付いた乱数。候補を絞って別々の点で開く必要はない。公開の右辺もタイルごとの群の係数を先に足しておけば、全候補×全位置の体の計算は不要になる。入力行の正しさ自体は元の埋め込みの検査を要する。
+For each unknown row k, constrain Uⱼ(Mₖ)−⟨Wₖ,xⱼ⟩ with 9 digits per representative. For rows in S, substitute the directly computed product for U. The difference for a known row is zero. All candidates thus share the weights on the left, and column reduction needs just one input Σⱼ bⱼ xⱼ. Here bⱼ is the challenge attached to the original causal position. There is no need to prune candidates and open them at different points. Summing bucket coefficients per tile first also avoids a field computation over all candidates times all positions on the public right side. The original embedding check still establishes the input rows.
 
-全ての候補の積を先に求めてから割当を決める場合は、その費用、保持したスコアのピーク、割当の探索と既知の行の直接内積を含める。桁の圧縮とコミットが減ることだけで全体の高速化を主張できない。
+When assignment follows computation of every candidate product, count that work, peak storage for retained scores, assignment search and direct inner products for known rows. Savings in digit packing and commitment alone cannot establish an overall speedup.
 
-## 登録した Qwen3-0.6B での結果
+## Results for the registered Qwen3-0.6B
 
-[上限に関する Lean 証明](../Akita/HeadThreshold.lean)では正の分母を仮定したときの最大の整数上限、既知の行の代入、群の係数を先に足すことを示した。F0562 は全ての割当が閉路でもよいとした場合の反例。2個の入力も重みも 1 にし、上限を 0 にすると、等しい入力間の転用条件だけは満たすが実際の内積は 1。各代表について検査する条件が要る。
+The [Lean proofs for the bounds](../Akita/HeadThreshold.lean) establish the greatest integer upper bound for a positive denominator, substitution of known rows and summation of bucket coefficients in advance. F0562 gives a counterexample if assignments may consist entirely of cycles. Set both inputs and the weight to 1 and the upper bound to 0. The transfer condition between equal inputs holds, yet the actual inner product is 1. Each representative needs its own check.
 
-[I0127](I0127-long-reply.md)と同じ24個の入力に続く1,001個の出力を使用した。[計画](../../bench/akita-opening-chain/results/qwen3-fold/cover-plan.csv)は上流プランナが受理した2群。D を132本、H を114本とした。D は714個までの代表を収容できる。登録に加えるノルムの群番号は151,936 B。固定の重みコミットメントは同一だが、群番号と新しい計画を含む登録ハッシュを別途固定した。
+Use the same 24 inputs and subsequent 1,001 outputs as [I0127](I0127-long-reply.md). The upstream planner accepted a [plan](../../bench/akita-opening-chain/results/qwen3-fold/cover-plan.csv) with two groups. With 132 D tables and 114 H tables, D fits up to 714 representatives. The norm bucket indices add 151,936 B to registration. The fixed weight commitment is unchanged. A separate registration hash binds the bucket indices and new plan.
 
-[全件の照合](../../bench/akita-opening-chain/results/qwen3-fold/cover-checks.log)では代表693個、転用308個。85個は後の位置を使う。代表自身を含めて最大5個をまとめた。全候補152,087,936個から元の整数スコアを復元し、既知の行の直接比較、全代表の差、元の全出力を照合した。最大差は67,222,509。既存の9桁に収まる。これは反復の多い1件の観測である。
+The [exhaustive comparison](../../bench/akita-opening-chain/results/qwen3-fold/cover-checks.log) found 693 representatives and 308 transfers, including 85 from later positions. The largest group had 5 positions including its representative. Reconstructing the original integer scores for all 152,087,936 candidates allowed checks of the direct comparisons for known rows, every representative difference and all original outputs. The maximum difference of 67,222,509 fits the existing 9 digits. This is one observation on a repetitive request.
 
-| 項目 | I0127 | この割当 |
+| Item | I0127 | This assignment |
 |---|---:|---:|
-| 代表と全語彙の組数 | 152,087,936 | 105,291,648 |
-| 3ビット桁の領域 B | 1,698,693,120 | 1,547,698,176 |
-| 開示に再利用する拡大体要素 | 105,984 | 99,840 |
-| 桁のコミットメント B | 256 | 256 |
-| 帰着 B | 123,104 | 122,720 |
-| Akita の一括開示 B | 75,216 | 75,259 |
-| 公開中間値 B | 356,594,416 | 356,592,414 |
-| 依頼ごとの合計 B | 356,792,992 | 356,790,649 |
+| Representative–vocabulary pairs | 152,087,936 | 105,291,648 |
+| Storage for 3-bit digits in B | 1,698,693,120 | 1,547,698,176 |
+| Extension field elements reused for opening | 105,984 | 99,840 |
+| Digit commitments in B | 256 | 256 |
+| Reduction in B | 123,104 | 122,720 |
+| Akita batch opening in B | 75,216 | 75,259 |
+| Public intermediates in B | 356,594,416 | 356,592,414 |
+| Total per request in B | 356,792,992 | 356,790,649 |
 
-[検証器で観測した帰着](../../bench/akita-opening-chain/results/qwen3-fold/cover-events.csv)は乱数を40回要求し、計9,671個の拡大体要素を受け取る。勝者の生の値を再計算するので、1,001個の追加係数が消える。表も24本減った。帰着の終端で送る拡大体要素の差だけで384 B。開示のサイズはわずかに増えた。公開中間値では生の値4,004 Bを割当2,002 Bに換えるだけである。
+The [reduction observed at the verifier](../../bench/akita-opening-chain/results/qwen3-fold/cover-events.csv) requests challenges 40 times and receives 9,671 extension field elements in total. Recomputing raw winner scores eliminates 1,001 extra coefficients. There are also 24 fewer tables. The change in extension field elements sent at the end of the reduction alone saves 384 B. The opening grows slightly. The public intermediates simply replace 4,004 B of raw values with 2,002 B of assignments.
 
-GPU を使わない独立検証器は割当を含む8ファイルで受理した。列の入替、点の変更を両群で拒否した。検証時の25件の変更に加え、新たに桁からコミットし直す試験で、偽の最終 ID、閉路、未知の行と既知の行それぞれの1ビットの差も拒否した。証明の有効性は登録の正しさと元の帰着・開示の健全性にも依存する。上限の Lean 証明だけで Fiat–Shamir 変換や Akita 全体の安全性を示すものではない。
+The independent verifier ran without a GPU and accepted the 8 files including the assignment. It rejected swapped columns and changed points in both groups. In addition to 25 verification-time mutations, tests that recommitted from the digits rejected a false final ID, a cycle and a 1-bit difference in each of an unknown and a known row. Proof validity also depends on correct registration and soundness of the original reduction and opening. The Lean proofs for the bound alone do not establish security of Fiat–Shamir or Akita as a whole.
 
-[公開例](../../bench/akita-opening-chain/results/qwen3-fold/cover.tar.xz)は大きい中間値の共通部分を含まない。[再生手順](../../bench/akita-opening-chain/research/qwen-fold/README.md)はその部分を再生成し、元の SHA-256 を検査する。圧縮された配布物のサイズを証明の通信量と数えない。
+The [public example](../../bench/akita-opening-chain/results/qwen3-fold/cover.tar.xz) omits the shared part of the large intermediates. The [replay procedure](../../bench/akita-opening-chain/research/qwen-fold/README.md) regenerates it and checks the original SHA-256. The compressed distribution size is a separate quantity from proof communication.
 
-[I0129 に4方式の比較を記載した](I0129-trace.md)。全スコアで割当を決める経路は、直接生成の34.845秒、4.162 GBから33.350秒、3.921 GBになった。
+[I0129 compares four methods](I0129-trace.md). Choosing assignments from all scores brought direct generation from 34.845 seconds and 4.162 GB to 33.350 seconds and 3.921 GB.

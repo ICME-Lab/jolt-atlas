@@ -12,6 +12,7 @@ variable {A B D I K : Type*} [Field A]
 /--
 id: F0510
 from: [I0128, F0504]
+keywords: [shared histogram, sumcheck, gate lanes]
 
 The same sixteen low axes index a gate lane and a block of 256 low planes.
 -/
@@ -23,6 +24,7 @@ theorem axes (index : ℕ) (h : index < 2^22) :
 /--
 id: F0511
 from: [I0128, F0510]
+keywords: [shared histogram, sumcheck, equality polynomial]
 
 Both cuts of the equality product give the same scalar at the same word.
 -/
@@ -31,6 +33,7 @@ theorem regroup (u v w : A) : (w * v) * u = w * (u * v) := by ring
 /--
 id: F0512
 from: [I0128, F0511]
+keywords: [shared histogram, sumcheck, class weight]
 
 One multiplication per block and class suffices, even for an empty class.
 -/
@@ -43,6 +46,7 @@ theorem localMass (b : Finset B) (s : Finset I) (hi : B → A) (lo : I → A)
 /--
 id: F0513
 from: [I0128, F0206, F0512]
+keywords: [shared histogram, sumcheck, octal reflection]
 
 Reflected octal words retain the exact range value for every challenge after block aggregation.
 -/
@@ -62,6 +66,7 @@ theorem reflected [Fintype I] [Fintype K] [DecidableEq K]
 /--
 id: F0514
 from: [I0128, F0513]
+keywords: [shared histogram, sumcheck, linear combination]
 
 Shared high weights commute with a fixed outer linear combination of slabs.
 -/
@@ -76,6 +81,7 @@ theorem combine (b : Finset B) (d : Finset D) (tag : D → A) (hi : B → A)
 /--
 id: F0515
 from: [I0128, F0514]
+keywords: [shared histogram, sumcheck, tag counterexample]
 
 An untagged sum alone cannot answer a different combination of the same bins.
 -/
@@ -86,6 +92,7 @@ theorem laterTag :
 /--
 id: F0516
 from: [I0128, F0237]
+keywords: [shared histogram, sumcheck, quintary sign]
 
 The quintary class alone reverses the sign of a reflected contribution.
 -/
@@ -101,6 +108,7 @@ theorem signedClass (a : A) :
 /--
 id: F0517
 from: [I0128]
+keywords: [shared histogram, sumcheck, accumulator bound]
 
 Canonical coordinates of up to 65,536 inputs fit an unsigned 80-bit accumulator.
 -/
@@ -119,6 +127,7 @@ def reduce (x : ℕ) := if shrink x < RoundTie.P then shrink x else shrink x - R
 /--
 id: F0518
 from: [I0128, F0517]
+keywords: [shared histogram, sumcheck, modular reduction]
 
 One high-word correction by 59 and at most one subtraction give the canonical residue.
 -/
@@ -144,6 +153,7 @@ theorem lateReduction (n : ℕ) (cap : n < 2^80) :
 /--
 id: F0519
 from: [I0128, F0518]
+keywords: [shared histogram, sumcheck, field equality]
 
 Deferred reduction of a single coordinate is the original field sum.
 -/
@@ -156,6 +166,7 @@ theorem canonical (s : Finset I) (v : I → ℕ) (cap : s.card ≤ 65536)
 /--
 id: F0520
 from: [I0128, F0504, F0512]
+keywords: [shared histogram, sumcheck, operation count]
 
 Count the shared weights, per-worker histogram, repeated products and scanned words separately.
 -/

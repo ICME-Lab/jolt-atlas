@@ -11,6 +11,7 @@ def center (x : A) := 2*x+1
 /--
 id: F0274
 from: [I0102, F0166]
+keywords: [range polynomial, moments, even symmetry]
 
 Centered words turn the eight consecutive roots into four
 opposite pairs. The equality holds at arbitrary extension points.
@@ -25,6 +26,7 @@ theorem even (x : A) :
 /--
 id: F0275
 from: [I0102, F0234]
+keywords: [range polynomial, moments, affine centering]
 
 The centering shift commutes with every challenge, including
 non-Boolean interpolation samples.
@@ -42,6 +44,7 @@ def band (w x y : I → A) (u v : A) (n : ℕ) :=
 /--
 id: F0276
 from: [I0102, F0274, F0275]
+keywords: [range polynomial, moments, homogeneous sums]
 
 Each homogeneous degree n needs only n+1 shared sums, at
 any number of different interpolation samples.
@@ -56,6 +59,7 @@ theorem homogeneous (w x y : I → A) (u v : A) (n : ℕ) :
 /--
 id: F0277
 from: [I0102, F0069, F0276]
+keywords: [range polynomial, moments, grouped addresses]
 
 Group by only the first address and reuse a single table of
 second-address powers. The right key need not be independent.
@@ -71,6 +75,7 @@ theorem grouped [DecidableEq K] (w : I → A) (key right : I → K) (word : K �
 /--
 id: F0278
 from: [I0102, F0274, F0275, F0276]
+keywords: [range polynomial, moments, sample reconstruction]
 
 Complete reconstruction at one sample. Dividing by 256 is valid
 over the chosen odd characteristic.
@@ -89,6 +94,7 @@ theorem message (w x y : I → A) (t : A) :
 /--
 id: F0279
 from: [I0102, F0166, F0278]
+keywords: [range polynomial, moments, constant word]
 
 An eight-cell constant word may be removed before forming
 moments. Being constant only on each half is not enough.
@@ -103,6 +109,7 @@ theorem skip (r s t x : A) (z : Octal.test x = 0) :
 /--
 id: F0280
 from: [I0102, F0239, F0277]
+keywords: [range polynomial, moments, storage cost]
 
 One slab, two independent partitions for 20-bit record offsets.
 The temporary permutation cost is counted as well as both tables.

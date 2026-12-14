@@ -15,6 +15,7 @@ def col (x : ℕ) := 2*(x/16%64) + 128*(x/131072) + x%2
 /--
 id: F0294
 from: [I0105, F0290]
+keywords: [resident weights, packed layout, direct lookup]
 
 Read any input id or matrix entry directly at its packed address.
 -/
@@ -41,6 +42,7 @@ theorem lookup (r c : ℕ) (hr : r < 1024) (hc : c < 1024) :
 /--
 id: F0295
 from: [I0105, F0294]
+keywords: [resident weights, packed layout, tile coverage]
 
 Every slot in one physical tile is covered, including the zero extension.
 -/
@@ -60,6 +62,7 @@ theorem cover (x : ℕ) (hx : x < 1048576) :
 /--
 id: F0296
 from: [I0105, F0294, F0295]
+keywords: [resident weights, packed layout, row stride]
 
 Consecutive low rows stay at a fixed stride for the chosen band.
 -/
@@ -74,6 +77,7 @@ variable {A B L J : Type*} [Field A] [Fintype B] [Fintype L]
 /--
 id: F0297
 from: [I0105, F0252, F0253]
+keywords: [resident weights, packed layout, projection reuse]
 
 A selected tile can be skipped by the later projection
 when every needed low-row partial already has the right value.
@@ -93,6 +97,7 @@ theorem route (selected : Bool) (w : B → L → J → A)
 /--
 id: F0298
 from: [I0105, F0293, F0297]
+keywords: [resident weights, packed layout, padding cost]
 
 One physical copy covers 569 tiles including 640 final padded rows.
 The selected tile sets in the two requests leave 557 and 565 tiles.

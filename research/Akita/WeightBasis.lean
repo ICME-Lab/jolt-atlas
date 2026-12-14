@@ -16,6 +16,7 @@ def shrink (s : Finset I) (u : I → J → F) (w : I → F) (j : J) : F :=
 /--
 id: F0431
 from: [I0119, F0180, F0407]
+keywords: [weight projection, shared selector, transpose]
 
 Projecting the weights by the transpose of the input selector gives the same scalar.
 -/
@@ -30,6 +31,7 @@ theorem transpose (s : Finset I) (b : Finset J) (u : I → J → F)
 /--
 id: F0432
 from: [I0119, F0431, F0406]
+keywords: [weight projection, shared selector, column challenge]
 
 The same sparse selector commutes with every column challenge on both sides.
 -/
@@ -43,6 +45,7 @@ theorem column (s : Finset I) (b : Finset J) (u : I → J → F)
 /--
 id: F0433
 from: [I0119, F0410]
+keywords: [weight projection, shared selector, bilinear samples]
 
 Three aggregate scalars recover any number of samples of a bilinear message.
 -/
@@ -57,6 +60,7 @@ theorem three (s : Finset I) (w z v h : I → F) (r : F) :
 /--
 id: F0434
 from: [I0119, F0432]
+keywords: [weight projection, shared selector, linear contraction]
 
 Any shared linear column contraction can precede or follow both tile contractions.
 -/
@@ -72,6 +76,7 @@ theorem arbitraryPrefix (s : Finset I) (b : Finset J) (cols : Finset K)
 /--
 id: F0435
 from: [I0119, F0431]
+keywords: [weight projection, shared selector, repeated embedding]
 
 Repeated embedding reads at a tile contribute the sum of their coefficients.
 -/
@@ -90,6 +95,7 @@ theorem repeated {A : Type*} (ids : Finset A) (t : A → I) (weight : A → F)
 /--
 id: F0436
 from: [I0119, F0431, F0229]
+keywords: [weight projection, shared selector, late tile selector]
 
 An extra late tile selector acts on the original weights even after the first contraction.
 -/
@@ -102,6 +108,7 @@ theorem transfer (s : Finset I) (b : Finset J) (u : I → J → F)
 /--
 id: F0437
 from: [I0119, F0431]
+keywords: [weight projection, shared selector, recoverable reads]
 
 Equal projected weights agree on every input represented by the selector.
 -/
@@ -115,6 +122,7 @@ theorem recoverable (s : Finset I) (b : Finset J) (u : I → J → F)
 /--
 id: F0438
 from: [I0119, F0436, F0437]
+keywords: [weight projection, shared selector, missing tile]
 
 A tile absent from every initial selector cannot be recovered from projected weights.
 -/
@@ -132,6 +140,7 @@ theorem blindTile (s : Finset I) (u : I → J → F) (down : I)
 /--
 id: F0439
 from: [I0119, F0437]
+keywords: [weight projection, shared selector, affine fold counterexample]
 
 An unweighted sum need not determine a later affine fold along the tile axis.
 -/
@@ -145,6 +154,7 @@ def denseCost (edges : ℕ) := edges*1024 + (3+1)*608*1023
 /--
 id: F0440
 from: [I0119, F0433, F0435]
+keywords: [weight projection, shared selector, payload cost]
 
 Count the projected roles, payload reduction and charged field products for ten 1024-column rounds.
 -/

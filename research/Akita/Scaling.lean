@@ -14,6 +14,7 @@ def hints (L h T R : ℕ) := 2*h*(6*L+1)*T+4*R
 /--
 id: F0281
 from: [I0098, I0084, I0090]
+keywords: [causal inference, scaling, trace length]
 
 For a nonempty input the causal trace has at least as many rows
 as decisions. The final accepted token does not need another row.
@@ -24,6 +25,7 @@ theorem length (P R : ℕ) (p : P ≥ 1) :
 /--
 id: F0282
 from: [I0098, F0281]
+keywords: [causal inference, scaling, attention crossover]
 
 Compare useful integer MACs only. The attention threshold
 does not depend on the number of layers or the vocabulary.
@@ -37,6 +39,7 @@ theorem attentionCross (L h T : ℕ) (l : 0<L) (w : 0<h) (t : 0<T) :
 /--
 id: F0283
 from: [I0098, F0281]
+keywords: [causal inference, scaling, vocabulary projection]
 
 Only response rows use the vocabulary. Varying the split of a
 fixed T can affect which projection dominates for a wide vocabulary.
@@ -50,6 +53,7 @@ theorem headCross (L h V T R : ℕ) (w : 0<h) :
 /--
 id: F0284
 from: [I0098, F0281]
+keywords: [causal inference, scaling, marginal cost]
 
 A longer input and a longer response add different work.
 The increasing attention cost is the same for the next row in both.
@@ -69,6 +73,7 @@ theorem marginal (L h b T R : ℕ) :
 /--
 id: F0285
 from: [I0098, F0283]
+keywords: [causal inference, scaling, 28 layers]
 
 Under the exact 28-layer shape the vocabulary projection cannot
 exceed the body in MACs. Include the tied vocabulary only once in
@@ -85,6 +90,7 @@ theorem fixed (T R : ℕ) (tr : R ≤ T) :
 /--
 id: F0286
 from: [I0098, I0097, F0284]
+keywords: [causal inference, scaling, packed witness]
 
 The comparison is logical packed bytes versus one actual
 compressed weight input. It does not count GPU cache misses.
@@ -100,6 +106,7 @@ theorem packedCross (T : ℕ) :
 /--
 id: F0287
 from: [I0098, F0284, F0286]
+keywords: [causal inference, scaling, trace extrapolation]
 
 Verify the two real traces and one extrapolation. The latter
 would require a different schedule and a new error budget.

@@ -1,11 +1,12 @@
 ---
 id: I0071
 from: [I0020, I0025, I0037, I0038, I0052, I0065, I0069, I0070, F0053, F0110, F0118]
+keywords: [4-bit encoding, Newton interpolation, bivariate polynomials, range checks, sumcheck, Akita, 4-bit LUT]
 ---
 
-# 4 bit鍵を短い2係数で表し、値域と任意の読出しを一度に検査できるか
+# Can 2 short coefficients encode a 4-bit key and check both range and arbitrary reads at once?
 
-LLM の証明で同じ4 bit桁から整数値、禁止鍵、任意の公開表を読みたい。Akita に渡す係数を小さくし、単純な数値の読出しには線形式を保つ。一般の体上で2変数から1変数への線形写像には核がある。使ってよい符号語を制限すると次の写像が全単射になる。
+In an LLM proof we want to read an integer value, a forbidden-key indicator, and an arbitrary public table from the same 4-bit digit. Keep the coefficients passed to Akita small and preserve linear expressions for simple numeric reads. Over a general field a linear map from two variables to one has a nontrivial kernel. Restricting the permitted codewords makes the following map bijective.
 
 ```
 d = 8 + 2x + 3y
@@ -14,37 +15,37 @@ x    -1 -2  0 -1 -2  0 -1  1  0 -1  1  0  2  1  0  2
 y    -2 -1 -2 -1  0 -1  0 -1  0  1  0  1  0  1  2  1
 ```
 
-[Lean の証明](../Akita/PairGrid.lean)で、各係数の絶対値が2以下、二乗和が5以下、かつ標数が144より大きい体で以下の4式が全て0であることとこの16点のいずれかであることが同値だと確認した。後者では悪意のある証明者が任意の体の元を使える。
+The [Lean proof](../Akita/PairGrid.lean) verifies that each coefficient has absolute value at most 2 and the sum of squares is at most 5. It also shows that over a field of characteristic greater than 144, all 4 expressions below vanish exactly on the 16 points above. This latter assertion allows a malicious prover to choose arbitrary field elements.
 
 ```
 C₁ = x(x²−1)(x²−4)        C₂ = y(y²−1)(y²−4)
 C₃ = x(x²−1)y(2y−x)        C₄ = y(y²−1)x(4x−y+2)
 ```
 
-例えば (2,−1) と (−1,1) は共に9を読む。前者だけが C₃ を満たさない。範囲の主張と数値の主張を両方結ぶ必要がある。パディングには (0,0) を使い、数値を 8 live + 2x + 3y として読む。live は行が有効かを表す公開値。
+For example, (2,−1) and (−1,1) both read as 9. Only the former fails C₃. We must link both range and numeric claims. Use (0,0) for padding and read the number as 8 live + 2x + 3y, where live is a public indicator of row validity.
 
-## 任意の16項の表を読む最小の次数
+## Minimum degree for reading an arbitrary 16-entry table
 
-x を 0, −1, 1, −2, 2 の順に並べると各列の長さは 5, 4, 3, 2, 2。各列内を y の小さい順とする。点 (xᵢ,yᵢⱼ) に対応する Newton 基底を、先行する列の (X−xₖ) の積と、同じ列で先行する (Y−yᵢₗ) の積の積とする。先行点で0、対角で非零のため、任意の表を前進代入で補間できる。各項の因子は高々5個。この結果には禁止鍵の指示関数も含む。
+Ordering x as 0, −1, 1, −2, 2 gives column lengths 5, 4, 3, 2, 2. Within each column sort by increasing y. For point (xᵢ,yᵢⱼ), take the Newton basis element to be the product of (X−xₖ) for earlier columns times the product of (Y−yᵢₗ) for earlier points in the same column. It vanishes on preceding points and is nonzero on the diagonal, so forward substitution interpolates any table. Each term has at most 5 factors. This includes forbidden-key indicators.
 
-有限体上で全次数4以下の二変数多項式には係数が15個しかない。固定された符号と一つのスカラー多項式で任意の16項を扱うなら5次は最小となる。表に応じて符号を変える場合、補助変数を送る場合、関数が数値読出しに限られる場合には適用しない。長方形の4×4配列では任意の表に各変数3次、全次数6が必要だが、数値だけなら各軸の4次の積による値域検査で済む。
+A bivariate polynomial of total degree at most 4 over a finite field has only 15 coefficients. Degree 5 is therefore minimal for arbitrary 16-entry tables with a fixed encoding and one scalar polynomial. This does not apply when changing the encoding per table, sending auxiliary variables, or restricting functions to numeric reads. A rectangular 4×4 layout requires degree 3 in each variable and total degree 6 for arbitrary tables. For numbers alone a range check using a quartic product on each axis suffices.
 
-## 行方向の sumcheck
+## Sumcheck over rows
 
-表、順序、幅、関数、主張を最初に固定する。行 i に対する数値の係数を Lᵢ、読出しの混合後の関数を fᵢ とする。fᵢ は未使用行では0。禁止鍵の指示関数 Hᵢ は幅 b の有効行なら d ≥ 2ᵇ で1、未使用行なら d ≠ 8 で1とする。Hᵢ と fᵢ は上の基底を使う。読出しを混ぜた後、行点 τ と独立な係数 β₁,…,β₅ を抽選する。公開の定数 8 Σ Lᵢ liveᵢ を目標値から引き、以下の総和を証明する。
+First fix the table, order, widths, functions, and claims. For row i let Lᵢ be its numeric coefficient and fᵢ its function after mixing reads. Set fᵢ to 0 on unused rows. The forbidden-key indicator Hᵢ equals 1 for d ≥ 2ᵇ on active rows of width b and for d ≠ 8 on unused rows. Use the basis above for Hᵢ and fᵢ. After mixing reads, draw the row point τ and independent coefficients β₁,…,β₅. Subtract the public constant 8 Σ Lᵢ liveᵢ from the target and prove the following sum.
 
 ```
 Σᵢ [Lᵢ (2Xᵢ+3Yᵢ) + fᵢ(Xᵢ,Yᵢ)
     + eq(τ,i) (β₅ Hᵢ(Xᵢ,Yᵢ) + Σⱼ₌₁⁴ βⱼ Cⱼ(Xᵢ,Yᵢ))]
 ```
 
-各基底に掛ける公開係数は Boolean 行で先に積を取り、その係数列を多重線形拡張する。X と Y の拡張値を各多項式に代入する。各行変数は高々6次、n 行ビットなら各ラウンドで1個を復元して 6n 個の体要素を送る。終点 r の X(r),Y(r) を送って式を照合した後に新しい t を選ぶ。物理表を (x₀,y₀,x₁,y₁,…) の順にすると最下位ビットを t にした (t,r) の評価は (1−t)X(r)+tY(r) となる。同じ表への Akita の1点開示で両方を検査できる。
+For the public coefficient of each basis element, multiply first on Boolean rows and then extend the coefficient column multilinearly. Substitute the extensions of X and Y into each polynomial. Each row variable has degree at most 6. For n row bits, reconstruct 1 value per round and send 6n field elements. Send X(r),Y(r) at the endpoint r and check the equation before choosing a fresh t. With physical order (x₀,y₀,x₁,y₁,…), evaluation at (t,r) with t as the lowest bit gives (1−t)X(r)+tY(r). A single Akita opening at this point of the same table can check both.
 
-正しい開示を仮定する。異なる終端値の差が消える t は高々1個。少なくとも一つの行に違反があれば、対応する β 以外を固定してもその違反の係数は τ の非零多項式であり、[I0070](I0070-mixed-rows.md)から混合での相殺は (n+1)/q 以下。最初の読出しの混合に 1/q、通常の sumcheck に 6n/q、最後の1点に 1/q を加えると、1表で (7n+3)/q が対話的な局所上限となる。q は同じ集合から独立に選ぶときの選択肢数。PCS が任意の検査点で同じ多重線形表に拘束すること、Fiat–Shamir、他の表を含む系全体の健全性は別途必要である。
+Assume a correct opening. At most 1 value of t cancels a discrepancy in terminal values. If at least one row has a violation, even after fixing all mixing coefficients except the corresponding β, its coefficient is a nonzero polynomial in τ. By [I0070](I0070-mixed-rows.md), cancellation during mixing has probability at most (n+1)/q. Adding 1/q for initial read mixing, 6n/q for ordinary sumcheck, and 1/q for the final point gives an interactive local bound of (7n+3)/q per table. Here q counts choices for independent draws from the same set. We still require PCS binding to the same multilinear table at arbitrary check points, Fiat–Shamir analysis, and system-wide soundness including other tables.
 
-## 探索と反例
+## Search and counterexamples
 
-- [探索](../../bench/akita-opening-chain/results/qwen3-pair-search.csv)では d = b + a x + c y、0 ≤ b ≤ 15、1 ≤ a ≤ c ≤ 8、a,c は互いに素、x,y は −2 から2とした。各 d に1点を選ぶ全746通りのうち666通りでは、法 2⁶⁴−59 で全次数5以下の評価行列が階数16を持ち、残る9点を1点ずつ加えて階数17となった。標数に依存しない証明は上の選択例に限る。CSV の a,b,bias はそれぞれ式の a,c,b に対応する。
-- 一様な16鍵では非零が合計22個、絶対値2が7個。軸上の点と両座標が絶対値1以下の点がそれぞれ9点しかないため両方とも最小。ところが [I0066](I0066-merged.md) の実際の 2²⁶ 桁で重み付けすると[結果が変わった](../../bench/akita-opening-chain/results/qwen3-pair-weight.csv)。提案の非零数は 97,852,683、二乗和は 209,298,675。探索内で非零数最小は 8+3x+4y のある符号で 90,219,477、二乗和最小は 7+3x+4y のある符号で 178,849,523。二乗和は1点ごとの x²+y² を足した値で、符号語の非零数を数える費用モデルと最適解が異なる。パック済み加算の回数はさらに別の指標となる。
-- [二次拡大体での440件](../../bench/akita-opening-chain/results/qwen3-pair-ext2.csv)は I0070 と同じ体、128行で、使用113行の幅を1から4まで反復した。数値のみ、有効行のうち番号が16を法として3の行に表引きを追加、全有効行に追加の3種類。Python の random.Random(62514741 + seed) で有効桁を幅内で選び、数値の重み、16項の表、該当行の表引きの重み、混合係数、行点、各ラウンドの点、最後の t の順で各成分を64 bit乱数から還元した。メッセージのハッシュは各ラウンドの 0,2,3,4,5,6 での値と二つの終端値を I0070 と同じ形式で連結したもの。
-- 正常24件は7ラウンド、44要素で直接開示に一致。完全な検査では改変376件の全てに相違があり、内訳は行和256件、終端72件、直接開示48件。数値の目標も合わせて改変し、必要な検査を1個落とした40件は全て通った。対照は (3,0)、(2,−1)、(1,−2)、幅1の行に鍵2、未使用行に鍵0の5種類。代数式の検査であり暗号学的な PCS は直接評価で代用した。
+- The [search](../../bench/akita-opening-chain/results/qwen3-pair-search.csv) used d = b + a x + c y, 0 ≤ b ≤ 15, 1 ≤ a ≤ c ≤ 8, coprime a,c, and x,y from −2 to 2. Among all 746 ways of choosing 1 point per d, 666 gave rank 16 for the evaluation matrix of total degree at most 5 modulo 2⁶⁴−59, rising to rank 17 when adding any of the remaining 9 points individually. The characteristic-independent proof covers only the example chosen above. CSV fields a,b,bias correspond respectively to a,c,b in the formula.
+- For 16 uniform keys there are 22 nonzero entries in total and 7 of magnitude 2. Both counts are minimal because only 9 points lie on the axes and only 9 have both coordinates of magnitude at most 1. Weighting by the actual 2²⁶ digits of [I0066](I0066-merged.md) [changed the results](../../bench/akita-opening-chain/results/qwen3-pair-weight.csv). The proposal gave 97,852,683 nonzero entries and a sum of squares of 209,298,675. In the search, one encoding for 8+3x+4y minimized nonzero entries at 90,219,477, and one for 7+3x+4y minimized the sum of squares at 178,849,523. Summing x²+y² per point yields a different optimum from counting nonzero entries in codewords. The number of packed additions is yet another metric.
+- The [440 quadratic extension cases](../../bench/akita-opening-chain/results/qwen3-pair-ext2.csv) used the same field as I0070 and 128 rows, with widths cycling from 1 through 4 on 113 active rows. The 3 variants used numeric reads alone, additional lookups on active rows indexed by 3 modulo 16, and additional lookups on all active rows. Using Python's random.Random(62514741 + seed), we selected valid digits within their widths, then reduced 64-bit random values for each component in order of numeric weights, 16-entry tables, lookup weights for applicable rows, mixing coefficients, row point, points for each round, and final t. Message hashes concatenated each round's values at 0,2,3,4,5,6 and both terminal values in the format of I0070.
+- The 24 valid cases agreed with direct opening in 7 rounds and 44 elements. Full checks detected all 376 alterations, with 256 detected at the row sum, 72 at the endpoint, and 48 at direct opening. All 40 cases that also changed the numeric target and omitted 1 required check passed. The 5 controls used (3,0), (2,−1), (1,−2), key 2 in a width-1 row, and key 0 in an unused row. These were algebraic checks using direct evaluation in place of a cryptographic PCS.

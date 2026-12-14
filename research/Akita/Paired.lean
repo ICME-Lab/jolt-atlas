@@ -14,6 +14,7 @@ variable {R I X Y W : Type*} [Ring R] [Fintype I]
 /--
 id: F0019
 from: [I0043, F0005]
+keywords: [paired responses, Fold, affine residual]
 
 The two responses directly test the folded residual. The known offset
 can vary across blocks, including at the final, partially filled block.
@@ -27,6 +28,7 @@ theorem paired_residual (F : X →ₗ[R] W) (G : Y →ₗ[R] W) (k : I → W)
 /--
 id: F0020
 from: [I0043, F0008, F0019]
+keywords: [paired responses, Fold, unit difference fork]
 
 A unit-difference fork isolates the two components at the same slot.
 The two response differences must correspond to the authenticated sources.
@@ -45,6 +47,7 @@ theorem paired_fork (F : X →ₗ[R] W) (G : Y →ₗ[R] W) (k : I → W) {c d :
 /--
 id: F0021
 from: [I0043, F0010, F0019]
+keywords: [paired responses, Fold, soundness error]
 
 For fixed sources violating the blockwise equation, the exact paired
 test succeeds for at most a 1/|C| fraction of the full product of challenges.
@@ -66,6 +69,7 @@ theorem paired_count {C : Type*} [Fintype C] [DecidableEq I]
 /--
 id: F0022
 from: [I0043, F0019]
+keywords: [paired responses, Fold, shared challenge]
 
 The direct comparison cannot simply keep the original independent draws.
 Already for the identity relation it works on all inputs iff the draws agree.
@@ -83,6 +87,7 @@ theorem same_draw_iff (c d : I → R) :
 /--
 id: F0023
 from: [I0043, F0008, F0022]
+keywords: [paired responses, Fold, independent challenges]
 
 Alternative with separate challenge draws. A common bound target e
 and its offset version e+k are needed on the two sides. No shared draw

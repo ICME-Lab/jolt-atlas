@@ -1,15 +1,16 @@
 ---
 id: O0001
 from: [I0144]
+keywords: [Qwen3-0.6B, Q10, causal attention, score gap, rounding remainder, 16-bit lookup]
 ---
 
-# 対象の Attention では差は32ビット、丸めの余りは16ビットに収まった
+# Attention score gaps fit 32 bits and rounding remainders fit 16 bits in this sample
 
-Qwen3-0.6B の固定した Q10 整数モデルで、54位置、216位置、1,024位置の計9入力を調べた。各入力は全28層、各16ヘッド。因果マスクに含まれる位置対に限り、行の最大スコアとの差 D と、出力の丸めを挟む二つの量 H,J を求めた。
+We examined 9 inputs of 54, 216 and 1,024 positions on the fixed Q10 integer model of Qwen3-0.6B. Each input covered all 28 layers with 16 heads each. For position pairs inside the causal mask, we computed the gap D from the row maximum and the two quantities H,J bracketing output rounding.
 
-- D の最大は 761,179,291。D を 2²⁰ で割った商は512以上が7,668組あり、1,024以上は0組だった。
-- H と J の大きい方は全体で最大34,913。丸め境界の等号も実際に現れた。
+- D peaked at 761,179,291. The quotient of D by 2²⁰ reached at least 512 for 7,668 pairs and at least 1,024 for 0 pairs.
+- The larger of H and J reached 34,913 overall. Equality at the rounding boundary occurred.
 
-この標本では D を上下16ビットに分けると H,J と同じ表に照合できる。文脈が長くなれば分母が大きくなり得る。一般の入力に対する上限は得られていない。
+In this sample, splitting D into two 16-bit halves lets both use the same lookup table as H,J. Longer contexts can increase the denominator. There is no bound here for arbitrary inputs.
 
-[4,032個の層・ヘッド別記録](../../bench/akita-opening-chain/results/attention/quotient.csv)の max_gap、ge512、ge1024、round_max、rounded_ties を集計した。[測定方法](../../bench/akita-opening-chain/research/attention/measure.py)と[各量の定義](../intents/I0144-quotient.md)。
+We aggregated max_gap, ge512, ge1024, round_max and rounded_ties from [4,032 per-layer and per-head records](../../bench/akita-opening-chain/results/attention/quotient.csv). See the [measurement procedure](../../bench/akita-opening-chain/research/attention/measure.py) and [definitions](../intents/I0144-quotient.md).

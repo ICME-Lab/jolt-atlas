@@ -1,8 +1,9 @@
 ---
 id: I0019
 from: [I0002, I0003, I0008]
+keywords: [digit counts, integer widths, Boolean values, grouping]
 ---
 
-# 中間値の幅ごとに桁数を変える利点はあるか
+# Does varying the digit count with the width of intermediate values help?
 
-検討案5。真偽値と異なる幅の整数を分けるとき、減る桁数と増えるグループ数、各設定の安全性を照合する。
+Proposal 5. When grouping Boolean values and integers of different widths separately, weigh the reduction in digits against the increase in groups and check the security of each configuration.

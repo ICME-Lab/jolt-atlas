@@ -1,8 +1,9 @@
 ---
 id: I0022
 from: [I0007, I0008, I0021]
+keywords: [ring packing, index layout, padding, evaluation points, packing density]
 ---
 
-# どの添字を同じ環に詰めるべきか
+# Which indices should we pack into the same ring?
 
-検討案8。連続する読み手で共通に残す軸を選ぶ。パディングや並べ替え、異なる評価点への対応を含めた有効密度を求める。
+Proposal 8. Choose axes that successive readers can retain in common. Determine the effective density after accounting for padding, reordering, and support for different evaluation points.

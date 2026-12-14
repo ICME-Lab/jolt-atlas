@@ -1,10 +1,11 @@
 ---
 id: I0054
 from: [I0024, I0026, I0043, I0052, F0026, F0051, F0052]
+keywords: [MoE, expert routing, active rows, linear independence, Fold recovery]
 ---
 
-# Expertごとの活性行に限るとFoldで元の行を一意に保てるか
+# Can Fold uniquely preserve the original rows when restricted to active rows per expert?
 
-選択済みの行だけに値を持つ入力を考える。部分環の次元が64の場合、トークン t が占める位置を (b,j) とすると、Fold の列は c_b X^j になる。ある Expert が使うトークン集合に制限した列に独立性があれば、64を超える文脈でも、その Expert に必要な値だけは復元できる可能性がある。選択、行の割当と合流の拘束に必要な費用を含める。
+Consider inputs supported only on selected rows. With a subring of dimension 64, if token t occupies position (b,j), the corresponding Fold column is c_b X^j. If the columns restricted to the tokens used by an expert are independent, we may recover the values that expert needs even for contexts longer than 64. Include the cost of binding selection, row assignment, and merging.
 
-最初から全行を確保しない方法と比較する。同一の係数や同じ表を使い回す場合は、条件を外したときの衝突も調べる。
+Compare with avoiding allocation of all rows in the first place. When reusing coefficients or tables, investigate collisions that arise if we drop the conditions.

@@ -1,47 +1,48 @@
 ---
 id: I0126
 from: [I0001, I0088, I0092, I0093, I0094, I0101, I0102, I0104, I0115, I0117, I0118, I0124, I0125, F0416, F0430]
+keywords: [quadratic extension field, squaring, four-digit lookup tables, gate sumcheck, range polynomial, LUT]
 ---
 
-# 2次拡大体での平方と、4桁の表を使って、ゲートと範囲の検査を軽くできるか
+# Can quadratic extension field squaring and four-digit tables reduce gate and range check costs?
 
-[I0124](I0124-prefill.md) の1,024位置の実例では、公開中間値の処理を除くとゲートの和に10.32秒、下位桁の和に2.67秒を使っていた。ゲート側の第2、3ラウンドだけで各2.9秒を占める。全ラウンドを通じてゲートの21本のうち14本は8値の桁、残りは2、4、5値である。
+In the 1,024-position example in [I0124](I0124-prefill.md), excluding public intermediate processing, gate sums took 10.32 seconds and low-digit sums 2.67 seconds. Gate rounds 2 and 3 alone took 2.9 seconds each. Throughout all rounds 14 of 21 gate entries are eight-valued digits and the rest have 2, 4 or 5 values.
 
-## 知られている方法との関係
+## Relation to known methods
 
-- [Sable §9.2](https://arxiv.org/pdf/2611.14083#page=32) は2ラウンド目で短い表を読み直す。[Dao ら](https://cs.nyu.edu/~zd2131/papers/26-speeding-ccs.pdf) の小さい値と複数ラウンドの利用も参考にする。ここでは[I0088の4桁](I0088-word-fold.md)を保つ。
-- [T-MAC](https://arxiv.org/pdf/2407.00088) は低ビットの行列積を小さな表に置き換える。ここでは線形な評価に加えてゲート内の非線形な多項式を表に入れる。入力集合の構造があるのは乱数を掛ける前の桁だが、表の出力自体はランダムな体の元でよい。
-- [Devegili らの2次拡大体での平方](https://eprint.iacr.org/2006/471.pdf#page=5)を使う。基底を u²=2 とすると (a+bu)² の成分は (a+b)(a+2b)−3ab と 2ab。一般の2元の積にはカラツバでも3個の素体乗算を使う。加算回数と定数倍が増えるため、実時間にそのまま換算できない。
+- [Sable §9.2](https://arxiv.org/pdf/2611.14083#page=32) rereads short tables in round 2. We also draw on [Dao et al.](https://cs.nyu.edu/~zd2131/papers/26-speeding-ccs.pdf) for using small values and multiple rounds. Here we retain the [four digits of I0088](I0088-word-fold.md).
+- [T-MAC](https://arxiv.org/pdf/2407.00088) replaces low-bit matrix products with small tables. Here tables include nonlinear polynomials within gates alongside linear evaluations. Input structure comes from digits before random weighting, but outputs may themselves be random field elements.
+- Use [quadratic extension field squaring from Devegili et al.](https://eprint.iacr.org/2006/471.pdf#page=5). With basis u²=2 the components of (a+bu)² are (a+b)(a+2b)−3ab and 2ab. Multiplying two general elements requires 3 base-field multiplications even with Karatsuba. Increased additions and constant multiplications prevent direct conversion to wall time.
 
-## 任意の評価点で使える式
+## An identity for arbitrary evaluation points
 
-符号付き8値の検査は R(x)=∏_{i=−4}^3(x−i)。[先の式](I0101-range-cost.md)は s=x(x+1), q=s(s−12) として q(q+4s+12) である。改めて t=(x+1/2)² とすると
+The signed eight-value check is R(x)=∏_{i=−4}^3(x−i). The [previous formula](I0101-range-cost.md) is q(q+4s+12) with s=x(x+1), q=s(s−12). Setting t=(x+1/2)² instead gives
 
     R(x) = ((t − 21/4)² − 21)² − 64t
 
-したがって3個の一般乗算が3個の平方になる。第3ラウンド以後、入力がもはや小さくなくても使える。2値、4値、5値の検査にも同様に中心を移す。分母の2と4は素体内の定数。商の丸めを扱う話ではない。
+Thus 3 squarings replace 3 general multiplications. This works from round 3 onward even when inputs are no longer small. Similarly recenter checks for 2, 4 and 5 values. Denominators 2 and 4 are base-field constants. No quotient rounding is involved.
 
-## 第2ラウンドの表
+## Round 2 tables
 
-最初の乱数 r と今回のサンプル z が分かると、4個の元の桁から (1−z)((1−r)x₀+rx₁)+z((1−r)x₂+rx₃) を一意に計算できる。区間番号 k と分岐 j は各座標で5×2=10通り。4個の組の順で10,000件しかない。9サンプル全体でも90,000件。区間の先頭、短い先頭、補正、幅、最高区間の5個を入れて7,200,000 B。上位桁の組は各座標4値、4個で256件。4桁の単純な読み出しには2¹²件が必要である。
+Given the first challenge r and current sample z, four original digits uniquely determine (1−z)((1−r)x₀+rx₁)+z((1−r)x₂+rx₃). Segment index k and branch j have 5×2=10 possibilities per coordinate. Ordered groups of 4 yield only 10,000 entries and all 9 samples total 90,000. Storing the 5 values for segment start, short start, correction, width and highest segment takes 7,200,000 B. Paired top digits take 4 values per coordinate, giving 256 entries across 4 coordinates. A simple four-digit lookup requires 2¹² entries.
 
-各入力の桁を補間した後に区間の多項式を評価する。区間の表を先に引いて4個の結果を補間する操作とは異なる。ゲートのタグ、行の重み、down の部分評価はこれらの表の外に保つ。従って同一の乱数を持つ同一依頼の全パネルにわたって使い回せる。3ラウンド目では区間だけでも10⁸件に膨らむ。4桁の計算時間と余分な表の通信で差が消える場合も考える。
+Evaluate segment polynomials after interpolating each input’s digits. Looking up segment values first and interpolating the 4 results would compute something different. Keep gate tags, row weights and down partial evaluations outside these tables. This allows reuse across all panels of a request with common challenges. In round 3 segments alone would grow to 10⁸ entries. Consider also whether four-digit processing and extra table traffic erase the gain.
 
-## 同じ証明を作る時間
+## Time to produce identical proofs
 
-[恒等式、鏡像と費用の条件](../Akita/SquareCharts.lean)を確かめた上で、[計測スクリプト](../../bench/akita-opening-chain/research/qwen-fold/attention-cost.py)で4方式の順を入れ替えた。[生の計測値](../../bench/akita-opening-chain/results/qwen3-fold/charts-times.csv)の各方式4回の中央値。M3 Pro、ホスト4スレッドと Metal を使用。証明時間には毎回のモデルの再読込、重みの再コミットと照合、準備済みの桁の読込、検証用の公開中間値の再計算、Akita 開示とファイル出力を含めた。トレース生成、通常の応答生成、初回登録は含めていない。検証は独立のプロセスで行った。ピークはプロセスの footprint を10進 MB で表す。専用 GPU の使用量ではない。
+After checking [identities, reflection and cost conditions](../Akita/SquareCharts.lean), we permuted the 4 methods using a [measurement script](../../bench/akita-opening-chain/research/qwen-fold/attention-cost.py). The table reports medians of 4 runs per method from the [raw measurements](../../bench/akita-opening-chain/results/qwen3-fold/charts-times.csv). We used an M3 Pro, 4 host threads and Metal. Proving time includes reloading the model each run, recommitting and checking weights, reading prepared digits, recomputing public intermediates for verification, Akita opening and file output. It excludes trace generation, ordinary response generation and initial registration. Verification ran in a separate process. Peaks give process footprint in base-10 MB, distinct from dedicated GPU usage.
 
-|処理位置、予測数|変更|ゲート第2 秒|第3 秒|ゲート全体 秒|下位桁の和 秒|証明 秒|証明ピーク MB|検証 秒|
+|Positions and predictions|Change|Gate round 2 s|Round 3 s|All gates s|Low-digit sums s|Proving s|Prover peak MB|Verification s|
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-|1,024、1,001|元|2.917|2.943|10.342|5.072|38.415|4,225|2.955|
-|同上|平方|2.876|2.621|9.662|4.731|37.380|4,238|2.965|
-|同上|表|1.318|2.946|8.746|5.072|36.805|4,287|2.960|
-|同上|両方|1.349|2.647|8.178|4.720|35.870|4,282|2.970|
-|1,024、8|元|2.917|2.945|10.326|2.684|30.920|3,584|2.925|
-|同上|両方|1.349|2.648|8.172|2.512|28.585|3,551|2.895|
-|54、17|元|0.154|0.155|0.557|0.199|4.780|1,706|0.210|
-|同上|両方|0.071|0.140|0.443|0.187|4.645|1,706|0.210|
+|1,024 and 1,001|Original|2.917|2.943|10.342|5.072|38.415|4,225|2.955|
+|Same|Squaring|2.876|2.621|9.662|4.731|37.380|4,238|2.965|
+|Same|Tables|1.318|2.946|8.746|5.072|36.805|4,287|2.960|
+|Same|Both|1.349|2.647|8.178|4.720|35.870|4,282|2.970|
+|1,024 and 8|Original|2.917|2.945|10.326|2.684|30.920|3,584|2.925|
+|Same|Both|1.349|2.648|8.172|2.512|28.585|3,551|2.895|
+|54 and 17|Original|0.154|0.155|0.557|0.199|4.780|1,706|0.210|
+|Same|Both|0.071|0.140|0.443|0.187|4.645|1,706|0.210|
 
-48回全てで元の公開中間値、コミット、帰着、Akita 開示にバイト単位で一致し、検証に通った。54位置ではホストの計算とも照合した。1,001予測では両方使うと証明全体が約6.6%短くなり、証明のピークが約56 MB増えた。表のデータ自体は7,826,688 B。プロセス全体のピーク差をそのまま表だけの使用量にはできない。第2ラウンド単独では表だけの方が速かった。
+All 48 runs matched the original public intermediates, commitment, reduction and Akita opening byte for byte and passed verification. At 54 positions we also compared against host computation. With 1,001 predictions, combining both changes cut overall proving time by about 6.6% and raised prover peak memory by about 56 MB. Table data itself takes 7,826,688 B. The process peak difference cannot be attributed entirely to the table. For round 2 alone the table-only method was faster.
 
-両方の変更を有効にして1,024位置の2件を比べると、1,001予測の方が7.285秒長い。D の先頭集計で2.407秒、D の和で2.208秒、D と H のコミットで1.485秒、次のラウンドの表を作る処理で0.709秒増えた。H の和は0.006秒の差。各段階の中央値を個別に求めたため合計には一致しない。プロンプトも違う。次に[D と H の先頭集計](I0128-shared-bins.md)と[語彙の再利用](I0131-head-cover.md)を調べる。
+With both changes enabled, comparing the two 1,024-position cases shows 7.285 seconds more for 1,001 predictions. Initial D aggregation took 2.407 seconds more, D sums 2.208 seconds more, D and H commitments 1.485 seconds more and next-round table construction 0.709 seconds more. H sums differed by 0.006 seconds. Independent stage medians need not add up. Prompts also differed. Next investigate [initial D and H aggregation](I0128-shared-bins.md) and [vocabulary reuse](I0131-head-cover.md).

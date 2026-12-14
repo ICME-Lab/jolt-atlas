@@ -1,27 +1,28 @@
 ---
 id: I0075
 from: [I0050, I0063, I0066, I0073, I0074, F0047, F0080, F0141]
+keywords: [Boolean encoding, response parity, binomial tail, signed digits, negacyclic convolution]
 ---
 
-# Boolean 入力に由来する応答の偶奇を、もう1 bitの余裕に使えるか
+# Can the parity of responses to Boolean inputs give us another bit of headroom?
 
-ビット b を S = 2b−1 と符号化し、空き領域にも −1 を入れる。固定した出力係数に到達する符号付きの項を N = 31B 個とする。全項が奇数なので N が偶数なら応答 Z も偶数。符号付き乱数と入力の符号が一致した項数を h と書くと、z = Z/2 = h−N/2 が整数として成り立つ。[4本の同時加算](I0074-bit-word.md)の補正直後のバイトが h に相当する。
+Encode bit b as S = 2b−1 and fill unused space with −1 as well. Suppose N = 31B signed terms contribute to a fixed output coefficient. Every term is odd, so the response Z is even whenever N is even. If h counts the terms where the random sign agrees with the input sign, then z = Z/2 = h−N/2 holds over the integers. The byte immediately after correction in [four simultaneous additions](I0074-bit-word.md) corresponds to h.
 
-[Lean の整数と体の恒等式](../Akita/Scaled.lean)で b(b−1) = 0 と S² = 1 が同値なこと、z = 36 + a + 8b′ + 64c という各桁 [−4,3] の表現が [−256,255] をちょうど覆うことを示した。桁の再構成に公開の36を足す。0のまま残る領域があると、奇数という仮定から外れる。
+[Integer and field identities in Lean](../Akita/Scaled.lean) show that b(b−1) = 0 is equivalent to S² = 1 and that z = 36 + a + 8b′ + 64c with each digit in [−4,3] covers exactly [−256,255]. Add the public constant 36 when reconstructing the digits. Any region left at 0 violates the oddness assumption.
 
-## 正しい証明が3桁に収まる確率
+## Probability that an honest proof fits in three digits
 
-位置を先に固定し、各符号を独立で一様に選ぶ。入力は任意に固定してよい。負巡回の符号反転を含めても h は二項分布に従う。出力どうしの独立性は不要。[Lean の計数](../Akita/BitCount.lean)では一致集合から符号列が一意に決まることを使い、k = N/2+256 からの片側の個数を次で抑えた。
+Fix the positions first and draw each sign independently and uniformly. The input can be any fixed value. Even with negacyclic sign flips, h has a binomial distribution. The outputs need not be independent. The [counting argument in Lean](../Akita/BitCount.lean) uses the fact that the set of matches uniquely determines the sign sequence to bound the one-sided count starting at k = N/2+256.
 
 ```
 Σⱼ≥k binom(N,j) ≤ binom(N,k) × (k+1)/(2k+1−N)
 ```
 
-| ブロック数 | 応答数 | 1係数の範囲外確率の数値計算 | 全応答の和の上界 | Lean の上界 |
+| Blocks | Responses | Numerical out-of-range probability per coefficient | Union bound over all responses | Lean bound |
 |---|---:|---:|---:|---:|
 | 128 | 15 × 2²⁰ | 4.014 × 10⁻¹⁶ | 6.32 × 10⁻⁹ | 2⁻²⁷ |
 | 256 | 4 × 2²¹ | 8.981 × 10⁻⁹ | 0.07534 | 1/10 |
 
-右端は整数の不等式をカーネルで検証した。1回の抽選でこれらのグループのどれかを棄却する確率の上限である。s = 64 の2倍項や、他のグループを同時に通す条件は含まない。不正な主張の受理確率とは別の量である。
+The kernel verified the integer inequalities in the rightmost column. They bound the probability of rejecting any group in the corresponding set on a single draw. They exclude doubled terms at s = 64 and the requirement that other groups pass simultaneously. The probability of accepting a false claim is a separate quantity.
 
-[同じ乱数を使った比較](../../bench/akita-opening-chain/results/qwen3-bit-fold.csv)で、0,1 のまま、符号を半分にした応答、さらに36を補正した応答の順に、3桁を超えた係数は全36試験で135、4、0。Qwen3 の256ブロック8試験で55、2、0。128ブロックは全て0で、そこでは通常の表現を残す理由がある。
+In a [comparison using the same randomness](../../bench/akita-opening-chain/results/qwen3-bit-fold.csv), the numbers of coefficients exceeding three digits across all 36 trials were 135 for the original 0,1 encoding, 4 for halved signed responses and 0 with the additional correction of 36. The corresponding counts in eight Qwen3 trials with 256 blocks were 55, 2 and 0. All counts were 0 for 128 blocks, which gives us a reason to keep the usual representation there.

@@ -1,18 +1,19 @@
 ---
 id: I0056
 from: [I0022, I0052, I0053, I0054, I0055, F0005, F0051]
+keywords: [Qwen3, bit permutation, row and column indices, sparse corrections, Fold shortness]
 ---
 
-# 重みの行と列のビットを交換して、Foldの短さと復元性を改善できるか
+# Can swapping row and column bits of weights improve Fold shortness and recoverability?
 
-Qwen3 の各射影行列で、行番号の低いビットと列番号の低いビットを交換する。各軸が1,024の倍数なら下位10ビットの交換は全単射となる。行と列をビット積で読む式では重み側の順番も交換する。実際に計算する行列積は変えない。
+Swap low bits of the row and column indices in each Qwen3 projection matrix. If both axis lengths are multiples of 1,024, exchanging the low 10 bits is bijective. In expressions reading rows and columns via products over bits, swap the order on the weight side as well. Keep the actual matrix product unchanged.
 
-狙いは、稀な補正が同じ列に集中することを避け、1列あたりの絶対値の和と必要な自由度を同時に抑えることにある。変更前よりも補正が存在する列数が増え得る。初期コミットと開示で同じ配置を拘束し、通常の推論でのデータ移動も別に数える。
+The goal is to keep rare corrections from concentrating in the same column, limiting both the sum of absolute values and the required degrees of freedom per column. More columns may contain corrections after the change. Bind the same layout in the initial commitment and opening, and account separately for data movement in ordinary inference.
 
-## 固定モデルでの配置探索
+## Layout search for a fixed model
 
-[行列別の結果](../../bench/akita-opening-chain/results/qwen3-q10-fold.csv)では h の列ごとの絶対値和の最大を maxsum8、非零数の最大を max_ex_col、非空列数を cols8 とした。maxsum8 が8未満ならそのまま使った。それ以外は恒等配置に加え、幅 w が1から10、行側と列側の開始位置 i, j が各々0から 10 − w までの連続ビット交換385通りを辞書順に調べた。比較順は最大絶対値和、最大非零数、非空列数、各列の非零数の二乗和、w + i + j。全て小さい方がよく、同点では先の配置を残した。列と行の長さを保ったまま、同じ交換で元に戻ることを全補正で確認した。
+In the [per-matrix results](../../bench/akita-opening-chain/results/qwen3-q10-fold.csv), maxsum8 is the maximum column sum of absolute values of h, max_ex_col the maximum nonzero count per column, and cols8 the number of nonempty columns. We kept layouts with maxsum8 below 8. Otherwise, in addition to the identity layout, we searched 385 contiguous bit swaps in lexicographic order, with width w from 1 to 10 and row and column starting positions i, j each from 0 to 10 − w. We compared the maximum absolute sum, maximum nonzero count, nonempty column count, sum of squares of column nonzero counts, and w + i + j, in that order. We minimized each quantity and kept the earlier layout on ties. For all corrections, we verified that repeating the swap restored the original positions while preserving row and column lengths.
 
-153枚の配置が変わった。最大絶対値和と最大非零数はともに158から41へ下がった。非空列は102,123から117,359へ増えた。符号以外を登録でき、乱数の係数が [−2,2] にあるなら、応答の各係数の絶対値はどの符号でも82以下となる。補正を任意の符号付き4 bit値として許す場合の上限は656。元の桁を固定した証明と、再帰の次の段で新たに受け取る証人の制約を区別する。
+Layouts changed for 153 matrices. Both the maximum absolute sum and maximum nonzero count dropped from 158 to 41. Nonempty columns increased from 102,123 to 117,359. If we can register everything except the signs and challenge coefficients lie in [−2,2], each response coefficient has absolute value at most 82 for any signs. Allowing arbitrary signed 4-bit corrections gives a bound of 656. Distinguish the proof with fixed original digits from constraints on a new witness received at the next recursion level.
 
-ビット交換は行列の任意の一行を読む費用を保つとは限らない。行と列の積に分解できる読出しでは、ビットごとに係数を分けられるときに限り、同じ交換で積を移せる。推論用の並びと証明用の並びを両方保存すればメモリが増える。
+Bit swaps need not preserve the cost of reading an arbitrary matrix row. For a read that factors into row and column terms, the same swap can transfer the product only when the coefficients factor by bit. Storing both inference and proof layouts increases memory use.

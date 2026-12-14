@@ -1,8 +1,9 @@
 ---
 id: I0016
 from: [I0012, I0015]
+keywords: [weight openings, precomputation, opening point, Fold randomness]
 ---
 
-# 開示点が決まる前に何を計算できるか
+# What can we compute before the opening point is known?
 
-検討案2。固定重みから作れる演算と未知の点やFold乱数に依存する演算を分離する。保存した情報だけで後の応答まで生成できるか。
+Proposal 2. Separate operations that use only fixed weights from those that depend on an unknown point or Fold randomness. Does the stored information alone suffice to generate the later response as well?

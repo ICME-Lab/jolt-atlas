@@ -14,6 +14,7 @@ def high (w : ℤ) := (w + 128) / 256
 /--
 id: F0065
 from: [I0038, I0053]
+keywords: [sparse correction, weight encoding, balanced byte]
 
 Arithmetic of a balanced byte, including the negative tie at -128.
 -/
@@ -27,6 +28,7 @@ variable {J I : Type*} [Fintype J]
 /--
 id: F0066
 from: [I0053, F0065]
+keywords: [sparse correction, weight encoding, high digits, dot product]
 
 Apply corrections only at nonzero high digits, before any rounding.
 The input can be an activation, a query weight, or a signed limb.
@@ -47,6 +49,7 @@ theorem sparse_dot (x w : J → ℤ) :
 /--
 id: F0067
 from: [I0053, I0061, F0065]
+keywords: [sparse correction, weight encoding, modular read]
 
 Apply an arbitrary modular linear read to exactly the same integer digits.
 -/
@@ -66,6 +69,7 @@ theorem public_read {A : Type*} [CommRing A] (x : J → A) (w : J → ℤ) :
 /--
 id: F0068
 from: [I0055, I0060, F0057]
+keywords: [sparse correction, weight encoding, binary sign]
 
 A registered absolute magnitude with a balanced binary sign digit
 bounds all attainable responses. The sign is allowed to vary per branch.
@@ -83,6 +87,7 @@ variable {R X Y : Type*} [CommRing R] [AddCommGroup X] [Module R X]
 /--
 id: F0069
 from: [I0054, I0058, F0005]
+keywords: [sparse correction, weight encoding, repeated values]
 
 Collapse repeated occurrences before taking a linear response.
 The original challenges are still drawn on the original rows.
@@ -99,6 +104,7 @@ theorem grouped [Fintype I] [DecidableEq J] (key : I → J) (c : I → R) (x : J
 /--
 id: F0070
 from: [I0055, I0060, F0005]
+keywords: [sparse correction, weight encoding, affine substitution]
 
 Move all linear reads onto the public columns of a sparse affine code.
 No recovery or independence of columns is required.
@@ -110,6 +116,7 @@ theorem substitute (H : X →ₗ[R] Y) (base : X) (col : J → X) (a : J → R) 
 /--
 id: F0071
 from: [I0009, I0060, F0068, F0070]
+keywords: [sparse correction, weight encoding, witness soundness]
 
 Every accepting coded witness gives an admissible response for the
 original checks. Code membership need not imply an honest preimage.

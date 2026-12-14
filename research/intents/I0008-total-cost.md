@@ -1,8 +1,9 @@
 ---
 id: I0008
 from: [I0005, I0006, I0007]
+keywords: [LLM proving cost, batching, table scans, recomputation, data transfer]
 ---
 
-# LLM証明全体の計算量をどこまで減らせるか
+# How much can we reduce the total computation needed to prove LLM inference?
 
-検討案27。モデルごと、バッチごと、依頼ごとの処理を分ける。全表走査、再計算、転送、証明と検証を数え、支配的な費用がどこへ移るかを調べる。
+Proposal 27. Separate work per model, per batch, and per request. Account for full table scans, recomputation, transfers, proving, and verification to see where the dominant cost shifts.

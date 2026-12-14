@@ -1,28 +1,29 @@
 ---
 id: I0135
 from: [I0001, I0073, I0094, I0098, I0111, I0114, I0115, I0116, I0117, I0124, I0127, I0128, I0129, I0133]
+keywords: [Akita inner commitment, 3-bit witness, negacyclic convolution, Chinese remainder theorem, NTT, Metal]
 ---
 
-# 3ビットの証人を使い、Akita の内部コミットの変換を減らせるか
+# Can a 3-bit witness reduce the transforms in Akita's inner commitment?
 
-1,024位置では桁のコミットが毎回必要である。公開行列の係数 a は64ビットだが、掛ける相手 w は Q10 推論の各条件を8進で表した区間 [−4,3] の整数である。Akita の A 行列の積だけを同じ結果となるように計算したい。重みの登録、範囲の確認、外側の B 行列、Fold、開示の方式と検証器を変えずに比較できる。
+At 1,024 positions each request needs a digit commitment. The public matrix coefficients a are 64-bit, but their operands w are integers in [−4,3] encoding the Q10 inference conditions in radix 8. Compute just the Akita A matrix product by an equivalent method. This permits a comparison with weight registration, range checks, the outer B matrix, Fold, the opening scheme and the verifier all fixed.
 
-## 既存の方法との関係
+## Related methods
 
-- [Harvey の剰余演算](https://arxiv.org/abs/1205.2926)を使うと、法が2³⁰未満なら32ビットの範囲のまま中間値の縮約を遅らせられる。
-- [GPU 上での NTT](https://arxiv.org/abs/2012.01968)と[処理の融合](https://arxiv.org/abs/2109.14704)は、段ごとのメモリへの書き戻しを減らす指針になる。
-- 手元の akita-cuda の commitment_math.cuh と commitment.cu（5c9cb0010026c78c972e894175a43ea9774af5ad）には、固定の行列を分けて入力の NTT を再利用する実装がある。ここでは同じ2法を使い、A の各係数の通常の32ビット上下半分を使える条件を調べる。この分割は証明プロトコルの変更ではない。
+- [Harvey's modular arithmetic](https://arxiv.org/abs/1205.2926) permits lazy reduction of intermediates within 32 bits for a modulus below 2³⁰.
+- [GPU NTTs](https://arxiv.org/abs/2012.01968) and [kernel fusion](https://arxiv.org/abs/2109.14704) suggest ways to reduce writeback between stages.
+- The local akita-cuda files commitment_math.cuh and commitment.cu (5c9cb0010026c78c972e894175a43ea9774af5ad) split the fixed matrix and reuse the input NTT. With the same two moduli, investigate when the ordinary high and low 32-bit halves of each A coefficient suffice. This split leaves the proof protocol intact.
 
-## 何を計算するか
+## Computation
 
-D=1,024、各ブロックの環要素数4,096、符号を含めた畳み込み1係数の項数は N=2²²。法 m₀=1073692673 と m₁=1073668097 の積を M とする。a=a₀+2³²a₁ における各桁の出力 zᵢ は、絶対値が高々 N·4·(2³²−1) であり、その2倍が M より小さい。よって各法での X¹⁰²⁴+1 による積から zᵢ の整数値を一意に戻せる。復元は出力の1,024係数だけ。最後に z₀+2³²z₁ を元の素数 2⁶⁴−59 で縮約する。2法をこのまま12ビットのモデルに適用するには別の上界が要る。
+With D=1,024 and 4,096 ring elements per block, one signed convolution coefficient has N=2²² terms. Let M be the product of m₀=1073692673 and m₁=1073668097. For a=a₀+2³²a₁, each limb output zᵢ has magnitude at most N·4·(2³²−1), and twice that bound is below M. Thus products modulo X¹⁰²⁴+1 under the two moduli uniquely determine the integer zᵢ. Reconstruct only the 1,024 output coefficients. Finally reduce z₀+2³²z₁ modulo the original prime 2⁶⁴−59. Applying these two moduli to the 12-bit model would require a separate bound.
 
-3法と比べて入力変換が1回減り、周波数ごとの積は3個から4個に増える。行列の事前変換と作業領域も必要になる。比較にはこの準備を含める。計算結果は上流の通常のコミットから得た全ての公開バイトとの照合、さらに独立した検証で確認する。
+Compared with three moduli, this saves one input transform and raises the per-frequency product count from 3 to 4. Include matrix pretransformation and workspace in the comparison. Check all public bytes against the ordinary upstream commitment path and run independent verification.
 
-## 実装と照合
+## Implementation and comparison
 
-[整数での復元条件](../Akita/Inner.lean)と[Akita の呼び出し](../../bench/akita-opening-chain/research/qwen-fold/inner.rs)。外部の演算として差し替える範囲を、3ビット、環次元1,024、4ブロック、1行の内部行列積に限定した。[GPU の変換](../../bench/akita-opening-chain/research/qwen-fold/inner.metal)は同じ入力変換を行列の上位と下位で共用する。各法で A を初めに一度変換し、6 MiB の入力表をそのまま参照する。最大16枚ごとに送信し、入力用の作業領域を繰り返し使う。逆変換、符号を含めた整数の復元とその後の還元はホストで行う。
+See the [integer reconstruction conditions](../Akita/Inner.lean) and [Akita call site](../../bench/akita-opening-chain/research/qwen-fold/inner.rs). The external replacement covers only the 3-bit inner matrix product with ring dimension 1,024, 4 blocks and 1 row. The [GPU transforms](../../bench/akita-opening-chain/research/qwen-fold/inner.metal) share the input transform across the high and low matrix halves. Transform A once per modulus at the start and read the 6 MiB input table directly. Submit at most 16 tables at a time and reuse the input workspace. The host performs the inverse transform, signed integer reconstruction and final reduction.
 
-[照合記録](../../bench/akita-opening-chain/results/qwen3-fold/inner-checks.log)。語彙の代表を使う場合、元の1,001予測、最初の終了までの8予測で、それぞれ246、270、198枚。1枚ごとに得る4,096係数のうち、各実行で合計12係数を元の負巡回積から直接計算し直した。全表を使ったコミット全体は上流の通常の計算と比較した。さらに帰着、開示、公開値を含む4ファイルが各実行で基準と一致した。全係数を個別に直接照合したわけではない。
+The [comparison records](../../bench/akita-opening-chain/results/qwen3-fold/inner-checks.log) cover 246 tables with vocabulary representatives, 270 for the original 1,001 predictions and 198 for the 8 predictions through the first stop. Each table yields 4,096 coefficients. Across each run, 12 coefficients in total were recomputed directly from the original negacyclic product. The complete commitment over all tables matched the ordinary upstream computation. The 4 files covering reduction, opening and public values also matched the reference in each run. The direct coefficient check was a sample.
 
-時間には A の転送と変換、逆変換、復元、外側の処理、上流の検査を含む。ここでの速度差は上流の通常の経路から M3 Pro 向けの外部演算に移した全体の差。3法の GPU 版や別のデバイスとの速度差は測っていない。[I0137 の比較表](I0137-rational.md)で GPU に移す効果と極値を早めに確定する効果を分けた。
+Timing includes A transfer and transformation, inverse transforms, reconstruction, the outer operations and upstream checks. The difference measures the entire move from the ordinary upstream path to the M3 Pro external operation. There were no timings for a three-modulus GPU implementation or another device. The [comparison in I0137](I0137-rational.md) separates the GPU effect from early determination of extrema.

@@ -1,31 +1,32 @@
 ---
 id: I0047
 from: [I0013, I0031, I0046, F0001, F0003, F0018, F0030]
+keywords: [column splitting, image intersection, partial sums, ternary coefficients, negacyclic multiplication]
 ---
 
-# 列を分割したとき ZZ から決まらない情報は何か
+# What information does ZZ leave undetermined when we split the columns?
 
-一行について左右の列から128本の組合せを作る写像を A と B と置く。ZZ を復元して得る和 A(x) + B(y) を保持する。β が決まった後で左側の寄与を知るために、どの情報を保存すればよいか。射影前にあらゆる β に対応する場合と、固定された β にだけ対応する場合を比べる。
+For one row, let A and B map the left and right columns respectively to 128 combinations. Retain the sum A(x) + B(y) recovered from ZZ. What information must we store to obtain the left contribution once β is known? Compare preparing for every β before projection with supporting only a fixed β.
 
-A と B の像が重なる部分では片側の変化を他方で相殺できる。入力を全空間に広げたときの限界を求め、実際の三値の係数と整数の制約の影響を分ける。ZZ の生成時に片側の縮約を一時保存する方法も比較する。
+Where the images of A and B overlap, a change on one side can cancel a change on the other. Find the limits when inputs range over the whole space and isolate the effects of the actual ternary coefficients and integer constraints. Also compare temporarily storing one side's contraction while generating ZZ.
 
-## 結果と比較
+## Results and comparison
 
-[分割の補題](../Akita/Split.lean)から、和を変えずに左側を動かせる範囲は A と B の像の共通部分そのものと分かった。固定した射影 L がこれをゼロにすれば和だけで計算できる。追加情報に必要な区別の数は、この共通部分を L で写した先の要素数に等しい。任意の射影に備えるなら、恒等写像で考える。これは左右の入力を自由に変えられる場合の結果で、実際の量子化制約やほかの保持情報によって変わり得る。
+The [splitting lemmas](../Akita/Split.lean) show that the possible changes to the left side that preserve the sum form exactly the intersection of the images of A and B. If a fixed projection L annihilates this intersection, the sum alone suffices for the computation. The number of cases that additional information must distinguish equals the cardinality of the image of this intersection under L. To prepare for arbitrary projections, take the identity map. This result assumes both inputs can vary freely. Actual quantization constraints or other retained information may change it.
 
-[公開例](../../bench/akita-opening-chain/results/flashprove-arrays.csv)で、M を行列別に処理し、最後の列片の幅を32の倍数でかつ2の冪へ切り上げた場合を数えた。1ブロックは64行とする。
+For the [public example](../../bench/akita-opening-chain/results/flashprove-arrays.csv), we counted each M matrix separately, rounding up the last column slice's width to a power of 2 divisible by 32. Each block contains 64 rows.
 
-| M の最大幅 | M の列片数 | M の占有要素数 | 2分割する行列数 |
+| Maximum width of M | Column slices of M | Occupied elements of M | Matrices split in 2 |
 |---:|---:|---:|---:|
 | 4,096 | 204 | 9,077,905,408 | 52 |
 | 8,192 | 152 | 10,960,623,616 | 0 |
 
-幅4,096のとき af が36枚、as が12枚、hf が4枚に分割が必要になる。ZZ の計算で小さい側を先に処理し、詰めた各行の128本の部分和だけを一時保存する。β が決まったら片側をそこから、もう片側を ZZ との差から作る。左右の列片と ZZ は全て検査する。各部分和が単独でも ZZ の桁の範囲に収まるとは仮定せず、素体の値として保存する。
+At width 4,096, splitting is necessary for 36 af, 12 as, and 4 hf matrices. When computing ZZ, process the smaller side first and temporarily store only the 128 partial sums for each packed row. Once β is known, derive one side from those sums and the other from the difference with ZZ. Check both column slices and ZZ. Store the partial sums as prime field values, without assuming that each alone fits the digit range of ZZ.
 
-この場合に β の後で小さい側を再読込する量は全区間の合計で2,366,183,952要素。部分和は合計145,406,976要素で、1区間の最大は11,185,152要素。応答生成のために元の桁を用意する処理は残る。桁への変換や新しい書込みも含めた速度は未測定。
+In this case, rereading the smaller side after β would involve 2,366,183,952 elements across all segments. The partial sums total 145,406,976 elements, with at most 11,185,152 in any segment. We still need to prepare the original digits for response generation. Speed including digit conversion and new writes remains unmeasured.
 
-## 数値検算の条件
+## Conditions for numerical checks
 
-- 法は 2⁶⁴ − 59。65,536セル行のうち64個の詰めた行を一単位として、先頭と末尾2ブロックだけを合成した。最後のブロックは64セル行が有効。列数400と1,536は異なる Θ で各2回、4,816、5,990、7,200は各1回。セルは −4 から4の整数。係数は [R6.7](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/FORMAT.md#L530-L534) の比率の三値とした。疎な乱数は [Akitaの順位表現](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/transcript.md#sparse-fold-challenges)で、64係数のうち絶対値1が31個、絶対値2が10個。射影は素体の成分2個で計算した。
-- 7件の合計172,032座標で行の組合せを照合した。対応する同じ乱数を使う応答と、別々の乱数を使い部分和を照合する応答が、それぞれ直接計算と一致した。各試行で一つの桁、M の応答の一要素、片側だけの乱数、末尾のオフセットを個別に変えると28件全てで不一致になった。負巡回積は符号付きシフトと行列の両方で確認した。
-- 列片10個全てで Θ の先頭128列に相当する正方小行列が素体上で正則だった。この標本では左右それぞれが128次元全体を生成できる。値域を制限した入力に対する下界や、暗号学的な誤受理確率はこの検算からは得られない。
+- The modulus was 2⁶⁴ − 59. Using units of 64 packed rows from 65,536 cell rows, we synthesized just 2 blocks, the first and last. The last block had 64 valid cell rows. We ran 400 and 1,536 columns twice each with different Θ, and 4,816, 5,990, and 7,200 columns once each. Cells held integers from −4 to 4. Ternary coefficients followed the proportions in [R6.7](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/FORMAT.md#L530-L534). Sparse challenges used [Akita's rank representation](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/transcript.md#sparse-fold-challenges), with 31 of the 64 coefficients of absolute value 1 and 10 of absolute value 2. The projection used 2 prime field components.
+- We checked row combinations at 172,032 coordinates across 7 cases. Responses using matching random draws and responses using separate draws with partial sum checks both agreed with direct computation. In each trial we separately changed one digit, one element of the M response, the randomness on just one side, and the final offset. All 28 changes caused mismatches. We checked negacyclic products using both signed shifts and matrices.
+- In all 10 column slices, the square submatrix corresponding to the first 128 columns of Θ was invertible over the prime field. In this sample each side spans all 128 dimensions. These checks yield neither a lower bound for range-restricted inputs nor a cryptographic false acceptance probability.

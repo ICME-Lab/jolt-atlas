@@ -1,30 +1,31 @@
 ---
 id: I0132
 from: [I0001, I0085, I0099, I0119, I0127, I0129, I0131, F0545, F0546, F0550, F0551]
+keywords: [maximum inner product search, vocabulary projection, SmoothQuant, diagonal scaling, norm buckets, greedy set cover]
 ---
 
-# 語彙の上界を、モデルから決めた座標の単位と代表の選び方で強くできるか
+# Can model-specific coordinate scales and a better choice of representatives tighten the vocabulary bound?
 
-[複数の最大内積を同時に探す方法](https://arxiv.org/abs/1202.6101)では、候補側だけでなく問い合わせ側もまとめられる。[SmoothQuant](https://proceedings.mlr.press/v202/xiao23c.html)は、等価な対角変換により活性値と重みの量子化の難しさを調整する。[I0131](I0131-head-cover.md)で使う上界にこの2つの考えを適用する。量子化済みの整数内積はそのまま保つ。
+[Batched maximum inner product search](https://arxiv.org/abs/1202.6101) can group queries as well as candidates. [SmoothQuant](https://proceedings.mlr.press/v202/xiao23c.html) uses an equivalent diagonal transformation to balance the difficulty of quantizing activations and weights. Apply both ideas to the bound in [I0131](I0131-head-cover.md) while preserving the quantized integer inner product exactly.
 
-各座標で定数 cⱼ dⱼ = C>0 の整数を登録する。重み w のノルムを cⱼ wⱼ について登録し、距離を dⱼ (p xⱼ − h aⱼ) について計算する。上界の右辺は C²(p T − h U)² とする。普通のノルムで精度が低い座標を、ゲインや重みの大きさから判定できるか。点間の距離を調べる順番を変えれば、同じ代表を後ろの位置と前の位置の両方で使えるか。
+Register integers for each coordinate with cⱼ dⱼ = C>0 constant. Register the norm of the vector with coordinates cⱼ wⱼ for each weight w and measure distance using dⱼ (p xⱼ − h aⱼ). The right side of the bound becomes C²(p T − h U)². Can gains or weight magnitudes identify coordinates where the ordinary norm gives a loose bound? Can a different order of testing pairwise distances let one representative cover positions both before and after it?
 
-割当を決める前に全語彙の最大値まで計算している場合、Akita が証明する桁の費用は減るが、推論時の積は減らない。両者を別々に評価する。
+If assignment requires computing the maximum over the entire vocabulary first, Akita can spend less on proving digits while inference still performs all products. Evaluate those costs separately.
 
-## どちらが効いたか
+## Which change helped?
 
-[既知の1,001予測](I0127-long-reply.md)の全組について、p=1,024、h は非負の最近整数に揃えた。既知の132行は全位置と直接比較した。代表から目標に転用できる有向辺を作り、各回で未割当の中から最も多くの未割当位置に辺を持つ位置を選んだ。同数なら先の位置を選ぶ。各代表は自分自身も含め、既に割り当てた位置は以降の代表にはしない。最小の被覆を保証する手続きではない。
+For all pairs of [1,001 known predictions](I0127-long-reply.md), use p=1,024 and round h to the nearest nonnegative integer. Compare the 132 known rows directly at every position. Draw a directed edge whenever the bound for a representative transfers to a target. At each step, choose the unassigned position that covers the most unassigned positions, breaking ties in favor of the earlier position. Each representative covers itself. Assigned positions cannot become representatives later. This procedure need not find a minimum cover.
 
-[集計](../../bench/akita-opening-chain/research/qwen-fold/head-metric.py)と[全20件](../../bench/akita-opening-chain/results/qwen3-fold/head-metric.csv)。座標ごとに s=−2〜2、c=2^(2+s)、d=2^(2−s)、C=16 とした。変換の候補を決める段階で浮動小数点を使う。実際の判定は座標ごとの整数積と、二乗した余裕と距離を使った整数の比較。以下は転用可能な予測の実数で、幅は通常のノルムに換算した値。依頼の RMS を使う行には、その依頼の重みノルムの保証が別途必要になる。
+See the [summary](../../bench/akita-opening-chain/research/qwen-fold/head-metric.py) and [all 20 cases](../../bench/akita-opening-chain/results/qwen3-fold/head-metric.csv). For each coordinate, take s from −2 to 2, c=2^(2+s), d=2^(2−s), C=16. Floating point helps choose candidate transformations. The actual test uses integer products by coordinate and an integer comparison involving squared slack and distance. The counts below are predictions that can reuse a bound. Widths are in ordinary norm units. The row using the request RMS needs a separate guarantee on the weight norms for that request.
 
-|倍率の目安|幅128、先頭から|幅128、両方向|幅32、先頭から|幅32、両方向|
+| Scale estimate | Width 128, forward | Width 128, both directions | Width 32, forward | Width 32, both directions |
 |---|---:|---:|---:|---:|
-|等倍|238|308|254|327|
-|最終正規化のゲイン|240|314|255|331|
-|ゲインと重みの列ノルム|241|311|256|329|
-|重みの列ノルムのみ|232|302|241|315|
-|依頼の RMS と重みの列ノルム|239|317|251|328|
+| Unit scale |238|308|254|327|
+| Final normalization gain |240|314|255|331|
+| Gain and weight column norms |241|311|256|329|
+| Weight column norms alone |232|302|241|315|
+| Request RMS and weight column norms |239|317|251|328|
 
-今回のデータでは順番の効果が大きかった。等倍、幅128では後ろの代表を使う予測が85個あり、10個のノルム群で693代表となる。幅32なら35群、674代表。ゲインを使う場合と同じく D は129枚で足りる。現行の GPU は長い入力の桁を6枚ずつ処理する。114枚の H と合わせて246枚に揃えるなら D は132枚になり、等倍、幅128でも収まる。計測にはこの条件を優先する。
+Order had the larger effect on these data. At unit scale and width 128, 85 predictions use a later representative, leaving 693 representatives across 10 norm buckets. Width 32 gives 35 buckets and 674 representatives. As with gain scaling, 129 D tables suffice. The current GPU path processes long-input digits in batches of 6 tables. Rounding the combined count with 114 H tables to 246 gives room for 132 D tables, enough even at unit scale and width 128. Prioritize this configuration for timing.
 
-この探索で使った全候補の積を検証者にも渡す必要はない。各代表 a のグループについて、割り当てられた目標それぞれでの余裕から、許容される代表のスコアの上限を逆算できる。ノルム群ごとにそれらの最小値を検証者も計算できれば、実際の最大値を申告させずに済む。代表と目標の対応は先に公開して拘束する。これは生成を終えて全てのトークンが与えられていることを利用している。
+The verifier need not receive all candidate products used in this search. For each group with representative a, invert the slack at each assigned target to obtain an upper bound on the representative's score. If the verifier can compute the minimum of those bounds per norm bucket, the prover can omit the actual maximum. Publish and bind the assignment first. This uses the availability of every token after generation.

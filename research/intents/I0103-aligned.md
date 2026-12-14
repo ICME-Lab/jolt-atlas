@@ -1,40 +1,41 @@
 ---
 id: I0103
 from: [I0012, I0029, I0030, I0038, I0096, I0098, I0099, F0241, F0252, F0253, F0256]
+keywords: [Akita, partial evaluation, coefficient packing, axis permutation, ring switching, sumcheck]
 ---
 
-# Akita の部分評価を LLM の帰着で既に通る点に一致させられるか
+# Can Akita’s partial evaluations align with points already visited during LLM reduction?
 
-[係数のパッキング](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/field-ring-reduction.md#subring-coefficient-packing-shorter-partials)で Akita が必要とする値は、環の下位の一部と位置の軸を縮約し、残りの軸を全て残したもの。これを LLM で sumcheck を進める順に対応させる。中間ベクトルを後で計算し直す必要があるかが問題である。
+With [coefficient packing](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/field-ring-reduction.md#subring-coefficient-packing-shorter-partials), Akita needs values contracted over some low ring axes and the position axes, with all remaining axes intact. Align these with the order of LLM sumcheck. The question is whether we must recompute the intermediate vectors later.
 
-[行を先に重ねる検査](I0099-row-first.md)では、重みを読む全ての点で最初に10ビットの行 r が決まり、次に10ビットの列 u、最後に4ビットの区画が決まる。1番目の u で重みの縮約を折るところまでに、行の10軸と列の1軸を消費している。Akita は環次元1,024、部分環次元64、位置128なので、内部の4軸と位置の7軸を消費する。
+In the [row-first check](I0099-row-first.md), all weight read points fix the 10 row bits r first, then 10 column bits u and finally four tile bits. By the first fold of the contracted weights at the first u bit, we have consumed 10 row axes and one column axis. Akita uses ring dimension 1,024, subring dimension 64 and 128 positions, consuming four inner axes and seven position axes.
 
-重みの添字を下位から u[0], r[7..10], u[1..7], r[0..7], u[7..14] の順に格納する。点の順も同じにする。継続する成分が u[1..7] の6軸と u[7..14] の7軸に揃う。LLM で生成した38群の縮約結果を最初の1ビットで折り、その時点で一度だけ保存すればよい。選んだ ID に対する行の処理と行列の縮約そのものは以前の順序で実行できる。
+Store weight indices from low to high in the order u[0], r[7..10], u[1..7], r[0..7], u[7..14]. Order the point identically. The remaining components align with six axes u[1..7] and seven axes u[7..14]. Fold the contractions of 38 groups produced by the LLM at the first bit and save them just once at that point. Row processing for selected IDs and matrix contraction itself can retain their earlier order.
 
-オンラインの D と H は同じ u を24変数まで使う。先行6表の環次元は1,024、位置256。最後の1表は環次元256、位置2,048。環の下位に置く a ビットと位置の p ビットを先に消費する。u[0..a], u[a+p..a+p+6], u[a..a+p], u[a+p+6..24] の順で格納する。a+p は順に12と13。H のゲートは各成分に4を加えて使うため、保存時に4を引く。未使用の面の値は0であることも必要になる。
+Online D and H use the same u up to 24 variables. The first six tables have ring dimension 1,024 and 256 positions. The last table has ring dimension 256 and 2,048 positions. Consume the a low ring bits and p position bits first. Store in the order u[0..a], u[a+p..a+p+6], u[a..a+p], u[a+p+6..24]. The respective values of a+p are 12 and 13. Since the H gate adds 4 to each component, subtract 4 when saving. Unused planes must also have value 0.
 
-登録と表の読出しの費用を数える。異なる点への流用、行と位置を入れ替えたままの開示、符号化とノルムを変えた Fold は正当化できない。Akita 内部でその後に引く未知の環乱数に対する応答は、引き続き元の桁から作る。
+Count registration and table read costs. Reusing values at different points, opening with rows and positions still swapped or changing encoding and norms in Fold lacks justification. Responses to unknown ring challenges drawn later inside Akita still come from the original digits.
 
-## 実際に共有したもの
+## What we actually shared
 
-[Akita の部分評価](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/field-ring-reduction.md)は、位置 i と環の内側 k の等値係数 pᵢ,uₖ を掛けた和 E(b,j)=Σᵢ pᵢ Σₖ uₖ f(b,j,i,k) である。残りの区画 b と部分環の位置 j を混ぜる前の値が必要。内積の順が入れ替わっても値は同じである。[F0288〜F0293](../Akita/Aligned.lean)では入替え、残りの軸への接続、H の平行移動の補正と、最後の1点から別の Fold を復元できない反例を確認した。
+[Akita’s partial evaluation](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/field-ring-reduction.md) is the sum E(b,j)=Σᵢ pᵢ Σₖ uₖ f(b,j,i,k) weighted by equality coefficients pᵢ,uₖ for position i and inner ring index k. We need values before mixing the remaining tile b and subring position j. Reordering the dot products preserves the values. [F0288–F0293](../Akita/Aligned.lean) check the permutation, connection to remaining axes, correction for translation of H and a counterexample to recovering another Fold from the final point alone.
 
-|群|LLM 帰着で値を取り出す時点|残す拡大体の要素|
+|Group|Extraction point in LLM reduction|Extension field elements retained|
 |---|---|---:|
-|28層と語彙の重み W|行10軸、列の第1ラウンド後|38×8,192|
-|D の4表、先行 H の2表|第12ラウンド後|6×4,096|
-|最後の H|第13ラウンド後|2,048|
+|Weights W for 28 layers and vocabulary|After 10 row axes and the first column round|38×8,192|
+|Four D tables and first two H tables|After round 12|6×4,096|
+|Final H|After round 13|2,048|
 
-合計337,920要素。2成分を [Akita の順](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/root-fold-ring-switch.md)に格納すると5,406,720バイト。値は証明者だけが保持し、証明ファイルには加えない。[実装](../../bench/akita-opening-chain/research/qwen-fold/aligned.rs)は依頼ごとに全群を一度だけ消費する。実際の乱数の位置、変数の個数と基底を検査する。H では57面に限り4を引き、残り7面の桁が0であることを確認する。
+The total is 337,920 elements. Storing both components in [Akita order](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/root-fold-ring-switch.md) takes 5,406,720 bytes. Only the prover retains these values and the proof file excludes them. The [implementation](../../bench/akita-opening-chain/research/qwen-fold/aligned.rs) consumes each group exactly once per request. It checks actual challenge positions, variable counts and basis. For H it subtracts 4 only on 57 planes and verifies zero digits on the remaining seven.
 
-- 元の登録とは別に並べ替えた重みを登録し、検証者も同じ軸の順で点を渡す。モデルの指紋は `57eef24203e2836c4c7c6d71041161a9e723590ee93a3b1cad54d7b6df4277a3`。重み値、トークン、補助値、Akita のスケジュールは同じ。過去の登録でこの点を開くことはできない。
-- [照合](../../bench/akita-opening-chain/results/qwen3-fold/checks.log)では Akita 標準の計算、両方を計算する検査、途中の値だけを使う方式を比べた。日英の全45群、675,840個の素体座標が一致した。それぞれの依頼で同じ証明を生成し、別プロセスで11個と9個の貪欲選択を検証した。既存の重み、桁の実体や中間表を検証器には渡さない。公開の補助値は必要である。
-- [全バイト数](../../bench/akita-opening-chain/results/qwen3-fold/summary.csv)は日本語が86,741+9,059,096、英語が86,723+9,411,176。前項が証明本体、後項が補助値。独立の登録と公開入力は別。配置変更で元の `rows` と同じ通信量になる保証はない。
+- Register reordered weights separately from the original registration. The verifier supplies points in the same axis order. The model fingerprint is `57eef24203e2836c4c7c6d71041161a9e723590ee93a3b1cad54d7b6df4277a3`. Weight values, tokens, auxiliary values and the Akita schedule stay unchanged. The old registration cannot open this point.
+- The [comparison](../../bench/akita-opening-chain/results/qwen3-fold/checks.log) covered standard Akita computation, a check computing both versions and a method using intermediate values alone. All 45 groups and 675,840 prime field coordinates matched for Japanese and English. The methods generated the same proof per request, and a separate process verified 11 and nine greedy choices respectively. The verifier receives no existing weights, actual digit data or intermediate tables. Public auxiliary values remain necessary.
+- [Total bytes](../../bench/akita-opening-chain/results/qwen3-fold/summary.csv) were 86,741+9,059,096 for Japanese and 86,723+9,411,176 for English. The first term is the proof proper and the second auxiliary values. Separate registration and public inputs are additional. Changing layout offers no guarantee of matching the original `rows` communication volume.
 
-## 消えた計算と残る計算
+## Computation eliminated and computation remaining
 
-標準の部分評価が数える入力は、各群で表現した係数の範囲に限る。元の W は595,984,384個。並べ替え後は語彙の最後の区画を0で満たし596,639,744個になり、1.25 MiB増える。D と H は計117,440,512個。45×2²⁴ 個の全てに積が必要とは限らない。今回の変更は同じ配置の標準処理から714,080,256項、元の配置から713,424,896項の拡大体係数と整数との積和を省く。桁が3ビットのままなら、同じ配置の入力全体の大きさは1,138+42 MiB。実際のバスでこの量だけ転送が減るとは限らない。
+Standard partial evaluation counts inputs only over the coefficient range represented in each group. Original W had 595,984,384 entries. After reordering, zero-filling the last vocabulary tile gives 596,639,744 entries, an increase of 1.25 MiB. D and H total 117,440,512 entries. All 45×2²⁴ entries need not require products. The change eliminates 714,080,256 multiply-adds of extension field coefficients with integers relative to standard processing in the same layout, or 713,424,896 relative to the original layout. Keeping digits at three bits gives a total input size of 1,138+42 MiB for this layout. Actual bus traffic may fall by a different amount.
 
-Apple M3 Pro で[日本語](../../bench/akita-opening-chain/results/qwen3-fold/partials-jp.csv)と[英語](../../bench/akita-opening-chain/results/qwen3-fold/partials-en.csv)の実際の点と入力を使った。[分離した GPU 実験](../../bench/akita-opening-chain/research/qwen-fold/partials.mm)の12回の中央値。W の再計算が13.378、13.506 ms、D と H が1.762、1.757 ms、途中の値が揃った時点からの全群の格納が0.0525、0.0526 ms。最後の比較では W は実際の行射影から、D と H は独立計算した値を元の座標に戻して用意した。これらの用意、LLM の帰着、コミット、以後の Fold の時間は格納に含まれない。
+We used actual points and inputs for [Japanese](../../bench/akita-opening-chain/results/qwen3-fold/partials-jp.csv) and [English](../../bench/akita-opening-chain/results/qwen3-fold/partials-en.csv) on an Apple M3 Pro. Medians over 12 runs of the [isolated GPU experiment](../../bench/akita-opening-chain/research/qwen-fold/partials.mm) were 13.378 and 13.506 ms to recompute W, 1.762 and 1.757 ms for D and H, and 0.0525 and 0.0526 ms to store all groups once intermediate values were ready. For the last comparison, W came from actual row projection, while D and H used independently computed values restored to original coordinates. Storage time excludes these preparations, LLM reduction, commitment and subsequent Fold.
 
-初回に重みを並べ替えるだけでも18.028、18.479 ms。毎回これを行うと節約を消しうる。[I0105](I0105-shared-source.md)は常駐する1枚の重みで別の並びを不要にする。開示ではその後の疎な乱数への応答に元の表を使う。最初の再帰証人は依然207,122,432係数。[既存技術との関係](I0104-prior-work.md)も参照。
+The initial weight reordering alone took 18.028 and 18.479 ms. Repeating it every time could erase the savings. [I0105](I0105-shared-source.md) uses one resident weight table to avoid a second layout. Opening still uses original tables to respond to later sparse challenges. The first recursive witness still has 207,122,432 coefficients. See also [connections to prior work](I0104-prior-work.md).

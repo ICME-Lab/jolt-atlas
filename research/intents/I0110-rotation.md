@@ -1,78 +1,79 @@
 ---
 id: I0110
 from: [I0057, I0073, I0079, I0096, I0098, I0104, I0109, F0058, F0158, F0159, F0160, F0331, F0332, F0333, F0334, F0335, F0336]
+keywords: [RMSNorm, RoPE, Gaussian integers, centered remainders, quotient elimination, digit packing, sum of squares]
 ---
 
-# 正規化と位置回転の丸めを両方残し、中間の商を証人から外せるか
+# Can we preserve both normalization and positional rotation rounding while omitting the intermediate quotient from the witness?
 
-[I0109](I0109-scores.md)で Q と K をスコアの差に置き換えるには、2件で約456万成分の整数関係を新たに証明する必要がある。ここではその関係に用いる桁だけを扱う。元から公開していた Q と K を減らす場合にだけ必要な追加分である。
+Replacing Q and K with score differences in [I0109](I0109-scores.md) requires new proofs of integer relations for about 4.56 million components across two requests. Here we consider only the digits for those relations. This extra cost arises only when reducing the amount of Q and K originally made public.
 
-## 既知の道具と問い
+## Known tools and the question
 
-- [zkGPT §5.2](https://www.usenix.org/system/files/usenixsecurity25-qu-zkgpt.pdf#page=10)にある隣接する制約の統合では、理想的な合成関数との誤差を考える。今回、途中の丸めを単純に外すと出力が変わった。[Sable §§5.6、6.6](https://arxiv.org/pdf/2611.14083#page=14)も Qwen3 のヘッドごとの正規化を位置回転の前に扱う。精度、定数、丸め方はこの実験と異なる。
-- 整数行列の像は合同条件で表せる。[Tao の Smith 標準形の解説](https://terrytao.wordpress.com/2022/07/20/using-the-smith-normal-form-to-manipulate-lattice-subgroups-and-closed-torus-subgroups/)を参照。2次元の回転ではガウス整数で考えると短い。[Conrad の Corollary 2.5](https://kconrad.math.uconn.edu/blurbs/ugradnumthy/Zinotes.pdf#page=3)の通り、ノルムが偶数のときは 1+i を因数に持つ。これは2成分の偶奇が一致する条件でもある。
-- ここで確認したのは、先の割り算の商を省いても、その整数性を合成した式と後の割り算の余りから回復できる条件と、実際の3ビット桁の配置である。この組み合わせの新規性を主張しない。
+- The fusion of adjacent constraints in [zkGPT §5.2](https://www.usenix.org/system/files/usenixsecurity25-qu-zkgpt.pdf#page=10) considers error relative to an ideal composite function. Simply dropping the intermediate rounding here changed the output. [Sable §§5.6 and 6.6](https://arxiv.org/pdf/2611.14083#page=14) also handles Qwen3 per-head normalization before positional rotation. Its precision, constants and rounding differ from this experiment.
+- Congruences can characterize the image of an integer matrix. See [Tao on Smith normal form](https://terrytao.wordpress.com/2022/07/20/using-the-smith-normal-form-to-manipulate-lattice-subgroups-and-closed-torus-subgroups/). Gaussian integers give a concise treatment of two-dimensional rotation. As [Conrad’s Corollary 2.5](https://kconrad.math.uconn.edu/blurbs/ugradnumthy/Zinotes.pdf#page=3) states, an even norm implies divisibility by 1+i. Equivalently, the two components have the same parity.
+- We checked when the combined equation and the remainder of the second division can recover the integrality of the omitted first quotient. We also checked a concrete layout of 3-bit digits. We make no novelty claim for this combination.
 
-## 余りに課す条件
+## Conditions on the remainder
 
-2個の整数をガウス整数の実部と虚部として扱う。R=c+id は登録済みの Q4 位置回転に使う整数。R(a,b)=(ca−db,da+cb)。x は10ビット丸めを終えた Q または K の2成分で、元の行列積への拘束と x の範囲を維持する。m は各成分の利得 g とヘッドごとのスケール s の積。m と x の積は成分ごとに取る。
+Treat two integers as the real and imaginary parts of a Gaussian integer. R=c+id is the integer used in the registered Q4 positional rotation. R(a,b)=(ca−db,da+cb). The pair x consists of two components of Q or K after 10-bit rounding. Retain the constraint tying x to the original matrix product and the range of x. Each component of m is the product of its gain g and the per-head scale s. Multiply m and x componentwise.
 
 `N = m ⊙ x − e = 2²⁴ y,   H = 16 z + t = R y`
 
-y は正規化の丸め結果、z は位置回転の丸め結果である。余りを中央に寄せて −2²³≤e<2²³、−8≤t<8 とする。どちらも下端を含むので負数の同点も元と一致する。[I0109](I0109-scores.md)の非負の余りからそれぞれ 2²³ と 8 を引いた。
+The rounded normalization gives y and the rounded positional rotation gives z. Center the remainders so that −2²³≤e<2²³ and −8≤t<8. Including the lower endpoint in both cases preserves the original handling of negative ties. We subtracted 2²³ and 8 respectively from the nonnegative remainders in [I0109](I0109-scores.md).
 
-R=FG で F≠0、F が16を割り、G のノルムが奇数であるとする。このとき、次の2条件で整数 y の存在と同値になる。
+Suppose R=FG with F≠0, F dividing 16 and G of odd norm. Then an integer y exists exactly when both conditions hold.
 
 1. `R N = 2²⁴ (16 z + t)`
 2. `t ∈ F ℤ[i]`
 
-必要性は元の二つの式から従う。逆に2から H=Fv となるので、1の両辺から F を消して GN=2²⁴v を得る。G の共役を掛けると、奇数倍した N の両成分が 2²⁴ の倍数になる。従って N 自身も 2²⁴ の倍数。元の整数 y を回復できる。[Lean の F0337–F0342、F0350](../Akita/Rotated.lean)では体の等式から整数に戻すところも含めた。途中の値を表に持たず、元の丸めは推論時に両方行う。
+Necessity follows from the two original equations. Conversely, condition 2 gives H=Fv, so canceling F on both sides of 1 gives GN=2²⁴v. Multiplying by the conjugate of G shows that both components of an odd multiple of N are divisible by 2²⁴. Hence N itself is divisible by 2²⁴ and we can recover the original integer y. [Lean F0337–F0342 and F0350](../Akita/Rotated.lean) also cover lifting field equalities back to integers. Inference still performs both rounding steps without storing the intermediate value in a table.
 
-条件2の役割は恒等回転 R=16 で分かる。x=(0,0) なら正しい z=(0,0) である。ところが e=(−2²³,0) とすると N=(2²³,0) になり、誤った z=(1,0) でも t=(−8,0) と合わせると条件1を満たす。先の商が (1/2,0) になってしまう。条件2なら t の両成分が16の倍数でなければならず、この例を排除できる。[F0343](../Akita/Rotated.lean)。
+The identity rotation R=16 illustrates the role of condition 2. For x=(0,0) the correct result is z=(0,0). Yet e=(−2²³,0) gives N=(2²³,0), so even the incorrect z=(1,0) satisfies condition 1 with t=(−8,0). The first quotient would be (1/2,0). Condition 2 requires both components of t to be multiples of 16, ruling this out. See [F0343](../Akita/Rotated.lean).
 
-## モデルが決める5種類
+## Five cases determined by the model
 
-p=gcd(c,d,16) とする。両方を p で割ったときに片方だけが奇数なら F=p。両方が奇数なら F=p(1+i) とし、さらに p が8を割ることを確かめる。全ての角度でこの分解ができることを実データで確認した。偶奇を共有できる理由は [F0341](../Akita/Rotated.lean) による。一般の係数で R=0 などの場合まで仮定しない。
+Let p=gcd(c,d,16). If exactly one of c and d is odd after dividing both by p, take F=p. If both are odd, take F=p(1+i) and also check that p divides 8. We verified this decomposition for every angle in the actual data. [F0341](../Akita/Rotated.lean) explains why the parity bit can be shared. We make no such assumption for arbitrary coefficients, including R=0.
 
-|F|32位置×64組のうち該当する数|t の条件|2成分合計の3ビット桁数|
+|F|Count among 32 positions × 64 pairs|Condition on t|Total 3-bit digits for both components|
 |---|---:|---|---:|
-|1|470|各成分に4ビット|4|
-|1+i|147|偶奇を共有し、上位3ビットずつを保持|3|
-|2|205|各成分が偶数|2|
-|4|31|各成分が4の倍数|2|
-|16|1,195|両成分が0|0|
+|1|470|4 bits per component|4|
+|1+i|147|Share parity and keep the top 3 bits of each component|3|
+|2|205|Both components even|2|
+|4|31|Both components divisible by 4|2|
+|16|1,195|Both components zero|0|
 
-[実験](../../bench/akita-opening-chain/research/qwen-fold/rotation.py)で、異なる R の114種類について全256通りの t を調べた。整数の2成分を直接回転して得た余りの集合と、上記の条件で許した集合は29,184件中19,428件が該当し、集合そのものも一致した。これとは別に、通常の余り e は gcd(m,2²⁴) で割って保持できる。[F0347](../Akita/Rotated.lean)。利得 g が0の場合は e=0 なので逆元を使わない。
+The [experiment](../../bench/akita-opening-chain/research/qwen-fold/rotation.py) checked all 256 possible t values for each of 114 distinct R values. The remainders obtained by directly rotating integer pairs and those allowed by these conditions formed identical sets, covering 19,428 of 29,184 cases. Separately, we can store the ordinary remainder e divided by gcd(m,2²⁴). See [F0347](../Akita/Rotated.lean). For zero gain g we have e=0 and use no inverse.
 
-## 体の等式から整数の等式へ戻す
+## Lifting field equalities to integer equalities
 
-U は各128成分の x の二乗和で、0≤U≤2⁵³ と [F0332](../Akita/ScoreBridge.lean)の検査を前提にする。r=⌊√(32U+4295)⌋ と s=⌊(2³¹+r)/(2r)⌋ を使う。5|x|≤r が各成分で成立する。これで |x|s≤322,122,547、|g|≤98,816 の場合に |N|<2⁴⁵ となる。|c|,|d|≤16、|z|≤2²³、および余りの範囲の下で、合成した式の両辺の絶対値は各2⁵²以下。法 2⁶⁴−59 から整数に戻せる。回復した |y|<2²¹ なので元の符号付き24ビット検査にも収まる。[F0344–F0346、F0350](../Akita/Rotated.lean)。
+Let U be the sum of squares for each group of 128 components of x. Assume 0≤U≤2⁵³ and the checks in [F0332](../Akita/ScoreBridge.lean). Use r=⌊√(32U+4295)⌋ and s=⌊(2³¹+r)/(2r)⌋. Each component satisfies 5|x|≤r. This gives |x|s≤322,122,547 and, for |g|≤98,816, gives |N|<2⁴⁵. With |c|,|d|≤16, |z|≤2²³ and the remainder bounds, each side of the combined equation has absolute value at most 2⁵². We can lift from modulus 2⁶⁴−59 to the integers. The recovered |y|<2²¹ also fits the original signed 24-bit check. See [F0344–F0346 and F0350](../Akita/Rotated.lean).
 
-## 入力が変わっても同じアドレスを使う
+## Keeping addresses fixed across inputs
 
-U により幅を変える方式と、先に配置を決める方式を比較した。[測定値](../../bench/akita-opening-chain/results/qwen3-fold/rotation.csv)は登録時の定数と公開された2件の整数値から求めた。実際の桁のパックと復号、二乗和、余りの範囲、回転の合成式、元の Attention 出力の一致を検査した。
+We compared widths that depend on U with a predetermined layout. The [measurements](../../bench/akita-opening-chain/results/qwen3-fold/rotation.csv) use registration constants and the published integers for two requests. We checked actual digit packing and decoding, sums of squares, remainder bounds, the combined rotation equation and agreement with the original Attention output.
 
-|追加する3ビット桁|日本語 T=26|英語 T=27|
+|Additional 3-bit digits|Japanese T=26|English T=27|
 |---|---:|---:|
-|x, y, z と両方の余り|76,038,144|78,962,688|
-|y を除く|58,146,816|60,383,232|
-|さらに t の条件を使う|55,138,944|57,268,512|
-|さらに e の既知の下位ビットを除く|52,038,585|54,052,302|
-|さらに U から x, z の幅を決める|41,595,695|43,208,377|
-|固定配置の使用行に割り当てる量|48,410,544|50,272,488|
-|固定配置の表全体|50,331,648|50,331,648|
+|x, y, z and both remainders|76,038,144|78,962,688|
+|Remove y|58,146,816|60,383,232|
+|Also use the conditions on t|55,138,944|57,268,512|
+|Also remove known low bits of e|52,038,585|54,052,302|
+|Also derive widths of x and z from U|41,595,695|43,208,377|
+|Allocation for occupied rows in the fixed layout|48,410,544|50,272,488|
+|Entire tables in the fixed layout|50,331,648|50,331,648|
 
-幅を変える場合の2件合計は、バイト列の最後を8桁単位にそろえると58,125,312バイトから31,801,530バイト。45.29%減る。一方、各表の大きさを 2²⁴ セルにそろえるなら、固定配置でも同じ3枚に収まる。幅が変わると、成分ごとにアドレスの再計算が生じる。そのため Akita に渡す実験では固定配置を選んだ。
+With variable widths and the byte streams padded to multiples of 8 digits, the total across both requests drops from 58,125,312 bytes to 31,801,530 bytes, a 45.29% reduction. With tables sized at 2²⁴ cells each, the fixed layout fits in the same three tables. Variable widths require recomputing addresses for every component. We therefore chose the fixed layout for the Akita experiment.
 
-- x については、射影前の入力が符号付き24ビットであり、元の1,024成分の正規化を検査することを前提とする。最初の3層ではこの正規化の利得ベクトルのノルムが7,000以下なので、正規化後の1,024成分の絶対値の和が448,512以下になる。登録時の重みが符号付き12ビットなら、丸めた射影の絶対値は897,024以下。これらの層は21ビットで受け、残る25層は24ビットを使う。[F0353–F0354](../Akita/Rotated.lean)。
-- z については (2s−1)r≤2³¹ と 5|x|≤r から |x|s≤218,942,668 を使い、各利得と先頭27位置の回転について符号付きの上界を求める。位置にわたる最大の必要幅を使う。e については利得だけから分かる下位ビットを除く。t は成分の組ごとに最大個数の場所を取る。64組の合計126桁を128桁にそろえ、使わない場所は符号付きの0に固定する。[F0348–F0352](../Akita/Rotated.lean)。
-- 各位置で x は678,912桁、z は502,696桁、e は594,320桁、t は86,016桁。計1,861,944桁×27行で50,272,488桁。3枚の末尾に59,160桁の余白が残る。28行目は入らない。[F0355](../Akita/Rotated.lean)。この境目は試験した配置に依存する。
+- For x we assume a signed 24-bit input before projection and verification of the original normalization over 1,024 components. In the first 3 layers the gain vector for this normalization has norm at most 7,000, so the sum of absolute values of the 1,024 normalized components is at most 448,512. With signed 12-bit registered weights, the rounded projection has absolute value at most 897,024. Use 21 bits for these layers and 24 bits for the remaining 25 layers. See [F0353–F0354](../Akita/Rotated.lean).
+- For z we use |x|s≤218,942,668 from (2s−1)r≤2³¹ and 5|x|≤r to derive signed bounds for each gain and the rotations at the first 27 positions. Use the maximum required width across positions. For e remove the low bits known from the gain alone. For t reserve the maximum number of slots for each pair of components. Pad the 126 digits across 64 pairs to 128 digits and fix unused slots to signed zero. See [F0348–F0352](../Akita/Rotated.lean).
+- At each position x takes 678,912 digits, z takes 502,696, e takes 594,320 and t takes 86,016. The total is 1,861,944 digits × 27 rows, or 50,272,488 digits. This leaves 59,160 spare digits at the end of the three tables. A 28th row would not fit. See [F0355](../Akita/Rotated.lean). This cutoff depends on the layout tested.
 
-## Akita で確認した範囲
+## What we verified with Akita
 
-[単独試験](../../bench/akita-opening-chain/research/qwen-fold/rotation.rs)では、固定配置の3枚を実際に Akita に渡した。各表は 2²⁴ 個の符号付き3ビット桁。単純な配置の5枚から3枚に減るので、追加の桁表の領域は1件あたり30 MiB から18 MiB になる。乱数を掛けた後の表や、証明者全体のピークメモリは含まない。
+The [standalone test](../../bench/akita-opening-chain/research/qwen-fold/rotation.rs) passed the three fixed-layout tables to Akita. Each contains 2²⁴ signed 3-bit digits. Moving from five tables in the simple layout to three reduces the space for additional digit tables from 30 MiB to 18 MiB per request. This excludes tables after random weighting and the prover’s overall peak memory.
 
-- 試験の識別子、依頼名、カタログと3つのコミットメントを固定してから、共通の24変数の点を引く。元の桁から4,096成分ずつ直接計算した3個の評価値を一括開示する。全長の拡大体表を作らずに評価値を求められる。この試験は、Akita 内部の作業領域まで削減できたことを示さない。
-- 元の桁表と証明者の非公開ハンドルを破棄し、直列化したコミットメントを読み直してから検証した。コミットメントは合計768バイト、開示は日本語74,525バイト、英語74,356バイト。評価値3個の48バイトと共通の設定は別に数える。各評価値の変更、点の変更、最初の2つのコミットメントの交換、末尾1バイトの欠落を両方の依頼で拒否した。[再現方法](../../bench/akita-opening-chain/research/qwen-fold/README.md)と[検査記録](../../bench/akita-opening-chain/results/qwen3-fold/checks.log)を参照。
-- 現行の推論証明は引き続き Q と K を公開する。上記の3枚は公開値を減らす案で追加する証人で、現行の推論証明の大きさは変わらない。この開示だけでは、表の各桁が許された範囲にあること、入力の射影、二乗和、合成式およびスコア差との一致を検査できない。特に幅の短い上位桁、共有する偶奇の桁と未使用セルには個別の制限が必要である。
-- 次に比較すべき費用は、これらの制限を[既存の桁検査](I0101-range-cost.md)に重ねるときの係数の読出し、[スコア差](I0109-scores.md)を同じ点に帰着する計算と、最後の開示の増分である。非対話化全体の健全性、秘匿化、GPU 上の処理時間は未確認である。
+- Fix the test identifier, request name, catalog and three commitments before sampling a common point in 24 variables. Open the three evaluations together, computing them directly from the original digits in groups of 4,096 components. This avoids building a full-length extension-field table for evaluation. The test establishes no reduction in Akita’s internal workspace.
+- We discarded the original digit tables and private prover handles, then reread the serialized commitments before verification. Commitments totaled 768 bytes. Openings took 74,525 bytes for Japanese and 74,356 bytes for English. The 48 bytes for three evaluations and the common setup count separately. Both requests rejected changes to each evaluation, a change of point, swapping the first two commitments and truncation by one trailing byte. See the [reproduction instructions](../../bench/akita-opening-chain/research/qwen-fold/README.md) and [check log](../../bench/akita-opening-chain/results/qwen3-fold/checks.log).
+- The current inference proof still publishes Q and K. These three tables are additional witnesses for a proposal to reduce public values. The current inference proof size stays unchanged. This opening alone cannot check the allowed range of each digit, the input projection, the sum of squares, the combined equation or agreement with score differences. In particular, narrow top digits, shared parity digits and unused cells need separate restrictions.
+- The next costs to compare are coefficient reads when adding these restrictions to the [existing digit checks](I0101-range-cost.md), the computation to reduce [score differences](I0109-scores.md) to the same point and the incremental cost of the final opening. Overall soundness after making the protocol noninteractive, hiding and GPU runtime remain unverified.

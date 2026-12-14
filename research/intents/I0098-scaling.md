@@ -1,36 +1,37 @@
 ---
 id: I0098
 from: [I0038, I0077, I0083, I0089, I0090, I0091, I0094, I0096, I0097]
+keywords: [Qwen3, scaling laws, causal attention, vocabulary projection, witness storage, operation counts, long context]
 ---
 
-# どの入力長、応答長、モデル寸法で何が支配的になるか
+# Which costs dominate at different input lengths, response lengths and model dimensions?
 
-生成後の一括トレースの積、証明の準備と開示、検証の算術、実際に送るものを分ける。使ったモデルでの走査と演算の比較と、別の長さや形状に拡張した場合の算定を区別する。算術の種類、デバイス、キャッシュと並列性に依存する時間は同じ単位で実測した情報がない限り決めない。残った大きな項を次の探索に使う。
+Separate products for the post-generation batch trace, proof preparation and opening, verifier arithmetic and actual transmission. Distinguish comparisons of scans and operations on the model used from estimates for other lengths and shapes. Runtime depends on arithmetic type, device, cache and parallelism. Leave it undetermined without comparable measurements in the same units. Use the remaining large terms to guide the next search.
 
-## 式と交点
+## Formulas and crossover points
 
-[Lean の計数](../Akita/Scaling.lean)、[51件の形状表](../../bench/akita-opening-chain/results/qwen3-fold/scaling.csv)。P はテンプレート込みの入力トークン数、R は最初の EOS 込みの応答トークン数である。推論するのは T=P+R−1 行。入力の最後の行から T 行目までの R 行が予測を担当する。最初に文章を生成する費用を別に置く。確定した ID を一括で処理しても、応答の各行の因果関係は保持する。
+See [counts in Lean](../Akita/Scaling.lean) and the [table of 51 shapes](../../bench/akita-opening-chain/results/qwen3-fold/scaling.csv). P counts input tokens including the template, and R counts response tokens including the first EOS. Inference covers T=P+R−1 rows. The R rows from the last input row through row T produce predictions. Account separately for the initial cost of generating text. Batch processing finalized IDs preserves causality for every response row.
 
-層数 L、残差幅 h、語彙 V、語彙の区画数 b=⌈V/h⌉。Q の幅 2h、K,V の幅 h、MLP 幅 3h を仮定した。語彙の V と Attention の Value は区別する。全ての桁数やチャネル幅を他のモデルにそのまま移せるとは仮定しない。
+Let L count layers, h denote residual width, V vocabulary size and b=⌈V/h⌉ the number of vocabulary tiles. Assume Q width 2h, K,V width h and MLP width 3h. Distinguish vocabulary V from the Value in attention. We do not assume every digit count or channel width transfers directly to other models.
 
-|処理|数えた項|入力または応答を1個延ばすとき|
+|Operation|Counted term|Adding one input or response token|
 |---|---:|---|
-|本体の射影|15Lh²T 積和|両方で 15Lh²|
-|全語彙での判定|VhR 積和|応答だけで Vh|
-|因果的な QK と AV の合計|2LhT(T+1) 積和|両方で 4Lh(T+1)|
-|重みの行縮約|15Lh²+Vh 個の重み|長さに依存しない。入力 ID 用の部分和は別|
-|D の有効セル|54LhT+9bhR|応答で 9bh 個が追加|
-|H の有効セル|57LhT|両方で 57Lh|
-|公開する補助値|少なくとも 2h(6L+1)T+4R バイト|応答では勝者の4バイトが加わる|
+|Body projections|15Lh²T multiply-adds|15Lh² for either|
+|Full vocabulary decision|VhR multiply-adds|Vh for response only|
+|Combined causal QK and AV|2LhT(T+1) multiply-adds|4Lh(T+1) for either|
+|Weight row contraction|15Lh²+Vh weights|Independent of length. Input ID partial sums are separate|
+|Active D cells|54LhT+9bhR|An additional 9bh for a response token|
+|Active H cells|57LhT|57Lh for either|
+|Public auxiliary values|At least 2h(6L+1)T+4R bytes|A response token adds 4 bytes for the winner|
 
-- 本体の15は Q,K,V,O に 2+1+1+2、gate,up,down に 3+3+3。三角部分の QK と AV はそれぞれ 2h·T(T+1)/2。マスクされた領域で実行する積や、指数、正規化、桁の生成は含まない。検証者も QK と AV を全層で再計算する。
-- 本体を超える条件は、語彙が VR>15LhT、QK と AV が 2(T+1)>15h。今回の L=28、h=1,024、V=151,936 では R≤T より語彙は超えない。後者は7,679行で同数、7,680行から逆転する。幅を倍にするとその境界も倍。語彙524,288なら全行で予測する場合には語彙射影が本体より多い。
-- 3ビットで詰めた論理容量は 3h(111LT+9bR)/8 バイト。1回の圧縮重み入力598,329,536バイトを超える最初の T は R=1 で501、R=T で351。元の16ビット重みならそれぞれ999、698。これは1回の読出し同士の比較で、繰り返しやキャッシュは含まない。
-- 語彙の候補の差の桁は R に比例する。T を固定した場合には、R を増やしても全層の桁と Attention の積は増えない。応答を1個延ばすと T も増える場合とは区別する。
+- The body factor 15 comprises 2+1+1+2 for Q,K,V,O and 3+3+3 for gate,up,down. Triangular QK and AV each take 2h·T(T+1)/2. Counts exclude products executed in masked regions, exponentials, normalization and digit generation. The verifier also recomputes QK and AV across all layers.
+- Vocabulary work exceeds body work when VR>15LhT, and QK plus AV when 2(T+1)>15h. With L=28, h=1,024 and V=151,936 here, R≤T keeps vocabulary work below body work. The latter comparison ties at 7,679 rows and reverses at 7,680. Doubling width doubles that boundary. With vocabulary size 524,288 and predictions on every row, vocabulary projection exceeds the body.
+- Logical storage packed at three bits is 3h(111LT+9bR)/8 bytes. It first exceeds a single compressed weight input of 598,329,536 bytes at T=501 for R=1 and T=351 for R=T. For original 16-bit weights the thresholds are 999 and 698 respectively. This compares single reads, excluding repetitions and caching.
+- Digit counts for vocabulary candidate gaps scale with R. At fixed T, increasing R leaves layer digits and attention products unchanged. Extending the response by one token when T also increases is a separate case.
 
-## 構成を変える動機
+## Reasons to change the design
 
-|T|R|本体の積和、十億|語彙、十億|QK と AV、十億|有効な桁の3ビット容量 MiB|補助値の下限 MiB|
+|T|R|Body multiply-adds, billions|Vocabulary, billions|QK and AV, billions|Three-bit storage for active digits MiB|Auxiliary lower bound MiB|
 |---:|---:|---:|---:|---:|---:|---:|
 |26|11|11.45|1.71|0.040|34.99|8.58|
 |27|9|11.89|1.40|0.043|35.15|8.91|
@@ -40,8 +41,8 @@ from: [I0038, I0077, I0083, I0089, I0090, I0091, I0094, I0096, I0097]
 |4,096|128|1,803.89|19.91|962.31|4,724.86|1,352.00|
 |8,192|128|3,607.77|19.91|3,848.76|9,386.86|2,704.00|
 
-実際に全層を証明したのは上の2行。同じスケジュールのままでは T≤27、R≤12 であり、表を7枚埋めるために長さによらず42 MiBの配列を使う。日本語の補助値は i16 に対するエスケープが15,035件、英語は16,529件あった。下限に1件あたり4バイトを足す。下の5行は同じ面の構成を拡張した算定である。位置回転、証明する桁の幅、開示スケジュール、誤差予算を改めて検証する必要がある。
+Only the first two rows have actual all-layer proofs. Keeping the same schedule limits T≤27 and R≤12 and uses 42 MiB of arrays regardless of length to fill seven tables. Auxiliary values needed 15,035 escapes from i16 for Japanese and 16,529 for English. Add four bytes per escape to the lower bound. The last five rows extrapolate the same plane layout. Positional rotation, digit widths to prove, opening schedule and error budget require fresh validation.
 
-1,024行128応答を例に取る。3,434,741,760個の桁を2ラウンド後に16バイトの拡大体で置くと13,102.5 MiB。7回後なら409.45 MiB。未使用領域、入力、参照表、開示作業領域は別である。短い例の表サイズのまま分割する場合は、どの時点で乱数を引けるか、再訪する区間をどこに置くかが問題になる。
+Consider 1,024 rows and 128 response tokens. Storing 3,434,741,760 digits in 16-byte extension field elements after two rounds takes 13,102.5 MiB. After seven rounds it takes 409.45 MiB. Unused space, inputs, lookup tables and opening workspace are separate. Splitting into tables sized as in the short examples raises questions of when challenges can be drawn and where to keep intervals that need revisiting.
 
-[重みの行縮約](I0100-limbs.md)を速くしても、[D の第3〜10ラウンド](I0102-moments.md)だけで1表あたり同程度以上の GPU 時間を使った。前者は1回、後者は4表分あり、さらに H の演算、Akita の開示と後段の証人が残る。全ての核を同じ GPU 上で実行したデータはないため、証明時間に占める割合はまだ分からない。特に全体が短い入力の固定費を減らすには、[開示と帰着の共有](I0103-aligned.md)を検査する。長い入力では桁の反復走査、公開する境界、Attention が別々の制約になる。
+Even after accelerating [weight row contraction](I0100-limbs.md), [rounds 3–10 of D](I0102-moments.md) alone used comparable or greater GPU time per table. The former runs once, the latter for four tables, with H arithmetic, Akita opening and downstream witnesses still to process. We lack measurements of all kernels on the same GPU, so their shares of proving time remain unknown. To reduce fixed costs for short inputs in particular, examine [sharing between opening and reduction](I0103-aligned.md). For long inputs, repeated digit scans, the public boundary and attention impose separate constraints.

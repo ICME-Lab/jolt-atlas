@@ -1,34 +1,35 @@
 ---
 id: I0045
 from: [I0008, I0013, I0022, I0041, I0044, F0018, F0024, F0025, F0028]
+keywords: [TIE, row packing, column slices, padding, FlashProve, response count]
 ---
 
-# TIEの式を全行列に適用する場合、どの配置で余白と応答数を抑えられるか
+# Which layout limits padding and response count when applying TIE to every matrix?
 
-[FlashProveの公開例の配列](../../bench/akita-opening-chain/results/flashprove-arrays.csv)で、M を所有区間ごとに一度数えると152枚。検査は176件で、各区間の ZZ はその区間で読む各行列のセル行数の和を 2 × 128 倍した長さと一致する。以下は全ての M と ZZ の論理的な配置の比較である。U3、BZ、重み、桁分解後の証人、再帰の費用は含まない。
+Counting each M once in its owning segment gives 152 matrices in the [arrays from FlashProve's public example](../../bench/akita-opening-chain/results/flashprove-arrays.csv). There are 176 checks. In each segment, the length of ZZ equals 2 × 128 times the sum of the cell row counts of the matrices read there. The following comparison covers logical layouts of all M and ZZ tables. It excludes U3, BZ, weights, witnesses after digit decomposition, and recursion costs.
 
-## 配置の仮説
+## Proposed layout
 
-環次数 D = 2048、部分環の次元 s = 64 とし、[以前に列を残した案](../../bench/akita-opening-chain/akita-retained-axis.md)の向きを入れ替える。部分環の係数方向に詰めた行を64行置き、残りの D/s = 32 個の位置に列を置く。各ブロックの幅は 32 P 列。各 ZZ を元の行列ごとに分け、1行3セル × 上下2桁 × 128 本で768列とする。最後の不使用セルはゼロで拘束し、オフセットも有効セルだけに掛ける。
+Take ring degree D = 2048 and subring dimension s = 64. Reverse the orientation of the [earlier proposal that retained columns](../../bench/akita-opening-chain/akita-retained-axis.md). Place 64 packed rows along the subring coefficient axis and columns in the remaining D/s = 32 positions. Each block spans 32 P columns. Split each ZZ by source matrix, giving 768 columns from 3 cells per row × 2 digits (high and low) × 128 combinations. Constrain unused final cells to zero and apply the offset only to valid cells.
 
-同じ行数、固定区間、最終利用区間の組で横につなぐ。M と ZZ は別々に扱う。対になる全ての列片で、同じ64行に同じ乱数を与える。異なる64行には別の乱数を与え、各列片の応答を別々に認証する。各検査では対応する列の寄与を足し合わせる。全行に同じ列写像を使えることが前提となる。
+Concatenate horizontally within each group sharing a row count, a segment where values become fixed, and a segment of last use. Handle M and ZZ separately. Across all paired column slices, assign the same random value to the same 64 rows. Give different groups of 64 rows distinct random draws and authenticate each column slice's response separately. Sum the corresponding column contributions in each check. This assumes the same column map applies to every row.
 
-## 公開例で数えた量
+## Counts for the public example
 
-基準は M の 8,253,508,901 要素と ZZ の 2,313,158,656 要素の和。幅 k、高さ n の片の占有数を 64 ⌈n/64⌉ × 32 P と数えた。表の応答数は列片の個数で、ブロック数は各片の ⌈n/64⌉ の和。1件の証明のコミットメント数とは一致しない。
+The baseline sums 8,253,508,901 elements of M and 2,313,158,656 elements of ZZ. Count a slice of width k and height n as occupying 64 ⌈n/64⌉ × 32 P positions. The response count in the table is the number of column slices, and the block count sums ⌈n/64⌉ over slices. These counts differ from the number of commitments in one proof.
 
-| 列の分け方 | 応答数 | ブロック数 | M と ZZ の占有数 | 基準比 |
+| Column partition | Responses | Blocks | Occupied positions in M and ZZ | Ratio to baseline |
 |---|---:|---:|---:|---:|
-| 行列別、P = 128 | 380 | 103,908 | 27,238,858,752 | 2.578 |
-| 横に連結、P = 128 | 264 | 64,236 | 16,839,081,984 | 1.594 |
-| 横に連結、P 可変 | 264 | 64,236 | 11,843,983,360 | 1.121 |
-| 横に連結、P 可変 | 305 | 78,258 | 11,093,137,408 | 1.050 |
-| 横に連結、P 可変 | 575 | 142,277 | 10,598,017,024 | 1.003 |
+| Per matrix, P = 128 | 380 | 103,908 | 27,238,858,752 | 2.578 |
+| Horizontal concatenation, P = 128 | 264 | 64,236 | 16,839,081,984 | 1.594 |
+| Horizontal concatenation, variable P | 264 | 64,236 | 11,843,983,360 | 1.121 |
+| Horizontal concatenation, variable P | 305 | 78,258 | 11,093,137,408 | 1.050 |
+| Horizontal concatenation, variable P | 575 | 142,277 | 10,598,017,024 | 1.003 |
 
-可変の候補は[ブロック位置数が2の冪という条件](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/opening-points-layout.md)を反映した。連結幅 k に対して ⌈k/32⌉ を 1, 2, 4, …, 128 の各倍数へ切り上げる。128ずつ取り、残りを2進展開して列片にする。全グループを通して応答数ごとに最小の占有数を残した。実際の短さ、設定表との互換性、ピークメモリ、速度は未評価。
+The variable candidates reflect the [requirement that the number of block positions be a power of 2](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/opening-points-layout.md). For concatenated width k, round ⌈k/32⌉ up to a multiple of each of 1, 2, 4, …, 128 in turn. Take groups of 128 and use the binary expansion of the remainder to form column slices. Across all groups, retain the minimum occupancy for each response count. Actual shortness, compatibility with parameter tables, peak memory use, and speed remain unevaluated.
 
-## 再利用と計算
+## Reuse and computation
 
-- qa は1区間先、xbO は2区間先まで待つ。必要な部分だけを切り出せるなら、区間を越えて保つ対象は最大で M が42,293,856要素、先行する ZZ が33,554,432要素。2回目も M を処理する場合の追加の論理入力は全体で507,526,272要素。待つ案では両方の ZZ の固定後に M の応答を作る必要がある。別の検査が先に同じ応答を要求すればこの順序を再検討する。
-- 全176件で列数の和は432,711。各応答で128本の組合せを64行に掛けると3,544,768,512項になる。F0025 のように先に公開係数を作れば、係数側が55,387,008項、M の応答側が27,693,504項となる。三値の加減算と拡大体の積は費用が違う。元の ZZ を作る作業、拘束、係数生成、検証者の計算も必要になる。
-- 各表の拘束と独立検証を維持したまま、応答数の増加に見合う配置があるか。特に、M の列を分割する場合に各片の部分評価を別途作る費用を調べたい。
+- Wait 1 segment for qa and 2 segments for xbO. If we can isolate only the required parts, at most 42,293,856 elements of M and 33,554,432 elements of earlier ZZ tables must survive segment boundaries. Processing M a second time adds 507,526,272 logical input elements overall. The waiting strategy requires generating the M response after both ZZ tables become fixed. Revisit this order if another check needs the same response earlier.
+- The column counts sum to 432,711 over all 176 checks. Applying 128 combinations to 64 rows for each response gives 3,544,768,512 terms. Computing the public coefficients first as in F0025 gives 55,387,008 terms for the coefficients and 27,693,504 terms for the M responses. Ternary additions and subtractions differ in cost from extension field products. We still need to construct the original ZZ, bind values, generate coefficients, and perform the verifier's computations.
+- Is there a layout that justifies the extra responses while maintaining binding for each table and independent verification? In particular, investigate the cost of producing separate partial evaluations for each slice when splitting M by columns.

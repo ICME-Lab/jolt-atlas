@@ -1,16 +1,17 @@
 ---
 id: I0051
 from: [I0010, I0034, I0042, I0048, F0007, F0010, F0042]
+keywords: [sparse challenges, subring units, irreducible factors, fp64, fp32]
 ---
 
-# 疎な乱数の差が部分環で可逆になる条件は何か
+# When are differences of sparse challenges invertible in the subring?
 
-[Akitaの素体](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/foundations/field-arithmetic.md)のうち fp64 と fp32 について、64次の部分環で可逆性を直接確かめる。係数が −2 から2なら、二つの乱数の差の各係数の絶対値は4以下になる。X⁶⁴ + 1 の因子の形とこの小ささから、非零の差がいずれの因子でも割り切れないことを示せるか。ここでの可逆性と、LLM の詰めた整数が衝突しない条件を区別する。
+Check invertibility directly in the degree-64 subring for fp64 and fp32 among [Akita's prime fields](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/foundations/field-arithmetic.md). For coefficients from −2 to 2, each coefficient of the difference of two challenges has absolute value at most 4. Can this small bound and the form of the factors of X⁶⁴ + 1 show that neither factor divides a nonzero difference? Distinguish this invertibility condition from collision avoidance for packed LLM integers.
 
-## 結果
+## Results
 
-[Lean の証明](../Akita/Carrier.lean)で、p = 2⁶⁴ − 59 と p = 2³² − 99 の素数性を確認した。どちらの法でも p の 128 を法とする乗法位数は32。r² = −1 を満たす r をとると、X⁶⁴ + 1 は X³² − r と X³² + r の積で、両因子は既約となる。
+The [Lean proof](../Akita/Carrier.lean) verifies primality of p = 2⁶⁴ − 59 and p = 2³² − 99. In both cases the multiplicative order of p modulo 128 is 32. For r satisfying r² = −1, X⁶⁴ + 1 factors into X³² − r and X³² + r, both irreducible.
 
-異なる二つのベクトルの差を下位と上位の32係数に分ける。片方の因子で割り切れると、対応する全ての係数対 a, b が a ± r b = 0 を満たし、a² + b² は法の倍数になる。両方の絶対値が4以下なので和は0から32に収まり、全係数が0になってしまう。したがってこの差は可逆で、X⁶⁴ + 1 をゼロにする環準同型で写した先でも可逆である。
+Split the difference of two distinct vectors into its low and high halves of 32 coefficients each. If either factor divides the difference, every corresponding coefficient pair a, b satisfies a ± r b = 0, making a² + b² a multiple of the modulus. Both absolute values are at most 4, so the sum lies between 0 and 32, forcing all coefficients to vanish. Thus the difference is invertible and remains so under any ring homomorphism sending X⁶⁴ + 1 to zero.
 
-この部分は fp32 でも成立する。桁の情報量は別に考える。また、サンプラーの異なる入力が異なるベクトルを与える条件は、符号と位置の復号規則に依存する。
+This part also holds for fp32. Consider the information content of digits separately. Whether different sampler inputs produce distinct vectors depends on the sign and position decoding rules.

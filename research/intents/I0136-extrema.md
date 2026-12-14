@@ -1,26 +1,27 @@
 ---
 id: I0136
 from: [I0001, I0088, I0094, I0101, I0114, I0115, I0129, I0135, F0578]
+keywords: [CommitmentSource, centered digits, exact extrema, 3-bit packing, BitWeaving, early termination]
 ---
 
-# 3ビット領域の正確な最小値と最大値を読むのに必要な場所はどこか
+# Which locations must we read to find the exact minimum and maximum of a 3-bit region?
 
-Akita の [CommitmentSource](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-cpu-backend/src/commitment/source.rs) では、入力ごとに中心化後の負と正の最大到達値を正確に返す。上流の signed_blocks は0を含めて極値を調べる。値域の上界を宣言するだけではこの契約を満たさない。[BitWeaving](https://www.cs.albany.edu/~jhh/courses/readings/li.sigmod13.scan.pdf) の圧縮された語に対する比較と探索の早期打切りを参考にする。
+Akita's [CommitmentSource](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-cpu-backend/src/commitment/source.rs) must return the exact negative and positive extents of each centered input. Upstream signed_blocks includes zero in the extrema. A declared range bound alone cannot meet this contract. Draw on [BitWeaving](https://www.cs.albany.edu/~jhh/courses/readings/li.sigmod13.scan.pdf) for packed-word comparisons and early search termination.
 
-ここでは3バイトに8個の符号付き桁がある。任意の符号列からの出力は必ず [−4,3] の元。読んだ部分に −4 と 3 が一つずつあれば、残りの全ての値にかかわらず極値が確定する。並べ替えても変わらない。中心化の区間に入る場合だけ使う。片方でも発見しなければ同じ表の上流の判定に戻す。3個のビットのいずれも0、または全て1であるかを、3ビットごとの最下位位置に印を付けたマスクで同時に調べられる。
+Here 3 bytes hold 8 signed digits. Every bit pattern decodes into [−4,3]. Once the inspected portion contains both −4 and 3, the extrema are fixed regardless of the remaining values or their order. Use this only within the centering interval. If either endpoint is missing, fall back to the upstream test for that table. A mask marking the least significant bit of each 3-bit group can test groups simultaneously for all zeros or all ones.
 
-実際の H は先頭面が2値の符号で、ここにいくら多くの語を読んでも上限には達しない。3面進んだ最初の8値の面を読む。D は数値の低い桁が先頭にある。表の形状や空き部分が混ざっても、打切りを許すのは2個の値を発見したときだけである。
+In H the first plane encodes a binary sign. No amount of reading in this plane will reach the upper endpoint. Advance 3 planes to the first plane with 8 possible values. D starts with low numerical digits. Regardless of table shape or padding, stop early only after finding both values.
 
-これは正直な証明者がコミットする入力の検査に限った節約である。悪意のある証明者に対する範囲多項式の検査は残す。また、この短絡は極値を読んだ後にもう一度通常の入力デコーダを使う実装では利益が小さい。[I0135](I0135-inner.md)の外部の行列積と組み合わせる。
+Only the honest prover's inspection of commitment inputs benefits. Retain the range polynomial check against a malicious prover. Short-circuiting saves little if the implementation runs the normal input decoder again after reading extrema. Combine it with the external matrix product in [I0135](I0135-inner.md).
 
-## 読み取った量
+## Amount read
 
-[Lean](../Akita/Extrema.lean)で3ビットごとのマスク、符号の復号、両端の値を見たときに決まる厳密な極値を扱った。[全714枚の記録](../../bench/akita-opening-chain/results/qwen3-fold/reach.csv)。各表につき最大256語、1語は3バイト。発見したときも上流の全走査と結果を照合した。
+[Lean](../Akita/Extrema.lean) covers the 3-bit masks, signed decoding and exact extrema once both endpoints occur. The [records for all 714 tables](../../bench/akita-opening-chain/results/qwen3-fold/reach.csv) allow up to 256 words per table at 3 bytes each. Even successful probes were compared with the full upstream scan.
 
-| 1,024位置の依頼 | 表 | 打切り | 全走査へ戻る表 | 探索で読んだ B | 戻った表の B |
+| Request with 1,024 positions | Tables | Early exits | Full scans | Probe bytes | Full-scan bytes |
 |---|---:|---:|---:|---:|---:|
-| 代表を使う | 246 | 245 | 1 | 6,219 | 6,291,456 |
-| 全ての語彙を使う | 270 | 270 | 0 | 6,528 | 0 |
-| 8予測で終了 | 198 | 189 | 9 | 9,324 | 56,623,104 |
+| With representatives | 246 | 245 | 1 | 6,219 | 6,291,456 |
+| Full vocabulary | 270 | 270 | 0 | 6,528 | 0 |
+| Stop after 8 predictions | 198 | 189 | 9 | 9,324 | 56,623,104 |
 
-上のバイト数は圧縮語の論理上の長さ。行列積などによる読出しは残り、GPU とメモリ間の実際の転送バイトでもない。全走査に戻った10枚の上流の到達値は全て (0,0) で、D の余白だった。初めから極値を (4,3) に固定すると契約を破る具体例である。[I0137 の比較表](I0137-rational.md)で時間を測った。
+These byte counts measure the logical size of packed words. Matrix products and other reads remain, and actual GPU memory traffic can differ. Upstream returned (0,0) on all 10 tables that needed a full scan. They were padding in D. These give concrete counterexamples to hard-coding (4,3) from the start. See the [timings in I0137](I0137-rational.md).

@@ -1,26 +1,27 @@
 ---
 id: I0139
 from: [I0001, I0081, I0094, I0099, I0123, I0130, I0133, I0137, I0138, F0176, F0177, F0178, F0231, F0535, F0536, F0537, F0538, F0539]
+keywords: [adaptive sumcheck, error polynomial, transcript soundness, gate planes, down projection, multilinear extension]
 ---
 
-# 24ラウンドの帰着は、どの仮定で誤差が消えないか
+# Under what assumptions does an error persist through the 24-round reduction?
 
-[I0130](I0130-suffix.md)の F0539 は、誤りの木とその根の事象を用意できることを Guards として要求していた。[Garvía Bosshard・Bootle・Sprenger](https://arxiv.org/abs/2402.06093)の任意の対話相手を扱う定式化と、[ArkLib の1ラウンドの仕様](https://verified-zkevm.github.io/ArkLib/docs/ArkLib/ProofSystem/Sumcheck/Spec/SingleRound.html)を確認した。ここでこの検査に固有な点は、途中で84個の値を補い、途中で114個の表に関する処理を打ち切り、残りのラウンドと共通の点で後からそれを照合する点である。
+F0539 in [I0130](I0130-suffix.md) required as Guards the availability of an error tree and corresponding root events. We reviewed the formulation for arbitrary interactive parties by [Garvía Bosshard, Bootle and Sprenger](https://arxiv.org/abs/2402.06093) and [ArkLib’s single-round specification](https://verified-zkevm.github.io/ArkLib/docs/ArkLib/ProofSystem/Sumcheck/Spec/SingleRound.html). This check specifically inserts 84 values partway through, stops processing 114 tables midway and checks them later at a point shared with the remaining rounds.
 
-## 標本から誤差を作る
+## Constructing errors from samples
 
-各ラウンドの直前の主張と実際の和との差を z とする。送られた d 個の値と正しい値との差を m₀,m₂,…,m_d とする。検証側で1の値を補完するので、差の多項式は点 0,1,2,…,d で m₀,z−m₀,m₂,…,m_d となる。d は埋め込みで2、本体で9。標数が d より大きければ、前の誤りが非零のときは非零多項式となる。今回の乱数を受け取ってから次の d 個を選んでもよい。
+Let z be the difference between the claim just before each round and the actual sum. Write m₀,m₂,…,m_d for differences between the d transmitted values and the correct ones. The verifier fills in the value at 1, so the difference polynomial has values m₀,z−m₀,m₂,…,m_d at points 0,1,2,…,d. Here d is 2 for embeddings and 9 for the main part. If the characteristic exceeds d, a nonzero preceding error gives a nonzero polynomial. The prover may choose the next d values after receiving the current challenge.
 
-## 途中の申告
+## Intermediate claims
 
-- 10回目で down の84個の正値と申告値を a, b とする。残りのゲートを固定する効果を任意の関数 J とすれば、誤差は z + J(a) − J(b) + ⟨b−a,ρ⟩。申告を固定した後の ρ だけをここで引く。a=b なら z が残る。a≠b なら定数項をどう変えても一次係数は残る。
-- 14回目で重みの値に係数を掛けて差し引く。同じ値と同じ係数であれば差は変わらない。これは最後の重みの開示が正しいという条件を使う。
-- 18回目で114枚の表の64面を、実際の値と申告値で区別する。各表の63面を送り、残り1面は0とする。誤っていれば最後の6座標でその差の多重線形拡張が0である必要がある。正しければ、どのような関数で寄与を差し引いても誤差は変わらない。
+- At round 10 let a and b be the 84 true and claimed down values. Representing the effect of fixing remaining gates by an arbitrary function J gives error z + J(a) − J(b) + ⟨b−a,ρ⟩. Sample only ρ here after fixing the claim. For a=b the error z remains. For a≠b the linear coefficient survives any change to the constant term.
+- At round 14 subtract weight values multiplied by coefficients. The difference stays unchanged for identical values and coefficients. This uses correctness of the final weight opening.
+- At round 18 distinguish actual and claimed values for 64 planes in each of 114 tables. Send 63 planes per table and set the remaining plane to 0. If incorrect, the multilinear extension of their difference must vanish at the final 6 coordinates. If correct, subtracting contributions using any function preserves the error.
 
-最後のスカラーが0で、全ての面の照合が成立することを受理条件とする。この誤差モデルで Guards を導きたい。実際の表が先に決まること、各ラウンドの正しい比較対象の次数と和、開示の正しさは別に必要である。[FlashProve の健全性定理](https://github.com/anthropics/FlashProve/blob/main/lean/THEOREM.md)のように Fiat–Shamir やコミットメントからの抽出まで扱う主張はしない。
+Acceptance requires a zero final scalar and agreement in every plane check. We want to derive Guards in this error model. Separate requirements are prior fixation of actual tables, the degree and sum of the correct comparison polynomial each round and correct openings. We make no claim extending to Fiat–Shamir or extraction from commitments as in [FlashProve’s soundness theorem](https://github.com/anthropics/FlashProve/blob/main/lean/THEOREM.md).
 
-## 定理で保証できた範囲
+## Scope guaranteed by the theorem
 
-[Transcript.lean の F0604〜F0613](../Akita/Transcript.lean) でこの含意を証明した。任意の2本のメッセージ列から各時点の標本の差だけを取れることを F0605 が保証する。F0606〜F0609 で、開始値が非零なのに終了値が零なら適応的な根の事象が少なくとも1回起こる。F0610〜F0612 が途中の2種類の申告に対応する。最初の10個、追加の84個、続く8個と最後の6個の各抽選について、任意の受理集合の濃度に F0613 の上界 217/q が付く。
+We proved this implication in [Transcript.lean F0604–F0613](../Akita/Transcript.lean). F0605 ensures we can take just the sample differences at each step from any two message sequences. F0606–F0609 show that a nonzero initial value and zero final value imply at least one adaptive root event. F0610–F0612 handle the two types of intermediate claim. Over the first 10 draws, the additional 84, the next 8 and the last 6, F0613 bounds the density of any accepting set by 217/q.
 
-終端での差が零という条件は、実際の検証者が計算した末尾と正しい末尾が同一であることを含む。特に、申告した重みの値も自由に取り替えられる実験には適用できない。この点は [I0140](I0140-entry.md) と合成した後も同じである。
+The condition of zero terminal difference includes agreement between the endpoint computed by the actual verifier and the correct endpoint. In particular, the bound does not apply to experiments allowing arbitrary substitution of claimed weight values. This limitation persists after composition with [I0140](I0140-entry.md).

@@ -11,6 +11,7 @@ variable {I : Type*}
 /--
 id: F0521
 from: [I0129, F0479]
+keywords: [digit matrix product, inference trace, row norm]
 
 One row norm protects any subset of the terms for any signed digit of the given magnitude.
 -/
@@ -23,6 +24,7 @@ theorem partialSum (a t : Finset I) (sub : t ⊆ a) (w x : I → ℤ)
 /--
 id: F0522
 from: [I0129, F0521]
+keywords: [digit matrix product, inference trace, exact accumulation]
 
 An accumulator that is exact for all integers through 2^24 preserves every such partial sum.
 -/
@@ -36,6 +38,7 @@ theorem exactSlice (a t : Finset I) (sub : t ⊆ a) (w d : I → ℤ)
 /--
 id: F0523
 from: [I0129, F0159]
+keywords: [digit matrix product, inference trace, tile bound]
 
 Combining three registered tiles still bounds the row norm by 3,072 times 2,048.
 -/
@@ -50,6 +53,7 @@ theorem weight (a : Finset I) (n : a.card ≤ 3072)
 /--
 id: F0524
 from: [I0129, F0523]
+keywords: [digit matrix product, inference trace, radix bound]
 
 The widest product permits at least radix four. An unsplit host reference has a 52-bit bound.
 -/
@@ -62,6 +66,7 @@ def low (x h : ℤ) := x - 2*h*next x h
 /--
 id: F0525
 from: [I0129]
+keywords: [digit matrix product, inference trace, balanced low limb]
 
 The biased quotient produces a balanced low limb and an exact decomposition for either sign.
 -/
@@ -76,6 +81,7 @@ theorem centered (x h : ℤ) (pos : 2 ≤ h) :
 /--
 id: F0526
 from: [I0129, F0525]
+keywords: [digit matrix product, inference trace, peak magnitude]
 
 The nonnegative peak follows the same biased quotient and dominates both tails.
 -/
@@ -100,6 +106,7 @@ theorem nextBound (x m h : ℤ) (pos : 2 ≤ h) (cap : |x| ≤ m) :
 /--
 id: F0527
 from: [I0129, F0526]
+keywords: [digit matrix product, inference trace, activation termination]
 
 The activation split strictly decreases until the terminal digit fits.
 -/
@@ -111,6 +118,7 @@ theorem termination (m h : ℤ) (pos : 2 ≤ h) (more : h < m) :
 /--
 id: F0528
 from: [I0129, F0525]
+keywords: [digit matrix product, inference trace, dot product reconstruction]
 
 A single high-to-low multiply-add reconstructs a dot after separating a limb.
 -/
@@ -123,6 +131,7 @@ theorem step (a : Finset I) (w x : I → ℤ) (h : ℤ) :
 /--
 id: F0529
 from: [I0129, F0528]
+keywords: [digit matrix product, inference trace, stacked slices]
 
 Stacking digit rows in one product gives the same unrounded contraction after integer recombination.
 -/
@@ -140,6 +149,7 @@ theorem slices {J : Type*} (a : Finset I) (s : Finset J)
 /--
 id: F0530
 from: [I0129, F0529]
+keywords: [digit matrix product, inference trace, premature rounding]
 
 Rounding partial products can change the sum even at a two-tile boundary.
 -/
@@ -150,6 +160,7 @@ theorem roundOnce :
 /--
 id: F0531
 from: [I0129, F0397]
+keywords: [digit matrix product, inference trace, low octal bits]
 
 The rounding bias preserves low octal digits and complements the top bit, including at negative sums.
 -/
@@ -160,6 +171,7 @@ theorem sourceBits (x : ℤ) :
 /--
 id: F0532
 from: [I0129, F0531]
+keywords: [digit matrix product, inference trace, gate residue]
 
 A local activation representative and six low bits of up suffice for the Q4 gate residue.
 -/
@@ -180,6 +192,7 @@ theorem gateResidue (act localCode u : ℤ) (same : 16 ∣ act-localCode) :
 /--
 id: F0533
 from: [I0129, F0504, F0524]
+keywords: [digit matrix product, inference trace, contraction counts]
 
 Raw outputs and contraction counts for the fixed prefix include all 384 tail entries.
 -/

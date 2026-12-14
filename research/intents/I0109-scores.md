@@ -1,70 +1,71 @@
 ---
 id: I0109
 from: [I0079, I0082, I0089, I0094, I0098, I0104, I0106, I0107, F0058, F0160, F0175, F0186, F0253, F0284, F0305]
+keywords: [attention scores, causal prefix sums, QK, integer normalization, positional rotation, soundness, RMSNorm, RoPE, sum of squares]
 ---
 
-# 短い入力では Q と K の代わりに何を渡せるか
+# What can we send in place of Q and K for short inputs?
 
-[2件の実験](I0106-pair.md)の共通の開示をさらに縮めても、公開の補助値が18,470,272バイト残る。どの値を省くと証明者にどれだけ負担が移るかを考える。この実験の検証者は公開した V から加重平均を再計算する。対象は1件ごとの整数推論で、Attention の意味や応答トークンの選択規則を変えない。
+Even further shrinking the shared opening in the [two-request experiment](I0106-pair.md) leaves 18,470,272 bytes of public auxiliary values. Consider how much work shifts to the prover when we omit particular values. The verifier in this experiment recomputes weighted averages from public V. We target integer inference per request and preserve attention semantics and the response token selection rule.
 
-## 既知の手法との比較
+## Comparison with known methods
 
-- [FlashProve の出典](https://github.com/anthropics/FlashProve/blob/main/PUBLISHED-WORKS.md)と[Attention の検証](https://github.com/anthropics/FlashProve/blob/main/verifier/src/vf_attention_check.h)を確認した。最大を達成する位置と全差の非負性を確かめ、表の値を読み、重み付き和を最後に一度だけ割る。[Sable §§6.3–6.4](https://arxiv.org/pdf/2611.14083#page=19)は選択した鍵を検査し、スコアは計算で復元する。因果的なタイルで指数表の出力をコミットする。長い列でスコアの公開が二次に増える場合はこちらが比較対象になる。
-- [zkLLM §5](https://hongyanz.github.io/publications/CCS_zkLLM.pdf#page=7)の指数の分割、[zkGPT §§5.2–5.3](https://www.usenix.org/system/files/usenixsecurity25-qu-zkgpt.pdf#page=10)の丸めの統合は、それぞれ数値誤差と証明費用を調整する。既に決めた整数演算と各段で一致するかは別に確かめる。
-- [SageAttention の実装](https://github.com/thu-ml/SageAttention/blob/main/sageattention/core.py#L259-L260)は各鍵から共通の平均を引く。ここでは基準を最初の鍵に取る。これなら常に因果マスクに含まれ、平均を丸める必要もない。
-- [Katharopoulos ら §3.3](https://proceedings.mlr.press/v119/katharopoulos20a/katharopoulos20a.pdf#page=4)の因果的な累積和、[Thaler §4.4](https://people.cs.georgetown.edu/jthaler/ProofsArgsAndZK.pdf#page=46)の積の検査を参照した。検査用の一次結合だけを累積する。推論の softmax は元の整数表のまま。
+- We checked [FlashProve’s sources](https://github.com/anthropics/FlashProve/blob/main/PUBLISHED-WORKS.md) and [attention verification](https://github.com/anthropics/FlashProve/blob/main/verifier/src/vf_attention_check.h). It checks a position attaining the maximum and nonnegativity of all gaps, reads table values and divides the weighted sum only once at the end. [Sable §§6.3–6.4](https://arxiv.org/pdf/2611.14083#page=19) check selected keys and reconstruct scores by computation. They commit exponential table outputs in causal tiles. This is the comparison point for long sequences where publishing scores grows quadratically.
+- Exponential decomposition in [zkLLM §5](https://hongyanz.github.io/publications/CCS_zkLLM.pdf#page=7) and rounding integration in [zkGPT §§5.2–5.3](https://www.usenix.org/system/files/usenixsecurity25-qu-zkgpt.pdf#page=10) adjust numerical error and proof cost respectively. Agreement at each stage with the chosen integer operations requires separate checking.
+- The [SageAttention implementation](https://github.com/thu-ml/SageAttention/blob/main/sageattention/core.py#L259-L260) subtracts a common mean from every key. Here we choose the first key as reference. It is always in the causal mask and needs no mean rounding.
+- We consulted causal prefix sums in [Katharopoulos et al. §3.3](https://proceedings.mlr.press/v119/katharopoulos20a/katharopoulos20a.pdf#page=4) and product checks in [Thaler §4.4](https://people.cs.georgetown.edu/jthaler/ProofsArgsAndZK.pdf#page=46). Accumulate only the linear combination for verification. Inference softmax keeps the original integer table.
 
-## 公開する値を変える
+## Changing public values
 
-[現行の整数検証器](../../bench/akita-opening-chain/research/qwen-fold/response.rs)で丸め、正規化、位置回転を終えた後のベクトルを qᵢ, kⱼ とする。各ヘッドの i 行目で j=1,…,i だけ
+Let qᵢ, kⱼ be the vectors after rounding, normalization and positional rotation in the [current integer verifier](../../bench/akita-opening-chain/research/qwen-fold/response.rs). For row i of each head, send only the following for j=1,…,i.
 
 `Dᵢⱼ = qᵢ · (kⱼ−k₀)`
 
-を送り、Dᵢ₀=0 とする。最大から各スコアを引いた整数はそのまま残る。差を 2²⁰ で切り下げ、4,095 に飽和し、指数を引き、分子と分母から丸めた出力を得るまで一致する。最初の行は V だけで計算できる。Q と K が符号付き24ビット、ヘッド幅128なら |D| < 2⁵⁴。受け取る整数にもこの制限を課せば、同じ素体の元になる2候補は一致する。符号付き7バイトを用いた。[Lean の F0323–F0327](../Akita/ScoreBridge.lean)。
+Set Dᵢ₀=0. Integer differences between the maximum and each score stay unchanged. Results agree through flooring the difference divided by 2²⁰, saturating at 4,095, looking up the exponential and computing the rounded output from numerator and denominator. The first row needs only V. With signed 24-bit Q and K and head width 128, |D| < 2⁵⁴. Imposing this restriction on received integers too makes any two candidates representing the same prime field element identical. We used seven signed bytes. See [F0323–F0327 in Lean](../Akita/ScoreBridge.lean).
 
-[再現用の計算](../../bench/akita-opening-chain/research/qwen-fold/bridges.py)と[結果](../../bench/akita-opening-chain/results/qwen3-fold/bridges.csv)。[検証用アーカイブ](../../bench/akita-opening-chain/results/qwen3-fold/mlp.tar.xz)に収録した2件の公開値は rows、aligned、pair でも同一。下表は非線形演算を証明する追加のメッセージを含まない。
+See the [reproduction calculation](../../bench/akita-opening-chain/research/qwen-fold/bridges.py) and [results](../../bench/akita-opening-chain/results/qwen3-fold/bridges.csv). The public values of the two cases in the [verification archive](../../bench/akita-opening-chain/results/qwen3-fold/mlp.tar.xz) are identical across rows, aligned and pair. The table excludes additional messages proving nonlinear operations.
 
-|公開するデータ、バイト|日本語 T=26|英語 T=27|
+|Public data, bytes|Japanese T=26|English T=27|
 |---|---:|---:|
-|現在の補助値の合計|9,059,096|9,411,176|
-|うち埋め込みと勝者|53,292|55,332|
-|うち Q と K|4,529,776|4,707,392|
-|うち V、O、down|4,476,028|4,648,452|
-|入れ替えるスコア差|1,019,200|1,100,736|
-|正規化用の二乗和を加える場合|139,776|145,152|
-|入れ替え後、二乗和込みの補助値|5,688,296|5,949,672|
-|現在の補助値を zlib で圧縮|7,709,623|8,013,171|
-|入れ替え後の補助値を同じ方式で圧縮|4,477,127|4,669,131|
+|Current auxiliary total|9,059,096|9,411,176|
+|Of which embeddings and winners|53,292|55,332|
+|Of which Q and K|4,529,776|4,707,392|
+|Of which V, O, down|4,476,028|4,648,452|
+|Replacement score differences|1,019,200|1,100,736|
+|Optional sums of squares for normalization|139,776|145,152|
+|Replacement auxiliary values including sums of squares|5,688,296|5,949,672|
+|Current auxiliary values compressed with zlib|7,709,623|8,013,171|
+|Replacement auxiliary values compressed identically|4,477,127|4,669,131|
 
-2件の補助値では Q と K が50.01%。差に変えるだけなら38.53%減り、後述の二乗和を加えると36.99%減る。可逆圧縮だけの対照は依頼ごとに zlib 1.2.12、レベル6で復号を照合した。圧縮した状態で比べると41.83%減る。スコア差の絶対値の最大は310,717,924と345,979,661だった。全入力が32ビットに収まる根拠にはならない。
+Q and K account for 50.01% of auxiliary values across both requests. Switching to differences alone saves 38.53%, or 36.99% including the sums of squares below. The lossless compression control checked decompression per request using zlib 1.2.12 at level 6. Comparing compressed data gives a 41.83% reduction. Maximum absolute score differences were 310,717,924 and 345,979,661. This does not establish that 32 bits suffice for every input.
 
-- 28層×16ヘッド×2件で全ての表の添字、指数と計3,039,232個の Attention 出力が一致した。各層の元の入力を固定し、正規化の丸めを省いて回転の後に一度だけ丸める対照では、共有鍵を1回だけ数えて448,341個の Q/K 成分、1,823個の添字、449個の重み、41,915個の出力が変わった。トークン列が変わる頻度を示す実験ではない。
-- 1層分の差は 56T(T−1) バイト。2バイトの Q,K が 6,144T バイトの場合、T≤110 で小さい。24ヘッド分の二乗和を 192T バイトで加えると T≤107 まで。T=1,024 では差だけで全28層に1,642,561,536バイトかかる。長文には採用しない。[F0326、F0336](../Akita/ScoreBridge.lean)。
+- Across 28 layers × 16 heads × two requests, all table indices, exponentials and 3,039,232 attention outputs matched. A control fixed each layer’s original inputs, skipped rounding at normalization and rounded only once after rotation. Counting shared keys once, this changed 448,341 Q/K components, 1,823 indices, 449 weights and 41,915 outputs. The experiment gives no frequency for token sequence changes.
+- Differences take 56T(T−1) bytes per layer. Against two-byte Q,K at 6,144T bytes, differences are smaller for T≤110. Including sums of squares for 24 heads at 192T bytes lowers this to T≤107. At T=1,024 differences alone cost 1,642,561,536 bytes across all 28 layers. We exclude this approach for long text. See [F0326 and F0336](../Akita/ScoreBridge.lean).
 
-## 差の検査で重い積を繰り返さない条件
+## Conditions for avoiding repeated expensive products in the difference check
 
-片側の検証者が D を受け取る。誤差行列が固定された後に、層、ヘッド、質問位置をまとめた各行の独立係数 aᵢ と、共通の鍵位置の独立係数 bⱼ を一様な体から引く。因果範囲外と先頭列の誤差を0とする。非零な誤差を見逃す確率は、この検査に限定すると 2/q 以下。q は体の大きさ。両側を同じ乱数ベクトルにしてはいけない。ここでの係数を少数の等値多項式の重みに変えると、同じ次数の議論は使えない。
+One side’s verifier receives D. After fixing the error matrix, draw independent coefficients aᵢ uniformly from the field for each row combining layer, head and query position, and independent coefficients bⱼ for shared key positions. Set errors outside the causal region and in the first column to 0. For this check alone the probability of missing a nonzero error is at most 2/q, where q is the field size. Draw the two random vectors independently. Do not reuse one vector for both axes. Replacing these coefficients with weights of a few equality polynomials would invalidate the same degree argument.
 
-層とヘッドを固定して書くと、検査の右辺は
+For a fixed layer and head the check takes the form
 
 `Σᵢ aᵢ Σⱼ≤ᵢ bⱼ Dᵢⱼ = Σᵢ,ₕ aᵢ qᵢₕ Pᵢₕ,   Pᵢₕ = Σⱼ≤ᵢ bⱼ (kⱼₕ−k₀ₕ)`
 
-となる。h はヘッド内の成分。右辺に必要なベクトルの積和は O(Td)、d はヘッド幅。左辺の O(T²) 個の公開値の参照、トレースの生成、V の加重平均は残る。sumcheck の終端で P に対する行と成分の係数が uᵢ,vₕ になれば
+Here h indexes components within a head. The right side needs O(Td) vector multiply-adds for head width d. The left side still reads O(T²) public values, and trace generation and weighted averaging of V remain. If the terminal sumcheck coefficients for rows and components of P are uᵢ,vₕ, then
 
-`wⱼ = bⱼ Σᵢ≥ⱼ uᵢ,   Σᵢ,ₕ uᵢ vₕ Pᵢₕ = Σⱼ,ₕ (wⱼ−[j=0]Σₗwₗ) vₕ kⱼₕ`。
+`wⱼ = bⱼ Σᵢ≥ⱼ uᵢ,   Σᵢ,ₕ uᵢ vₕ Pᵢₕ = Σⱼ,ₕ (wⱼ−[j=0]Σₗwₗ) vₕ kⱼₕ`.
 
-従って P を別途コミットする必要はなく、元の K に対する線形主張になる。右辺が Akita で直接開ける1点とは限らない。追加の帰着、必要な拡大体の表、公開係数を引く費用は未計測。[F0328–F0330](../Akita/ScoreBridge.lean)で一般のマスクに対して証明し、再現用の整数比較は固定した符号で両式を全896ヘッド分照合した。
+Thus P needs no separate commitment and yields a linear claim on original K. The right side need not be a single point directly openable by Akita. Costs of extra reduction, required extension field tables and drawing public coefficients remain unmeasured. [F0328–F0330](../Akita/ScoreBridge.lean) prove the identities for general masks. The reproducible integer comparison checked both equations with fixed signs for all 896 heads.
 
-## 追加で証明する整数関係
+## Additional integer relations to prove
 
-[元の余り](I0079-packed.md)を使う。x は射影後に10ビット丸めた値、y は正規化後、z は回転後。各128成分の二乗和 U を 0…2⁵³ に制約し、公開すると root = ⌊√(32U+4295)⌋ と s = ⌊(2³¹+root)/(2root)⌋ を検証者が整数で計算できる。各成分について
+Use the [original remainder](I0079-packed.md). Let x be the value after projection and 10-bit rounding, y after normalization and z after rotation. Restrict the sum of squares U of each 128 components to 0…2⁵³ and publish it so the verifier can compute root = ⌊√(32U+4295)⌋ and s = ⌊(2³¹+root)/(2root)⌋ in integers. Each component satisfies
 
 `x g s + 2²³ = 2²⁴ y + r,   R y + 8 = 16 z + t`
 
-を満たす。g は登録した利得、R は2成分に作用する Q4 の行列。0≤r<2²⁴、0≤t<16、x,y,z は符号付き24ビット。利得の絶対値は98,816以下、s≤16,519,105、位置回転の係数の絶対値は16以下。このとき二乗和、正規化、回転の等式は素体から整数へ戻せる。特に正規化の分子は単純な上界が法の半分を超えるため、両辺の差を直接抑えた。
+Here g is the registered gain and R a Q4 matrix acting on two components. Require 0≤r<2²⁴, 0≤t<16 and signed 24-bit x,y,z. Absolute gain is at most 98,816, s≤16,519,105 and absolute positional rotation coefficients at most 16. These conditions lift the sum of squares, normalization and rotation equalities from the prime field to integers. In particular, a simple bound on the normalization numerator exceeds half the modulus, so we bounded the difference between the two sides directly.
 
-余りの範囲と二乗和を示すだけでは足りない。射影結果が0で余り0なら、体の上で 1024x=512 を満たす x=1/2 がある。これが4成分、残りが0なら U=1 であり、正しい U=0 と同じ root=65 になる。商を整数として拘束する別の条件が要る。[F0331–F0334](../Akita/ScoreBridge.lean)。
+Proving remainder ranges and sums of squares alone is insufficient. With projection result 0 and remainder 0, x=1/2 satisfies 1024x=512 in the field. Four such components with all others 0 give U=1 and the same root=65 as the correct U=0. A separate condition must bind the quotient to an integer. See [F0331–F0334](../Akita/ScoreBridge.lean).
 
-単純に x,y,z に8桁ずつ、r に8桁、t に2桁を追加する場合は1成分34桁。既存の射影用の4桁は重複計上しない。新たに必要な表は日本語76,038,144セル、英語78,962,688セル。3ビットで詰めて合計55.43 MiB。別々に 2²⁴ セルずつに切り上げると各5枚で60 MiB。この案で消える公開値は合計6,832,304バイト。保存するデータ、配信量、証明用メモリは別の指標であり、実測した時間やピークではない。
+Simply adding eight digits each for x,y,z, eight for r and two for t gives 34 digits per component. Avoid double-counting the four existing projection digits. Additional tables require 76,038,144 cells for Japanese and 78,962,688 for English. Packed at three bits they total 55.43 MiB. Rounding each up separately to multiples of 2²⁴ cells gives five tables each and 60 MiB total. This design removes 6,832,304 bytes of public values in total. Stored data, delivery volume and proof memory are distinct metrics. These figures measure neither runtime nor peak usage.
 
-[I0106](I0106-pair.md)で使った1件あたりの 255/q に 2/q を単純加算するだけでも 2⁻¹²⁰ を超える。[F0335](../Akita/ScoreBridge.lean)はこの算定を確認した。開示と整数検査の合成は未証明。差だけを受け入れる検証器は作らず、現行の検証を維持した。検討する価値があるのは、丸めの結果を変えずに y の表を省ける条件である。
+Even simply adding 2/q to the per-request 255/q used in [I0106](I0106-pair.md) exceeds 2⁻¹²⁰. [F0335](../Akita/ScoreBridge.lean) confirms this calculation. Composition of openings and integer checks remains unproved. We kept current verification and did not build a verifier accepting differences alone. The question worth investigating is when the y table can be omitted without changing rounding results.

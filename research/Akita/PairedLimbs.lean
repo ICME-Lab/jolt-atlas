@@ -18,6 +18,7 @@ def bit (x : F) := x = -1 ∨ x = 0
 /--
 id: F0394
 from: [I0115]
+keywords: [paired high limbs, four-symbol encoding, range polynomial]
 
 The existing four-symbol range polynomial has precisely the permitted roots.
 -/
@@ -27,6 +28,7 @@ theorem roots (u : F) : vanishes u = 0 ↔ u = 0 ∨ u = 1 ∨ u = 2 ∨ u = 3 :
 /--
 id: F0395
 from: [I0115, F0394]
+keywords: [paired high limbs, four-symbol encoding, signed decoding]
 
 Encoding two signed high limbs and decoding the local cell recovers both limbs.
 -/
@@ -38,6 +40,7 @@ theorem decode (h : (6 : F) ≠ 0) (x y : F) (a : bit x) (b : bit y) :
 /--
 id: F0396
 from: [I0115, F0394, F0395]
+keywords: [paired high limbs, four-symbol encoding, binary representation]
 
 Every allowed cell has a signed binary explanation, including for dishonest witnesses.
 -/
@@ -64,6 +67,7 @@ theorem allowed (h : (6 : F) ≠ 0) (u : F) (a : vanishes u = 0) :
 /--
 id: F0397
 from: [I0115]
+keywords: [paired high limbs, four-symbol encoding, centered octal]
 
 The physical cell is already a centered octal Akita digit.
 -/
@@ -73,6 +77,7 @@ theorem short (x y : ℤ) (a : x = -1 ∨ x = 0) (b : y = -1 ∨ y = 0) :
 /--
 id: F0398
 from: [I0115, F0395]
+keywords: [paired high limbs, four-symbol encoding, weighted terms]
 
 Combine the two independently weighted linear terms using a single cubic and one linear term.
 -/
@@ -84,6 +89,7 @@ theorem weight (u a b : F) :
 /--
 id: F0399
 from: [I0115, F0395, F0398]
+keywords: [paired high limbs, four-symbol encoding, cubic transfer]
 
 Recover the weighted sum for arbitrary operation, token and column selectors.
 -/
@@ -98,6 +104,7 @@ theorem transfer {I : Type*} (s : Finset I) (x y a b : I → F) (h : (6:F) ≠ 0
 /--
 id: F0400
 from: [I0115, F0399]
+keywords: [paired high limbs, four-symbol encoding, interpolation counterexample]
 
 Applying extraction to an interpolated cell can change the claimed value.
 -/
@@ -107,6 +114,7 @@ theorem notAffine :
 /--
 id: F0401
 from: [I0115, F0395]
+keywords: [paired high limbs, four-symbol encoding, degree lower bound]
 
 On this encoding no quadratic gives the high limb on all four symbols in odd characteristic.
 -/
@@ -128,6 +136,7 @@ private theorem times {p q : F[X]} {a b : ℕ} (x : p.natDegree ≤ a) (y : q.na
 /--
 id: F0402
 from: [I0115, F0228, F0398]
+keywords: [paired high limbs, four-symbol encoding, degree budget]
 
 The cubic transfer and gated four-symbol test fit the existing individual degree bound.
 -/
@@ -147,6 +156,7 @@ theorem cap (u a b w : F[X]) (hu : u.natDegree ≤ 1) (ha : a.natDegree ≤ 1)
 /--
 id: F0403
 from: [I0115, I0111]
+keywords: [paired high limbs, four-symbol encoding, table capacity]
 
 All admissible requests fit three low-limb tables and three expanded gate tables.
 -/
@@ -157,6 +167,7 @@ theorem capacity (T R : ℕ) (ht : T ≤ 27) (hr : R ≤ 12) :
 /--
 id: F0404
 from: [I0115, F0403]
+keywords: [paired high limbs, four-symbol encoding, token address]
 
 The token and layer index fits the three pieces and recovers both original indices.
 -/
@@ -176,6 +187,7 @@ theorem fits (l t T : ℕ) (hl : l < 28) (ht : t < T) (hT : T ≤ 27) :
 /--
 id: F0405
 from: [I0115, F0392]
+keywords: [paired high limbs, four-symbol encoding, shared shift]
 
 The new right-hand layout also shares a sign and a shift across adjacent coefficients.
 -/

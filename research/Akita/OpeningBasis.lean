@@ -13,6 +13,7 @@ def slots (b : ℕ) := limbs b * leaves b
 /--
 id: F0441
 from: [I0121]
+keywords: [opening basis, digit width, limb capacity]
 
 Capacities just below and at the full-width limb count straddle the number of field values.
 -/
@@ -23,6 +24,7 @@ theorem tight (b : ℕ) (lo : 3 ≤ b) (hi : b ≤ 6) :
 /--
 id: F0442
 from: [I0121, F0441]
+keywords: [opening basis, digit width, injective encoding]
 
 An injective code for every base-field element cannot use fewer fixed-width digits.
 -/
@@ -38,6 +40,7 @@ theorem width (b n : ℕ) (lo : 3 ≤ b) (hi : b ≤ 6)
 /--
 id: F0443
 from: [I0121, F0101, F0441]
+keywords: [opening basis, digit width, quartic leaves]
 
 Reflected quartic leaf counts and logical leaf slots for a full-width field element.
 -/
@@ -50,6 +53,7 @@ theorem groups (b : ℕ) (lo : 3 ≤ b) (hi : b ≤ 6) :
 /--
 id: F0444
 from: [I0121, F0443]
+keywords: [opening basis, digit width, word count]
 
 Widening the digit reduces the number of words but increases logical quartic slots.
 -/
@@ -68,6 +72,7 @@ def upper : ℤ := 7*span
 /--
 id: F0445
 from: [I0121]
+keywords: [opening basis, digit width, symmetric representative]
 
 A canonical symmetric representative can exceed the positive balanced hexadecimal limit.
 -/
@@ -77,6 +82,7 @@ theorem centered :
 /--
 id: F0446
 from: [I0121, F0445]
+keywords: [opening basis, digit width, modulus correction]
 
 One modulus correction suffices for the asymmetric 16-digit interval.
 -/
@@ -92,6 +98,7 @@ theorem representative (x : ℤ) (h : 0 ≤ x ∧ x < p) :
 /--
 id: F0447
 from: [I0121, F0446]
+keywords: [opening basis, digit width, balanced hexadecimal]
 
 Every integer in the consecutive balanced hexadecimal interval admits the requested expansion.
 -/
@@ -125,6 +132,7 @@ theorem balanced (d : ℕ) (x : ℤ)
 /--
 id: F0448
 from: [I0121, F0446, F0447]
+keywords: [opening basis, digit width, field encoding]
 
 Sixteen signed hexadecimal digits suffice modulo the base-field modulus.
 -/
@@ -142,6 +150,7 @@ theorem fieldDigits (x : ℤ) (h : 0 ≤ x ∧ x < p) :
 /--
 id: F0449
 from: [I0121, F0356]
+keywords: [opening basis, digit width, retained cost]
 
 Under the fixed W outer profile this one term exceeds 33 percent of the original root.
 -/

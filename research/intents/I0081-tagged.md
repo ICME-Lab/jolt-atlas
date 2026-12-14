@@ -1,14 +1,15 @@
 ---
 id: I0081
 from: [I0009, I0029, I0070, I0078, I0079, I0080, F0118, F0164, F0168]
+keywords: [shared challenges, tagged errors, sumcheck soundness, statistical distance, Akita transcript]
 ---
 
-# 同じ行乱数を共有する複数の誤りをどの確率で見落とすか
+# How likely are we to miss multiple errors sharing the same row challenge?
 
-[Lean の局所評価](../Akita/Tagged.lean)。最初の誤差表を D と W と補助値で先に固定する。各表の座標を共通の座標に単射で割り当て、表ごとに独立な係数を一つ掛ける。他の係数を0にして誤った表の Boolean 点を選べるので、混合は零多項式にならない。全次数の上限は最大の表の変数数 d に1を足したもの。同一表内の二つの独立な軸を同じ座標にしてはいけない。
+See the [local bound in Lean](../Akita/Tagged.lean). Fix the initial error tables in advance through D, W and the auxiliary values. Map each table’s coordinates injectively into the common coordinates and multiply each table by an independent coefficient. We can set all other coefficients to 0 and select a Boolean point witnessing an error in one table, so the mixture is a nonzero polynomial. Its total degree is at most the largest table’s variable count d plus 1. Two independent axes within one table must never share a coordinate.
 
-続く各ラウンドでは過去の乱数に適応してよい。偽の和が真に戻るなら非零の差多項式の根を引いたことになる。短い和を途中で引くには、その値を後で必ず同じ点で拘束する。正しい開示を仮定すると、n ラウンドで各次数9なら初段との合計は (d+1+9n)/q。q=(2⁶⁴−59)²。
+Each subsequent round may adapt to earlier challenges. A false sum can become true only by drawing a root of a nonzero difference polynomial. Subtracting a short sum partway through requires binding its value later at exactly the same point. Assuming correct openings, n rounds of degree 9 each give a combined bound including the initial stage of (d+1+9n)/q. Here q=(2⁶⁴−59)².
 
-[Akita の乱数変換の仕様](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-transcript/src/proof_stream.rs#L685-L723)の1メッセージ当たり 2⁻¹⁶¹ を加算する。第1層の実験では d=n=21 で 211/q+25/2¹⁶¹。最大24変数でも 241/q+28/2¹⁶¹ は 2⁻¹²⁰ 未満。[上限の確認](../Akita/Tiled.lean)。30個の係数を1回の呼出しで引く。桁の幅の判定は2²⁴セルまで非負の総和が268,435,456以下と別に検査した。
+Add 2⁻¹⁶¹ per message under [Akita’s challenge conversion specification](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-transcript/src/proof_stream.rs#L685-L723). The first-layer experiment has d=n=21, giving 211/q+25/2¹⁶¹. Even at 24 variables, 241/q+28/2¹⁶¹ is below 2⁻¹²⁰. See the [bound check](../Akita/Tiled.lean). Draw 30 coefficients in one call. For the digit width test, we separately verified that the nonnegative sum is at most 268,435,456 for up to 2²⁴ cells.
 
-対話型の算術部分の評価である。Fiat–Shamir の試行回数、固定表を抽出できる条件、Akita の計算量的仮定、実装と数式の一致はこの数に含まれない。
+This bounds the interactive arithmetic component. It excludes Fiat–Shamir attempts, conditions for extracting fixed tables, Akita’s computational assumptions and agreement between the implementation and equations.

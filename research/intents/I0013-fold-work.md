@@ -1,8 +1,9 @@
 ---
 id: I0013
 from: [I0008, I0010, I0012]
+keywords: [Fold, recursive proving, digit decomposition, peak memory, proof size]
 ---
 
-# Foldはどの計算そのものを削減できるか
+# Which computations can Fold actually eliminate?
 
-検討案32。省ける走査と共有する再帰処理から、追加される桁分解、拘束、再読込を差し引く。証明サイズ、検証時間、証明者の計算、ピークメモリについて別々に成立条件を求める。
+Proposal 32. Deduct the costs of extra digit decomposition, binding, and rereading from the savings on scans and shared recursive work. Find separate conditions for reducing proof size, verification time, prover computation, and peak memory use.

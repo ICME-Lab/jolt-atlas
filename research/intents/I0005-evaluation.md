@@ -1,8 +1,9 @@
 ---
 id: I0005
 from: [I0001, I0004]
+keywords: [soundness, false acceptance, proof composition, storage costs]
 ---
 
-# 構成全体の健全性と費用をどう判定するか
+# How should we assess soundness and cost for the whole construction?
 
-同じ公開入力、出力、独立検証の範囲を定めて比較する。誤受理の上界、計算量、保存量、実測の区別を保つ。100〜120 bitを含めた検討では合成後の根拠を示す。
+Use the same public inputs, outputs, and scope of independent verification for each comparison. Distinguish upper bounds on false acceptance, computational complexity, storage requirements, and measurements. For targets including 100–120 bits, justify the bound after composition.

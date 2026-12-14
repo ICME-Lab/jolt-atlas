@@ -1,38 +1,39 @@
 ---
 id: I0068
 from: [I0019, I0020, I0024, I0052, I0060, I0065, I0067, F0081, F0082, F0083, F0099]
+keywords: [Akita, 4-bit digits, range checks, product tree, linear coefficient, lookup, LUT, Shout]
 ---
 
-# 4 bit値そのものをAkitaの1係数に置き、範囲検査から表引きの値も取り出せるか
+# Can we store a 4-bit value directly in one Akita coefficient and extract lookup values from the range check?
 
-[Akita §4.1、§6.1、Remark 10.24](https://opencryptology.org/2026/1983/text)では、元の表の形、次の再帰証人を走査する桁検査、衝突の評価に使える保証を分けている。元の入力を小さいと宣言するだけでは、LLM が必要とする値域を証明できない。ここでは §6.1 の x と −x−1 の組を、推論の値域と表引きにも使う。元の表に対する検査を明示的に追加し、再帰証人の検査も残す。
+[Akita §4.1, §6.1, Remark 10.24](https://opencryptology.org/2026/1983/text) distinguishes the form of the original table, digit checks scanning the next recursive witness, and guarantees usable in collision analysis. Declaring the original input small does not prove the ranges required by the LLM. Here we also use the pairing of x and −x−1 from §6.1 for inference ranges and lookups. Explicitly add checks on the original table and retain the recursive witness checks.
 
-公開の幅 b が1〜4なら n = 2^(b−1)、鍵 d を x = d − n として1係数で保持する。s = x(x+1)、αⱼ = j(j+1) とする。許される x は j と −j−1 の組で、0 ≤ j < n。整数の本体は x + n として線形に読める。上位の狭い桁には同じ式の短い積を使う。アドレスが複数の桁にまたがるときは元の結合式を残す。
+For public width b from 1 to 4, set n = 2^(b−1) and store key d in 1 coefficient as x = d − n. Let s = x(x+1), αⱼ = j(j+1). Allowed x values form pairs j and −j−1 for 0 ≤ j < n. Read the integer itself linearly as x + n. For narrower high digits, use shorter products of the same form. Keep the original combination formula for addresses spanning several digits.
 
-## 積の1次係数を使う方法
+## Using the linear coefficient of a product
 
-[Lean の証明](../Akita/DigitTree.lean)では標数 p ≥ 2n の体、非零の行重み w と任意の鍵ごとの関数 f を考えた。Dⱼ = Πₖ≠ⱼ (αⱼ−αₖ) とすると、分母の各項は非零になる。
+The [Lean proof](../Akita/DigitTree.lean) considers a field of characteristic p ≥ 2n, nonzero row weight w, and an arbitrary function f on keys. With Dⱼ = Πₖ≠ⱼ (αⱼ−αₖ), every factor in the denominator is nonzero.
 
 ```
 hⱼ(x) = ((x+j+1) f(n+j) + (j−x) f(n−1−j)) / (w (2j+1) Dⱼ)
 P(t)  = w Πⱼ (s−αⱼ + t hⱼ(x))
 ```
 
-定数項が0となるのはちょうど許される x のとき。その場合、積のうち t = 0 で消える因子は一つなので、1次係数にはその因子を選んだ項だけが残る。他の因子は Dⱼ となり、分母と打ち消し合って正確に f(d) を取り出せる。パディングは先頭の因子を x とし、残りを1とする。通常の数値読出しは別の線形項に残し、hⱼ への変換を省ける。
+The constant term vanishes exactly for admissible x. In that case only one factor vanishes at t = 0, so only the term selecting that factor contributes to the linear coefficient. The other factors give Dⱼ, canceling the denominator to recover exactly f(d). For padding, set the first factor to x and the rest to 1. Ordinary numeric reads can remain in a separate linear term, avoiding conversion to hⱼ.
 
-## 全行を一つの開示に帰着する
+## Reducing all rows to one opening
 
-1. Akita で x を固定する。行配置、幅、各主張を確定後に独立な係数で混合する。ランダムな行点の等値重みを w とし、ここでは点の各成分から0と1を除く。Boolean 行上の w の逆数は、ビットごとの因子を反転して生成できる。
-2. 各行の P に t 倍の数値読出しを加えて足す。定数項を0、1次係数を公開の混合目標値とする。2次から8次までの7個を証明者が送ってから t を選ぶ。実際の定数項か1次係数が相違する場合、正しい評価と一致し得る t は高々8個である。
-3. 数値読出しの合計を分け、残りの積を2分木にする。各段の親を子2個の積に帰着し、同じ行点での左右の値を送ってから新しい1ビット分の評価点で混ぜる。8葉なら3段である。各段の積は Boolean 上で計算し、その表の多重線形評価を次の検査で拘束する。
-4. 葉の要求は公開係数の二次式の総和となる。数値読出しの主張を新しい係数で混ぜ、最後の3次の sumcheck で x の1点だけに帰着する。各係数は Boolean 上でまとめてから多重線形に拡張する。逆重みや積を非 Boolean 点で先に計算すると式が変わる。
+1. Fix x with Akita. After settling the row layout, widths, and claims, mix them with independent coefficients. Let w be the equality weight at a random row point, excluding 0 and 1 from each coordinate here. On Boolean rows we can generate the reciprocal of w by inverting the factors for each bit.
+2. Add t times the numeric read to each row's P and sum. Set the constant term to 0 and the linear coefficient to the public mixed target. Choose t after the prover sends the 7 coefficients of degrees 2 through 8. If the actual constant or linear coefficient differs, at most 8 values of t can agree with the correct evaluation.
+3. Separate the numeric read total and arrange the remaining product in a binary tree. At each level reduce the parent to the product of 2 children, send left and right values at the same row point, then mix them at a fresh evaluation point for 1 bit. With 8 leaves there are 3 levels. Compute products on the Boolean cube at each level and bind the multilinear evaluation of the resulting table in the next check.
+4. The leaf claim is a sum of quadratics with public coefficients. Mix in the numeric read claim with a fresh coefficient and reduce to just 1 point of x by a final cubic sumcheck. Combine coefficients on the Boolean cube before extending them multilinearly. Computing inverse weights or products first at non-Boolean points changes the equation.
 
-2番の数え上げは、集計後の相違を仮定する。行の相殺、混合係数による相殺、他の sumcheck と Akita の誤りは別途必要である。ここでは各行の正しい等式、集計、1変数の多項式の一致点数までを形式化した。
+The count in step 2 assumes a discrepancy after aggregation. Account separately for cancellation between rows, cancellation due to mixing coefficients, other sumchecks, and Akita errors. Here we formalized the correct identities for each row, their aggregation, and the number of agreement points of univariate polynomials.
 
-## 検査と弱点
+## Checks and limitations
 
-[計算記録](../../bench/akita-opening-chain/results/qwen3-digit-tree.csv)は p = 2⁶⁴ − 59、128行のうち113行を使用した。幅は1〜4を反復した。数値のみ、13行ごとに任意の表引きを加えたもの、全使用行に表引きを加えたものを、Python の random.Random(4728179 + seed) の8通りで調べた。各ラウンドで標本点0、2、3を送り1を復元する。ハッシュは上位係数、分離した数値合計、ラウンドの標本値、各段の左右の値、最後の開示値の順に送ったものを little-endian 64 bit で連結した記録。数値のみの場合は最初の二つを省く。
+The [computation record](../../bench/akita-opening-chain/results/qwen3-digit-tree.csv) used p = 2⁶⁴ − 59 with 113 of 128 rows active. Widths cycled from 1 to 4. We tested numeric reads alone, an arbitrary lookup added every 13 rows, and lookups added to every active row, using 8 variants of Python's random.Random(4728179 + seed). Each round sends samples at 0, 2, 3 and recovers the value at 1. The hash records the transmitted higher coefficients, separate numeric total, round samples, left and right values at each level, and final opening value concatenated in that order as little-endian 64-bit values. Numeric-only cases omit the first two.
 
-正常24件で、最終的な1点を直接計算した結果と一致した。範囲外、短い桁の逸脱、パディング、鍵、木の値、方向、正規化、上位係数、主張、最終メッセージと開示の変更を含む272件で相違を検出した。t を先に決める対照では偽の目標値に合わせて2次係数だけを調整すると16件全てが通った。検査は有限体上の代数的な再生で、実際のトランスクリプトや PCS の検証を含まない。
+All 24 valid cases agreed with direct computation at the final point. We detected discrepancies in 272 cases including out-of-range inputs, narrow digit violations, and changes to padding, keys, tree values, directions, normalization, higher coefficients, claims, final messages, and openings. In the control fixing t first, adjusting only the quadratic coefficient to fit a false target let all 16 cases pass. These checks replayed the algebra over a finite field without actual transcript or PCS verification.
 
-この構成は上位係数を作る走査が増え、2分木と葉の検査に合計で約8行分のペア処理が必要になる。任意の読出しが少ない場合でも、元からの疎な Shout に対して有利とは限らない。[Akita が使う2分岐と4分岐の積](https://opencryptology.org/2026/1983/text)を保ったまま、上位係数を送る段そのものを省けるかを次に検討する。
+This construction adds a scan for the higher coefficients, and checking the binary tree and leaves takes roughly 8 rows' worth of pair processing in total. Even with few arbitrary reads it may offer no advantage over the already sparse Shout. Next investigate eliminating the stage that sends higher coefficients while retaining [Akita's binary and four-way products](https://opencryptology.org/2026/1983/text).

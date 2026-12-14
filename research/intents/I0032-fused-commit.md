@@ -1,8 +1,9 @@
 ---
 id: I0032
 from: [I0007, I0031]
+keywords: [fused commitment, quantization, GPU memory traffic, digit decomposition]
 ---
 
-# 推論とコミットメントの変換を一度にできるか
+# Can we perform inference and commitment conversions in a single pass?
 
-検討案18。推論が確定させた値を量子化して書く時点でコミットに必要な桁が揃うか。再読込を含めてGPUメモリの往復を数える。
+Proposal 18. Are all the digits needed for commitment available when we quantize and write the values finalized by inference? Count round trips to GPU memory, including rereads.

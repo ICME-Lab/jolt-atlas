@@ -1,8 +1,9 @@
 ---
 id: I0009
 from: [I0005, I0006]
+keywords: [Akita, soundness composition, extraction, response shortness, model identity]
 ---
 
-# 推論からAkitaの受理までの健全性をどう合成するか
+# How does soundness compose from inference through acceptance by Akita?
 
-検討案28。整数の意味、モデル同一性、各帰着、応答の短さ、抽出、乱数の依存関係を追う。最初の偽の主張がどこで検出されるか。共有部分の失敗と各依頼の失敗をどう数えるか。
+Proposal 28. Trace integer semantics, model identity, each reduction, response shortness, extraction, and dependencies among random draws. Where is the first false claim detected? How should we count failures in the shared part and failures for individual requests?

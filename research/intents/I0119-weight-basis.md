@@ -1,15 +1,16 @@
 ---
 id: I0119
 from: [I0001, I0086, I0099, I0103, I0104, I0111, I0116, I0117, I0118, F0180, F0202, F0406, F0407, F0410]
+keywords: [weight projection, shared QKV inputs, sparse factorization, quadratic sumcheck, down projection, verifier memory]
 ---
 
-# 重みの検査では同じ入力への射影を何回計算すべきか
+# How often should weight checks project onto the same input?
 
-[Sable](https://arxiv.org/pdf/2611.14083#page=14) は QKV 行列で共通の入力を使う。[FlashProve の検査](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/protocol.md#L157-L179) でも重みへの多数の式をまとめ、依頼内の縮約とバッチ用の式を切り分けている。[F0180](../Akita/Tiled.lean) は行を先に決めた後の式を与える。ここで調べるのは、[全ての重みの開示](I0111-columns.md) と、後から係数が変わる down を残しながら、最初の10ラウンドの計算と記憶を減らせる条件である。
+[Sable](https://arxiv.org/pdf/2611.14083#page=14) shares inputs across QKV matrices. [FlashProve’s checks](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/protocol.md#L157-L179) also combine many weight equations and distinguish within-request reduction from batching equations. [F0180](../Akita/Tiled.lean) gives the expression after fixing rows first. We investigate when we can reduce computation and storage in the first 10 rounds while retaining [openings of all weights](I0111-columns.md) and down coefficients that change later.
 
-## 係数を展開しない
+## Avoid expanding coefficients
 
-行を固定した重みの第 t 区画を W[t,k]、その係数を X[t,k] と書く。k は1,024列。係数を次の疎な形にする。
+Write W[t,k] for tile t of the row-fixed weights and X[t,k] for its coefficients. There are 1,024 columns k. Use this sparse factorization.
 
 ```
 X[t,k] = Σb U[t,b] V[b,k]
@@ -17,45 +18,43 @@ Y[b,k] = Σt U[t,b] W[t,k]
 Σt W[t,k] X[t,k] = Σb Y[b,k] V[b,k]
 ```
 
-列 k を折る途中の任意の点でも、U が列に依存しなければ両側が等しい。V は各層の QKV に共通の1本、O の前半と後半に2本、gate と up に共通の1本。全語彙に1本、埋め込みの列選択に1本。合計28×4+2=114本。149個の語彙区画には入力 ID が指す行の追加項が重なり得る。同じ ID や同じ区画の寄与は全て加える。独立な入力ベクトルの数が厳密に114であるとは仮定しない。
+Both sides agree at any intermediate point while folding column k if U is independent of the column. V uses one vector shared by QKV in each layer, two for the first and second halves of O and one shared by gate and up. Add one for the entire vocabulary and one for embedding column selection. The total is 28×4+2=114. Additional terms for rows addressed by input IDs may overlap the 149 vocabulary tiles. Sum all contributions from repeated IDs or tiles. We do not assume exactly 114 independent input vectors.
 
-第10ラウンド後に V の評価値から区画ごとの係数 X を復元し、空き区画を取り除く。第4ラウンドで [Akita の部分評価](I0103-aligned.md) を得るために元の W は必要である。down の84個の係数は第10ラウンド後に決まり、以降は区画自体も混ざる。Y のみを保存するとこれらを回収できない。区画の全てを捨てる仮説も反例で調べる。
+After round 10 recover each tile’s X coefficients from V evaluations and remove empty tiles. The original W is needed for [Akita partial evaluations](I0103-aligned.md) in round 4. The 84 down coefficients become fixed after round 10 and subsequent rounds also mix tiles. Keeping only Y prevents recovery of these values. We test the hypothesis of discarding every tile with counterexamples as well.
 
-## 比較対象
+## Comparisons
 
-9点で独立に計算する従来の方法に加え、[F0202](../Akita/WordFold.lean) の既存の2次式で3係数だけ作る方法を対照とする。その上で114本にする場合の初回の Y の生成、毎回の Y と V の更新、最後の復元も含める。V を読むだけの検証者のメモリも、重みの全てを読む証明者と分けて考える。
+Alongside the original method computing 9 points independently, use a control forming just 3 coefficients with the existing quadratic in [F0202](../Akita/WordFold.lean). For the 114-vector method include initial Y construction, each update of Y and V and final reconstruction. Consider memory for a verifier reading only V separately from a prover reading all weights.
 
-## 残すものと捨てるもの
+## What to retain and discard
 
-[Lean の F0431〜F0440](../Akita/WeightBasis.lean) で等式と限界を確認した。後の係数が U の列の線形結合なら、写像の核にある差は見えない。最初に down の行が全て0なら、その行だけが違う2個の W を区別できない。単純な和でも区画軸の後の Fold は決まらない。これが10ラウンドで切り替える理由である。
+[Lean F0431–F0440](../Akita/WeightBasis.lean) verify the identity and its limits. If later coefficients are linear combinations of columns of U, differences in the map’s kernel are invisible. If down rows initially vanish, two W arrays differing only there are indistinguishable. A simple sum also fails to determine the later Fold along the tile axis. This motivates switching after 10 rounds.
 
-1成分16バイトの主配列で、証明者は 608×1024 の X を 114×1024 の V と Y に置き換える。差は6,225,920バイト。検証者は Y も不要で8,093,696バイト減る。疎な係数のリストやアロケータを含めたプロセスのピークとは異なる。実データで疎な項は日本語497個、英語489個。埋め込みが重なる区画はそれぞれ12個と4個だった。
+For main arrays with 16 bytes per component, the prover replaces a 608×1024 X with V and Y of size 114×1024 each, saving 6,225,920 bytes. The verifier also omits Y, saving 8,093,696 bytes. Process peaks additionally include sparse coefficient lists and allocator costs. Actual data had 497 sparse terms for Japanese and 489 for English. Embeddings overlapped 12 and 4 tiles respectively.
 
-## 実証
+## Experimental checks
 
-M3 Pro で [I0118](I0118-small-grid.md) のゲートと [I0117](I0117-low-projection.md) の下位桁を使い、3方式の全6順列で各プロセスが日本語、英語を順に証明した。各方式12件の重み区間と各入力6件の依頼時間の中央値。依頼は登録後の桁の読み込みから書き出しまで。全方式で [開示の詳細記録](I0120-opening.md) も有効にした。時刻は ms。
+On an M3 Pro using [I0118](I0118-small-grid.md) gates and [I0117](I0117-low-projection.md) low digits, we ran all 6 permutations of 3 methods, each process proving Japanese then English. We report median weight intervals across 12 cases per method and median request times across 6 per input. Requests run from post-registration digit loading to file output. All methods enabled [detailed opening logs](I0120-opening.md). Times are in ms.
 
-|方式|重みのラウンド計|日本語|英語|プロセス最大使用量の中央値 B|
+|Method|Total weight rounds|Japanese|English|Median process peak B|
 |---|---:|---:|---:|---:|
-|9点を別々に評価|100.726|1674.368|1571.424|1,600,123,840|
-|3係数、入力を展開|7.006|1575.683|1475.928|1,608,143,872|
-|3係数、入力を共有|3.479|1564.956|1464.127|1,605,497,760|
+|Evaluate 9 points separately|100.726|1674.368|1571.424|1,600,123,840|
+|3 coefficients, expanded inputs|7.006|1575.683|1475.928|1,608,143,872|
+|3 coefficients, shared inputs|3.479|1564.956|1464.127|1,605,497,760|
 
-重み区間での大半の短縮は既知の2次式による。各ラウンドの計測は入力の生成や更新を含まないので、共有化だけによる証明全体の短縮率はこの列からは求められない。証明者全体のピークが減ったとも言えない。検証専用の8ファイルだけを渡した別プロセスでは、元の方式から共有に変えるとピークの中央値が日本語44,385,504から34,587,840バイト、英語44,516,544から36,357,248バイトに下がった。各6回。
+Most of the reduction in weight time came from the known quadratic. Round timings exclude input generation and updates, so this column cannot give the overall proof speedup attributable to sharing alone. We also cannot conclude that overall prover peak memory decreased. In a separate process receiving only 8 verification files, moving from the original method to sharing reduced median peak memory from 44,385,504 to 34,587,840 bytes for Japanese and from 44,516,544 to 36,357,248 bytes for English, each over 6 runs.
 
-[各区間](../../bench/akita-opening-chain/results/qwen3-fold/basis-phases.csv)と
-[各ラウンド](../../bench/akita-opening-chain/results/qwen3-fold/basis-rounds.csv)と
-[検証者の計測](../../bench/akita-opening-chain/results/qwen3-fold/basis-verifier.csv)を保存した。単独と共同の14ラウンド全9点と608個の復元値を対照に照合した。4個の検証用パケットは元の検証器で受理され、36回の計測でも証明はバイト単位で元と一致した。
+We saved [phase](../../bench/akita-opening-chain/results/qwen3-fold/basis-phases.csv), [round](../../bench/akita-opening-chain/results/qwen3-fold/basis-rounds.csv) and [verifier measurements](../../bench/akita-opening-chain/results/qwen3-fold/basis-verifier.csv). We checked all 9 points across 14 rounds and 608 recovered values against the control for standalone and joint runs. The original verifier accepted all 4 verification packets and proofs matched the originals byte for byte in all 36 measurements.
 
-## 同一実行ファイルでの対照
+## Control with the same executable
 
-[開示の詳細記録を外した比較](../../bench/akita-opening-chain/results/qwen3-fold/width-times.csv)の application。重みの常駐、短いシフト加算、桁のペア、深さ7、3ビットの開示は全て同じ。実行順を替え、4回ずつ日本語、英語の順に処理した。合計32件で証明の全バイトが元と一致した。
+Use the application entries in the [comparison without detailed opening logs](../../bench/akita-opening-chain/results/qwen3-fold/width-times.csv). Resident weights, narrow shift-and-add, digit pairing, depth 7 and 3-bit openings were identical throughout. We varied order and processed Japanese then English 4 times per method. All 32 proofs matched every original byte.
 
-|方式|登録後の日本語 ms|英語 ms|ピーク B|
+|Method|Post-registration Japanese ms|English ms|Peak B|
 |---|---:|---:|---:|
-|initial、I0116 の6枚|6634.346|6542.291|1,579,357,056|
-|stock、D と H を GPU で処理|1659.955|1544.834|1,603,818,560|
-|quadratic、さらに重みを3係数で評価|1558.965|1467.897|1,602,745,216|
-|shared、さらに入力を共有|1552.170|1448.071|1,606,554,496|
+|initial, 6 tables from I0116|6634.346|6542.291|1,579,357,056|
+|stock, D and H on GPU|1659.955|1544.834|1,603,818,560|
+|quadratic, also evaluate weights with 3 coefficients|1558.965|1467.897|1,602,745,216|
+|shared, also share inputs|1552.170|1448.071|1,606,554,496|
 
-各列は中央値。全ての改善を合わせて4.27倍と4.52倍になり、ピークの中央値は1.72%増えた。主な効果は D と H の処理から得た。重みの入力共有を追加した区間の小さな差だけから普遍的な加速を結論しない。計測条件は [I0122](I0122-new-registration.md) と同じ。
+Each column reports medians. Combined improvements gave 4.27× and 4.52× speedups and raised median peak memory by 1.72%. Most gains came from D and H processing. The small incremental difference from sharing weight inputs alone provides no basis for a universal speedup claim. Measurement conditions match [I0122](I0122-new-registration.md).

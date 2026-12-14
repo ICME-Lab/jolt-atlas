@@ -1,60 +1,61 @@
 ---
 id: I0106
 from: [I0017, I0081, I0099, I0103, I0104, I0105, F0178, F0258, F0290, F0297]
+keywords: [Akita, multi-client verification, shared challenges, batched opening, Fiat–Shamir, FlashProve]
 ---
 
-# 自分の応答だけを検証しながら、Akita の重みの開示を2件で1回にできるか
+# Can two requests share one Akita weight opening while each user verifies only their own response?
 
-[I0017](I0017-batch.md) のうち、相手の中間値と依頼文がなくても自分の主張だけを検証できる条件を調べる。[I0105](I0105-shared-source.md) の後でも重みの行縮約と38群分の開示は依頼の数だけ残っている。
+Within [I0017](I0017-batch.md), investigate when users can verify their own claims without the other user’s intermediates or request text. Even after [I0105](I0105-shared-source.md), weight row contraction and opening 38 groups still repeat for every request.
 
-## 先行研究から選んだ部分
+## Elements drawn from prior work
 
-- [Zhang ら、USENIX Security 2022 §3.2](https://www.usenix.org/system/files/sec22-zhang-jiaheng.pdf#page=10) は、異なる検証者の記録を木にまとめ、各検証者が経路だけで共通の乱数を再現する方法を扱う。[FlashProve の出典一覧](https://github.com/anthropics/FlashProve/blob/main/PUBLISHED-WORKS.md)からこの技術と[対応する実装](https://github.com/anthropics/FlashProve/blob/main/blocks/iop/lin.h)を確認した。
-- [FlashProve の重み検査](https://assets.claude.com/8e1d181a83015078581c92d896757041713f0160.pdf#page=14)は、依頼ごとの線形主張を固定したところで木を作る。こちらでは行と列の sumcheck が次のメッセージに依存する。最初に一度だけ木を作り、その時点で先の乱数も全て明かせば、後のメッセージを乱数に合わせて選べてしまう。
-- [zk-Sable](https://arxiv.org/pdf/2612.01392#page=2) は公開重みを対象にバッチ検証を再帰的に証明し、最後の段で相手の入力を隠す。ここで優先するのは自分だけでの検証と重みの共有。相手の短い要約も秘匿する機能は未検証。[FlashProve-Next](https://arxiv.org/pdf/2611.33741#page=15) の抜き取り検査や選択の未検査は今回の全位置の貪欲生成とは対象が異なる。
+- [Zhang et al., USENIX Security 2022 §3.2](https://www.usenix.org/system/files/sec22-zhang-jiaheng.pdf#page=10) combine different verifiers’ transcripts in a tree so each verifier can reconstruct shared challenges from a path alone. We used [FlashProve’s bibliography](https://github.com/anthropics/FlashProve/blob/main/PUBLISHED-WORKS.md) to check this technique and the [corresponding implementation](https://github.com/anthropics/FlashProve/blob/main/blocks/iop/lin.h).
+- [FlashProve’s weight check](https://assets.claude.com/8e1d181a83015078581c92d896757041713f0160.pdf#page=14) builds a tree once each request’s linear claims are fixed. Here the row and column sumchecks depend on successive messages. Building a tree only once at the start and revealing all future challenges then would let later messages adapt to those challenges.
+- [zk-Sable](https://arxiv.org/pdf/2612.01392#page=2) recursively proves batch verification for public weights and hides the other user’s input at the last stage. Our priorities are independent verification and weight sharing. Hiding even short digests of the other side remains unverified. The spot checks and unchecked selections of [FlashProve-Next](https://arxiv.org/pdf/2611.33741#page=15) address a different setting from greedy generation checked at every position here.
 
-## 共通にする座標
+## Coordinates to share
 
-2依頼の公開順を固定する。全ての桁のコミットメントを先に固定する。スロット番号、カタログ、登録、両方の桁コミットメント、本人の依頼と補助値を本人の記録に吸収する。それぞれの Attention の開始位置と EOS、各メッセージの主張と終端検査を別々に保つ。単に両者の式を足すと誤差 1 と −1 が消えてしまう。
+Fix the public order of two requests. Bind all digit commitments first. Absorb the slot number, catalog, registration, both sets of digit commitments and the user’s own request and auxiliary values into that user’s transcript. Keep attention start positions, EOS, claims in each message and terminal checks separate. Simply adding both equations would cancel errors of 1 and −1.
 
-埋め込みの検査の10回と、主検査の最初の14回だけ、メッセージを受け取った後に左右の記録の要約を順に並べて木の根を作る。直前の共通の根、段番号と目的を拘束する。各検証者は自分の記録と各回の相手側の32バイトから同じ乱数を再現する。その他の行のタグ、数値検査、最後の10座標は独立に進める。終了時にも1回、最終メッセージを含めて結合する。
+Only for the 10 embedding rounds and the first 14 main rounds, after receiving messages, concatenate the left and right transcript digests in order to form a tree root. Bind the previous common root, stage number and purpose. Each verifier reconstructs the same challenge from their transcript and 32 bytes from the other side per round. Other row tags, numerical checks and the final 10 coordinates proceed independently. Combine once more at completion, including the final messages.
 
-W は行10軸と入力列・区画14軸で評価を終える。両者が要求する点は同一になる。[I0099](I0099-row-first.md) の低位部分和は選択子が違っても行乱数が同じなら共有できる。入力の埋め込みの重み付けに使う別の列係数は共有しない。[I0103](I0103-aligned.md) の途中で保存する W の部分評価も1組でよい。
+W finishes evaluation after 10 row axes and 14 input column and tile axes. Both requests require the same point. The low-bit partial sums of [I0099](I0099-row-first.md) can be shared with different selectors if row challenges agree. Compute the separate column coefficients used to weight input embeddings independently for each request. One set of W partial evaluations saved partway through [I0103](I0103-aligned.md) also suffices.
 
-オンライン表は各依頼の D が4枚、H が3枚。相手の主検査の最後10座標と7評価を受け取れば、共通14座標と合わせて全ての開示主張を構成できる。本人の点と値は自分で導出する。38+7+7群を一つの Akita 検証に入れる。相手の枝が自己申告でも、本人の誤差を相手の式で相殺できないことが必要である。相手の依頼の正しさ、サービス全体の依頼の網羅、提示した木が他の利用者にも同じであることは主張しない。
+Each request has four online D tables and three H tables. Given the other side’s last 10 main coordinates and seven evaluations, the shared 14 coordinates suffice to construct all opening claims. Each verifier derives their own points and values. Feed 38+7+7 groups into one Akita verification. Even with a self-reported opposite branch, the other equation must be unable to cancel an error on the verifier’s side. We make no claims about correctness of the other request, coverage of all service requests or consistency of the presented tree across users.
 
-## 見積もり
+## Estimates
 
-- 重み射影と部分和の計算は2回から1回。重みの開示は76群から38群。オンラインの開示は14群のまま。2件分の桁を同時に保持するなら42 MiBから84 MiBになる。これに依頼ごとの中間表と公開する補助値を加える。証明の通算仕事量と同時に保持する量は別である。
-- Akita の計画で先行13群は第12軸まで、最後の1群は第13軸までを使う。最後の内訳が4軸と9軸。1件用の2軸と11軸を流用できない。根の部分評価が337,920×2から366,592要素、最初の再帰証人が207,122,432×2から226,839,552係数になる。これは証明時間の比を意味しない。
-- 検証者ごとに、枝の25×32バイト、相手の17×16バイト、相手の7コミットメント1,792バイトが必要。加えて共通の Akita 証明を各検証者へ配付する。両者の合計配信量と証明者が一度だけ作る量を併記する。
+- Weight projection and partial sum computation drop from twice to once. Weight openings drop from 76 groups to 38. Online openings remain at 14 groups. Holding both sets of digits simultaneously increases storage from 42 MiB to 84 MiB. Add per-request intermediate tables and public auxiliary values. Distinguish cumulative proving work from concurrent storage.
+- In Akita’s plan the first 13 groups use axes through 12 and the last group through 13. The latter splits into four and nine axes. The single-request split of two and 11 axes cannot be reused. Root partial evaluations go from 337,920×2 to 366,592 elements, and the first recursive witness from 207,122,432×2 to 226,839,552 coefficients. These ratios do not predict proving time.
+- Each verifier needs 25×32 bytes of branches, 17×16 bytes from the other side and 1,792 bytes for the other side’s seven commitments. Also distribute the shared Akita proof to each verifier. Report both total delivery to two users and the volume the prover produces once.
 
-## 健全性の範囲
+## Scope of soundness
 
-対話型で各メッセージを固定してから、それまでの全記録に条件付けても新しい一様乱数を受け取る場合を考える。1件だけ見れば各座標は通常の検査と同分布で、相手の行動を含めた任意の適応的な証明者を許す。[I0099](I0099-row-first.md) の条件付き上界を各1件に適用する場合と、2件のうちどれかで誤受理が起きる場合の和の上界を分ける。独立性を仮定して2乗してはいけない。経路の検査、Fiat–Shamir の具体的な損失、Akita の健全性は別に必要で、論文の定理を自動的に移せない。
+Consider an interactive setting where, after fixing each message, the next challenge is uniform even conditional on the entire transcript so far. For a single request each coordinate has the usual check’s distribution, allowing an arbitrary adaptive prover including the other side’s behavior. Distinguish applying the conditional bound from [I0099](I0099-row-first.md) per request from the union bound for false acceptance of either request. Squaring under an independence assumption is invalid. Path verification, concrete Fiat–Shamir losses and Akita soundness require separate treatment. Published theorems do not transfer automatically.
 
-## 2件の結果
+## Results for two requests
 
-[実装と再現方法](../../bench/akita-opening-chain/research/qwen-fold/README.md)、[測定値](../../bench/akita-opening-chain/results/qwen3-fold/pair.csv)、[検査記録](../../bench/akita-opening-chain/results/qwen3-fold/checks.log)。
+See the [implementation and reproduction instructions](../../bench/akita-opening-chain/research/qwen-fold/README.md), [measurements](../../bench/akita-opening-chain/results/qwen3-fold/pair.csv) and [check records](../../bench/akita-opening-chain/results/qwen3-fold/checks.log).
 
-- 日本語は入力16、出力11、英語は入力19、出力9。生成後に各々26行と27行を使い、全28層と全151,936候補で最初の終了記号まで検査した。左右を入れ替えても、同一依頼を両側に置いても、各スロットを別々に検証できた。
-- 1件ずつ証明すると、実際の569区画のうち GPU が読むのは557枚と565枚。共通乱数で選択した12枚と4枚の和集合13枚をホストで部分評価し、残る556枚を1回だけ GPU で縮約した。7ビット分割では13枚分の部分和は1.625 MiB。依頼固有の選択子を処理する14ブロックと8ブロックの計算は残る。
-- 縮約済みの重み 38×16,384 要素を一度だけ保持し、各メッセージが両側で決まると、読み手が残っていないことを確認して同じ領域を更新した。14段で622,592要素から38要素へ減る。2回の縮約に比べて622,554個の一次補間を省く。1回の GPU 出力を2件分に複製してから計算した対照に比べて、重みの縮約表だけで19 MiBの複製が消える。依頼ごとの係数との積和は消えない。これは Akita 内部の環の Fold より前の多重線形評価である。
-- 深さ7の対照で52群の部分評価の全366,592要素が Akita 標準計算と一致した。行の分割を5ビット、桁表を展開する深さを9に変え、同じバッファを14回更新しても2件の検証ファイルは全バイト一致した。深さ7の桁用の領域は1件56.34 MiB、2件分で112.69 MiB。推論用のメモリ、ホストの表、Akita の内部領域、全体のピークを表す数値ではない。
+- Japanese had 16 input and 11 output tokens, English 19 input and nine output tokens. After generation we used 26 and 27 rows respectively to check all 28 layers and all 151,936 candidates through the first end marker. Each slot verified separately even after swapping sides or putting the same request on both sides.
+- With separate proofs, the GPU reads 557 and 565 of the actual 569 tiles. With shared challenges, the host partially evaluated the 13-tile union of the 12 and four selected tiles, and the GPU contracted the other 556 tiles just once. A seven-bit split needs 1.625 MiB for partial sums of 13 tiles. The 14 and eight blocks of request-specific selector computation remain.
+- We retained 38×16,384 contracted weight elements once. After both sides fixed each message, we checked that no readers remained and updated the same storage. Over 14 stages, 622,592 elements shrink to 38. This saves 622,554 linear interpolations compared with two contractions. Compared with a control duplicating one GPU output for the two requests before computation, the contracted weight tables alone avoid 19 MiB of copies. Multiply-adds with per-request coefficients remain. This is multilinear evaluation before Akita’s internal ring Fold.
+- In the depth-7 control, all 366,592 partial evaluation elements across 52 groups matched standard Akita computation. Changing the row split to five bits and digit table expansion depth to 9 while updating the same buffer 14 times gave byte-identical verification files for both requests. Digit storage at depth 7 is 56.34 MiB per request and 112.69 MiB for two. These figures exclude inference memory, host tables and Akita internals and do not measure overall peak memory.
 
-|対象|1件ずつ、2件合計|共有して1回だけ保存|共有して2人に配信|
+|Item|Separate, total for two|Shared, stored once|Shared, delivered to two users|
 |---|---:|---:|---:|
-|桁のコミットメント|3,584|3,584|7,168|
-|本人の帰着|17,056|17,056|17,056|
-|相手の枝と末尾の情報|0|2,144|2,144|
-|Akita 開示|152,824|76,465|152,930|
-|以上の合計|173,464|99,249|179,298|
-|公開の補助値も含む合計|18,643,736|18,569,521|18,649,570|
+|Digit commitments|3,584|3,584|7,168|
+|Users’ own reductions|17,056|17,056|17,056|
+|Other side’s branches and tail data|0|2,144|2,144|
+|Akita opening|152,824|76,465|152,930|
+|Subtotal|173,464|99,249|179,298|
+|Total including public auxiliary values|18,643,736|18,569,521|18,649,570|
 
-単位はバイト。登録と公開の依頼は除く。共通の開示を1回だけ作れば本体の保存量は42.78%減る。補助値を含めると0.398%にとどまり、別々に送る合計は5,834バイト増える。1件の検証者は52群の検査を行い、相手の依頼の算術は実行しない。重みの参照と開示を共有する利益、24回の同期待ち、2件の表の同時保持、補助値を送って Attention 等を再計算する負担をそれぞれ評価する必要がある。
+Counts are in bytes and exclude registration and public requests. Producing the common opening once reduces core storage by 42.78%. Including auxiliary values limits the reduction to 0.398%, and total separate deliveries grow by 5,834 bytes. Each verifier checks 52 groups without doing arithmetic for the other request. Assess separately the benefit of sharing weight accesses and openings, 24 synchronization waits, simultaneous storage of two requests’ tables and the burden of sending auxiliary values and recomputing attention and other operations.
 
-[Lean の検査](../Akita/Clients.lean)は、左右の順序と点の復元、同じ長さの異なる要約列が同じ根を持つなら圧縮関数の衝突が得られること、誤差の相殺と乱数を先に出す場合の反例、共有乱数の和の上界に分かれる。[I0099](I0099-row-first.md) の条件付き誤差を仮定すると、1件の上界は 2⁻¹²⁰ 未満。2件のどちらかの誤受理についてこの値を2倍した上界は 2⁻¹¹⁹ 未満であり、2⁻¹²⁰ までは言えない。非対話化や全システムの保証ビット数は未確定である。
+The [Lean checks](../Akita/Clients.lean) cover left-right order and point reconstruction, deriving a compression function collision from distinct equal-length digest sequences with the same root, counterexamples involving error cancellation and premature challenges, and a union bound for shared challenges. Assuming the conditional error in [I0099](I0099-row-first.md), the per-request bound is below 2⁻¹²⁰. Doubling it for false acceptance of either request gives a bound below 2⁻¹¹⁹, insufficient to claim 2⁻¹²⁰. Security bits for the noninteractive version and full system remain undetermined.
 
-片側だけのファイルで194件と193件の変更を拒否した。全25個の要約、相手の10座標と7評価と7コミットメントの個別の変更、本人の全トークン、末尾データや非標準形を含む。別に、正直な証人のまま入力の ID を一つ変えて最初から計算し直すと終端の等式が成立せず、片側の入力を途中で切ると相手を待ち続けることなく開示前に終了した。
+Using only one side’s file, we rejected 194 and 193 modifications respectively. Tests included individual changes to all 25 digests and the other side’s 10 coordinates, seven evaluations and seven commitments, all of the user’s tokens, trailing data and noncanonical forms. Separately, changing one input ID while retaining the honest witness and recomputing from scratch broke the terminal equality. Truncating one side’s input terminated before opening without waiting indefinitely for the other side.
 
-2件の帰着の各533要素のうち、同じ添字で一致したのは down の仮の値84個と重みの終端38個の合計122個。0始まりで110〜193と230〜267である。保存時に一括して取り出すともう1,952バイトを省けるが、検証者にはそれぞれ必要になる。表は実際のファイルを保った値で、帰着の中までは重複を除いていない。
+Of 533 elements in each reduction, 122 matched at the same indices, comprising 84 provisional down values and 38 terminal weights. Their zero-based indices are 110–193 and 230–267. Extracting these together for storage could save another 1,952 bytes, but each verifier needs them. The table reflects actual files without deduplication within reductions.

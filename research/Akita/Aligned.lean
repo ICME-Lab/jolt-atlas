@@ -14,6 +14,7 @@ omit [Fintype B] [Fintype J] in
 /--
 id: F0288
 from: [I0103, F0252]
+keywords: [multilinear opening, retained axes, axis exchange]
 
 The two axes may be interchanged before retaining each of
 the subring coordinates separately.
@@ -27,6 +28,7 @@ theorem exchange (f : B → J → P → U → A) (p : P → A) (u : U → A) (b 
 /--
 id: F0289
 from: [I0103, F0288]
+keywords: [multilinear opening, retained axes, partial evaluation]
 
 The remaining two axes give exactly the original multilinear
 opening when the point is permuted with the data.
@@ -43,6 +45,7 @@ theorem consume (f : B → J → P → U → A) (p : P → A) (u : U → A)
 /--
 id: F0290
 from: [I0103, F0252, F0289]
+keywords: [multilinear opening, retained axes, embedding challenge]
 
 High and low row weights have already been sampled in the
 embedding proof. One column round is exactly the remaining axis.
@@ -58,6 +61,7 @@ omit [Fintype B] [Fintype J] in
 /--
 id: F0291
 from: [I0103, F0243, F0288]
+keywords: [multilinear opening, retained axes, affine translation]
 
 H is evaluated with an affine shift. Unshift a retained
 partial once, provided the axes are normalized.
@@ -70,6 +74,7 @@ theorem translated (f : B → J → P → U → A) (p : P → A) (u : U → A) (
 /--
 id: F0292
 from: [I0103, F0255, F0289]
+keywords: [multilinear opening, retained axes, scalar counterexample]
 
 A final scalar without the retained axes is insufficient.
 Two short tables agreeing at the current read can have different
@@ -82,6 +87,7 @@ theorem lost :
 /--
 id: F0293
 from: [I0103, F0289, F0290]
+keywords: [multilinear opening, retained axes, packed layout]
 
 With one packed bit of the column, six retained bits and
 one high block index per 128 columns, there are 8192 coordinates

@@ -26,6 +26,7 @@ private theorem dropRight {x y : F[X]} {a : ℕ} {v : F}
 /--
 id: F0416
 from: [I0118, F0226]
+keywords: [integer grid, gate sumcheck, Newton basis]
 
 The fourth Newton basis polynomial has scaled leading term equal to the fourth power of the slope.
 -/
@@ -41,6 +42,7 @@ theorem quartic (k : F[X]) (hk : k.natDegree ≤ 1) (unit : (24:F) ≠ 0) :
 /--
 id: F0417
 from: [I0118, F0416, F0227]
+keywords: [integer grid, gate sumcheck, leading coefficient]
 
 Once the range penalties have been separated, only the down term can reach degree nine.
 -/
@@ -72,6 +74,7 @@ theorem leading (s j u d z a f b rest t : F[X]) (k : F)
 /--
 id: F0418
 from: [I0118, F0417]
+keywords: [integer grid, gate sumcheck, zero slope]
 
 Any zero input slope annihilates the scaled leading term before the field weighting.
 -/
@@ -82,6 +85,7 @@ theorem skip (s k j u d : F) (h : s=0 ∨ k=0 ∨ j=0 ∨ u=0) :
 /--
 id: F0419
 from: [I0118, F0417]
+keywords: [integer grid, gate sumcheck, ninth difference]
 
 The scaled top coefficient determines the ninth difference even when the degree drops.
 -/
@@ -100,6 +104,7 @@ set_option maxHeartbeats 1000000 in
 /--
 id: F0420
 from: [I0118, F0419]
+keywords: [integer grid, gate sumcheck, sample recovery]
 
 Advance the sample grid by one using nine consecutive values and the scaled leading term.
 -/
@@ -126,6 +131,7 @@ def chart (k j : ℤ) :=
 /--
 id: F0421
 from: [I0118]
+keywords: [integer grid, gate sumcheck, 32-bit overflow]
 
 A legal pair of keys sampled at nine exceeds the signed 32-bit base chart.
 -/
@@ -134,6 +140,7 @@ theorem overflow : (chart 36 9).1 = 2168357376 ∧ (chart 36 9).1 > 2^31-1 := by
 /--
 id: F0422
 from: [I0118, F0421]
+keywords: [integer grid, gate sumcheck, extrapolation bound]
 
 The centered integer grid has uniform extrapolation bounds for any bounded nonnegative endpoints.
 -/
@@ -152,6 +159,7 @@ set_option maxRecDepth 4000 in
 /--
 id: F0423
 from: [I0118, F0422]
+keywords: [integer grid, gate sumcheck, chart values]
 
 All chart outputs are small throughout the centered rectangle of possible keys.
 -/
@@ -165,6 +173,7 @@ theorem chartBounds (k j : ℤ) (hk : -16 ≤ k ∧ k ≤ 20) (hj : -4 ≤ j ∧
 /--
 id: F0424
 from: [I0118, F0422]
+keywords: [integer grid, gate sumcheck, exact division]
 
 The three integer Newton quotients are exact also for negative keys.
 -/
@@ -184,6 +193,7 @@ private theorem subB {x a y b : ℤ} (hx : |x| ≤ a) (hy : |y| ≤ b) :
 /--
 id: F0425
 from: [I0118, F0423]
+keywords: [integer grid, gate sumcheck, word size]
 
 Bounding the remaining arithmetic allows a signed word for the gate, span and congruence, and a double word for the down product.
 -/
@@ -212,6 +222,7 @@ theorem widths (s j t a b u l d w base r c v : ℤ)
 /--
 id: F0426
 from: [I0118, F0417]
+keywords: [integer grid, gate sumcheck, evaluation at infinity]
 
 The leading term fits a signed word before multiplication by the down coefficient.
 -/
@@ -228,6 +239,7 @@ theorem infinityWidth (s k j u : ℤ)
 /--
 id: F0427
 from: [I0118, F0422]
+keywords: [integer grid, gate sumcheck, radix eight]
 
 Radix-eight reconstruction commutes with signed affine samples.
 -/
@@ -238,6 +250,7 @@ theorem radix (a b c d t : ℤ) :
 /--
 id: F0428
 from: [I0118, F0422, F0425]
+keywords: [integer grid, gate sumcheck, octal endpoints]
 
 Octal endpoint bounds imply the required widths after centering the gate inputs.
 -/
@@ -253,6 +266,7 @@ theorem endpoints (t a b : ℤ) (h : -3 ≤ t ∧ t ≤ 5) :
 /--
 id: F0429
 from: [I0118, F0424]
+keywords: [integer grid, gate sumcheck, field division]
 
 An exact integer quotient maps to field division when its divisor stays nonzero.
 -/
@@ -264,6 +278,7 @@ theorem castExact (a b : ℤ) (h : b ∣ a) (nz : (b:F) ≠ 0) :
 /--
 id: F0430
 from: [I0118, F0395, F0422, F0429]
+keywords: [integer grid, gate sumcheck, cubic high bit]
 
 The cubic high-bit polynomial agrees with exact integer division even off the four roots.
 -/

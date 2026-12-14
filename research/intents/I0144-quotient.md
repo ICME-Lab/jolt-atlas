@@ -1,44 +1,45 @@
 ---
 id: I0144
 from: [I0001, I0081, I0109, I0125, I0138, I0139, I0143, F0475, F0485, O0002, O0003]
+keywords: [attention scores, quotient and remainder, causal mask, LogUp-GKR, Logup*, weighted lookup]
 ---
 
-# スコアの商を使い、検証者に因果的な全組を計算させない
+# Using score quotients to spare the verifier computation over all causal pairs
 
-[FlashProve の Attention](https://github.com/anthropics/FlashProve/blob/main/verifier/src/vf_attention_check.h) と [Sable §§6.3–6.4](https://arxiv.org/pdf/2611.14083#page=19) は最大を取る位置を確定し、全ての差に対する表引きを検査する。後者はスコアを計算で得て、確率をコミットする。Qwen の既存 Q10 の整数表は差の下位20ビットを見ない。そこで確率も直接コミットせずに済むかを問う。[LogUp-GKR](https://opencryptology.org/2023/1284) と [Logup*](https://opencryptology.org/2025/946) による小さい表とその入力の分離を使う。
+[FlashProve attention](https://github.com/anthropics/FlashProve/blob/main/verifier/src/vf_attention_check.h) and [Sable §§6.3–6.4](https://arxiv.org/pdf/2611.14083#page=19) establish a maximizing position and check lookups for every difference. Sable computes scores and commits probabilities. Qwen’s existing Q10 integer table ignores the low 20 bits of each difference. Can we avoid directly committing probabilities too? Use the separation of small tables from their inputs in [LogUp-GKR](https://opencryptology.org/2023/1284) and [Logup*](https://opencryptology.org/2025/946).
 
-## 整数の条件
+## Integer conditions
 
-1. 行 t ごとに因果マスク内で最大値を取るキー j を一つ指定する。Mₜ=Qₜ·Kⱼ とする。同じ最大が複数でもよい。Mₜ が単に全ての上界というだけでは足りない。
-2. s≤t に対する Dₜₛ=Mₜ−Qₜ·Kₛ を直接送らず、商 Uₜₛ を短い整数として Akita で固定する。0≤U<2ᵇ と 0≤D−2²⁰U<2²⁰ を検査する。従って U=⌊D/2²⁰⌋。24ビットの Q,K と幅128のとき |D|≤2⁵⁴。整数への復元で体の折り返しを許さない。b を狭くすれば証明できる依頼が減る可能性があるので全体を測る。
-3. 登録済みの表を e とし、U≥63 なら e(U)=0。分母 Zₜ=Σₛ e(Uₜₛ) は少なくとも127。各座標 c に対し Nₜ꜀=Σₛ e(Uₜₛ)Vₛ꜀ とする。候補 Aₜ꜀ が正しく丸められたことは二つの整数の非負性で表せる。
+1. For each row t, specify one key j attaining the maximum within the causal mask. Set Mₜ=Qₜ·Kⱼ. Ties are allowed. Merely bounding all scores above by Mₜ is insufficient.
+2. For s≤t, bind the quotient Uₜₛ as a short integer with Akita without sending Dₜₛ=Mₜ−Qₜ·Kₛ directly. Check 0≤U<2ᵇ and 0≤D−2²⁰U<2²⁰. Thus U=⌊D/2²⁰⌋. With 24-bit Q,K and width 128, |D|≤2⁵⁴. Rule out field wraparound in integer recovery. Measure across all requests because narrowing b may reduce the set of provable requests.
+3. Let e be the registered table, with e(U)=0 for U≥63. The denominator Zₜ=Σₛ e(Uₜₛ) is at least 127. For each coordinate c set Nₜ꜀=Σₛ e(Uₜₛ)Vₛ꜀. Correct rounding of candidate Aₜ꜀ can be expressed as nonnegativity of two integers.
 
        H = 2N + Z − 2ZA
        J = 2Z − 1 − H
 
-   どちらも 0 以上 254T 未満に入ることを同時に検査する。負の分子と半整数の境界を含む。どの商も小さいと仮定しただけでは正当化できない。
+   Check simultaneously that both are at least 0 and below 254T. This covers negative numerators and half-integer boundaries. Merely assuming all quotients are small cannot justify the result.
 
-## 重み付きの表引き
+## Weighted lookup
 
-H と J の範囲の検査が返す N、Z の線形形式の係数を αₜ꜀,βₜ とする。必要な値は
+Let αₜ꜀,βₜ be coefficients of the linear forms in N,Z returned by the H and J range checks. We need
 
     Σ_{t,s≤t} e(Uₜₛ) (βₜ + Σ_c αₜ꜀ Vₛ꜀)
 
-である。係数が αₜ꜀=aₜ b꜀ と分離できる点であれば、V の射影は各 s で一度。一般の行列ならこれを暗黙に仮定しない。出力の検査をそのような点へ帰着しなければならない。
+At a point where coefficients separate as αₜ꜀=aₜ b꜀, project V once per s. Do not silently assume this for a general matrix. The output check must reduce to such a point.
 
-括弧の中を wₜₛ とする。小さな表の添字 v でまとめた Cᵥ=Σ_{U=v} wₜₛ を乱数 z を得る前に固定し、Σᵥ Cᵥe(v) を使う。C の正しさは有理式の和を検査する。
+Write wₜₛ for the parenthesized term. Before receiving challenge z, fix Cᵥ=Σ_{U=v} wₜₛ grouped by small table index v and use Σᵥ Cᵥe(v). Check correctness of C via a sum of rational functions.
 
     Σ_{t,s≤t} wₜₛ/(z−Uₜₛ) = Σᵥ Cᵥ/(z−v)
 
-重み付きの和だけでは、不正な添字で重みが相殺することがある。商の範囲は独立に、または相殺を防ぐ新しい乱数で検査する。余りの範囲も必要。分母が零ならその試行を受理しない。分母を払った多項式の次数と抽選順を明示し、2次拡大体の大きさをそのまま安全性としない。
+With weighted sums alone, weights may cancel at an invalid index. Check quotient range independently or use fresh randomness preventing cancellation. The remainder also needs a range check. Reject the attempt if a denominator vanishes. Specify the polynomial degree after clearing denominators and the draw order. The quadratic extension field size alone gives no security guarantee.
 
-矩形の軸で同一点にした QK の評価は1個の幅128の積に帰着する。因果マスクは Boolean 点で適用してから多重線形化する必要がある。対角項を含む三角の点で二つの評価値を単に掛けても一般に一致しない。行・列の軸に分解できる重みと累積和での計算、および通常の矩形への和検査を比較する。追加の証人の作成、保存費、低ビットから拡大体に広がるタイミングまで含める。
+Evaluating QK at a common point on rectangular axes reduces to one width-128 dot product. Apply the causal mask at Boolean points before multilinear extension. Simply multiplying two evaluations at a point on the triangle including its diagonal generally gives a different value. Compare computation using weights separable over row and column axes and prefix sums against ordinary sumcheck on a rectangle. Include additional witness generation, storage cost and when low-bit values expand into the extension field.
 
-## 実際の差と丸め
+## Actual differences and rounding
 
-[全4,032組の層・ヘッドの値](../../bench/akita-opening-chain/results/attention/quotient.csv)。最初の3件の非零値の数は [I0125](I0125-exact-attention.md) と一致した。一つの層の一つのヘッドを単位にし、選択するキーの位置を含めて全因果ペアについて算出した。大きさの判定に使う商は D div 2²⁰。丸め残差は H と J の大きい方。
+See [values for all 4,032 layer-head combinations](../../bench/akita-opening-chain/results/attention/quotient.csv). Nonzero counts for the first three cases matched [I0125](I0125-exact-attention.md). We computed every causal pair including selected key positions, taking one head in one layer as the unit. The quotient for sizing is D div 2²⁰. The rounding residual is the larger of H and J.
 
-|入力|ペア数|非零重み|D の最大|商が512以上|丸め残差最大|負数も含む半整数の丸め|
+|Input|Pairs|Nonzero weights|Maximum D|Quotients at least 512|Maximum rounding residual|Half-integer roundings including negatives|
 |---|---:|---:|---:|---:|---:|---:|
 |p54|665,280|255,422|451,918,217|0|4,367|8,239|
 |p216|10,499,328|2,549,268|586,318,400|13|11,006|28,424|
@@ -50,6 +51,6 @@ H と J の範囲の検査が返す N、Z の線形形式の係数を αₜ꜀,�
 |wiki16|235,110,400|23,106,071|635,641,127|215|34,913|130,427|
 |wiki23|235,110,400|28,884,508|614,520,502|67|27,885|76,138|
 
-全9件とも商は最大10ビット。wiki23 では最大の同点が実際に1行あった。最小のキー番号を選んだことまで求める必要はない。出力の丸めでは等号をどちらに含めるかが実際に影響する。9ビットを3個の符号付き8進桁で表し、10ビット目だけを正規化した位置リストにする候補がある。1,024位置の因果ペアに限っても3桁で705,331,200セル、3ビットずつで264,499,200バイトの追加の証人になる。公開補正が必要で、これだけで丸めや全差の非負性は検査できない。表を小さくして余りの範囲検査をまとめる [16ビットの別案](I0145-head-check.md) と比較する。
+Quotients took at most 10 bits in all nine cases. One wiki23 row actually had a tie for the maximum. There is no need to require selecting the smallest key index. Which side includes equality matters in actual output rounding. One candidate encodes nine bits in three signed octal digits and only the 10th bit as a canonical position list. Even limited to causal pairs at 1,024 positions, three digits add 705,331,200 witness cells, or 264,499,200 bytes at three bits each. This requires public correction and cannot by itself check rounding or nonnegativity of every difference. Compare with a [16-bit alternative](I0145-head-check.md) using a smaller table and batching remainder range checks.
 
-[Lean F0645–F0653](../Akita/Quotient.lean)。整数の割算と素体からの復元、指定した位置が本当に最大になる条件、負数と半整数を含む丸め、重みの付いた表の評価と因果マスク付きの積の縮約を証明した。これらの等式が証明中の全ての読出しに適用できることは別の前提である。
+[Lean F0645–F0653](../Akita/Quotient.lean) prove integer division and recovery from the prime field, conditions for the specified position to attain the true maximum, rounding including negative numbers and half-integers, weighted table evaluation and contraction of products with a causal mask. Applicability of these identities to every read in the proof is a separate assumption.

@@ -1,8 +1,9 @@
 ---
 id: I0002
 from: [I0001]
+keywords: [Akita, ring actions, subrings, partial evaluation, Fold responses]
 ---
 
-# Akitaはどの関係を保持できるか
+# Which relations can Akita preserve?
 
-環と部分環の作用、コミットメントの固定、開示点に依存する部分評価、Foldの応答を分けて扱う。各段階で検証できる関係と証明者が復元できる値を区別する。
+Consider ring and subring actions, fixing commitments, partial evaluations that depend on the opening point, and Fold responses separately. At each stage, distinguish the relations the verifier can check from the values the prover can recover.

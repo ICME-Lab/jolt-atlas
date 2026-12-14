@@ -1,61 +1,62 @@
 ---
 id: I0127
 from: [I0001, I0079, I0084, I0089, I0090, I0094, I0098, I0123, I0124, I0125, I0126]
+keywords: [Qwen3-0.6B, fixed-length prefix, greedy decoding, vocabulary tiling, KV cache, FlashProve, long response]
 ---
 
-# 1,024位置のうち1,001個を予測として検証すると何が変わるか
+# What changes when verifying 1,001 predictions among 1,024 positions?
 
-[FlashProve の完全一致の公開例](https://github.com/anthropics/FlashProve/blob/main/examples/full-size/README.md)では、列の先頭24個に続いて、列内の1,000個と次の1個を検証する。Maverick の形状を持った生成重みを使った例である。[実モデルの処理速度](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md)は別の条件で、応答全体を測る設定でも524個のプロンプトと31から500個の出力に余白があり、受理規則も異なる。
+The [public FlashProve exact-match example](https://github.com/anthropics/FlashProve/blob/main/examples/full-size/README.md) checks 1,000 tokens within the sequence and 1 following token after the first 24 tokens. It uses generated weights shaped like Maverick. [Real-model throughput](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md) uses different conditions. Even the full-response setting includes padding with 524 prompt tokens and 31 to 500 outputs and uses different acceptance rules.
 
-[I0124](I0124-prefill.md) の長い実験は1,024位置の計算と8個の予測を含む。1,001個の予測へ伸ばし、Qwen3-0.6B の語彙151,936個を毎回全て比較する。処理位置数と予測数を合わせた結果と、モデル、算術、機材、バッチサイズ、秘匿性まで合わせた性能比較を区別する。
+The long experiment in [I0124](I0124-prefill.md) computes 1,024 positions and includes 8 predictions. Extend this to 1,001 predictions, comparing all 151,936 Qwen3-0.6B vocabulary entries each time. Distinguish matching processed positions and prediction count from a performance comparison also matching model, arithmetic, hardware, batch size and hiding.
 
-## 主張の境界
+## Scope of the claim
 
-公開入力をトークン ID の列と長さとする。因果的な入力行は0から1,023、予測に使う行は23から1,023、正解を照合する ID は24から1,024。最後の1個はラベルである。固定長の接頭辞を検査し、予測列の途中に終了がないことを要求する。最後に必ず終了するという主張は含めない。最初の終了までを検査する既存の主張と混同しないように、計画、ドメインと指紋を分ける。
+Public inputs are a token ID sequence and length. Causal input rows run from 0 through 1,023, prediction rows from 23 through 1,023 and target IDs from 24 through 1,024. The final token is a label. Check a fixed-length prefix and require no termination within the prediction sequence. The claim does not require termination at the end. Use separate plans, domains and fingerprints to distinguish the existing claim checking through the first termination.
 
-## 語彙の検査
+## Vocabulary checks
 
-勝者 w の生の整数内積を a、その丸めを z=⌊(a+512)/1024⌋、候補 i の生の内積を y とする。最小 ID 優先で勝つ条件は
+Let a be the raw integer inner product of winner w, z=⌊(a+512)/1024⌋ its rounded value and y the raw inner product of candidate i. With ties favoring the smallest ID, winning requires
 
     1024 z + 511 − 1024 [i < w] − y ≥ 0
 
-である。全ての差を3ビット9桁で表す。勝者自身の差にも独立の係数を与え、申告した内積を同じ証明で拘束する。1,001個の予測を加えたときに、重みを開く回数を変えずに済むか。表の配置、部分評価の量、先に必要なトレースの量はどう変わるか。
+Represent every difference with 9 digits of 3 bits. Give even the winner’s own difference an independent coefficient and bind the claimed inner product in the same proof. Can we add 1,001 predictions without changing the number of weight openings? How do table layout, partial evaluation volume and prerequisite trace volume change?
 
-1,024行のうち予測が必要な行の末尾に限って語彙を処理する。全語彙の積と差を同時に保持すると、1,001×151,936の64ビット配列は1本だけで1,216,703,488 Bになる。語彙のタイル単位で処理し、最後のタイルの余白に架空の候補を加えない。勝者と最小 ID の判定、全語彙の比較と桁の順序が元の一括計算と一致するかを確かめる。
+Process the vocabulary only for the suffix of the 1,024 rows requiring predictions. Holding full vocabulary products and differences simultaneously would take 1,216,703,488 B for just one 1,001×151,936 array of 64-bit values. Process one vocabulary tile at a time without adding fictitious candidates in final tile padding. Check winner and smallest-ID selection, full vocabulary comparisons and digit order against original batched computation.
 
-## 実際に証明した列
+## Sequence actually proved
 
-Qwen3-0.6B を既存の Q10 へ変換した28層のモデルを使った。入力はチャット形式の「Write a long original mystery novel set in a coastal village.」で、空白による追加パディングはなかった。1,001個の出力に117種類の ID が現れ、末尾は3685だった。長文の内容や精度を評価するための標本ではない。
+We used a 28-layer Qwen3-0.6B model converted to the existing Q10 format. The chat-formatted input was “Write a long original mystery novel set in a coastal village.” with no additional whitespace padding. The 1,001 outputs contained 117 distinct IDs and ended with 3685. This sample was not intended to evaluate long-form content or accuracy.
 
-[因果性、勝者の拘束とタイル境界](../Akita/LongReply.lean)では、28層の因果演算、固定した先頭24個と同じ選択関数を仮定した。1,001個の等式が成立することと逐次生成の結果が全1,025個の ID に一致することは同値である。F0500 はこの同値性だけで生成終了を言えない例。F0502 では勝者の内積の拘束を仮定に含めた。最終タイルの余白640個は比較に加えない。
+The [causality, winner binding and tile boundary analysis](../Akita/LongReply.lean) assumes 28 layers of causal operations, a fixed first 24 tokens and an identical selection function. Satisfaction of the 1,001 equalities is equivalent to sequential generation matching all 1,025 IDs. F0500 gives an example where this equivalence alone cannot establish termination. F0502 assumes binding of the winner’s inner product. Exclude the 640 padding entries in the final tile from comparison.
 
-[実行記録](../../bench/akita-opening-chain/results/qwen3-fold/prefix-trace.log)と[公開入力、計画、証明、参照ハッシュ](../../bench/akita-opening-chain/results/qwen3-fold/prefix.tar.xz)。独立した MLX の逐次生成器で KV キャッシュを用い、各ステップで丸めた全語彙のスコアを ID 順の149区画ごとに SHA-256 に入力した。別経路で生成した因果的な1回のトレースの同じ149個のハッシュを照合した。対象は152,087,936個のスコア。列内の全候補を実際に比較し、最大の差は67,223,533で、26ビットでは足りなかった。ログ中の cached は Python の追加の逐次整数対照を表し、mlx は MLX の逐次対照を指す。
+See the [execution log](../../bench/akita-opening-chain/results/qwen3-fold/prefix-trace.log) and [public inputs, plan, proof and reference hashes](../../bench/akita-opening-chain/results/qwen3-fold/prefix.tar.xz). An independent sequential MLX generator used a KV cache and fed rounded full vocabulary scores at each step to SHA-256 in 149 tiles ordered by ID. We compared the corresponding 149 hashes from a single causal trace generated via a separate path. This covered 152,087,936 scores. Actual comparison of all candidates in the sequence gave a maximum difference of 67,223,533, exceeding 26 bits. In the log cached denotes the additional sequential Python integer control and mlx the sequential MLX control.
 
-## 変わった費用
+## Changes in cost
 
-[登録済みの寸法](../../bench/akita-opening-chain/results/qwen3-fold/prefix-plan.csv)。表は全て2²⁴セル。重み36本の末端を1点に、D と H を合わせた270本の末端を別の1点に帰着し、2群を Akita で1回開示した。追加の語彙処理で D の本数が変わる。28層を通じた H の本数と、重みを Fold する回数はそのままになる。予定の容量に応じて余白もある。
+See the [registered dimensions](../../bench/akita-opening-chain/results/qwen3-fold/prefix-plan.csv). Every table has 2²⁴ cells. Reduce the endpoints of 36 weight polynomials to one point and those of 270 D and H polynomials combined to another. Open both groups once in Akita. Extra vocabulary processing changes the D count. The H count across 28 layers and number of weight Folds stay fixed. Padding depends on planned capacity.
 
-|項目|P=1,017、R=8|P=24、R=1,001|
+|Item|P=1,017, R=8|P=24, R=1,001|
 |---|---:|---:|
-|予測した語彙のスコア|1,215,488|152,087,936|
-|D の表|84|156|
-|H の表|114|114|
-|3ビットの証人 B|1,245,708,288|1,698,693,120|
-|部分評価の拡大体要素数|87,552|105,984|
-|コミット、帰着、開示 B|197,401|198,576|
-|公開中間値 B|356,882,372|356,594,416|
-|依頼ごとの証明データ合計 B|357,079,773|356,792,992|
+|Predicted vocabulary scores|1,215,488|152,087,936|
+|D tables|84|156|
+|H tables|114|114|
+|3-bit witness B|1,245,708,288|1,698,693,120|
+|Extension-field elements in partial evaluations|87,552|105,984|
+|Commitment, reduction and opening B|197,401|198,576|
+|Public intermediates B|356,882,372|356,594,416|
+|Total proof data per request B|357,079,773|356,792,992|
 
-長い応答では4,457,370,624個の有効セルと72,477,696個のパディングセルを使った。平坦な32ビット添字では256枚目を超えると衝突する。表と表内の座標を分けると、パック済みのバイト添字も含めてこの規模を表現できる。上位桁を含む符号付きの応答の加算上限と余白の非負検査が収まる条件は F0504〜F0509 を参照。
+The long response used 4,457,370,624 active cells and 72,477,696 padding cells. Flat 32-bit indices collide beyond the 256th table. Separating table and within-table coordinates accommodates this scale, including packed byte indices. See F0504–F0509 for conditions ensuring that bounds on signed response accumulation including top digits and nonnegativity checks on padding fit.
 
-証明の内訳はコミット256 B、帰着123,104 B、開示75,216 B。そのままでは検証に足りない。検証者は公開中間値に加え、入出力4,108 B と登録時のモデル定数398,338 B、計画15,204 B、重みへのコミット256 B を使う。アーカイブには公開中間値の指紋のみを収録した。再現時の大きなファイルの復元と、検証者が実際に必要とするデータ量を区別する。
+The proof comprises a 256 B commitment, 123,104 B reduction and 75,216 B opening. These alone are insufficient for verification. Beyond public intermediates, the verifier uses 4,108 B of input and output, 398,338 B of registered model constants, a 15,204 B plan and a 256 B weight commitment. The archive includes only the fingerprint for public intermediates. Distinguish reconstructing large files during reproduction from actual verifier data requirements.
 
-GPU の縮約、部分評価と2組の Fold の応答を従来の計算と照合した。重みも桁の証人もない別ディレクトリに上記の8ファイルだけを置き、Metal と GPU に依存しない実行ファイルの両方で検証した。2種類の列の交換、2種類の点の不一致を拒否した。主張の種類、境界、早い終了、先頭・中間・末尾の ID、勝者の値、帰着、開示などの変更も[検査する](../../bench/akita-opening-chain/research/qwen-fold/test-prefix.py)。有限の照合結果は実装全体の健全性証明ではない。
+We checked GPU reduction, partial evaluations and Fold responses for both groups against the original computation. In a separate directory containing only those 8 files and neither weights nor digit witnesses, we verified with both Metal and GPU-independent executables. They rejected two types of column swap and two types of point mismatch. We also [test](../../bench/akita-opening-chain/research/qwen-fold/test-prefix.py) changes to claim type, boundaries, early termination, initial, middle and final IDs, winner values, reduction, opening and more. Finite comparisons cannot prove soundness of the entire implementation.
 
-[同じ条件での時間とメモリ](I0126-square-charts.md)。長い応答の前処理を別に測るとトレース生成が37.34秒、ピークが2,940,693,120 B。MLX の参照ハッシュとの照合とファイルへの出力を含む1回の測定。この費用も含めるために[トレースを直接作る方法](I0129-trace.md)を調べる。
+See [timing and memory under identical conditions](I0126-square-charts.md). Separately measuring long-response preprocessing gave 37.34 seconds for trace generation and a peak of 2,940,693,120 B. This single measurement included checking MLX reference hashes and writing files. To include this cost we investigate [direct trace generation](I0129-trace.md).
 
-## 逐次実行との追加照合
+## Additional comparison with sequential execution
 
-応答の ID を入力に与えず、最初の24個から整数の KV キャッシュを使って最後まで進め、1,001個の予測を全て取り戻した。28層それぞれで丸め前の行列積と隠れ状態の SHA-256 を一括処理と照合した。語彙の各タイルでは丸め前の符号付き64ビット内積の SHA-256 も照合した。別経路の MLX との比較は丸め後の32ビット値。全て一致し、出力した2,055,287,536 B が元の入力ストリームとも完全に一致した。全ての予測で最大の候補は1個だけだった。同点の規則は F0502 で扱った。
+Starting from the first 24 tokens without supplying response IDs as inputs, we ran to the end using an integer KV cache and recovered all 1,001 predictions. For each of 28 layers we checked SHA-256 hashes of prerounding matrix products and hidden states against batched processing. For each vocabulary tile we also checked SHA-256 hashes of signed 64-bit inner products before rounding. The separate MLX comparison used rounded 32-bit values. All matched, and the 2,055,287,536 B output matched the original input stream exactly. Every prediction had a unique maximal candidate. F0502 covers ties.
 
-[Attention の内訳](../../bench/akita-opening-chain/results/qwen3-fold/prefix-attention.csv)。因果的な235,110,400対のうち25,436,290対だけが整数の重みが0でなかった。V の128成分への積では26,838,286,080個を省ける。QK の比較を省く根拠にはできない。ヘッド全体での一様な上限が2³¹以上になる場合もあり、問い合わせごとには458,752件全てで32ビットの上限を満たした。
+See the [Attention breakdown](../../bench/akita-opening-chain/results/qwen3-fold/prefix-attention.csv). Of 235,110,400 causal pairs only 25,436,290 had nonzero integer weights. This allows skipping 26,838,286,080 products over 128 components of V. It does not justify skipping QK comparisons. Uniform head-wide bounds sometimes reached or exceeded 2³¹, while all 458,752 queries met the 32-bit bound individually.

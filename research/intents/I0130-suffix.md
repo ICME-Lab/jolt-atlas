@@ -1,29 +1,30 @@
 ---
 id: I0130
 from: [I0001, I0005, I0009, I0081, I0094, I0099, I0107, I0108, I0123, I0127, F0175, F0178, F0231, F0258, F0305, F0499]
+keywords: [sumcheck soundness, shared challenges, multilinear extension, Fiat–Shamir, transcript accounting, Akita, security bits]
 ---
 
-# 1,001予測を一度に開くとき、和の最後の6座標をどう数えるか
+# How should we count the last 6 sumcheck coordinates when opening 1,001 predictions together?
 
-[元の集計](I0099-row-first.md)ではゲートの面を集約する6座標の誤差を、24ラウンドの和の誤差に加えた。両方で同じ乱数を使う。どちらの誤りが残っているかは、第18ラウンドの後で全ての面の申告を受け取った時点で決まる。ここまでの対話を固定し、残りの応答を任意に選べる場合について調べる。
+The [original accounting](I0099-row-first.md) added the error for the 6 coordinates aggregating gate planes to the error for the 24-round sumcheck. Both use the same challenges. Which error remains becomes fixed upon receiving all plane claims after round 18. Fix the transcript through this point and allow arbitrary choices of subsequent responses.
 
-[FlashProve の定理の条件](https://github.com/anthropics/FlashProve/blob/main/lean/THEOREM.md)、[Akita の抽選と開示後の抽出](https://layerzero-labs.github.io/akita/how/transcript.html)、[Attema らの特殊健全性](https://link.springer.com/article/10.1007/s00145-025-09569-y)に照らし、証明できた条件の境界を明示する。ここでは先に表が固定できる場合の対話型の整数推論の帰着を扱う。公開中間値だけなら検証ファイルの先頭の拘束で固定できるが、コミットした全ての表を最後の開示から取り出せるかは別途条件が必要である。
+We state the scope of proved conditions in light of [FlashProve’s theorem assumptions](https://github.com/anthropics/FlashProve/blob/main/lean/THEOREM.md), [Akita sampling and post-opening extraction](https://layerzero-labs.github.io/akita/how/transcript.html) and [special soundness from Attema et al.](https://link.springer.com/article/10.1007/s00145-025-09569-y). We consider the interactive integer inference reduction when tables can be fixed in advance. The initial binding in the verification file can fix public intermediates alone. Extracting all committed tables from the final opening requires separate conditions.
 
-## 条件を明示した場合の上界
+## Bound under explicit conditions
 
-[Lean の F0534〜F0542](../Akita/Suffix.lean)。q を2次拡大体の大きさ (2⁶⁴−59)² とする。各抽選を先行するメッセージから独立な一様分布とする。最後の6個の乱数を引く直前に次のどちらかが確定する。
+See [Lean F0534–F0542](../Akita/Suffix.lean). Let q be the quadratic extension field size (2⁶⁴−59)². Assume each draw is uniform and independent of preceding messages. Exactly one of the following cases is fixed just before sampling the last 6 challenges.
 
-- 114本の表のうち、少なくとも1本で、64個の面の申告にどこか1個でも誤りがある。最初の誤りを固定すれば、その表に対する多重線形拡張の差が共通の点で零になる必要がある。正しい開示の下では確率は 6/q 以下。他の113本も同時に通る必要があるため、114倍する必要はない。
-- 全ての面が正しい。直前まで残っていた誤りが消える確率は、各ラウンドの差が非零で次数9以下であるという条件の下で、6×9/q 以下。途中のメッセージは直前の抽選に合わせて変えてよい。
+- At least 1 of the 114 tables has an error in at least 1 of its 64 plane claims. Fixing the first error, the difference of multilinear extensions for that table must vanish at the common point. Given correct openings, this has probability at most 6/q. All other 113 tables must pass simultaneously, so no factor of 114 is necessary.
+- All planes are correct. The probability that an error surviving up to this point disappears is at most 6×9/q, provided each round’s difference is nonzero and has degree at most 9. Intermediate messages may adapt to the preceding draw.
 
-この2経路で大きい方の 54/q を使う。その前にある10回の和の検査、84個の down の値を固定した後のアフィン結合、続く8回の和の検査を合わせて (90+1+72+54)/q。さらに[F0258 に関連する初段の条件](I0099-row-first.md)として 32/q を仮定すると 249/q。[Akita の仕様](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/transcript.md)に沿って1回の変換の距離を安全側に 2⁻¹⁶⁰ で数えた。
+Use the larger bound of 54/q for these two paths. Including the preceding 10 sumcheck rounds, the affine combination after fixing 84 down values and the next 8 sumcheck rounds gives (90+1+72+54)/q. Assuming another 32/q for the [initial condition related to F0258](I0099-row-first.md) gives 249/q. Following the [Akita specification](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/transcript.md), we conservatively counted distance per conversion as 2⁻¹⁶⁰.
 
     e = 249/q + 40/2^160
     e < 2^−120 < 2e
     10^6 e < 2^−100 < 2^21 e
 
-独立性を仮定しない和の上界の例で、2回の試行で破れるという意味はない。[I0107](I0107-attempts.md)の個別の抽選の予算とは対象が違う。F0539、F0540 の Guards と初段の仮定を、任意の悪意ある証明者と実装の全経路に対して導出する作業は残る。特に、開示の前に全ての表を固定できる条件、Fiat–Shamir 変換と Akita 内部の保証は、この見積もりには含まれない。
+These illustrate union bounds without an independence assumption. They do not mean two attempts break the protocol. The scope differs from the individual sampling budget in [I0107](I0107-attempts.md). Deriving the Guards in F0539 and F0540 and initial assumptions for arbitrary malicious provers and every implementation path remains open. In particular, this estimate excludes conditions for fixing all tables before opening, the Fiat–Shamir transform and Akita’s internal guarantees.
 
-## 実際の対話との照合
+## Comparison with the actual transcript
 
-[独立の検証器による記録](../../bench/akita-opening-chain/results/qwen3-fold/prefix-events.csv)は [I0127](I0127-long-reply.md) の証明を読み、最初の Akita 開示に渡す前までを記録した。初めの32 B は公開ダイジェスト。証明から読んだのは38個のメッセージで、拡大体の要素が20+216+84+36+7,182+156=7,694個。16 B ずつで123,104 B。乱数の抽選は40メッセージで、171,824 B から10,696個の拡大体要素を取り出す。うち9,510個は一度に得る係数である。係数の個数と乱数変換の回数を区別した。記録は Akita の logging-transcript 機能によるもので、通常の計測には含めていない。
+The [independent verifier log](../../bench/akita-opening-chain/results/qwen3-fold/prefix-events.csv) reads the proof from [I0127](I0127-long-reply.md) and records events up to the first handoff to Akita opening. The initial 32 B are a public digest. The verifier read 38 messages from the proof containing 20+216+84+36+7,182+156=7,694 extension-field elements. At 16 B each these total 123,104 B. Challenge sampling uses 40 messages to obtain 10,696 extension-field elements from 171,824 B. Of these, 9,510 are coefficients obtained together. We distinguish coefficient count from the number of randomness conversions. Recording used Akita’s logging-transcript feature and was excluded from ordinary measurements.

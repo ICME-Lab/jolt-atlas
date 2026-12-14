@@ -1,8 +1,9 @@
 ---
 id: I0034
 from: [I0003, I0008, I0009]
+keywords: [prime field, integer ranges, product accumulation, extension degree, field conversion]
 ---
 
-# 整数の値域からどの素体を選べるか
+# Which prime fields do the integer ranges allow?
 
-検討案20。積の累積と丸めまで含めて必要な法の大きさを求める。32 bitと64 bitの候補で拡大次数、桁数、積の分割、体の変換の影響を比較する。
+Proposal 20. Determine the required modulus size, including product accumulation and rounding. For 32-bit and 64-bit candidates, compare the effects of extension degree, digit count, product splitting, and field conversion.

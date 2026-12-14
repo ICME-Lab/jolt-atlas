@@ -25,6 +25,7 @@ private theorem rectangle (n : ℕ) (f : ℕ → F) :
 /--
 id: F0458
 from: [I0123, F0215]
+keywords: [panel decomposition, long context, 27 rows]
 
 Splitting into panels of 27 rows with a truncated last panel preserves an arbitrary weighted sum.
 -/
@@ -44,6 +45,7 @@ theorem flatten (t : ℕ) (f : ℕ → F) : grouped t f = ∑ i ∈ range t, f i
 /--
 id: F0459
 from: [I0123, F0458]
+keywords: [panel decomposition, long context, token address]
 
 A live token has exactly one pair of panel and in-panel indices.
 -/
@@ -58,6 +60,7 @@ theorem address (t k : ℕ) (hk : k < t) :
 /--
 id: F0460
 from: [I0123, F0114]
+keywords: [panel decomposition, long context, weight reuse counterexample]
 
 Using the same row weight in two different panels permits deterministic cancellation.
 -/
@@ -67,6 +70,7 @@ theorem resetFailure (r : F) :
 /--
 id: F0461
 from: [I0123, F0116, F0458, F0460]
+keywords: [panel decomposition, long context, global row selector]
 
 An injective global row assignment isolates every error even after physical panelization.
 -/
@@ -85,6 +89,7 @@ theorem isolate {n : ℕ} (t : ℕ) (addr : ℕ → Row n)
 /--
 id: F0462
 from: [I0123, F0431, F0458]
+keywords: [panel decomposition, long context, shared weight]
 
 One fixed weight can be contracted against all panels together.
 -/
@@ -96,6 +101,7 @@ theorem shareWeight (t : ℕ) (x b : ℕ → F) (w : F) :
 /--
 id: F0463
 from: [I0123, F0462]
+keywords: [panel decomposition, long context, down claim]
 
 Using a shared claimed down value in many terms plus a single fresh linear test has this residual.
 -/
@@ -110,6 +116,7 @@ theorem commonClaim {I : Type*} (s : Finset I) (w z a : I → F)
 /--
 id: F0464
 from: [I0123, F0463]
+keywords: [panel decomposition, long context, soundness error]
 
 Conditioned on the other tests and fixed erroneous claims, at most one value of a fresh tag cancels the residual.
 -/
@@ -128,6 +135,7 @@ theorem oneBad {I : Type*} [DecidableEq I] (s : Finset I) (w z a : I → F)
 /--
 id: F0465
 from: [I0123, F0439]
+keywords: [panel decomposition, long context, nonlinear separation]
 
 The preceding linear interchange does not permit merging nonlinear witnesses before evaluation.
 -/
@@ -138,6 +146,7 @@ theorem splitNonlinear :
 /--
 id: F0466
 from: [I0123, F0215, F0465]
+keywords: [panel decomposition, long context, sumcheck messages]
 
 Component round messages can be added before the next common challenge is drawn.
 -/
@@ -150,6 +159,7 @@ theorem roundMessages {I : Type*} (s : Finset I) (m : I → F → F) (g : I → 
 /--
 id: F0467
 from: [I0123, F0214]
+keywords: [panel decomposition, long context, padding penalty]
 
 At the larger capacity, the common low-plane integer padding penalty still cannot wrap.
 -/
@@ -184,6 +194,7 @@ def tables (t r : ℕ) := low t r + 3*panels t
 /--
 id: F0468
 from: [I0123, F0459]
+keywords: [panel decomposition, long context, label capacity]
 
 For up to 1024 positions and 128 labels the two groups together fit below 2^32 input cells.
 -/
@@ -197,6 +208,7 @@ theorem capacity (t r : ℕ) (ht : t ≤ 1024) (hr : r ≤ 128) :
 /--
 id: F0469
 from: [I0123, F0468]
+keywords: [panel decomposition, long context, payload count]
 
 Exact slab counts and retained gate and down payloads at the proposed capacities.
 -/

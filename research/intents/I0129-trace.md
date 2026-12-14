@@ -1,48 +1,49 @@
 ---
 id: I0129
 from: [I0001, I0031, I0079, I0084, I0089, I0091, I0094, I0096, I0111, I0112, I0124, I0125, I0127, I0128, F0499, F0502]
+keywords: [direct witness generation, Q10 activation splitting, Metal Performance Shaders, exact matrix multiplication, trace packing, Akita, prover time]
 ---
 
-# 1回の因果推論から直接 Akita の証人を作る
+# Generating Akita witnesses directly from one causal inference pass
 
-[I0127](I0127-long-reply.md)で、通常の生成後に1,024位置をまとめて処理した。トレース作成の実測は37.34秒。事前に展開したファイルを読むだけの証明時間を改善しても、この費用は残る。ここでの目標は依頼のトークン列と登録したモデルから独立に検証できる証明ファイルまでを測ること。位置ごとの再生成は通常の推論か、正解を照合するための対照だけに使う。
+In [I0127](I0127-long-reply.md) we processed 1,024 positions together after ordinary generation. Trace creation took 37.34 seconds. Improving proving time when simply reading pre-expanded files leaves this cost intact. Here the goal is to measure from the request token sequence and registered model through independently verifiable proof files. Use per-position regeneration only for ordinary inference or as a correctness control.
 
-## 整数積を保つ条件
+## Conditions for preserving integer products
 
-[Ozaki 法の分割に関する解析](https://arxiv.org/abs/2506.11277)、[AWE](https://arxiv.org/abs/2609.24519)、[Sable](https://arxiv.org/abs/2611.14083)の小さい入力の利用を参考にする。Q10 の重み W はすでに短く、Akita に登録する範囲も固定している。W は分割せず、出力ごとの絶対値和の最大値 M を使って、活性値 X のみを符号つきの桁へ分ける。
+We draw on [analysis of Ozaki method splitting](https://arxiv.org/abs/2506.11277), [AWE](https://arxiv.org/abs/2609.24519) and [Sable](https://arxiv.org/abs/2611.14083) for exploiting small inputs. Q10 weights W are already narrow and their Akita registration range is fixed. Keep W intact and use the maximum M over outputs of the sum of absolute weights to split only activations X into signed digits.
 
     B = 2^b,    (B/2) M ≤ 2^24
     x = d₀ + B d₁ + … + Bᵏ dₖ,    |dᵢ| ≤ B/2
 
-任意の行と任意の部分和で、各桁の内積の絶対値が2²⁴以下に収まる。桁を行方向に重ねて、1個の行列積で全部の部分積を求める。上の桁から整数で復元してから Q10 または Q4 に丸める。O と down は内側の2枚と3枚を連結する。積ごとに丸めると元の推論を変えてしまう。
+For any row and any partial sum, each digit’s inner product has magnitude at most 2²⁴. Stack digits along rows to obtain all partial products in one matrix multiplication. Reconstruct in integers from the high digits down before rounding to Q10 or Q4. For O and down concatenate 2 and 3 inner tiles respectively. Rounding individual products would change inference.
 
-[Metal Performance Shaders](https://developer.apple.com/documentation/metalperformanceshaders/mpsmatrixmultiplication) の演算が、表現できる整数を途中の全段で正確に保つことは別の仮定である。従来の整数参照経路、2進64ビット浮動小数点による対照と実機で照合する。検証器にこの浮動小数点演算の仮定を入れない。
+A separate assumption is that [Metal Performance Shaders](https://developer.apple.com/documentation/metalperformanceshaders/mpsmatrixmultiplication) operations preserve representable integers exactly at every intermediate stage. Check on actual hardware against the original integer reference path and a binary64 floating-point control. Keep this floating-point assumption out of the verifier.
 
-## 桁の書き先
+## Where digits are written
 
-1,024個ごとの桁面をその場で3ビットの並びにし、Akita が読む配置に一度だけ置く。丸めの上位1ビットずつは2つをまとめてゲートの4値の欄へ入れる。未使用のゲートと余白には元と同じ値を入れる。最大値の候補はタイルごとに走査し、勝者の生の内積には直接読んだ重みの行との一致も要求する。初期には未知の乱数があるため、コミット後の検査に必要な値の保持は引き続き必要である。
+Pack each plane of 1,024 digits in place into 3-bit order and write it once in Akita’s reading layout. Pair the top rounding bits into four-valued gate fields. Fill unused gates and padding with the original values. Scan maximum candidates tile by tile and also require the winner’s raw inner product to match a computation with the directly read weight row. Some challenges are initially unknown, so values needed for checks after commitment must still be retained.
 
-## 照合した範囲
+## Scope of checks
 
-[Lean の条件](../Akita/TraceProduct.lean)、[150回ずつの内積の形状と桁](../../bench/akita-opening-chain/results/qwen3-fold/trace-products.csv)、[証明と独立検証の記録](../../bench/akita-opening-chain/results/qwen3-fold/infer-checks.log)。長い応答では28層で112回、最後の語彙射影で38回の行列積を計算した。部分積を復元して得た整数が504,409,472個。元の積和606,709,612,544個のうち活性値だけを分解して、実行した積和は1,515,853,709,312個。桁幅は7〜10ビット、入力の桁数は2〜4。語彙の末尾384個は判定に含め、余白を判定に使わない。
+See [Lean conditions](../Akita/TraceProduct.lean), [inner product shapes and digits for 150 operations per case](../../bench/akita-opening-chain/results/qwen3-fold/trace-products.csv) and the [proving and independent verification log](../../bench/akita-opening-chain/results/qwen3-fold/infer-checks.log). For the long response we computed 112 matrix multiplications across 28 layers and 38 in the final vocabulary projection. Reconstructing partial products yielded 504,409,472 integers. Splitting only activations in the original 606,709,612,544 multiply-adds led to 1,515,853,709,312 executed multiply-adds. Digit widths were 7–10 bits and inputs had 2–4 digits. Include the last 384 vocabulary entries in the decision and exclude padding.
 
-長い応答のほか、54位置17予測、216位置8予測、1,024位置8予測の計4件で、丸め前の全ての出力を独立の倍精度積と比較した。最悪の部分和でも、30ビット符号付きの入力と12ビット符号付きの重みで3,072項なら2⁵³未満に収まる。公開中間値と圧縮した桁の全バイトが従来の整数トレースと一致した。Akita のコミット、帰着、開示も同一だった。トレースと重みを持たない別の実行ファイルで各件を検証し、列の順と評価点の変更を両群で拒否した。短い1件で予測を先に変えて証明を作る操作も失敗した。
+Across 4 cases comprising the long response, 54 positions with 17 predictions, 216 positions with 8 predictions and 1,024 positions with 8 predictions, we compared every prerounding output with an independent double-precision product. Even the worst partial sum for 3,072 terms of signed 30-bit inputs and signed 12-bit weights stays below 2⁵³. All bytes of public intermediates and compressed digits matched the original integer trace. Akita commitments, reductions and openings were also identical. A separate executable without the trace or weights verified each case and rejected changes to column order and evaluation points in both groups. An attempt to prove a short case after first changing a prediction also failed.
 
-直接生成では、長い応答の2,055,287,536 B の中間ファイルへの書出しと読込みを省く。コミット後に使う1,698,693,120 B の桁の領域と、検証器に送る356,594,416 B の公開中間値の領域は必要なまま。Attention は依頼者の指定した整数計算を再構成するため、トレースと証明の両方で実行している。
+Direct generation avoids writing and reading a 2,055,287,536 B intermediate file for the long response. It still needs 1,698,693,120 B for digits used after commitment and 356,594,416 B for public intermediates sent to the verifier. Both trace generation and proving run Attention to reconstruct the integer computation specified by the requester.
 
-## トークン列からの時間
+## Timing from the token sequence
 
-[24件の実行記録](../../bench/akita-opening-chain/results/qwen3-fold/trace-times.csv)。M3 Pro、Rayon 4スレッド、各回別プロセス。集計は経路ごとの中央値、ピークは macOS の time -l による各回の最大フットプリントの中央値で GB=10⁹ B。重みの読み出し、登録済みコミットとの照合、トレース、証明、公開ファイルの書出しを含む。段階を分けた経路は生成器と証明器を順に実行し、合計時間と大きい側のピークを採った。検証は全公開ファイルを既知の正解と照合した後、その8ファイルだけの別の場所で毎回行った。モデル登録と通常の応答生成は別。
+See [24 execution records](../../bench/akita-opening-chain/results/qwen3-fold/trace-times.csv). Each run used a separate process on an M3 Pro with 4 Rayon threads. We report medians per path and median maximum footprint per run from macOS time -l, with GB=10⁹ B. Measurements include reading weights, checking against the registered commitment, trace generation, proving and writing public files. For the separate path we ran generator and prover sequentially, summing their times and taking the larger peak. Each run checked all public files against known correct outputs and then verified in a separate location containing only those 8 files. Model registration and ordinary response generation are separate.
 
-| 位置 / 予測 | 経路 | 作成 s | ピーク GB | 独立検証 s | 検証 GB |
+| Positions / predictions | Path | Creation s | Peak GB | Independent verification s | Verification GB |
 |---|---|---:|---:|---:|---:|
-| 1,024 / 1,001 | 別々に実行 | 58.755 | 4.216 | 2.965 | 0.742 |
-| 同上 | 直接 | 34.845 | 4.162 | 2.950 | 0.741 |
-| 同上 | [代表の探索](I0133-certified-head.md) | 33.350 | 3.921 | 3.005 | 0.727 |
-| 同上 | [生成時の記録を利用](I0134-decode-max.md) | 32.920 | 3.860 | 3.005 | 0.727 |
-| 54 / 17 | 別々に実行 | 6.350 | 1.708 | 0.210 | 0.132 |
-| 同上 | 直接 | 5.165 | 1.712 | 0.210 | 0.134 |
+| 1,024 / 1,001 | Separate runs | 58.755 | 4.216 | 2.965 | 0.742 |
+| Same | Direct | 34.845 | 4.162 | 2.950 | 0.741 |
+| Same | [Representative search](I0133-certified-head.md) | 33.350 | 3.921 | 3.005 | 0.727 |
+| Same | [Reuse generation records](I0134-decode-max.md) | 32.920 | 3.860 | 3.005 | 0.727 |
+| 54 / 17 | Separate runs | 6.350 | 1.708 | 0.210 | 0.132 |
+| Same | Direct | 5.165 | 1.712 | 0.210 | 0.134 |
 
-長い例では4方式が各実行順に1回ずつ現れるように4巡し、短い例は2方式で順序を交替した。長い例の直接生成ではトレース部分だけで5.853秒。比較側はこの段階に29.135秒を使っていた。この差には計算エンジンとファイル入出力の両方の変更が入る。記録を使う場合の追加読出し57.273 msも含めると32.977秒相当。最も効いたのはここでは直接生成であり、同じ直接生成に対する代表と記録の追加効果は約5.4%だった。
+For the long example we ran 4 cycles with each of 4 methods appearing once per execution position. For the short example we alternated the order of 2 methods. In direct generation for the long example the trace alone took 5.853 seconds. The control spent 29.135 seconds on this stage. The difference includes changes to both the computation engine and file I/O. Including the extra 57.273 ms read when using records gives an equivalent 32.977 seconds. Direct generation had the largest effect here. Adding representatives and records to direct generation contributed about 5.4% more.
 
-記録を使ったときでも、ゲートの各ラウンドに計8.173秒、3ビットのコミットに5.025秒、数値桁の各ラウンドに計3.974秒。全ての開示を合わせても1.204秒だった。内訳には入れ子の処理がある。検証と公開データの転送量は語彙の縮約だけではほとんど下がらない。これは単一の端末で条件を入れ替えた比較であり、モデルと基盤が異なる FlashProve との比較には使えない。
+Even with records, gate rounds totaled 8.173 seconds, 3-bit commitment took 5.025 seconds and numerical digit rounds totaled 3.974 seconds. All openings together took only 1.204 seconds. Some intervals are nested. Vocabulary reduction alone barely reduces verification or public data transfer. This comparison varies conditions on a single machine and cannot serve as a comparison with FlashProve, which uses a different model and infrastructure.

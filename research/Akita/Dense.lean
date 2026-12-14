@@ -11,6 +11,7 @@ variable {K C : Type*} [Fintype K] [DecidableEq K] [Fintype C]
 /--
 id: F0040
 from: [I0049, F0034, F0035]
+keywords: [dense acceptance, fork extraction, neighboring branches]
 
 Above density 1/q every slot has some pair of neighboring branches.
 The pairs need not have a common center.
@@ -39,6 +40,7 @@ variable {R X V W : Type*} [Ring R] [AddCommGroup X] [Module R X]
 /--
 id: F0041
 from: [I0049, F0036, F0040]
+keywords: [dense acceptance, fork extraction, fixed inner images]
 
 Simultaneously extract fixed inner images and point-dependent
 partials. The latter are fixed only within this particular fiber.
@@ -66,6 +68,7 @@ theorem extract_dense (a : C → R) (units : ∀ j k, j ≠ k → IsUnit (a j - 
 /--
 id: F0042
 from: [I0049, F0038, F0039, F0041]
+keywords: [dense acceptance, fork extraction, joint source blocks]
 
 For joint source blocks take H to be the product of inner maps
 and L the projected cross-relation. The left alternative solves every

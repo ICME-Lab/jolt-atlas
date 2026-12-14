@@ -1,8 +1,9 @@
 ---
 id: I0017
 from: [I0006, I0009, I0016]
+keywords: [weight openings, request batching, shared randomness, independent verification]
 ---
 
-# 重みの開示を複数依頼で共有できるか
+# Can requests share a weight opening?
 
-検討案3。各依頼のメッセージを固定してから共通乱数を得るとき、抜き取りや入れ替えを検出しつつ一件だけ検証できる条件を求める。
+Proposal 3. Suppose we draw shared randomness after fixing the messages for each request. Find conditions for verifying a single request while detecting omissions or substitutions.

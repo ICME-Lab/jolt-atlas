@@ -27,6 +27,7 @@ def term (x : Pos → ℤ) (i j : Pos) (negative : Bool) : ℤ :=
 /--
 id: F0370
 from: [I0112, F0125]
+keywords: [sparse response, negacyclic convolution, lane preservation]
 
 An embedded shift preserves each of the sixteen residues and its wrap sign.
 -/
@@ -41,6 +42,7 @@ theorem lanes (i j : Pos) (k : Fin 16) :
 /--
 id: F0371
 from: [I0112, F0370]
+keywords: [sparse response, negacyclic convolution, signed windows]
 
 Every signed read stays inside three windows and selects the same lane index.
 -/
@@ -52,6 +54,7 @@ theorem address (i j : Pos) (k : Fin 16) (negative : Bool) :
 /--
 id: F0372
 from: [I0112, F0371]
+keywords: [sparse response, negacyclic convolution, signed shift]
 
 Indexing the signed triple gives exactly a signed negacyclic term.
 -/
@@ -65,6 +68,7 @@ theorem window (x : Pos → ℤ) (i j : Pos) (negative : Bool) :
 /--
 id: F0373
 from: [I0112, F0079]
+keywords: [sparse response, negacyclic convolution, distinct sources]
 
 At a fixed output, distinct block and shift pairs select distinct addresses.
 -/
@@ -78,6 +82,7 @@ theorem injective (i : Pos) : Function.Injective (rot i) := by
 /--
 id: F0374
 from: [I0112, F0372]
+keywords: [sparse response, negacyclic convolution, sparse summation]
 
 The window result equals the direct sparse sum for any selected terms.
 -/
@@ -93,6 +98,7 @@ def bound (x : Addr → ℤ) (c : ℤ) := 248*c + ∑ a, excess x c a
 /--
 id: F0375
 from: [I0112]
+keywords: [sparse response, negacyclic convolution, magnitude bound]
 
 A single threshold bounds every subset of at most 248 magnitudes.
 -/
@@ -113,6 +119,7 @@ theorem cap (x : Addr → ℤ) (c : ℤ) (hc : 0 ≤ c)
 /--
 id: F0376
 from: [I0112, F0373, F0375]
+keywords: [sparse response, negacyclic convolution, registration certificate]
 
 Each signed partial response inherits the registration certificate.
 -/
@@ -134,6 +141,7 @@ theorem subtotal (x : Addr → ℤ) (i : Pos) (negative : Addr → Bool)
 /--
 id: F0377
 from: [I0112]
+keywords: [sparse response, negacyclic convolution, 31 taps]
 
 Eight blocks with at most 31 distinct terms each supply at most 248 terms.
 -/
@@ -151,6 +159,7 @@ theorem groups (shifts : Fin 8 → Finset Pos)
 /--
 id: F0378
 from: [I0112, F0374, F0376, F0377]
+keywords: [sparse response, negacyclic convolution, narrow accumulator]
 
 The excess test at 48 puts every intermediate sum, in any order, within signed 16-bit range.
 -/
@@ -167,6 +176,7 @@ theorem narrow (x : Addr → ℤ) (i : Pos) (negative : Addr → Bool)
 /--
 id: F0379
 from: [I0112, F0378]
+keywords: [sparse response, negacyclic convolution, wide accumulator]
 
 The sum across any subset of the 36 certified columns fits a signed 32-bit word.
 -/
@@ -180,6 +190,7 @@ theorem wide {α : Type*} (S : Finset α) (n : S.card ≤ 36)
 /--
 id: F0380
 from: [I0112]
+keywords: [sparse response, negacyclic convolution, Q10 fallback]
 
 Without the excess certificate, the original Q10 envelope still permits signed 32-bit accumulation.
 -/

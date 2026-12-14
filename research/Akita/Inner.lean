@@ -22,6 +22,7 @@ set_option maxRecDepth 4096
 /--
 id: F0575
 from: [I0135]
+keywords: [inner commitment, negacyclic convolution, NTT, roots of unity]
 
 Concrete 2048th roots satisfy the half-power condition and both inverse tables use valid normalizers.
 -/
@@ -34,6 +35,7 @@ theorem roots :
 /--
 id: F0576
 from: [I0135, F0575]
+keywords: [inner commitment, negacyclic convolution, NTT, Chinese remainder theorem]
 
 The centered two-residue lift is exact on its entire signed interval.
 -/
@@ -59,6 +61,7 @@ theorem liftExact (z : ℤ) (bound : |z| ≤ 576394784491376640) :
 /--
 id: F0577
 from: [I0135]
+keywords: [inner commitment, negacyclic convolution, NTT, 32-bit limbs]
 
 Every canonical 64-bit coefficient is exactly two unsigned 32-bit limbs.
 -/
@@ -71,6 +74,7 @@ theorem interval (a : ℤ) (h : 0 ≤ a) (e : a < 2^64) :
 /--
 id: F0578
 from: [I0135, F0263]
+keywords: [inner commitment, negacyclic convolution, NTT, signed product bound]
 
 Even with arbitrary wrap signs the dot product for each limb stays below 2^56.
 -/
@@ -93,6 +97,7 @@ def dot (s : Finset I) (a w : I → ℤ) := ∑ i ∈ s, a i * w i
 /--
 id: F0579
 from: [I0135, F0576, F0578]
+keywords: [inner commitment, negacyclic convolution, NTT, residue reconstruction]
 
 The two computed residues of one limb determine its full signed negacyclic coefficient.
 -/
@@ -106,6 +111,7 @@ theorem recover (s : Finset I) (n : s.card ≤ 4194304) (a w : I → ℤ)
 /--
 id: F0580
 from: [I0135, F0577, F0579]
+keywords: [inner commitment, negacyclic convolution, NTT, shared transforms]
 
 The two shared transforms suffice if their four products give the specified dot products modulo each prime.
 -/
@@ -126,6 +132,7 @@ theorem twoHalves (s : Finset I) (n : s.card ≤ 4194304) (a w : I → ℤ)
 /--
 id: F0581
 from: [I0135, F0578]
+keywords: [inner commitment, negacyclic convolution, NTT, 128-bit recombination]
 
 Signed recombination before the final field reduction fits in 128-bit arithmetic.
 -/
@@ -139,6 +146,7 @@ theorem mergedFits (lo hi : ℤ) (l : |lo| ≤ 72057594021150720)
 /--
 id: F0582
 from: [I0135, F0578]
+keywords: [inner commitment, negacyclic convolution, NTT, unsplit counterexample]
 
 The same worst-case estimate would fail for the unsplit matrix or a 12-bit source at this geometry.
 -/

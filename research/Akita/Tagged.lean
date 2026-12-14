@@ -26,6 +26,7 @@ noncomputable def check (a : Fin m → Table n F) : MvPolynomial (Fin (m+n)) F :
 /--
 id: F0172
 from: [I0070, I0081, F0115]
+keywords: [tagged sumcheck, polynomial identity, shared coordinates]
 
 Unpack the actual tagged read. Different terms may share coordinates.
 -/
@@ -38,6 +39,7 @@ theorem formula (a : Fin m → Table n F) (x : Fin (m+n) → F) :
 /--
 id: F0173
 from: [I0081, F0116, F0171, F0172]
+keywords: [tagged sumcheck, polynomial identity, tag isolation]
 
 Isolate a bad relation by its tag, then pick a corner of that table.
 Coordinates shared with other relations need no further restrictions.
@@ -62,6 +64,7 @@ theorem separate (a : Fin m → Table n F) (i : Fin m) (j : Row (a i).arity)
 /--
 id: F0174
 from: [I0081, F0117, F0172]
+keywords: [tagged sumcheck, polynomial identity, arity bound]
 
 The degree depends on the largest arity, not the number of tags.
 -/
@@ -74,6 +77,7 @@ theorem cap (a : Fin m → Table n F) (d : ℕ) (small : ∀ i, (a i).arity ≤ 
 /--
 id: F0175
 from: [I0081, F0118, F0173, F0174]
+keywords: [tagged sumcheck, polynomial identity, Schwartz–Zippel]
 
 The initial error test has a single Schwartz–Zippel budget.
 -/
@@ -107,6 +111,7 @@ omit [Fintype F] [DecidableEq F] in
 /--
 id: F0176
 from: [I0029, I0081]
+keywords: [tagged sumcheck, polynomial identity, one-round error]
 
 A wrong Boolean sum gives a nonzero difference. If the next
 evaluation is right, the challenge is a root of that difference.
@@ -120,6 +125,7 @@ omit [Fintype F] [DecidableEq F] in
 /--
 id: F0177
 from: [I0078, I0081, F0176]
+keywords: [tagged sumcheck, polynomial identity, retiring verified terms]
 
 Removing an already verified term cannot repair a discrepancy.
 -/
@@ -128,6 +134,7 @@ theorem retire (a b c : F) : a-c = b-c ↔ a = b := sub_left_inj
 /--
 id: F0178
 from: [I0081, F0176, F0177]
+keywords: [tagged sumcheck, polynomial identity, adaptive challenges]
 
 A degree-d sumcheck tree of length n loses at most nd/q. The
 bound holds pointwise for each already-fixed initial transcript.
@@ -165,6 +172,7 @@ end Adaptive
 /--
 id: F0179
 from: [I0081, F0175, F0178]
+keywords: [tagged sumcheck, polynomial identity, interactive error budget]
 
 The local arithmetic budget for 30 tags of arity at most 21 and
 21 degree-nine rounds. Includes 25 draws with the stated codec distance.

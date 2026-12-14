@@ -11,6 +11,7 @@ open Fold Finset
 /--
 id: F0152
 from: [I0075, F0140, F0145]
+keywords: [scaled response, Boolean Fold, biased accumulator]
 
 The biased byte accumulator has exactly the right center for the odd
 source. It suffices to subtract half the number of contributions once.
@@ -29,6 +30,7 @@ theorem center {I : Type*} (s : Finset I) (neg b : I → Bool) :
 /--
 id: F0153
 from: [I0075, F0080, F0148]
+keywords: [scaled response, Boolean Fold, three-digit alphabet]
 
 The three short digits and a public constant represent exactly the
 desired range of the half response.
@@ -46,6 +48,7 @@ theorem alphabet (z : ℤ) : (-256 ≤ z ∧ z ≤ 255) ↔
 /--
 id: F0154
 from: [I0073, I0075, F0133]
+keywords: [scaled response, Boolean Fold, Booleanity]
 
 Converting the signed opening back to bits preserves the quadratic
 Boolean check and keeps the numeric and address claims unchanged.
@@ -64,6 +67,7 @@ variable {R X Y I : Type*} [CommRing R] [Fintype I]
 /--
 id: F0155
 from: [I0076, F0005, F0070, F0145]
+keywords: [scaled response, Boolean Fold, rescaled check]
 
 An exact response check at the original scale is equivalent to a
 check with the original challenges and halved targets. The linear map
@@ -87,6 +91,7 @@ theorem test (H : X →ₗ[R] Y) (a : I → R) (e : I → Y) (w : X) {r : R}
 /--
 id: F0156
 from: [I0076, F0008, F0036, F0155]
+keywords: [scaled response, Boolean Fold, fork extraction]
 
 A fork gives the original image after doubling the extracted value.
 The small object is still the difference of the digit reconstructions.
@@ -114,6 +119,7 @@ omit [Fintype I] in
 /--
 id: F0157
 from: [I0076, F0038, F0153, F0156]
+keywords: [scaled response, Boolean Fold, kernel collision]
 
 A collision at the original scale gives a kernel vector at the
 shorter scale. For 31 taps, the denominator difference has operator

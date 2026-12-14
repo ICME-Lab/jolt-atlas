@@ -14,6 +14,7 @@ def differences (D : Set X) : Set X := {v | ∃ x ∈ D, ∃ y ∈ D, x - y = v}
 /--
 id: F0053
 from: [I0052, F0001]
+keywords: [restricted recovery, reachable differences, arbitrary decoder]
 
 An arbitrary decoder only needs to agree on reachable differences.
 Taking their linear span can strictly strengthen the condition.
@@ -33,6 +34,7 @@ theorem read_iff (D : Set X) (S : X →ₗ[R] Y) (L : X →ₗ[R] Z) :
 /--
 id: F0054
 from: [I0052, I0057, F0053]
+keywords: [restricted recovery, reachable differences, injectivity]
 
 Losslessness concerns the intersection with the actual difference set.
 -/
@@ -46,6 +48,7 @@ theorem injective_iff (D : Set X) (S : X →ₗ[R] Y) :
 /--
 id: F0055
 from: [I0054, I0057, F0005, F0051, F0052]
+keywords: [restricted recovery, reachable differences, single block]
 
 Known positions outside a single block need not be zero. A unit challenge
 on that block suffices even when the common offset is nonzero.
@@ -67,6 +70,7 @@ theorem one_block {B : Type*} [Fintype B] (c : B → R) (b : B) (unit : IsUnit (
 /--
 id: F0056
 from: [I0052, I0054, F0054]
+keywords: [restricted recovery, reachable differences, two-block collision]
 
 Even tiny coefficients do not in general suffice. After fixing a draw,
 the swapped challenges give a collision when the domain permits them.

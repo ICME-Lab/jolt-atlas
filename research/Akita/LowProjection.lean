@@ -13,6 +13,7 @@ def project (s : Finset I) (l d : I → F) := ∑ i ∈ s, l i*d i
 /--
 id: F0406
 from: [I0117, F0399]
+keywords: [numerical projection, column fold, affine commutation]
 
 Projecting along planes commutes with every affine column fold.
 -/
@@ -25,6 +26,7 @@ theorem commute (s : Finset I) (l x y : I → F) (r : F) :
 /--
 id: F0407
 from: [I0117, F0406]
+keywords: [numerical projection, column fold, weighted contraction]
 
 Exchanging the initial weighted contraction preserves the numerical contribution.
 -/
@@ -39,6 +41,7 @@ theorem cross (s : Finset I) (t : Finset K) (l a : I → F) (b : K → F) (d : I
 /--
 id: F0408
 from: [I0117]
+keywords: [numerical projection, column fold, zero padding]
 
 A zero plane stays zero through every column challenge.
 -/
@@ -52,6 +55,7 @@ theorem padding (q x y r : F) (h : q=0 ∨ x=0 ∧ y=0) :
 /--
 id: F0409
 from: [I0117, F0406, F0408]
+keywords: [numerical projection, column fold, quadratic form]
 
 The quadratic form reduces to one scalar product when quadratic rows are zero and offsets are absent.
 -/
@@ -68,6 +72,7 @@ theorem numeric (s : Finset I) (l q x y : I → F) (a b t : F)
 /--
 id: F0410
 from: [I0117, F0409, F0202]
+keywords: [numerical projection, column fold, bilinear statistics]
 
 Three bilinear statistics suffice for all requested samples.
 -/
@@ -82,6 +87,7 @@ theorem samples (x y a b t : F) :
 /--
 id: F0411
 from: [I0117, F0407]
+keywords: [numerical projection, column fold, four-symbol prefix]
 
 Recover each coefficient of the four-symbol prefix matrix from the projected columns.
 -/
@@ -98,6 +104,7 @@ theorem four (s : Finset I) (t : Finset K) (l : I → F)
 /--
 id: F0412
 from: [I0117, F0409, F0202]
+keywords: [numerical projection, column fold, sparse winner]
 
 An independently selected winner term is still required.
 -/
@@ -108,6 +115,7 @@ theorem sparse (a b t c x y : F) :
 /--
 id: F0413
 from: [I0115, I0117]
+keywords: [numerical projection, column fold, binary interpolation]
 
 A binary constraint vanishes at both legal ends but need not vanish at an intermediate point.
 -/
@@ -118,6 +126,7 @@ theorem oldTop :
 /--
 id: F0414
 from: [I0117, F0408]
+keywords: [numerical projection, column fold, plane mixing]
 
 Mixing a live plane with a zero padding plane invalidates the column-only shortcut.
 -/
@@ -129,6 +138,7 @@ theorem rowMix :
 /--
 id: F0415
 from: [I0117, F0403]
+keywords: [numerical projection, column fold, round cost]
 
 Numerical pair counts for the third through tenth rounds and extra space for three projections.
 -/

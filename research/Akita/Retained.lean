@@ -12,6 +12,7 @@ def low (x : ℤ) := x - 65536*high x
 /--
 id: F0624
 from: [I0141]
+keywords: [retained activations, linear projection, 24-bit split]
 
 A signed 24-bit activation has a centered low word and a high part in the closed interval from minus to plus 128.
 -/
@@ -25,6 +26,7 @@ theorem split (x : ℤ) (h : -8388608 ≤ x ∧ x < 8388608) :
 /--
 id: F0625
 from: [I0141, F0624]
+keywords: [retained activations, linear projection, high correction endpoints]
 
 The high part can reach both endpoints, which precludes storing every high part in a signed byte.
 -/
@@ -34,6 +36,7 @@ theorem edge :
 /--
 id: F0626
 from: [I0141, F0624]
+keywords: [retained activations, linear projection, packed address]
 
 Adding 128 to the correction and storing it together with the within-matrix index fits in thirty bits and is injectively decodable.
 -/
@@ -48,6 +51,7 @@ theorem address (i : ℕ) (x : ℤ) (hi : i < 2097152)
 /--
 id: F0627
 from: [I0141, F0479, F0624]
+keywords: [retained activations, linear projection, partial sum]
 
 Every partial product sum of a centered low word with one unsigned challenge limb fits in a signed 64-bit lane.
 -/
@@ -68,6 +72,7 @@ theorem lane (s : Finset I) (n : s.card ≤ 1024) (x r : I → ℤ)
 /--
 id: F0628
 from: [I0141, F0627]
+keywords: [retained activations, linear projection, 128-bit accumulator]
 
 Two signed lane sums may be recombined in a signed 128-bit word before reducing modulo the field.
 -/
@@ -82,6 +87,7 @@ theorem recombine (a b : ℤ) (ha : |a| ≤ 144115188042301440)
 /--
 id: F0629
 from: [I0141, F0624]
+keywords: [retained activations, linear projection, sparse correction]
 
 The original dot product is the pair of low limb sums and a sparse sum over just the high corrections.
 -/
@@ -103,6 +109,7 @@ theorem project (s : Finset I) (x r : I → ℤ) :
 /--
 id: F0630
 from: [I0141, F0624]
+keywords: [retained activations, linear projection, field reduction]
 
 High corrections may be applied after reduction against the actual extension-field coefficients.
 -/
@@ -123,6 +130,7 @@ theorem field {F : Type*} [Field F] (s : Finset I) (x : I → ℤ) (r : I → F)
 /--
 id: F0631
 from: [I0141]
+keywords: [retained activations, linear projection, dense fallback]
 
 The strict switch to dense signed words controls payload independently of the data distribution.
 -/
@@ -132,6 +140,7 @@ theorem bytes (n t : ℕ) :
 /--
 id: F0632
 from: [I0141]
+keywords: [retained activations, linear projection, attention cost]
 
 Counts at 1024 positions for causal QK and the dense low words of the two retention choices.
 -/

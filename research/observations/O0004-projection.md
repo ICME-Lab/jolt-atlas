@@ -1,12 +1,13 @@
 ---
 id: O0004
 from: [I0145]
+keywords: [Qwen3-0.6B, single-head attention, multilinear evaluation, Akita opening, public inputs, proof size]
 ---
 
-# 全位置対を再計算しない1ヘッドの証明で、主な送信項目は開示と公開入力だった
+# The opening and public inputs dominated traffic in a single-head proof that avoids recomputing all pairs
 
-Qwen3-0.6B の Q10 で1,024位置、ヘッド幅128。p1024、pmax、wiki00 の各入力から層0、13、27、各ヘッド0、15を選んだ。検証者は正規化・回転済みの Q,K と V、整数表を受け取り、丸め後の出力の多重線形評価1点を検査した。全18件で独立検証が通った。
+We used Qwen3-0.6B Q10 with 1,024 positions and head width 128. For each of p1024, pmax and wiki00, we selected layers 0, 13 and 27 and heads 0 and 15 in each. The verifier received normalized and rotated Q,K along with V and the integer table, and checked one multilinear evaluation of the rounded output. All 18 cases passed independent verification.
 
-証明の中央値は91,371.5バイト、うち Akita 開示の中央値は71,379.5バイト。これと別に公開入力が1,572,928バイトある。全体証明はもともと丸め後の出力を送っていないため、この手続きを追加するだけでは既存の公開射影が減らない。ヘッドを一括した場合の費用は未測定。
+The median proof size was 91,371.5 bytes and the median Akita opening size was 71,379.5 bytes. Public inputs added 1,572,928 bytes. The full proof already omits the rounded output, so adding this procedure alone cannot shrink the existing public projections. The cost of batching heads remains unmeasured.
 
-[18件のサイズ・時間・ハッシュ](../../bench/akita-opening-chain/results/attention/head.csv)、[単独で再生できる試料と検証方法](../../bench/akita-opening-chain/research/attention/README.md)。
+See [sizes, timings and hashes for 18 cases](../../bench/akita-opening-chain/results/attention/head.csv) and [standalone replay samples and verification instructions](../../bench/akita-opening-chain/research/attention/README.md).

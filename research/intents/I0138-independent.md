@@ -1,39 +1,40 @@
 ---
 id: I0138
 from: [I0001, I0031, I0086, I0089, I0111, I0113, I0124, I0127, I0129, I0135, I0136, I0137, F0499, F0500, F0502]
+keywords: [independent proofs, next-token prediction, resident registration, WikiText-2, Qwen3-0.6B, steady-state throughput]
 ---
 
-# 同じモデルで未確定の依頼を順に証明する費用
+# Cost of proving successive requests unknown in advance with one model
 
-[FlashProve の計測](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md)は1,024個の入力から次の1個を予測する設定を主とし、初期化・登録と定常運転を分ける。[Sable](https://arxiv.org/pdf/2611.14083#page=27)も固定表を登録して各回の開示を行う。[zk-Sable](https://arxiv.org/abs/2612.01392)は共同の証明から個別の依頼者に示すために再帰を使う。ここで扱うのは当初から別の証明であり、他の依頼の内容を必要としない。重みの秘匿、本人のトレースの秘匿は課さない。
+[FlashProve measurements](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md) primarily predict one next token from 1,024 inputs and separate initialization and registration from steady-state operation. [Sable](https://arxiv.org/pdf/2611.14083#page=27) also registers fixed tables and opens them each time. [zk-Sable](https://arxiv.org/abs/2612.01392) uses recursion to present individual clients with results from a joint proof. Here proofs are separate from the outset and require no contents of other requests. We impose no hiding requirement for weights or the client’s own trace.
 
-## 1個だけを証明する主張
+## Claim for a single prediction
 
-同じ1,025個の列で P=24、R=1,001 を P=1,024、R=1 と読み替えると、両方で因果計算が必要な位置は1,024個。前者からは後者が従う。逆は成立しない。先頭24個からは生成できない列の最終予測だけ正しい場合がある。そこで最後の1個を証明する場合は、出力が EOS でなくてもよい専用のドメイン、計画、指紋を使う。全位置の出力を証明する場合と同じ勝者の値、語彙、同点規則を使い、既存の応答終了条件と混ぜない。
+Reinterpreting the same sequence of 1,025 tokens from P=24, R=1,001 to P=1,024, R=1 leaves 1,024 positions requiring causal computation in both cases. The former implies the latter. The converse fails because a sequence that cannot be generated from the first 24 tokens can still have a correct final prediction. For a single final prediction we therefore use a dedicated domain, plan and fingerprint allowing a non-EOS output. Use the same winner value, vocabulary and tie rule as when proving outputs at all positions and keep this separate from existing response termination conditions.
 
-丸めの余りと勝者との差は1,024要素ずつで 28×42×1,024+149×9×R 行。R=1 で D は74枚、H は114枚。元の長い応答では D が156枚。差は82枚のコミットと帰着、開示の一部、1,000回分の最終射影と差の作成に現れる。28層の計算、全位置の中間値を使う Attention とその検証はこの実験では同じ。主張を弱めて得た差を元の応答の高速化とは数えない。
+Rounding remainders and differences from winners occupy 28×42×1,024+149×9×R rows of 1,024 elements each. At R=1, D has 74 tables and H has 114. The original long response has 156 D tables. The difference affects commitment and reduction for 82 tables, part of the opening and 1,000 final projections and difference computations. Computation across 28 layers, Attention using intermediates at all positions and its verification are identical in this experiment. Savings from weakening the claim do not count as speeding up the original response.
 
-## 固定状態と1件ごとの状態
+## Fixed and per-request state
 
-モデル定数、Akita の設定・登録、重みの格納とそのコミットの照合、コンパイル済みの GPU 処理は依頼に依存しない。次の依頼を読む前に確定した重みのハンドルを使い続ける。依頼から作った桁・部分評価・乱数の履歴・開示は毎回作り直す。1件ずつの開始から対応する証明ファイルを書き終えるまでを測り、最初の準備と終了も含む全体を別に測る。
+Model constants, Akita setup and registration, weight storage and commitment checking, and compiled GPU operations are independent of requests. Continue using weight handles fixed before reading the next request. Rebuild request-derived digits, partial evaluations, challenge history and openings each time. Measure each request from start through completion of its proof files and separately measure the entire run including initial preparation and shutdown.
 
-同一の3件以上について、毎回起動する場合と、順序を入れ替えて続ける場合で、全ての公開ファイルを比較する。検証はモデル本体も他の依頼もない独立したディレクトリで行う。依頼と開示等の他の組合せや、応答の長さの解釈を変えた場合も調べる。1つのプロセスで逐次証明して得られる結果を、1つのバッチで複数件の重みを縮約する速度と混同しない。
+For the same set of at least 3 requests across runs, compare all public files from fresh launches with those from continuous processing in varied order. Verify in an independent directory containing neither the model itself nor other requests. Also test mismatched combinations of requests and openings or other data and altered interpretations of response length. Distinguish sequential proving in one process from the speed of reducing weights across requests in one batch.
 
-## 独立性と測定
+## Independence and measurements
 
-[Lean F0598–F0603](../Akita/Independent.lean) で、1件の先頭で依頼の状態を捨てるときの順序の影響、最後の1個の主張と全応答の違いを調べた。[入力の照合結果](../../bench/akita-opening-chain/results/qwen3-fold/next-input.csv)。Qwen3-0.6B の固定した整数モデルと [WikiText-2 の検証データ](https://huggingface.co/datasets/Salesforce/wikitext/tree/b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-2-raw-v1)を使う。文書を2個の改行で連結してからトークン化し、重ならない1,024個ずつの最初の24区間を取る。正答は原文の続きとは限らない。128位置ずつの KV と1,024位置の一括計算で151,936個の得点を全て比較し、証明側でもその列のハッシュを確認した。ほかに8個の応答と1,001個の応答の最後の位置を使った2件を用意した。
+[Lean F0598–F0603](../Akita/Independent.lean) examine order effects when discarding request state at the start of each request and the distinction between a final-token claim and a full response. See [input comparison results](../../bench/akita-opening-chain/results/qwen3-fold/next-input.csv). Use the fixed integer Qwen3-0.6B model and [WikiText-2 validation data](https://huggingface.co/datasets/Salesforce/wikitext/tree/b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-2-raw-v1). Join documents with two newlines before tokenization and take the first 24 nonoverlapping segments of 1,024 tokens. The correct prediction need not match the source continuation. We compared all 151,936 scores between KV processing in groups of 128 positions and batched computation over 1,024 positions. The prover also checked the score sequence hash. Two additional requests used the last positions of responses of 8 and 1,001 tokens.
 
-M3 Pro の Metal と CPU 4ワーカーによる経過時間。処理中のマシンの参考値。生成済みの依頼ファイルを読み、整数トレース、証明生成、保存を行う。別に通常生成に要する時間と第三者の検証がある。転送時間は含まない。検証は各件別プロセス、使用したのは8個の公開ファイル。稼働中のバッチで複数依頼を混ぜていない。
+Elapsed times use Metal and 4 CPU workers on an M3 Pro. These are reference values on a machine in use. Read pregenerated request files, construct integer traces, generate proofs and save them. Ordinary generation time and third-party verification are separate. Transfer time is excluded. Each request was verified in its own process using 8 public files. No running batch mixed requests.
 
-|計測|件数|プロセス全体 s|1件区間中央値 s|別プロセスの検証中央値 s|証明プロセスのピーク B|
+|Measurement|Requests|Entire process s|Median request interval s|Median separate-process verification s|Proving process peak B|
 |---|---:|---:|---:|---:|---:|
-|[上限54、毎回起動](../../bench/akita-opening-chain/results/qwen3-fold/session-54.csv)|3|4.82–5.01|2.577|0.15|1,707,349,504 以下|
-|同じ3件を順・逆の各3回|9 + 9|25.66 と 24.63|2.491|0.15|1,725,241,536 以下|
-|[次の1個、毎回起動](../../bench/akita-opening-chain/results/qwen3-fold/session-next.csv)|4|23.96–24.61|21.862|2.905|3,319,457,408 以下|
-|次の1個、26件と4件の反復|30|697.35|23.301|2.935|3,310,184,704|
+|[Limit 54, fresh launch each time](../../bench/akita-opening-chain/results/qwen3-fold/session-54.csv)|3|4.82–5.01|2.577|0.15|1,707,349,504 or less|
+|Same 3 requests forward and reversed, 3 passes each|9 + 9|25.66 and 24.63|2.491|0.15|1,725,241,536 or less|
+|[One next token, fresh launch each time](../../bench/akita-opening-chain/results/qwen3-fold/session-next.csv)|4|23.96–24.61|21.862|2.905|3,319,457,408 or less|
+|One next token, 26 requests and 4 repeats|30|697.35|23.301|2.935|3,310,184,704|
 
-30件の初期化、重みの読込みと登録の照合は合計2.335秒。全体では1件当たり23.245秒。4件の起動時の中央値からの差を、同一入力の高速化とみなすことはできない。順序による変動もある。初めて扱った24区間だけでは合計563.415秒、各区間の中央値はトレース5.201秒、アプリケーションの帰着15.830秒、Akita 開示1.151秒、計23.710秒。区間の合計に対して毎秒43.62入力位置を処理した。生成トークン数の速度とは意味が異なる。
+Initialization, weight loading and registration checking totaled 2.335 seconds for 30 requests. Overall time averaged 23.245 seconds per request. The difference from the median of 4 fresh launches cannot establish a speedup on identical inputs. Order also affects timing. The 24 first-seen segments alone totaled 563.415 seconds. Median intervals were 5.201 seconds for tracing, 15.830 seconds for application reduction, 1.151 seconds for Akita opening and 23.710 seconds total. Across summed intervals throughput was 43.62 input positions per second. This differs from generated token throughput.
 
-検証時間は24区間で2.89–3.03秒、ピークは660,605,632–671,845,632バイト。Akita のオンラインコミットと帰着と開示は合計197,163–197,447バイト。一方、開示する補助値は356,878,532–357,125,352バイト。[公開値の検討](I0143-traffic.md)に進む。モデルと登録を毎回送る必要はない。
+Verification across 24 segments took 2.89–3.03 seconds with peaks of 660,605,632–671,845,632 bytes. Online Akita commitment, reduction and opening totaled 197,163–197,447 bytes. Disclosed auxiliary values took 356,878,532–357,125,352 bytes. We next examine [public values](I0143-traffic.md). The model and registration need not be sent every time.
 
-再登場した依頼は4ファイルとも同一だった。[11件の拒否](../../bench/akita-opening-chain/results/qwen3-fold/next-negative.log)には別の長さの受理規則を使う2件、境界の差し替え2件、勝者変更2件と公開ファイルを1つずつ取り替えた5件を含む。[単独検証の再現](../../bench/akita-opening-chain/research/qwen-fold/README.md#1024個の入力から次の1個を証明する)。
+All 4 files were identical for repeated requests. The [11 rejections](../../bench/akita-opening-chain/results/qwen3-fold/next-negative.log) covered 2 cases using acceptance rules for another length, 2 boundary replacements, 2 winner changes and 5 individual public file substitutions. See [standalone verification reproduction](../../bench/akita-opening-chain/research/qwen-fold/README.md#1024個の入力から次の1個を証明する).

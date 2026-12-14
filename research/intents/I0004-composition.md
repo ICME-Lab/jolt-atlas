@@ -1,8 +1,9 @@
 ---
 id: I0004
 from: [I0001, I0002, I0003]
+keywords: [table reuse, inference, opening claims, consistency]
 ---
 
-# 推論の計算と証明のどこを共有できるか
+# What computation can inference and proving share?
 
-一つの表が推論、次の区間、開示でどのように使われるかを追う。各読み手が必要とする値と、検証側が同じ表に結び付けるべき主張を対応させる。
+Trace how inference, the next segment, and the opening use a single table. Match the values each reader needs to the claims the verifier must bind to that same table.

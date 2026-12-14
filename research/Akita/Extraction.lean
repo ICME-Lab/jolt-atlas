@@ -15,6 +15,7 @@ def Neighbor (k : K) (t s : K → C) : Prop :=
 /--
 id: F0034
 from: [I0048, F0010, F0026]
+keywords: [fork extraction, weak source, isolated centers]
 
 At most |K|/|C| of the full product consists of accepted centers
 that lack an accepted neighbor along some coordinate. No assumption on
@@ -44,6 +45,7 @@ theorem isolated_count (ok lonely : Finset (K → C))
 /--
 id: F0035
 from: [I0048, F0034]
+keywords: [fork extraction, weak source, common center]
 
 Sufficient density gives one common center and one neighbor per
 slot. All separately tested groups can use these same branches.
@@ -68,6 +70,7 @@ omit [Fintype K] [Fintype C] [DecidableEq K] in
 /--
 id: F0036
 from: [I0048, F0008, F0026, F0035]
+keywords: [fork extraction, weak source, block recovery]
 
 Extract a weak source for an arbitrary exact branch response. The
 short objects are the response differences, not their quotients by units.
@@ -95,6 +98,7 @@ theorem extract_blocks (a : C → R) (units : ∀ u v, u ≠ v → IsUnit (a u -
 /--
 id: F0037
 from: [I0043, I0048, F0020, F0035, F0036]
+keywords: [fork extraction, weak source, paired inner images]
 
 Recover both original inner images and the cross-group affine
 relation block by block from a dense set of exact accepting branches.
@@ -129,6 +133,7 @@ theorem extract_pair {V W T : Type*} [AddCommGroup V] [Module R V]
 /--
 id: F0038
 from: [I0009, I0048, F0036, F0037]
+keywords: [fork extraction, weak source, kernel collision]
 
 Two distinct weak sources with the same inner image yield a nonzero
 kernel vector by clearing both denominators. The size bound uses only

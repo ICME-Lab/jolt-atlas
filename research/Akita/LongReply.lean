@@ -9,6 +9,7 @@ open Causal Stopped Finset PackedResponse
 /--
 id: F0499
 from: [I0127, F0212]
+keywords: [long response, greedy decoding, causal replay]
 
 All 1,001 predictions agree exactly with sequential decoding from the first 24 tokens.
 -/
@@ -22,6 +23,7 @@ theorem fixedRows {X Y : Type*} (step : ℕ → Layer X) (embed : Y → X) (pick
 /--
 id: F0500
 from: [I0127, F0499]
+keywords: [long response, greedy decoding, stop token]
 
 Matching 1,001 predictions does not by itself certify an end of generation.
 -/
@@ -37,6 +39,7 @@ theorem strictPrefix :
 /--
 id: F0501
 from: [I0127]
+keywords: [long response, greedy decoding, vocabulary coverage]
 
 The 149 tiles including the 384-entry tail check exactly the vocabulary of 151,936 labels.
 -/
@@ -52,6 +55,7 @@ theorem cover (p : ℕ → Prop) :
 /--
 id: F0502
 from: [I0127, F0190, F0501]
+keywords: [long response, greedy decoding, winner bound]
 
 The winner's own bound binds its raw product, and the tiled inequalities enforce first-maximum priority.
 -/
@@ -74,6 +78,7 @@ theorem winner (a : ℕ → ℤ) (w : ℕ) (hw : w < 151936) (s : ℤ)
 /--
 id: F0503
 from: [I0127, F0502]
+keywords: [long response, greedy decoding, tie-breaking]
 
 A strict update while scanning tiles in order preserves the earlier ID on a tie.
 -/
@@ -84,6 +89,7 @@ theorem mergeGuard (a b : ℤ) (i j : ℕ) (h : i < j) :
 /--
 id: F0504
 from: [I0127, F0469]
+keywords: [long response, greedy decoding, 32-bit index limit]
 
 Increasing only the number of labels crosses the 32-bit flat input boundary while the low table still fits.
 -/
@@ -97,6 +103,7 @@ theorem cells :
 /--
 id: F0505
 from: [I0127, F0504]
+keywords: [long response, greedy decoding, slab addressing]
 
 One slab index and its local digit address suffice. The starting byte of each eight-digit pack fits a signed word.
 -/
@@ -107,6 +114,7 @@ theorem localIndex (t i : ℕ) (ht : t < 270) (hi : i < 2^24) :
 /--
 id: F0506
 from: [I0127, F0505]
+keywords: [long response, greedy decoding, index collision]
 
 Element zero of slab 256 collides with the first element under a flat 32-bit truncation.
 -/
@@ -116,6 +124,7 @@ theorem alias32 :
 /--
 id: F0507
 from: [I0127, F0467, F0504]
+keywords: [long response, greedy decoding, padding penalty]
 
 Nonnegative padding penalties over all 156 low slabs still lift from the base field to integers.
 -/
@@ -143,6 +152,7 @@ theorem padding {I : Type*} (s : Finset I) (n : s.card ≤ 156*2^24)
 /--
 id: F0508
 from: [I0127, F0470, F0474, F0504]
+keywords: [long response, greedy decoding, batch geometry]
 
 The selected 270-slab plan uses 45 batches and its total offset table fits 16 bits.
 -/
@@ -153,6 +163,7 @@ theorem geometry :
 /--
 id: F0509
 from: [I0127, F0472, F0508]
+keywords: [long response, greedy decoding, local decoding]
 
 Decoding each of 45 local jobs first gives the exact two full response coordinates inside signed 32 bits.
 -/

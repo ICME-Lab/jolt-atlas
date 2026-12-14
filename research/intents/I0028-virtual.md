@@ -1,8 +1,9 @@
 ---
 id: I0028
 from: [I0007, I0012, I0023]
+keywords: [virtual polynomials, linear transformations, opening points, table lifetime]
 ---
 
-# 中間値をどこまで仮想的な多項式にできるか
+# How far can we represent intermediate values as virtual polynomials?
 
-検討案14。線形変換や配置変更の後の読み出しを元の表の評価から導けるか。新しい開示点と最後の読み手の遅れを数える。
+Proposal 14. Can we derive reads after a linear transformation or layout change from evaluations of the original table? Count the new opening points and quantify how much later the last reader runs.

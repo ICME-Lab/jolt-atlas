@@ -38,6 +38,7 @@ private lemma only_zero [DecidableEq I] {H : X →ₗ[R] Y} {v : X} (hv : H v = 
 /--
 id: F0012
 from: [I0039, F0001, F0005]
+keywords: [post-challenge recovery, linear read, invisible directions]
 
 The block reads need only agree on invisible directions after normalizing
 by the pivot challenge. They can be arbitrary additive maps, including
@@ -73,6 +74,7 @@ theorem after_sum_iff (H : X →ₗ[R] Y) (c : I → R) (p : I) (u : R) (hu : c 
 /--
 id: F0013
 from: [I0039, F0012]
+keywords: [post-challenge recovery, linear read, nonpivot block]
 
 Reading a single nonpivot block gets no extra power from the response.
 The compensating change to the pivot is legal here because the source domain
@@ -121,6 +123,7 @@ private lemma finish_pivot {p : I} {c : I → R} (hp : IsUnit (c p)) {x y : I �
 /--
 id: F0014
 from: [I0039, F0003, F0005, F0013]
+keywords: [post-challenge recovery, linear read, extra state capacity]
 
 A new common linear read at every block after one response needs exactly
 one alphabet L(ker H) per nonpivot block. Arbitrary encoders and decoders

@@ -1,26 +1,27 @@
 ---
 id: I0147
 from: [I0001, I0094, I0111, I0140, I0145, I0146, F0655, O0002, O0004, O0005, O0006]
+keywords: [residual differences, product tree, GKR, normalization, Akita opening, multiplicities, RMSNorm, high correction, Twist and Shout, LogUp-GKR]
 ---
 
-# 公開する補正の差を検査し、57段の正規化と残差を一度に開示できるか
+# Can we check differences of public corrections and open 57 stages of normalization and residuals together?
 
-[O0005](../observations/O0005-high.md) の状態には23ビットに入らないものがある。各値を x=l+2¹⁶h と分け、l を符号付き16ビット、|h|≤127 とする。前後の状態で |h′−h|≤127 も検査すれば |x′−x|≤127·65536+65535=2²³−1。補正が要る座標だけで高位差を検査できる。上位の値がこれを越える場合に受け入れる条件は別途必要になる。
+Some states in [O0005](../observations/O0005-high.md) exceed 23 bits. Split each value as x=l+2¹⁶h with signed 16-bit l and |h|≤127. Checking |h′−h|≤127 between consecutive states too gives |x′−x|≤127·65536+65535=2²³−1. Only coordinates needing corrections require high difference checks. Accepting larger high parts would require separate conditions.
 
-## 一つの表で証明する四つの範囲
+## Four ranges proved with one table
 
-層をまたぐ57個の X と、対応する正規化済み Y と、24ビット余りの上位 A を Akita に固定する。X の最初は埋め込みに一致させる。最後の Y は語彙の全候補の検査に使用する。各行の二乗和 S は公開し、二乗和がその値になることは和検査する。真の S が分かれば、平方根 h=⌊√(4S+4295)⌋ について 2|X|≤h。このため h から決まるスケール σ と X の積に小さな上限が付く。
+Bind the 57 states X across layers, their normalized Y and high parts A of the 24-bit remainders in Akita. Match the first X to the embedding. Use the final Y to check all vocabulary candidates. Publish the sum of squares S for each row and verify it by sumcheck. Given the true S, the square root h=⌊√(4S+4295)⌋ satisfies 2|X|≤h. This gives a small bound on the product of X with the scale σ determined by h.
 
-[I0146](I0146-residual.md) の4個の表引きは全て無重み。[Twist and Shout §2](https://eprint.iacr.org/2025/105.pdf#page=13) の既存の積による照合と [LogUp-GKR](https://opencryptology.org/2023/1284) を比較し、積を選ぶ。1個の表要素の検査に分数の分子を別に持たずに済む。公開の出現回数 mᵥ の総和と表の要素数を照合する。m はモデル全体で1組。固定済みの全ての葉の値 xᵢ に対して、乱数 z を抽選して比較する。
+All four lookups in [I0146](I0146-residual.md) are unweighted. Comparing the existing product check in [Twist and Shout §2](https://eprint.iacr.org/2025/105.pdf#page=13) with [LogUp-GKR](https://opencryptology.org/2023/1284), we choose the product. This avoids a separate fraction numerator per checked table entry. Check that the sum of public multiplicities mᵥ equals the table element count. Use one set of m for the whole model. With all leaf values xᵢ fixed, draw challenge z and compare
 
     ∏ᵢ (z − xᵢ) = ∏ᵥ (z − v) ^ mᵥ
 
-異なる範囲外の値が一つでもあれば、そこに代入した左辺は0で右辺は非零。値を繰り返してもよい。積が多項式として等しいと仮定するには、次数に応じた誤りが残る。57段、1,024行、幅1,024で4種類なら次数は239,075,328以下。抽選後に m を決めることは許さない。
+If even one distinct out-of-range value occurs, substituting it makes the left side zero and the right side nonzero. Repetitions are allowed. Inferring polynomial equality from the product check incurs degree-dependent error. With 57 stages, 1,024 rows, width 1,024 and four types, the degree is at most 239,075,328. Fix m before drawing the challenge.
 
-## 検証者と通信
+## Verifier and communication
 
-段ごとに積の木を処理して、ピークメモリを抑える。GKR の葉が返す点が段によって異なっても、各段の項は行だけと列だけに依存する係数に分かれる。残差の差分に対する行列積の出力評価、Y の評価、GKR の終端、X の二乗和を一つの和検査に入れる。最後は全段の低位 X,Y と A の共通の評価点にそろえ、一つのグループを一度開示する。
+Process the product tree one stage at a time to limit peak memory. Even if GKR leaves return different points by stage, each stage’s coefficients separate into row-only and column-only factors. Combine matrix product output evaluations for residual differences, Y evaluations, GKR endpoints and sums of squares of X in one sumcheck. Finally align low X,Y and A across all stages at a common evaluation point and open one group once.
 
-既存の重み検査には、最初の時刻・出力の乱数で O と down の加重差の総計を返す。内積の列座標を10回引いた時点で全段の Y の時刻・列の評価を返す。各点は主証明と同じ乱数から決まり、応答に使用しない位置は語彙の評価に含めない。当初の重みと桁の証明と別の新しい Akita 開示も通信と時間に含める。
+Return to the existing weight check the total weighted differences for O and down at the initial time and output challenges. After drawing 10 column coordinates for the dot products, return time and column evaluations of Y for all stages. Points derive from the same challenges as the main proof. Exclude positions unused by the response from vocabulary evaluation. Include communication and time for a new Akita opening separate from the original weight and digit proof.
 
-1,024位置では171枚の16ビット列が合計358,612,992バイト。これとは別に積の検査での計算とメモリの費用がある。検証者は補正、二乗和、表の出現回数を受け取る。コミットを小さくしても、この送信と開示、および検証時間が実際に小さくなるかを確かめる。
+At 1,024 positions, 171 arrays of 16-bit values total 358,612,992 bytes. The product check adds computation and memory costs. The verifier receives corrections, sums of squares and table multiplicities. Even with a smaller commitment, check whether these transmissions, opening and verification time actually decrease.

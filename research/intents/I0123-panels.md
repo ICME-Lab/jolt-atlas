@@ -1,49 +1,50 @@
 ---
 id: I0123
 from: [I0001, I0084, I0090, I0091, I0098, I0099, I0103, I0104, I0111, I0115, I0119, I0121, I0122, F0186, F0212, F0213, F0214, F0215, F0431, F0440]
+keywords: [causal sequences, gate panels, position equality polynomial, shared down projection, Akita batching, long context]
 ---
 
-# 長い因果列を証明するとき、27位置ごとに重みの検査が必要か
+# Do long causal sequence proofs need a weight check every 27 positions?
 
-[FlashProve の測定条件](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md)には、1,024位置の prefill と、確定した応答を複数位置で検査する場合がある。[区間の持ち越し](https://github.com/anthropics/FlashProve/blob/main/docs/protocol.md)でコミットしたトレースを段階的に解放する。[Sable](https://arxiv.org/pdf/2611.14083#page=38) でも同じ位置数を1件にした場合と複数件で処理した場合では、共有できる部分と因果的なスコアの費用が変わる。[zk-Sable](https://arxiv.org/abs/2612.01392) の再帰的な個別配信は複数の利用者がいる問題で、まずここでは1件の長い推論を扱う。数値精度の選び方自体が費用に影響することは [Bits Under ZK-LLM](https://arxiv.org/abs/2609.36437) の論点でもある。同じ整数推論を保って記録の配置を変えた効果を調べる。
+[FlashProve’s measurement conditions](https://github.com/anthropics/FlashProve/blob/main/guide/performance.md) include prefill over 1,024 positions and checking a fixed response at multiple positions. [Carrying state across intervals](https://github.com/anthropics/FlashProve/blob/main/docs/protocol.md) enables gradual release of committed traces. [Sable](https://arxiv.org/pdf/2611.14083#page=38) also shows that sharing opportunities and causal score costs vary when processing the same position count in one request or several. Recursive individual delivery in [zk-Sable](https://arxiv.org/abs/2612.01392) concerns multiple users. Here we first address one long inference. [Bits Under ZK-LLM](https://arxiv.org/abs/2609.36437) also discusses how precision choices affect cost. We study changing record layout while preserving identical integer inference.
 
-## パネルに分ける対象
+## What to partition into panels
 
-単独の [6枚の検査](I0115-paired-limbs.md) が27位置までなのは、各ゲート表に 256×3=768 行があり、1位置が28層分を使うためである。各層のゲートと上位桁は、27位置ごとに別の3枚を使ってよい。これを1パネルと呼ぶ。下位桁は全位置を連結して空きの少ない順に格納する。全語彙の検査は生成ラベルを持つ位置だけに必要である。
+The standalone [6-table check](I0115-paired-limbs.md) stops at 27 positions because each gate table has 256×3=768 rows and one position consumes 28 layers’ worth. Each set of 27 positions can use a separate 3 tables for layer gates and top digits. Call this one panel. Concatenate low digits across positions and store them in an order minimizing gaps. Only positions with generated labels require full vocabulary checks.
 
-注意すべき点は位置の重み付けである。各パネルに同じ係数列を先頭から与えると、同じチャネルの27行離れた二つの誤りが常に相殺し得る。まず列全体で位置の等値多項式を決め、各パネルに当たる連続部分を切り出す。全てのタグの前に重み、桁、公開する中間値を固定する。桁の範囲用の乱数は表ごと、ゲートの検査用の乱数は各表の各検査ごとに分ける。
+Position weighting needs care. Restarting the same coefficient sequence in each panel can let two errors in the same channel 27 rows apart always cancel. First determine the position equality polynomial across the full sequence and slice out contiguous portions for each panel. Fix weights, digits and public intermediate values before all tags. Use separate range challenges per digit table and gate challenges per check in each table.
 
-## 共有する対象
+## What to share
 
-28層の処理順、因果的な Attention、過去の K と V、絶対位置、残差は1本の列のまま。パネル境界で初期化しない。行を縮約した W の各区画は全位置に共通なので、[114本の入力](I0119-weight-basis.md)は長さに依存しない。最初の10ラウンドの後の down の値84個も1回だけ渡す。各パネルが同じ値を使い、検証者はそれを次の4ラウンドに一度だけ拘束する。ゲート表を18ラウンドで評価した値は全パネル分を拘束する。
+Keep processing order across 28 layers, causal Attention, past K and V, absolute positions and residuals in one sequence. Never reset at panel boundaries. Each row-reduced W tile is common to all positions, so the [114 input vectors](I0119-weight-basis.md) are independent of length. Send the 84 down values after the first 10 rounds just once. Every panel uses the same values and the verifier binds them only once in the following 4 rounds. Bind gate table evaluations from 18 rounds for every panel.
 
-[Akita の群の条件](https://github.com/LayerZero-Labs/akita/blob/main/book/src/how/proving/proving.md)を満たすため、桁の全表を同じ24変数の点で評価する。乱数を先に明かさず、各ラウンドで全表の寄与を足してから次の乱数を得る。重み36枚の群と桁全体の群の2群で済むかは登録時の検査にも依存する。
+To meet [Akita grouping conditions](https://github.com/LayerZero-Labs/akita/blob/main/book/src/how/proving/proving.md), evaluate every digit table at the same point in 24 variables. Avoid revealing challenges early. Sum contributions from all tables each round before obtaining the next challenge. Whether two groups suffice, one for 36 weight tables and one for all digits, also depends on registration checks.
 
-## 根拠と成立条件
+## Justification and conditions
 
-[Lean F0458〜F0469](../Akita/Panels.lean) では、全位置を27行ずつ区切った和と元の和の一致、各位置の一意なアドレス、誤りを分離できる条件を示した。27の倍数でない最終パネルには実データの残りだけを入れる。大きな計画で短い列を使うときは空のパネルにも合法な桁と独立の検査を置き、推論側の係数はゼロにする。
+[Lean F0458–F0469](../Akita/Panels.lean) show equality between the original sum and the sum partitioned into 27-row groups, a unique address per position and conditions for distinguishing errors. When length is not divisible by 27, put only remaining actual data in the last panel. When using a short sequence with a large plan, give even empty panels legal digits and independent checks and zero their inference coefficients.
 
-全位置に対して異なる2進のアドレスを使う。各位置 i の誤りを eᵢ、等値多項式を χ とすると、Σᵢ χ(r,i)eᵢ は r を k の2進表現にしたとき eₖ だから、どれか一つが違えば恒等的なゼロにはならない。パネルごとに同じアドレスを付け直せば +1 と −1 の誤りが恒等的に消える。これは乱数を選ぶ前に誤りが固定される場合の性質である。[F0175](../Akita/Tagged.lean) の次数による評価と、適応的な丸めや全 Fiat–Shamir 変換を含めた安全性は別の問題である。
+Use distinct binary addresses across all positions. Let eᵢ be the error at position i and χ the equality polynomial. Then Σᵢ χ(r,i)eᵢ equals eₖ when r is the binary representation of k, so any nonzero error prevents an identically zero polynomial. Reassigning the same addresses per panel makes +1 and −1 errors cancel identically. This property assumes errors fixed before challenge sampling. The degree bound in [F0175](../Akita/Tagged.lean) and security including adaptive rounding and the full Fiat–Shamir transform are separate issues.
 
-パネルごとの down の係数を全て足した値を a、正しい縮約値を w、申告値を z とする。申告の後で新しい係数 ρ を選ぶと、1個の検査による残差は次の通り。
+Let a be the sum of down coefficients across panels, w the correct reduced value and z the claimed value. Sampling fresh coefficients ρ after the claim gives the following residual from one check.
 
 ```
 a·z + ρ·(w−z) − a·w = (ρ−a)·(w−z)
 ```
 
-一つでも誤った座標がある場合、残りの乱数を固定してその座標の ρ だけを変えると残差は必ず変わる。この性質はパネル数に依存しない。非線形なゲートでは証人を足してから1回だけ評価することは一般にはできない。各パネルで制約を評価した後、そのラウンドのメッセージを足す。各ゲートの点での値はパネルごとに残す。
+If any coordinate is incorrect, fixing the other challenges and varying only that coordinate of ρ necessarily changes the residual. This property is independent of panel count. For nonlinear gates one generally cannot sum witnesses and evaluate just once. Evaluate constraints per panel, then sum that round’s messages. Retain gate evaluations at the point separately per panel.
 
-## 必要な表と実際のスケジュール
+## Required tables and actual schedules
 
-T は処理位置数、R は EOS を含む出力数で、目標の長さは T=P+R−1。下位桁の枚数は ⌈(28×42T+149×9R)/16384⌉、ゲート表は 3⌈T/27⌉。最初の式の149は151,936語を1,024語ずつに分けた数である。各表は 2²⁴ 個の3ビット整数。
+T counts processed positions and R counts outputs including EOS, with target length T=P+R−1. Low digits need ⌈(28×42T+149×9R)/16384⌉ tables and gates need 3⌈T/27⌉. The 149 in the first formula counts groups of 1,024 among 151,936 vocabulary entries. Each table contains 2²⁴ integers of 3 bits.
 
-|T 上限|R 上限|下位桁|ゲート|桁の容量 MiB|桁1枚のブロック数|最初の Fold の出力|部分評価の要素数|
+|T limit|R limit|Low digits|Gates|Digit capacity MiB|Blocks per digit table|First Fold outputs|Partial evaluation elements|
 |---:|---:|---:|---:|---:|---:|---:|---:|
 |27|12|3|3|36|16|39,268,352|43,008|
 |54|24|6|6|72|8|44,511,232|43,008|
 |216|96|24|24|288|8|51,832,832|61,440|
 |1,024|128|84|114|1,188|4|72,658,944|87,552|
 
-[公式の計画器に通した結果](../../bench/akita-opening-chain/results/qwen3-fold/panel-plans.csv)。どの行も重みと桁の2群、256バイトの登録済み重みコミットと256バイトの依頼コミットを持つ。重みは1回だけ縮約する。1,024位置のときゲートの端点を送る費用は38×9×21×16=114,912バイト。down の縮約値は全体で1,344バイトである。
+The [official planner results](../../bench/akita-opening-chain/results/qwen3-fold/panel-plans.csv) give two groups per row for weights and digits, a 256-byte registered weight commitment and a 256-byte request commitment. Reduce weights only once. At 1,024 positions sending gate endpoints costs 38×9×21×16=114,912 bytes. Reduced down values total 1,344 bytes.
 
-長い計画での最初の Fold の出力は27位置の約1.85倍。一方、入力表や公開する中間値もこの比率で済むとは限らない。1,024位置の計画の桁は33倍あり、因果的な Attention はさらに大きくなる。[実際の長い推論](I0124-prefill.md)で実行時間とピークを調べる。
+First Fold output in the long plan is about 1.85 times that at 27 positions. Input tables and public intermediate values need not scale by this ratio. The 1,024-position plan has 33 times the digits and causal Attention grows still faster. We measure runtime and peak memory in [actual long inference](I0124-prefill.md).

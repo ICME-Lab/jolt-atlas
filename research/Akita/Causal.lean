@@ -17,6 +17,7 @@ def forward (step : ℕ → Layer X) (input : ℕ → X) : ℕ → ℕ → X
 /--
 id: F0186
 from: [I0084]
+keywords: [causal inference, greedy decoding, prefix invariance]
 
 A causal stack at row i depends only on the first i+1 inputs.
 The number of layers and the per-layer operation are arbitrary.
@@ -34,6 +35,7 @@ theorem prefix_eq (step : ℕ → Layer X) (x y : ℕ → X) (n i : ℕ)
 /--
 id: F0187
 from: [I0084, F0186]
+keywords: [causal inference, greedy decoding, batch replay, teacher forcing]
 
 Force every token of a continuation to match its own preceding row.
 A placeholder at the predicted token or anywhere later is immaterial.
@@ -50,6 +52,7 @@ theorem replay (step : ℕ → Layer X) (embed : Y → X) (pick : X → Y) (ids 
 /--
 id: F0188
 from: [I0084, F0187]
+keywords: [causal inference, greedy decoding, last-row counterexample]
 
 A last-row test alone has a counterexample even when the
 generation function is deterministic and the prompt is fixed.
@@ -64,6 +67,7 @@ def gap (y a : ℤ) (i w : ℕ) := 1024*y + 511 - (if i < w then 1024 else 0) - 
 /--
 id: F0189
 from: [I0085, F0160]
+keywords: [causal inference, greedy decoding, token ID tie-breaking]
 
 Strict comparison is required exactly for smaller vocabulary IDs.
 -/
@@ -75,6 +79,7 @@ theorem threshold (y a : ℤ) (i w : ℕ) :
 /--
 id: F0190
 from: [I0085, F0189]
+keywords: [causal inference, greedy decoding, winner gap]
 
 Checking one short gap at the winner prevents an inflated score.
 Every other candidate needs just the nonnegative gap.
@@ -97,6 +102,7 @@ theorem greedy (a : ℕ → ℤ) (n w : ℕ) (hw : w < n) (y : ℤ) :
 /--
 id: F0191
 from: [I0085, F0190]
+keywords: [causal inference, greedy decoding, rounded score tie]
 
 A tie broken at the raw dot instead of the rounded score can
 select the wrong token, even for two legal small integers.
@@ -107,6 +113,7 @@ theorem tie :
 /--
 id: F0192
 from: [I0085, F0190]
+keywords: [causal inference, greedy decoding, inflated score]
 
 Without anchoring the chosen score, all gap lower bounds can
 hold for a losing token.

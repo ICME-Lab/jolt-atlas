@@ -20,6 +20,7 @@ def read (a b : F[X]) (x : F) := a.eval (image x) + x * b.eval (image x)
 /--
 id: F0109
 from: [I0069, F0103]
+keywords: [4-bit lookup, polynomial decomposition, signed nibble range]
 
 The two four-factor products check the complete signed nibble.
 -/
@@ -42,6 +43,7 @@ private theorem injective (hp : 16 ≤ p) : Function.Injective (node : J → F) 
 /--
 id: F0110
 from: [I0068, I0069, F0105, F0106]
+keywords: [4-bit lookup, polynomial decomposition, 16-key interpolation, LUT]
 
 Any 16-key table is a pair of polynomials of degree at most seven
 in s, even when the table is unrelated to the numeric order of the keys.
@@ -88,6 +90,7 @@ private theorem cut (S : Finset J) (size : S.card = 4) (a : F[X]) (h : a.natDegr
 /--
 id: F0111
 from: [I0069, F0110]
+keywords: [4-bit lookup, polynomial decomposition, quotient and remainder]
 
 Split each component into its remainder and quotient. The identity
 holds for arbitrary field inputs, before a range claim has been accepted.
@@ -104,6 +107,7 @@ theorem divide (S : Finset J) (a b : F[X]) (x : F) :
 /--
 id: F0112
 from: [I0069, F0109, F0110, F0111]
+keywords: [4-bit lookup, polynomial decomposition, fused columns]
 
 The two columns A and W B + Q plus one scalar remainder suffice.
 Every polynomial in R and Q is cubic in s or lower.
@@ -127,6 +131,7 @@ theorem fused (hp : 16 ≤ p) (f : Table 8 F) (S : Finset J) (size : S.card = 4)
 /--
 id: F0113
 from: [I0069, F0109, F0112]
+keywords: [4-bit lookup, polynomial decomposition, row mixing]
 
 A nonzero range error cannot give the same mixed answer for two row weights.
 -/

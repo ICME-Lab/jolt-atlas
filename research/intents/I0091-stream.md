@@ -1,18 +1,19 @@
 ---
 id: I0091
 from: [I0031, I0034, I0038, I0081, I0086, I0088, I0089, I0090, F0175, F0178, F0201, F0208]
+keywords: [streaming commitments, causal replay, range tags, batched sumcheck, Akita openings]
 ---
 
-# 生成後の因果的な再計算を、どこまで証明と重ねられるか
+# How much causal recomputation after generation can overlap with proving?
 
-量子化で得る桁を順に並べ、10層、10層、8層、語彙の4表に分けて各2²⁴個までゼロで埋める。完成した表からコミットする。全体として1枚の巨大な表を使うと変数が増え、最終段まで点が確定しない。4枚に同じ24変数の点を使い、別々の係数でそれぞれの範囲を検査できれば、和のラウンド数は同じである。幅と余白は非負の一つの和で扱う。
+Arrange quantization digits in order across four tables covering 10 layers, 10 layers, eight layers and the vocabulary. Zero-pad each to 2²⁴ entries. Commit each table as it becomes ready. One huge table would increase the number of variables and leave the point undetermined until the final stage. Sharing a 24-variable point across four tables and checking their ranges with separate coefficients keeps the same number of sumcheck rounds. Handle widths and padding with a single nonnegative sum.
 
-[一括化の条件](../Akita/Stopped.lean)。4枚の符号付き行列を加算し、範囲用の分布にその表だけの乱数係数を掛けてから加算する。[2ラウンドの集計](I0088-word-fold.md)が1組で足りる。その後の Fold は元の桁を読む。各表の最終値を開く。以前の状態を全て捨てられるわけではない。
+See the [batching conditions](../Akita/Stopped.lean). Sum the four signed matrices and combine the range distributions after multiplying each by its own random table coefficient. One set of [two-round aggregates](I0088-word-fold.md) suffices. Later folds read the original digits. Open each table’s final value. Some earlier state must therefore be retained.
 
-最初のコミットから最後のトークンまでの間、各表をコミットしたことは記録できる。モデル、依頼、全ての補助値とコミットメントが固定される前に和の検査の乱数は得られない。ストリームと保存済みのファイルの双方で最終証明が一致するか確認する。
+Between the first commitment and the last token, we can record each table commitment. Sumcheck challenges remain unavailable until the model, request, all auxiliary values and commitments are fixed. Check whether streaming and saved files yield identical final proofs.
 
-## 実験
+## Experiment
 
-[再現手順](../../bench/akita-opening-chain/research/qwen-fold/README.md)と[各表の記録](../../bench/akita-opening-chain/results/qwen3-fold/checks.log)。日本語と英語の2例で、先に全桁を保存する実行と、登録済みモデルと確定した ID だけから一括処理する実行で全ての証明バイトが一致した。第10層と第20層の直後にそれぞれの表のコミットが終了し、最後の2表は第28層後の計算に伴って作られた。4個のコミットメントは合計1,024バイト。24ラウンドで帰着し、重みと合わせた42群の開示を1回行う。
+See the [reproduction instructions](../../bench/akita-opening-chain/research/qwen-fold/README.md) and [per-table records](../../bench/akita-opening-chain/results/qwen3-fold/checks.log). In two examples, one Japanese and one English, all proof bytes matched between a run saving all digits first and a batch run starting only from the registered model and finalized IDs. The first two table commitments completed immediately after layers 10 and 20 respectively. Computations after layer 28 produced the final two tables. The four commitments total 1,024 bytes. Reduction takes 24 rounds, followed by a single opening of 42 groups including weights.
 
-短い表と同様に保持した生の桁を読む。2ラウンド後には4枚合計で拡大体の評価表256 MiB が要る。4個の範囲タグを用いるが、初段の最大変数数は24。幅の不正の総和は整数で2³⁰以下である。4096通りの4セルに対する同時反転を共通化した結果、直接の範囲多項式評価603,979,740回に対して151,013,628回になる。時間の比ではない。
+As with the short tables, we read retained raw digits. After two rounds, the four extension field evaluation tables require 256 MiB in total. Four range tags leave the initial maximum variable count at 24. The integer sum of width violations is at most 2³⁰. Sharing simultaneous reflection across the 4096 four-cell patterns reduces range polynomial evaluations from 603,979,740 directly to 151,013,628. This comparison counts evaluations only.

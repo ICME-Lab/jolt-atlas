@@ -18,6 +18,7 @@ def binary (x : J → ZMod 2) (i : I) : ZMod 2 := ∑ j, (w i j : ZMod 2) * x j
 /--
 id: F0057
 from: [I0055, I0056, I0057]
+keywords: [parity decoding, lossless recovery, magnitude bound]
 
 A public absolute envelope bounds every legal response, including
 assignments that are not the model owner's intended digits.
@@ -32,6 +33,7 @@ theorem cap (x m : J → ℤ) (hw : ∀ i j, |w i j| ≤ 2) (hx : ∀ j, |x j| �
 /--
 id: F0058
 from: [I0042, I0057]
+keywords: [parity decoding, lossless recovery, modular wraparound]
 
 Two bounded candidates with the same field residue coincide as integers.
 -/
@@ -65,6 +67,7 @@ private theorem affine (x b : J → ℤ) (r : ℤ) (hr : r ≠ 0) :
 /--
 id: F0059
 from: [I0057]
+keywords: [parity decoding, lossless recovery, binary left inverse]
 
 A single binary left inverse recovers every bit plane, by subtraction
 and exact division, for every input in the unsigned box.
@@ -109,6 +112,7 @@ theorem lift_correct (inv : LeftInverse decode (binary w)) (n : ℕ) (x : J → 
 /--
 id: F0060
 from: [I0057, F0059]
+keywords: [parity decoding, lossless recovery, affine digits]
 
 Apply the same decoder to affine digits. With r=2 and b=-1 one bit
 recovers signs. With r=1 and b=-8 four bits recover signed nibbles.
@@ -122,6 +126,7 @@ theorem affine_correct (inv : LeftInverse decode (binary w)) (n : ℕ)
 /--
 id: F0061
 from: [I0052, I0054, I0057, F0054, F0057, F0058, F0060]
+keywords: [parity decoding, lossless recovery, residue ring]
 
 A deterministic lossless test over the original residue ring. No
 uniformity assumption on a challenge sequence is used.

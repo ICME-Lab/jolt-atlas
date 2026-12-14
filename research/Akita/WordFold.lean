@@ -15,6 +15,7 @@ def mix (t a b : A) := a+(b-a)*t
 /--
 id: F0202
 from: [I0088, F0180]
+keywords: [digit Fold, range polynomial, quadratic reconstruction]
 
 The remaining ordered sum is determined by its two endpoint
 values and a single product of differences.
@@ -28,6 +29,7 @@ theorem quadratic (t x y a b : A) :
 /--
 id: F0203
 from: [I0068, I0088]
+keywords: [digit Fold, range polynomial, reflection symmetry]
 
 Reflecting an entire word, including every signed cell, commutes
 with any affine fold. A single-cell sign change need not commute.
@@ -40,6 +42,7 @@ theorem reflect (t x y : A) :
 /--
 id: F0204
 from: [I0088, F0166, F0203]
+keywords: [digit Fold, range polynomial, reflected range]
 
 A range calculation may forget which of the two reflected words
 occurred. This is valid at non-Boolean challenge points too.
@@ -52,6 +55,7 @@ theorem reflect_test (x : A) :
 /--
 id: F0205
 from: [I0088, F0204]
+keywords: [digit Fold, range polynomial, signed read counterexample]
 
 The quotient by reflection does not suffice for a signed read.
 Folding the two range images before evaluating the image also fails.
@@ -65,6 +69,7 @@ theorem premature_image :
 /--
 id: F0206
 from: [I0088, F0069, F0204]
+keywords: [digit Fold, range polynomial, histogram aggregation]
 
 A whole class may use either reflected representative without
 any assumption on injectivity of the challenge-dependent fold.
@@ -83,6 +88,7 @@ theorem histogram [DecidableEq K] (key : I → K) (w x : I → A) (rep : K → A
 /--
 id: F0207
 from: [I0088, F0206]
+keywords: [digit Fold, range polynomial, pair marginals]
 
 First-round pair weights are marginals of the four-cell weights.
 The high bit of the two-bit prefix uses the original selector, not a
@@ -102,6 +108,7 @@ def matrix (d l : I → J → A) (q : I → A) (a b : J) : A :=
 /--
 id: F0208
 from: [I0088, F0180]
+keywords: [digit Fold, range polynomial, signed matrix]
 
 For every fold vector, the same signed matrix supplies the entire
 linear read and the penalty term. q may vary between words.
@@ -121,6 +128,7 @@ omit [Fintype J] in
 /--
 id: F0209
 from: [I0088, F0208]
+keywords: [digit Fold, range polynomial, sparse winner]
 
 Rank-one column reads, offsets and sparse winner reads leave
 four short sums and a weighted Gram matrix when J has four elements.
@@ -137,6 +145,7 @@ theorem decompose (d extra : I → J → A) (u z q : I → A) (a : J → A) (j k
 /--
 id: F0210
 from: [I0088, F0206, F0207, F0208]
+keywords: [digit Fold, range polynomial, evaluation count]
 
 Through degree nine, count evaluations of the eight-root polynomial
 alone. This excludes histogram building and all other protocol costs.

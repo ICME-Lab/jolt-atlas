@@ -14,6 +14,7 @@ variable {I J T S G H : Type*} [Fintype I] [Fintype J] [Fintype T] [Fintype S]
 /--
 id: F0180
 from: [I0080, I0086, F0069]
+keywords: [tiled projection, inference, shared row challenge]
 
 A shared output row and position challenge leaves one dot product
 per tile. Tiles in the same output group receive the same tag.
@@ -34,6 +35,7 @@ theorem project (chunk : T → G) (tag : G → A) (a : I → A) (b : S → A)
 /--
 id: F0181
 from: [I0086, F0180]
+keywords: [tiled projection, inference, tied embedding, vocabulary head]
 
 For a tied matrix, fold both the dense head and the sparse
 embedding read along the same input index.
@@ -48,6 +50,7 @@ theorem tied (w : I → J → A) (a c : I → A) (x h : J → A) :
 /--
 id: F0182
 from: [I0079, I0080, F0069, F0161]
+keywords: [tiled projection, inference, affine offset, V]
 
 Include the affine offset when reading V through its upper digits.
 The grouped query heads can use different weights.
@@ -66,6 +69,7 @@ theorem upper [DecidableEq J] (key : I → J) (c : I → A)
 /--
 id: F0183
 from: [I0080, I0082, F0069]
+keywords: [tiled projection, inference, attention aggregation]
 
 Aggregation must precede integer division. This equality works
 with arbitrary weights and includes the denominator.
@@ -85,6 +89,7 @@ theorem attention [DecidableEq J] (key : I → J) (c : I → ℤ) (v : J → ℤ
 /--
 id: F0184
 from: [I0080, F0180]
+keywords: [tiled projection, inference, premature rounding]
 
 Rounding a split input at the tile boundary changes its result.
 -/
@@ -94,6 +99,7 @@ theorem premature :
 /--
 id: F0185
 from: [I0081, F0179]
+keywords: [tiled projection, inference, arity bound]
 
 The maximum layout has 24 variables. This also bounds the
 one-, 98- and 402-ID controls under the same per-message distance.

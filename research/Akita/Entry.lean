@@ -23,6 +23,7 @@ variable [Fintype A] [Fintype B]
 /--
 id: F0614
 from: [I0140, F0534]
+keywords: [interactive soundness, challenge reuse, counting budget]
 
 Enlarge a counting budget without changing the challenge space.
 -/
@@ -34,6 +35,7 @@ variable [DecidableEq A] [DecidableEq B]
 /--
 id: F0615
 from: [I0140, F0534]
+keywords: [interactive soundness, challenge reuse, history conditioning]
 
 A uniform bound for every first history is valid for the full challenge vector.
 -/
@@ -48,6 +50,7 @@ omit [DecidableEq A] in
 /--
 id: F0616
 from: [I0140, F0175]
+keywords: [interactive soundness, challenge reuse, tagged check]
 
 A tagged mixed check retains its finite-field budget under reordering of all sampled coordinates.
 -/
@@ -74,6 +77,7 @@ theorem tables (t : Fin m → Table n F) (small : ∀ i, (t i).arity ≤ d)
 /--
 id: F0617
 from: [I0140, F0257]
+keywords: [interactive soundness, challenge reuse, merge scalar]
 
 Only one fresh scalar can erase the error when either side of the merge is nonzero.
 -/
@@ -90,6 +94,7 @@ theorem merge (v u : F) (ne : u ≠ 0 ∨ v ≠ 0) (s : Finset F)
 /--
 id: F0618
 from: [I0140, F0178, F0609]
+keywords: [interactive soundness, challenge reuse, quadratic rounds]
 
 A nonzero input claim reaches zero after ten adaptive quadratic messages on at most twenty field units.
 -/
@@ -110,6 +115,7 @@ omit [DecidableEq A] [DecidableEq B] in
 /--
 id: F0619
 from: [I0140, F0534]
+keywords: [interactive soundness, challenge reuse, extra challenge]
 
 Counting an arbitrary additional challenge vector does not increase a row-only probability.
 -/
@@ -147,6 +153,7 @@ def zeros := univ.filter (fun p : Draw F n m => residual g p = 0)
 /--
 id: F0620
 from: [I0140, F0616, F0617, F0618, F0619]
+keywords: [interactive soundness, challenge reuse, embedding error]
 
 A wrong embedding contributes at most thirty-two units even if the rest uses the same row challenges.
 -/
@@ -168,6 +175,7 @@ theorem embedding (h : Good F 1) (bad : wrong g.emb) :
 /--
 id: F0621
 from: [I0140, F0615, F0616, F0617]
+keywords: [interactive soundness, challenge reuse, row challenge]
 
 For a wrong non-embedding relation the row point is still uniform before acceptance.
 -/
@@ -183,6 +191,7 @@ theorem other (bad : wrong g.rest) : bound (Q F) 26 (zeros g) := by
 /--
 id: F0622
 from: [I0140, F0540, F0612, F0614, F0620, F0621]
+keywords: [interactive soundness, challenge reuse, terminal equations]
 
 Any adaptive strategy satisfying the terminal equations for fixed false residual tables passes on at most 249 field units.
 -/
@@ -206,6 +215,7 @@ def terms (n d : ℕ) := 28*12+149+n+d+1+38*9*23
 /--
 id: F0623
 from: [I0140, F0541]
+keywords: [interactive soundness, challenge reuse, draw count]
 
 Separate the merge scalar from all other relation tags in the original prefix, covered prefix and next-token statements.
 -/

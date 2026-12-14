@@ -12,6 +12,7 @@ def clean (w n : ℤ) := (w % 4294967296 + n * 16843009) % 4294967296
 /--
 id: F0138
 from: [I0074, F0125]
+keywords: [Boolean Fold, packed accumulation, negacyclic shift]
 
 Every shift of U = X⁸ preserves all eight subring lanes and their wrap.
 -/
@@ -22,6 +23,7 @@ theorem rotate (i s : Fin 128) (j : Fin 8) :
 /--
 id: F0139
 from: [I0074, F0126]
+keywords: [Boolean Fold, packed accumulation, word correction]
 
 Correct a wrapped word once for all four lanes, even if individual
 uncorrected sums do not fit a signed byte.
@@ -46,6 +48,7 @@ def response (s : Finset I) (neg : I → Bool) (b : I → Bool) :=
 /--
 id: F0140
 from: [I0074, F0131]
+keywords: [Boolean Fold, packed accumulation, translated interval]
 
 On the reachable support, adding the number of negative terms changes
 the signed sum into an ordinary count. The count works for any binary data.
@@ -65,6 +68,7 @@ theorem interval (s : Finset I) (neg b : I → Bool) :
 /--
 id: F0141
 from: [I0074, F0138, F0139, F0140]
+keywords: [Boolean Fold, packed accumulation, 31 taps]
 
 Eight blocks of 31 taps fit in one modular word. The correction
 depends on the signs, never on the secret bits or their distribution.
@@ -93,6 +97,7 @@ theorem recover (s : Finset I) (cap : s.card ≤ 255) (neg a b c d : I → Bool)
 /--
 id: F0142
 from: [I0074, F0141]
+keywords: [Boolean Fold, packed accumulation, carry collision]
 
 With 256 positive contributions the first coordinate can carry
 into the second. A shared translation cannot restore injectivity.
@@ -102,6 +107,7 @@ theorem collision (n : ℤ) : clean (word 256 0 0 0) n = clean (word 0 1 0 0) n 
 /--
 id: F0143
 from: [I0074, F0047, F0130]
+keywords: [Boolean Fold, packed accumulation, octal overflow]
 
 Four balanced octal digits suffice with a stronger honest-sign
 guarantee than for the pair code and four times as many outputs.

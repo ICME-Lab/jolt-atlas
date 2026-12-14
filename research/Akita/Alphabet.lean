@@ -13,6 +13,7 @@ def test (n : ℕ) (x : A) := ∏ i ∈ range n, (x - (i:A))
 /--
 id: F0233
 from: [I0095, F0166]
+keywords: [range polynomial, mixed alphabets, root set]
 
 Each lane rejects every element outside its assigned alphabet.
 -/
@@ -23,6 +24,7 @@ theorem zeros (n : ℕ) (x : A) :
 /--
 id: F0234
 from: [I0095, F0203]
+keywords: [range polynomial, mixed alphabets, reflection center]
 
 The reflection center may belong to a smaller alphabet than the
 common eight-symbol physical representation.
@@ -35,6 +37,7 @@ theorem flip (t c x y : A) :
 /--
 id: F0235
 from: [I0095, F0204]
+keywords: [range polynomial, mixed alphabets, root permutation]
 
 Reordering all the roots gives a positive or negative sign according
 to the parity of the number of allowed values.
@@ -55,6 +58,7 @@ theorem sign (n : ℕ) (x : A) :
 /--
 id: F0236
 from: [I0095, F0233, F0235]
+keywords: [range polynomial, mixed alphabets, five-key table]
 
 The self-reflected class of the five-key table has zero contribution,
 but treating the two signs as equal gives a different result elsewhere.
@@ -67,6 +71,7 @@ theorem five :
 /--
 id: F0237
 from: [I0095, F0069, F0235]
+keywords: [range polynomial, mixed alphabets, signed row weights]
 
 Group a complete collection of differently weighted rows, including
 the provisional range tags, by reflected representatives.
@@ -92,6 +97,7 @@ def word (r t : A) (i : ℕ) :=
 /--
 id: F0238
 from: [I0095, F0202, F0203]
+keywords: [range polynomial, mixed alphabets, octal LUT address]
 
 The actual little-endian LUT address for four unsigned octal digits
 is sufficient for arbitrary first and second challenges. Subtracting
@@ -113,6 +119,7 @@ theorem lookup (r t : A) (a b c d : ℕ) (ha : a < 8) (hb : b < 8) (hc : c < 8) 
 /--
 id: F0239
 from: [I0095, F0210, F0216]
+keywords: [range polynomial, mixed alphabets, evaluation count]
 
 Count application range evaluations and the largest allocated digit
 fold vectors, excluding raw inputs, lookup tables, PCS and other work.

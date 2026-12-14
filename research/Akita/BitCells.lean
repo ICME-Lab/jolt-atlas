@@ -17,6 +17,7 @@ def combine (v : Lane → Bool) := ∑ i : Lane, 2 ^ i.val * (v i).toNat
 /--
 id: F0131
 from: [I0035, I0038, I0073]
+keywords: [4-bit lookup, Boolean cells, unused rows]
 
 A width of zero designates an unused row. The zero extension,
 the numeric interpretation and the width constraint agree.
@@ -27,6 +28,7 @@ theorem binary : ∀ d : Key, combine (bits d) = d.val ∧ ∀ b : Width,
 /--
 id: F0132
 from: [I0073, F0131]
+keywords: [4-bit lookup, Boolean cells, nibble encoding]
 
 Every Boolean quadruple is the representation of exactly one nibble.
 -/
@@ -50,6 +52,7 @@ private theorem bool_of_zero (z : F) (h : z * (z - 1) = 0) :
 /--
 id: F0133
 from: [I0020, I0073, F0131, F0132]
+keywords: [4-bit lookup, Boolean cells, numeric reconstruction]
 
 Booleanity plus zero forbidden lanes suffices against arbitrary field
 inputs. Numeric rows have no Hamming-mass constraint.
@@ -77,6 +80,7 @@ theorem numeric (b : Width) (y : Lane → F) :
 /--
 id: F0134
 from: [I0073, F0131]
+keywords: [4-bit lookup, Boolean cells, linear projection]
 
 Numeric projections can read four bit cells directly over the field.
 -/
@@ -100,6 +104,7 @@ private theorem count (s : Finset I) (y : I → F)
 /--
 id: F0135
 from: [I0020, I0073, F0133]
+keywords: [4-bit lookup, Boolean cells, forbidden lanes]
 
 Once the cells are Boolean, a single unweighted total enforces all
 forbidden positions, including padding. The characteristic condition
@@ -126,6 +131,7 @@ theorem forbidden (s : Finset I) (small : s.card < p) (y : I → F)
 /--
 id: F0136
 from: [I0024, I0073, F0084]
+keywords: [4-bit lookup, Boolean cells, one-hot address, LUT]
 
 A live address with Hamming mass one selects exactly one of sixteen
 entries. The same raw cells support an arbitrary public lookup.
@@ -157,6 +163,7 @@ theorem address (hp : 16 < p) (y : Key → F)
 /--
 id: F0137
 from: [I0073, F0135]
+keywords: [4-bit lookup, Boolean cells, modular wraparound]
 
 A wrap in the forbidden count would allow p invalid cells.
 -/

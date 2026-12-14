@@ -1,20 +1,21 @@
 ---
 id: I0048
 from: [I0009, I0040, I0043, I0044, F0007, F0020, F0026, F0028, F0030]
+keywords: [Akita, branch extraction, paired blocks, short kernel vectors, Fiat–Shamir]
 ---
 
-# 正しい応答を仮定せずに、対応するブロックを抽出できるか
+# Can we extract corresponding blocks without assuming correct responses?
 
-[Akita の定義10.30、定理10.31と系10.32](https://opencryptology.org/2026/1983/text)から、受理した各枝が満たす環上の等式を出発点にする。各枝の応答は独立に与えられ、あらかじめ一つの元の表から生成されたとは仮定しない。コミットメントの桁や部分評価が同じなのは、別の拘束の議論を経た後の条件である。
+Start with the ring equations satisfied by each accepting branch in [Akita Definition 10.30, Theorem 10.31, and Corollary 10.32](https://opencryptology.org/2026/1983/text). Responses are given independently for each branch. We do not assume that a single original table generated them in advance. Equality of commitment digits and partial evaluations across branches requires a separate binding argument.
 
-組になった座標を一つ変えた二枝から、各表の内側の像と両表の間の関係を同時に満たす値を抽出できるか。得た値に掛かる分母と短さを追う。乱数を一つだけ変えても受理する別の枝が存在しない割合も調べる。後続の乱数やメッセージまで一致させる必要はない。
+From two branches differing in one paired coordinate, can we extract values that simultaneously satisfy the inner image equations of each table and the relation between the tables? Track denominators and shortness of the extracted values. Also investigate how often there is no other accepting branch when changing just one random value. Later randomness and messages need not match.
 
-## 得られた条件
+## Conditions obtained
 
-[枝からの抽出](../Akita/Extraction.lean)で扱う入力は、後続の検査から正確な環の式が得られた枝の集合である。乱数の座標が N 個あり各座標 q 通りで、異なる値の差は可逆とする。
+[Extraction from branches](../Akita/Extraction.lean) takes a set of branches for which later checks have yielded exact ring equations. Assume N random coordinates with q choices each and invertible differences between distinct choices.
 
-1. 一つでも座標を変える相手に欠ける受理済みの中心は、全候補の N/q 以下。受理する枝がこれより多ければ、全座標の比較に使える中心が少なくとも一つある。
-2. M と ZZ それぞれの内側の像と、両者の関係の右辺が枝に依存しないとする。各枝で三つの検査が成立すれば、差を取ることで内側の像の式二つと両者の関係を同時に満たす元を各ブロックで抽出できる。応答自体は枝ごとに任意でよい。
-3. 抽出値 x に対し、短さを直接引き継ぐのは乱数の差 d を掛けた d x。異なる抽出値 x, y が同じ内側の像を持つとき、分母を払った e(d x) − d(e y) は非零の核ベクトルになる。大きさは e と d の作用の上限と二つの応答差の上限から決まる。
+1. Accepting centers lacking a partner that differs in any one required coordinate account for at most N/q of all candidates. If more branches accept, at least one center supports comparisons in every coordinate.
+2. Assume that the inner images of M and ZZ and the right-hand side of their relation are independent of the branch. If each branch passes all three checks, taking differences extracts an element for each block that satisfies both inner image equations and the relation simultaneously. Responses themselves may be arbitrary in each branch.
+3. For an extracted value x, the quantity that directly inherits shortness is d x, where d is the challenge difference. When distinct extracted values x, y have the same inner image, clearing denominators yields a nonzero kernel vector e(d x) − d(e y). Bounds on the actions of e and d and on the two response differences determine its size.
 
-N/q は固定された誤差の相殺を数えた 1/q と意味が違う。枝間で共通の像を得るための B と D の拘束、圧縮、後続の式を復元する抽出、ノルムの具体値、Fiat–Shamir への移行を含めて初めて全体の健全性を論じられる。
+N/q has a different meaning from the 1/q bound on cancellation of a fixed error. An overall soundness argument must also address binding B and D to obtain common images across branches, compression, extraction to recover later equations, concrete norms, and the transition to Fiat–Shamir.

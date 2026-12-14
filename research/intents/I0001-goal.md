@@ -1,10 +1,11 @@
 ---
 id: I0001
 from: []
+keywords: [Akita, LLM inference, polynomial commitment schemes, FlashProve, integer inference]
 ---
 
-# Akitaを使ってLLM推論を効率よく証明するには何が必要か
+# What would it take to prove LLM inference efficiently with Akita?
 
-モデルと入力を固定し、指定した整数推論と同じ出力を、依頼ごとに第三者が検証できる構成を探す。モデルと中間表を含む全PCSをAkitaで担う。同一条件のFlashProve相当の証明速度とピークメモリを目指す。
+Fix the model and input. Seek a construction that lets a third party verify, for each request, that the output matches the specified integer inference procedure. Use Akita for every PCS, including those for the model and intermediate tables. Aim to match FlashProve's proving speed and peak memory use under the same conditions.
 
-[Ωだけを置き換えた結果](../../bench/akita-opening-chain/omega/README.md)は比較資料とする。素体、拡大次数、証人の選び方、乱数の順序、前計算の分担を開いておく。候補番号は議論の履歴で、方式の採用や研究順を決めない。
+Use the [results of replacing only Ω](../../bench/akita-opening-chain/omega/README.md) for comparison. Leave the prime field, extension degree, witness selection, order of random draws, and division of precomputation open. Candidate numbers record the history of the discussion. They determine neither which method to adopt nor the order of research.

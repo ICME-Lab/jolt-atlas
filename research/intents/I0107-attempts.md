@@ -1,40 +1,41 @@
 ---
 id: I0107
 from: [I0040, I0081, I0099, I0104, I0106, F0043, F0175, F0178, F0258, F0303, F0304, F0305]
+keywords: [adaptive retries, Fiat–Shamir, challenge queries, union bound, soundness, FlashProve]
 ---
 
-# 同じ検査をやり直せるとき、どこまでを1回の費用と数えられるか
+# When the same check can be retried, what counts as the cost of one attempt?
 
-[I0106](I0106-pair.md) は1本の対話を仮定する。ファイルの検証では候補を何度も作り、うまくいったものだけを提示できる。1本の失敗確率をファイルの保証値と解釈しない。
+[I0106](I0106-pair.md) assumes one interaction. For file verification, one can generate candidates repeatedly and present only a successful one. A single interaction’s failure probability cannot serve as a guarantee for the file.
 
-## 先例と相違点
+## Precedents and differences
 
-- [Zhang ら §3.2 と Appendix B](https://www.usenix.org/system/files/sec22-zhang-jiaheng.pdf#page=10) は入力の異なる検証者をまとめる木を出力層で使い、残りの記録を共通にする。定理3はそこで定義したプロトコルが対象。ここでは共通の乱数の間にも各依頼固有のメッセージと乱数があり、最後は異なる点を Akita に渡す。
-- [FlashProve の健全性の証明の第4段](https://github.com/anthropics/FlashProve/blob/main/lean/SOUNDNESS-PROOF-MAP.md) は、乱数への新しい問い合わせが不正な状態を通してしまう場合とハッシュの衝突を分ける。[その定理](https://github.com/anthropics/FlashProve/blob/main/lean/THEOREM.md)には、コミットした重みの抽出、各問い合わせの種類、検証者の問い合わせ上限が含まれる。ここで借りるのは数え方。検証者も含め、同じ問い合わせへの返答を別の状態に後付けできないことを示す必要がある。
-- [Akita の安全性の説明](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/security.md)でも Fold の nonce を試すたびに問い合わせが増える。PCS 内の試行とアプリケーションの式の次数は別に扱う。
+- [Zhang et al. §3.2 and Appendix B](https://www.usenix.org/system/files/sec22-zhang-jiaheng.pdf#page=10) use a tree at the output layer to combine verifiers with different inputs and share the rest of the transcript. Theorem 3 covers the protocol defined there. Here request-specific messages and challenges occur even between shared challenges, and different points ultimately go to Akita.
+- [Stage four of FlashProve’s soundness proof](https://github.com/anthropics/FlashProve/blob/main/lean/SOUNDNESS-PROOF-MAP.md) separates fresh challenge queries that let an invalid state pass from hash collisions. [Its theorem](https://github.com/anthropics/FlashProve/blob/main/lean/THEOREM.md) includes extraction of committed weights, query types and verifier query bounds. We borrow the counting approach. We must show that a response to the same query cannot later be attached to another state, including for verifier queries.
+- [Akita’s security discussion](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/security.md) likewise counts additional queries for each Fold nonce tried. Treat attempts inside the PCS separately from application equation degrees.
 
-## 切り分けたモデル
+## Isolated model
 
-有限集合から一様に答えを得る木を考える。過去の答えを見て、次の試す式、以前の分岐への戻り先、先に試す依頼を任意に決めてよい。どの分岐でも今回の答えが届く前には、誤りが消える答えの集合とその個数の上界が決まっていると仮定する。再利用した答えで初めて誤りが消えることがないなら、新しい答えの回数だけ計上できる。この仮定が欠ける場合は [F0303](../Akita/Clients.lean) の反例がある。
+Consider a tree with responses drawn uniformly from a finite set. Based on prior responses, freely choose the next equation to try, an earlier branch to revisit and which request to try first. Assume that on every branch, the set of responses erasing an error and an upper bound on its size are determined before receiving the current response. If a reused response can never erase an error for the first time, counting only fresh responses suffices. [F0303](../Akita/Clients.lean) gives a counterexample without this assumption.
 
-一様な体の元をいくつか同時に引く段では、次の変数にも残ってほしい非零な誤差式を、ある固定した残りの座標で見る。今引く変数について非零多項式が得られれば、全ての続きを同時に失う場合はその多項式の根に限られる。2人が同じ答えを受け取る段では、2本の根の和集合を数える。依頼同士で根が異なる場合がある。
+At a stage drawing several uniform field elements together, inspect a nonzero error expression that should survive into the next variables at some fixed remaining coordinates. If this yields a nonzero polynomial in the variables now drawn, losing all continuations at once requires hitting a root of that polynomial. When two users receive the same response, count the union of the two root sets. Different requests may have different roots.
 
-[実装](../../bench/akita-opening-chain/research/qwen-fold/pair.rs)では、片側につき埋め込みの列とタグを2回、行の検査を10回、位置・範囲・混合用のベクトルを3回、主検査を24回、down の84個の値に対する係数を1回引く。合計40回のうち24回を共通にする。従って1バッチを正直に構成するための論理的な乱数ベクトルの数は56。2人が独立に読むとそれぞれ共通部分を再計算する。25個の要約、ハッシュ関数の呼出し、スポンジ内の置換回数、任意の不正な証明者が試す回数とは異なる。
+The [implementation](../../bench/akita-opening-chain/research/qwen-fold/pair.rs) makes two draws per side for the embedding column and tags, 10 for the row check, three for position, range and mixing vectors, 24 for the main check and one for coefficients on the 84 down values. Of 40 draws, 24 are shared. Thus honestly constructing one batch requires 56 logical challenge vectors. Independent verification by two users recomputes the common part on each side. This differs from the 25 digests, hash function calls, permutations inside the sponge and attempts by an arbitrary malicious prover.
 
-## 今回の実験で必要な条件
+## Conditions required for this experiment
 
-[有限の木での計数](../Akita/Attempts.lean)は、毎回、答えを受け取る前に危険な集合が固定され、その比率が dᵢ/q 以下なら、途中で過去の分岐に戻っても危険な答えを一度でも引く確率が Σdᵢ/q 以下になることを示す。q=(2⁶⁴−59)²。ベクトルの長さが異なる場合は未使用の一様座標で補う。
+[Counting in a finite tree](../Akita/Attempts.lean) shows that if the bad set is fixed before receiving each response and occupies a fraction at most dᵢ/q, the probability of ever drawing a bad response is at most Σdᵢ/q even with backtracking. Here q=(2⁶⁴−59)². Pad vectors of differing lengths with unused uniform coordinates.
 
-|段|仮に残差を固定できるときの1回分の係数|理由|
+|Stage|Per-draw coefficient assuming fixed residuals|Reason|
 |---|---:|---|
-|本人の埋め込みの列、位置、桁表の点|各10、5、24|引く座標に関して多重線形な式の全次数|
-|本人の行のタグ、式のタグ、down の係数|各1|非零な一次式が残る場合|
-|共通の行|最大4|埋め込みが誤っている側は二次の和、正しい側では残りの式の一次の切り口。各側の大きい方を加える|
-|共通の主検査|最大18|2件で各9次の和|
-|本人の残りの主検査|最大10|9次の和に、最後の6回では仮の面評価の一次の切り口も許す|
+|User’s embedding column, position and digit table point|10, 5, 24 respectively|Total degree of a multilinear expression in the drawn coordinates|
+|User’s row tags, equation tags and down coefficients|1 each|When a nonzero linear expression remains|
+|Shared row|At most 4|Quadratic sum for a side with incorrect embedding, linear slice of remaining equations for a correct side. Sum the larger bound for each side|
+|Shared main check|At most 18|Two requests with a degree-9 sum each|
+|User’s remaining main check|At most 10|Degree-9 sum plus a possible linear slice of provisional plane evaluations in the last six rounds|
 
-これは条件の一覧である。例えば2本の差が X と X−1 なら悪い点が0と1に分かれる。共通の抽選でも2件で1件分の誤差とは限らない。逆に、全ての式が同じ抽選に依存する場合、それだけで全ての次数が加算されるわけでもない。一つでも誤っている固定の表について、その表が全ての続きで消える場合を抑えれば足りる状況がある。
+These are conditional bounds. For example, if the differences are X and X−1, the bad points are 0 and 1 respectively. Sharing a draw need not limit error to that of one request. Conversely, dependence of all equations on the same draw alone does not require summing all degrees. Sometimes it suffices to pick one fixed erroneous table and bound the event that its error disappears for every continuation.
 
-全ての新しい抽選を仮に24/qで一律に見積もり、[乱数変換](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/transcript.md)の距離 2⁻¹⁶¹ を1抽選ごとに加えた場合の感度を調べた。2⁻¹⁰⁰ 未満を言えるのは11,184,810回まで、2⁻¹²⁰ 未満は10回まで。この上界が閾値を超えても不正がその確率で成功することを意味しない。全段を最大の次数で見積もるため、1回の対話を段ごとに扱う [F0305](../Akita/Clients.lean) より粗い。Akita 自身の説明で安全側に数える項は 2⁻¹⁶⁰。PCS 内部の乱数についてこの実験の計数を使わない。
+We examined sensitivity under a hypothetical uniform bound of 24/q per fresh draw plus [challenge conversion](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/transcript.md) distance 2⁻¹⁶¹ per draw. The bound stays below 2⁻¹⁰⁰ through 11,184,810 draws and below 2⁻¹²⁰ through 10 draws. Crossing a threshold does not imply that cheating succeeds with that probability. Using the maximum degree at every stage gives a looser estimate than [F0305](../Akita/Clients.lean), which treats a single interaction stage by stage. Akita’s own discussion conservatively counts a term of 2⁻¹⁶⁰. Do not use this experiment’s counts for challenges internal to the PCS.
 
-最も大きな未証明の仮定は、開示後にしか抽出できない値を、それ以前に固定した扱いでよいかである。[Akita の主張集約に関する説明](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/transcript.md#the-loss-of-a-claim-batching-challenge)がこの区別を明示している。さらに要約やスポンジを理想的な抽選の木に結び付ける証明、先に推測した根の扱い、抽出器の費用、Akita との合成が要る。表は実装の保証ビット数を与えない。
+The largest unproved assumption is whether values extractable only after opening can be treated as fixed earlier. [Akita’s discussion of claim batching](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/transcript.md#the-loss-of-a-claim-batching-challenge) makes this distinction explicit. We also need a proof linking digests and the sponge to an ideal tree of draws, treatment of roots guessed in advance, extractor costs and composition with Akita. The table provides no security bit guarantee for the implementation.

@@ -1,50 +1,51 @@
 ---
 id: I0115
 from: [I0001, I0073, I0092, I0094, I0098, I0103, I0104, I0111, I0113, I0114, F0226, F0228, F0231, F0388, F0392]
+keywords: [SwiGLU, paired top digits, signed remainders, cubic interpolation, sumcheck, witness packing]
 ---
 
-# 丸めの最上位桁を SwiGLU の空きに移すと、証人表を1枚減らせるか
+# Can moving top rounding digits into unused SwiGLU space eliminate one witness table?
 
-同じ演算を28層で繰り返すことと、量子化の余りの最上位桁だけが2値であることを利用する。1位置、1層、1列につき丸めが12個。Q10 が9個、Q16 が3個なので、通常の8進桁は 9×3+3×5=42 個で、符号付きの最上位桁は12個である。符号付きの値は −1 と0。積や活性値そのものがこの2値に限られるとは仮定しない。
+We exploit repetition of the same operations across 28 layers and the fact that only the top digit of a quantization remainder is binary. Each position, layer and column has 12 roundings. With 9 Q10 and 3 Q16 roundings, there are 9×3+3×5=42 ordinary octal digits and 12 signed top digits. The signed values are −1 and 0. We do not assume that products or activations themselves take only these two values.
 
-[Plonky2 の BaseSumGate](https://github.com/0xPolygonZero/plonky2/blob/main/plonky2/src/gates/base_sum.rs#L60-L74)は基数個の根をもつ積で桁を検査する。[Jolt の表の分解](https://eprint.iacr.org/2023/1217)は小さい表と低次数の合成を使う。この実験では [SwiGLU の検査](I0094-mlp.md)の4値の桁と同じ範囲式、最初の2ラウンドの同じ度数表を使える。新しい論点は、丸めの別々の式の係数を保ったまま、空きが散在する3枚の表に載せられるかである。
+[Plonky2’s BaseSumGate](https://github.com/0xPolygonZero/plonky2/blob/main/plonky2/src/gates/base_sum.rs#L60-L74) checks digits with a product having as many roots as the radix. [Jolt’s table decomposition](https://eprint.iacr.org/2023/1217) uses small tables and low-degree composition. This experiment can reuse the range expression for four-valued digits in the [SwiGLU check](I0094-mlp.md) and the same histograms for the first 2 rounds. The new question is whether the digits fit in scattered gaps across 3 tables while retaining coefficients for separate rounding equations.
 
-## 位置と次数
+## Positions and degrees
 
-1枚は16,384行で各行1,024要素。T をプロンプト長と応答長の和から1を引いた値、R を最初の EOS までの生成数とする。下位桁と全候補の差の必要行数は 1,176 T + 1,341 R。従来の T ≤ 27、R ≤ 12 の範囲で3枚に収まる。別の3枚はそれぞれ 256 行を1単位にして、従来は 3×19=57 単位を使った。各単位の演算を4個ずつ担当させ、隣同士の上位桁を組にすると 3×21=63 単位となる。最後の1単位はゼロのまま残す。
+Each table has 16,384 rows of 1,024 elements. Let T be prompt plus response length minus 1 and R the number generated through the first EOS. Low digits and differences for all candidates need 1,176 T + 1,341 R rows. They fit in 3 tables under the existing T ≤ 27 and R ≤ 12 limits. Each of the other 3 tables uses units of 256 rows and previously used 3×19=57 units. Assigning 4 operations per unit and pairing adjacent top digits gives 3×21=63 units. The last unit remains zero.
 
-x,y ∈ {−1,0} から u=x+2y+3 を作り、Akita へは u−4 を渡す。u(u−1)(u−2)(u−3)=0 を検査し、Y=u(u−1)(7−2u)/6 と置く。y=Y−1、x=u−1−2Y なので、元の線形項 A x + B y を A(u−1) + (B−2A)Y − B と書ける。A,B は各演算の乱数、位置、列、元の桁の位を含む。行の外側では両係数をゼロにし、4値の範囲検査は続ける。
+From x,y ∈ {−1,0} form u=x+2y+3 and pass u−4 to Akita. Check u(u−1)(u−2)(u−3)=0 and set Y=u(u−1)(7−2u)/6. Since y=Y−1 and x=u−1−2Y, rewrite the original linear term A x + B y as A(u−1) + (B−2A)Y − B. A,B incorporate each operation’s challenge, position, column and original digit place. Outside the relevant rows set both coefficients to zero and continue the four-value range check.
 
-復元は18軸の sumcheck の被加算式に含める。開いた1個の多重線形評価に後から復元式を適用しても、一般には各座標で復元した後の線形評価にならない。検査の次数、全ての評価を固定する時点、2件をまとめた場合の配置、増える通信量と処理時間をそれぞれ検査する。
+Include reconstruction inside the summand of the 18-axis sumcheck. Applying the reconstruction formula afterward to one opened multilinear evaluation generally differs from evaluating the linear combination after reconstruction at each coordinate. Check the degree, when all evaluations become binding, the layout for two requests and additional communication and runtime separately.
 
-## 成立条件と反例
+## Conditions and counterexamples
 
-[Lean の検査 F0394–F0405](../Akita/PairedLimbs.lean)では、6が可逆な体で4値と2個の桁が一対一に対応することを証明した。符号が正しい入力を復元できる向きと、範囲内のどの値も合法な2個の桁に対応する向きの両方である。上位側の −1,−1,0,0 を出すには、奇標数の体ではこの符号に対する2次式では足りない。補間後の復元が不適切な例は、0と2の中点である。中点1の上位桁は −1 だが、両端での復元値の平均は −1/2 になる。
+[Lean checks F0394–F0405](../Akita/PairedLimbs.lean) prove a bijection between four values and digit pairs over a field where 6 is invertible. This covers both recovery of correctly encoded inputs and correspondence of every in-range value to a legal pair. Over a field of odd characteristic, a quadratic cannot produce the upper digit sequence −1,−1,0,0 for this encoding. The midpoint of 0 and 2 illustrates why reconstruction after interpolation fails. At midpoint 1 the upper digit is −1, while the mean of the reconstructed endpoints is −1/2.
 
-数値項の次数は4以下、4値の式と等値多項式との積は5以下で、既存の9以下という上限に収まる。上位桁に関する18個の値を他の171個のゲート値と一緒に固定し、それから最後の6軸を引く。[F0231](../Akita/GateFold.lean) の仮定は64個の誤差の少なくとも1個が非零であること。空きが1個でも同じ仮定が使える。以上は局所的な式の保証であり、公開ハッシュによる非対話化、Akita の抽出を含むシステム全体の安全性は別の問題である。
+The numerical term has degree at most 4 and the four-value expression times the equality polynomial has degree at most 5, both within the existing bound of 9. Fix 18 top-digit values together with the other 171 gate values before sampling the last 6 axes. [F0231](../Akita/GateFold.lean) assumes at least one of 64 errors is nonzero. The same assumption works with one empty slot. These guarantees concern local equations. System-wide security, including noninteractive conversion via a public hash and Akita extraction, remains a separate issue.
 
-## 同一の推論での比較
+## Comparison on identical inference
 
-元の Q10 重みを使って、逐次生成と因果マスク付きの一括計算を照合した。日本語は26行と11予測で行列の積8,945,664個、中間状態745,472個、分類の積1,671,296個。英語は27行と9予測でそれぞれ9,289,728個、774,144個、1,367,424個。全て一致した。証明側に使う入力は直接6枚に書き出した。独立に商と余りで復号し、元の全ての有効桁、ゲートの19個の値、全候補の差、補助値と一致した。両例で4記号全てが使われている。
+Using the original Q10 weights, we compared sequential generation against batched computation with a causal mask. Japanese had 26 rows and 11 predictions with 8,945,664 matrix products, 745,472 intermediate states and 1,671,296 classification products. English had 27 rows and 9 predictions with 9,289,728, 774,144 and 1,367,424 respectively. All matched. We wrote prover inputs directly into 6 tables. Independent decoding by quotient and remainder matched all original active digits, 19 gate values, differences for every candidate and auxiliary values. Both examples use all 4 symbols.
 
-|量|7枚|6枚|
+|Quantity|7 tables|6 tables|
 |---|---:|---:|
-|1件の3ビット配列|42 MiB|36 MiB|
-|深さ7での展開配列|13.34375 MiB 相当|11.90625 MiB 相当|
-|1件の根の出力係数|39,673,856|39,268,352|
-|2件の根の出力係数|45,721,600|45,457,408|
-|1件の部分評価の個数|44,032|43,008|
-|2件の部分評価の個数|65,536|61,440|
-|1件の帰着|8,496 B|8,768 B|
-|日本語の証明本体|83,679 B|83,970 B|
-|英語の証明本体|83,955 B|83,960 B|
-|2件まとめて保存する本体|94,683 B|95,141 B|
-|2件に配る本体の和|170,230 B|170,634 B|
+|3-bit array per request|42 MiB|36 MiB|
+|Expanded array at depth 7|13.34375 MiB equivalent|11.90625 MiB equivalent|
+|Root output coefficients for 1 request|39,673,856|39,268,352|
+|Root output coefficients for 2 requests|45,721,600|45,457,408|
+|Partial evaluations for 1 request|44,032|43,008|
+|Partial evaluations for 2 requests|65,536|61,440|
+|Reduction for 1 request|8,496 B|8,768 B|
+|Japanese proof body|83,679 B|83,970 B|
+|English proof body|83,955 B|83,960 B|
+|Body stored jointly for 2 requests|94,683 B|95,141 B|
+|Total bodies delivered for 2 requests|170,230 B|170,634 B|
 
-[スケジュール](../../bench/akita-opening-chain/results/qwen3-fold/six-schedules.csv)と[実際のバイト数](../../bench/akita-opening-chain/results/qwen3-fold/six.csv)を区別した。重み、モデル定数、依頼と補助値は共通。開示前に固定する値が18個増え、最後に開く値が1個減る。差は17×16=272 B。追加する経路は一方あたり1,072 Bから1,056 Bに減る。補助値9,059,096 Bと9,411,176 Bが引き続き送信量を支配する。
+We distinguished [schedules](../../bench/akita-opening-chain/results/qwen3-fold/six-schedules.csv) from [actual byte counts](../../bench/akita-opening-chain/results/qwen3-fold/six.csv). Weights, model constants, requests and auxiliary values are common. We fix 18 more values before opening and open 1 fewer value at the end. The difference is 17×16=272 B. Each additional path shrinks from 1,072 B to 1,056 B. Auxiliary values of 9,059,096 B and 9,411,176 B still dominate transmission.
 
-[根の桁の GPU 測定](../../bench/akita-opening-chain/results/qwen3-fold/six-fold.csv)で、[2個ずつ加算する方法](I0114-packed-response.md)の中央値は単独で6.516 msと6.513 ms、同時で5.307 msと5.313 ms。右側だけ部分環の埋め込み間隔が2から4に変わる。全係数の上限は単独19,584と同時11,904。3方式の出力と全ての再利用した部分評価を標準と照合した。[プロセス全体](I0116-profile.md)では別の支配項を持つ。
+In [GPU measurements of root digits](../../bench/akita-opening-chain/results/qwen3-fold/six-fold.csv), [pairwise addition](I0114-packed-response.md) took median times of 6.516 ms and 6.513 ms standalone and 5.307 ms and 5.313 ms jointly. Only the right side changes subring embedding stride from 2 to 4. Bounds for all coefficients are 19,584 standalone and 11,904 jointly. We checked outputs of all 3 methods and every reused partial evaluation against the standard implementation. A different term dominates the [whole process](I0116-profile.md).
 
-[検証用のデータ](../../bench/akita-opening-chain/results/qwen3-fold/six.tar.xz)を使い、桁を持たない検証器で単独、2件同時の左右を検査した。単独では148件と147件、2件では196件と195件の変更を拒否した。新しい18個の値も個別に変更した。
+Using the [verification data](../../bench/akita-opening-chain/results/qwen3-fold/six.tar.xz), a verifier without digits checked standalone requests and both sides of the joint opening. It rejected 148 and 147 mutations standalone and 196 and 195 jointly. We also mutated each of the 18 new values individually.
 
-これとは別に、誤った証人を作って最初から証明した。入力3件、符号の片方だけを変える4件、最初の語彙の桁、下位桁の末尾、ゲートの距離と繰り上がりは終端の等式が成立しなかった。4値を越える記号と未使用の最後の単位の改変は証明者側の入力検査で止まった。この2件を不正な証明の拒否としては数えない。同じゼロを与える別の合法な符号は受理した。
+Separately we generated proofs from scratch with incorrect witnesses. The terminal equality failed for 3 input cases, 4 changes to only one component of an encoding, the first vocabulary digit, the end of the low digits, gate distance and carry. Prover input checks stopped an out-of-range symbol and a modification to the unused final unit. These 2 cases do not count as rejection of invalid proofs. An alternative legal encoding of the same zero was accepted.

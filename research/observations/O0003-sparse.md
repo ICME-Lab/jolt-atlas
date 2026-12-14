@@ -1,12 +1,13 @@
 ---
 id: O0003
 from: [I0125]
+keywords: [Qwen3-0.6B, Q10, causal attention, sparse weights, integer exponential lookup, value projection]
 ---
 
-# 整数 Attention では値との積を省ける位置対が多かった
+# Many position pairs could skip value products in integer attention
 
-Qwen3-0.6B の Q10、同じシステムメッセージを繰り返して作った3入力で測定した。1,024位置の全28層、各16ヘッドで、235,110,400 個の因果的な位置対に対し、表引き後の重みが非零のものは26,836,832個だった。54位置では665,280個中255,422個、216位置では10,499,328個中2,549,268個だった。
+We measured Qwen3-0.6B Q10 on 3 inputs made by repeating the same system message. At 1,024 positions across 28 layers and 16 heads per layer, 26,836,832 of 235,110,400 causal pairs had nonzero weights after lookup. The counts were 255,422 of 665,280 at 54 positions and 2,549,268 of 10,499,328 at 216 positions.
 
-この表では重み0の項の V との積は省ける。重みが0と分かる前のスコア計算は残る。別の文章の非零率や GPU 命令数に一般化しない。
+This table permits skipping products with V for zero-weight terms. Computing the score before learning that the weight is zero still costs work. The counts do not predict nonzero rates for other texts or GPU instruction counts.
 
-[ヘッドごとの測定値](../../bench/akita-opening-chain/results/qwen3-fold/attention-bounds.csv)と[使用した表と積数の定義](../intents/I0125-exact-attention.md)。
+See [per-head measurements](../../bench/akita-opening-chain/results/qwen3-fold/attention-bounds.csv) and [definitions of the table and product counts](../intents/I0125-exact-attention.md).

@@ -13,6 +13,7 @@ variable {F E K T A J Q : Type*} [Field F] [Field E] [Field K] {n d : ℕ}
 /--
 id: F0015
 from: [I0041, F0001]
+keywords: [FlashProve, TIE, matrix evaluation, evaluation point reuse]
 
 For unrestricted columns with n base-field coefficients, an evaluation
 at x suffices for one at y precisely in the short-column or conjugate case.
@@ -64,6 +65,7 @@ def probe (x : E) (w : J → E) (M : Fin n → J → E) : E :=
 /--
 id: F0016
 from: [I0041, F0004]
+keywords: [FlashProve, TIE, matrix evaluation, pre-challenge recovery]
 
 Exact answers to the possible scalar matrix queries already determine
 the entire packed table if at each of n distinct row points one can vary
@@ -101,6 +103,7 @@ def mixed (θ : Fin d → J → E) (M : Fin n → J → E) (k : Fin (n*d)) : E :
 /--
 id: F0017
 from: [I0041, I0007]
+keywords: [FlashProve, TIE, matrix evaluation, row combination]
 
 Once Theta is fixed, the same scalar can be evaluated from row
 combinations without a second contraction of the input columns.
@@ -121,6 +124,7 @@ theorem mixed_eval (θ : Fin d → J → E) (M : Fin n → J → E) (χ : E) :
 /--
 id: F0018
 from: [I0041, F0016, F0017]
+keywords: [FlashProve, TIE, matrix evaluation, fixed Theta]
 
 For fixed Theta this smaller vector is also necessary if sufficiently
 many distinct chi values must be supported. This does not authenticate it.

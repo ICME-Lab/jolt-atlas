@@ -35,6 +35,7 @@ private theorem choose_bound : 8 * Nat.choose 127 30 ≤ 3 * (2:ℕ)^98 := by
 /--
 id: F0072
 from: [I0062, I0063]
+keywords: [challenge support, strided orbit, inclusion count]
 
 Counting supports after erasing a fixed position works for any
 injective subfamily, including a truncated colexicographic sampler.
@@ -81,6 +82,7 @@ private theorem inter (c : Ω → Slot ↪ Pos) (w : Pos → ℤ) (u : Ω) :
 /--
 id: F0088
 from: [I0063, I0066, F0073]
+keywords: [challenge support, concentration bound, incidence count]
 
 A double count of active positions against the family of supports.
 -/
@@ -96,6 +98,7 @@ theorem incidence (c : Ω → Slot ↪ Pos) (w : Pos → ℤ) :
 /--
 id: F0073
 from: [I0062, I0063, F0072]
+keywords: [challenge support, strided orbit, nonzero positions]
 
 A strided orbit meets at most eight nonzero positions, and the mean
 number hit by one challenge is at most three.
@@ -126,6 +129,7 @@ omit [Fintype Ω] in
 /--
 id: F0089
 from: [I0063, I0066, F0074]
+keywords: [challenge support, concentration bound, conditional moment]
 
 Conditional signed moment for any positive rational tilt and unit contributions.
 -/
@@ -150,6 +154,7 @@ theorem conditional (r : ℚ) (hr : 0 < r) (c : Ω → Slot ↪ Pos) (w : Pos �
 /--
 id: F0074
 from: [I0063, F0045, F0073]
+keywords: [challenge support, strided orbit, block moment]
 
 A rational moment bound for one challenge, averaged over both support
 and signs. It does not require sampling a uniform full shell.
@@ -220,6 +225,7 @@ private theorem neg (c : Ω → Slot ↪ Pos) (w : B → Pos → ℤ) (u : B →
 /--
 id: F0090
 from: [I0050, I0066, F0075]
+keywords: [challenge support, concentration bound, two-sided tail]
 
 Propagate a block moment to a two-sided bound on all output coordinates.
 -/
@@ -266,6 +272,7 @@ theorem joint_of_moment (c : Ω → Slot ↪ Pos) (m : ℕ) (r μ : ℚ) (hr : 1
 /--
 id: F0075
 from: [I0063, F0047, F0074]
+keywords: [challenge support, strided orbit, honest rejection]
 
 Joint honest rejection bound. Each coefficient may use any 256 of
 the independent blocks. Coefficients can share all their challenges.
@@ -283,6 +290,7 @@ theorem joint (c : Ω → Slot ↪ Pos) (inj : Function.Injective (support c))
 /--
 id: F0076
 from: [I0062, I0063, F0075]
+keywords: [challenge support, strided orbit, ring dimension 1024]
 
 Seventeen tables with 2048 positions and ring dimension 1024.
 Three balanced base-eight digits cover every integer of magnitude below 220.

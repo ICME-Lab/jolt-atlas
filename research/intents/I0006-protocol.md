@@ -1,8 +1,9 @@
 ---
 id: I0006
 from: [I0004, I0005]
+keywords: [independent verification, model registration, binding order, shared randomness]
 ---
 
-# どの時点で何を拘束すれば独立検証できるか
+# What must we bind, and when, to enable independent verification?
 
-検討案25。モデル登録から依頼の検証までに、各表を固定する時点、使用する乱数、最後の読み手、残る証明義務を特定する。他の依頼の秘密を持たない検証者が共有部分を照合できるか。
+Proposal 25. From model registration through request verification, identify when each table becomes fixed, which randomness it uses, its last reader, and the remaining proof obligations. Can a verifier check the shared part without the secrets of other requests?

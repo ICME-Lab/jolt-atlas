@@ -1,14 +1,15 @@
 ---
 id: I0052
 from: [I0003, I0004, I0007, I0013, I0020, I0024, I0026, I0035, I0038, F0001, F0009, F0013, F0031, F0044]
+keywords: [reachable values, restricted inputs, Fold collisions, integer inference, state recovery]
 ---
 
-# 実際の推論で取り得る値に限ると、どの情報と検査を省けるか
+# Which information and checks can we omit if we restrict values to those reachable in actual inference?
 
-固定したモデル、量子化、入力形式、すでに正しさを確認した演算を指定する。ある時点の表が取り得る集合 D と、後の計算が必要とする情報 L を決めてから Fold や桁分解を選ぶ。正直な推論で測った分布は、悪意のある証明者の選択を制限しない。証明の中で D への所属をどこで保証するかも明らかにする。
+Specify a fixed model, quantization, input format, and operations already verified as correct. Determine the set D of possible tables at a given point and the information L needed later before selecting Fold or digit decomposition. A distribution measured during honest inference places no restriction on a malicious prover's choices. Identify where the proof guarantees membership in D.
 
-モデルによらない基準は、D の二点の差のうち保持した状態から見えないものが全て L からも見えないことである。実際の対象では、固定された重み、丸め誤差、トークンの選択、同じ値の再利用、局所的なゼロや稀な例外がこの集合を狭める。全表の復元まで必要な箇所と、後の演算の出力が一意に定まればよい箇所を分ける。
+The model-independent criterion is that every difference between two points of D invisible to the retained state must also be invisible to L. In practice, fixed weights, rounding errors, token selection, value reuse, local zeros, and rare exceptions narrow this set. Distinguish where we must recover the entire table from where it suffices to determine the output of a later operation uniquely.
 
-各候補で、消える表と走査、別の場所へ移る処理、新たな証明義務を記録する。比較には同じ整数推論を用いる。FlashProveの証明順序と表の選び方は自由に変える。
+For each candidate, record the tables and scans eliminated, the work shifted elsewhere, and the new proof obligations. Use the same integer inference procedure for comparisons. We may freely change FlashProve's proof order and choice of tables.
 
-[制限された入力の定理](../Akita/Restricted.lean)では、二つのブロックの乱数 c, d とゼロを入力に許すだけで、固定した Fold に対し (d, 0) と (0, c) が同じ応答を与える。係数を小さくするだけでは一般に足りない。乱数を見てから二つの入力を選ぶ反例なので、既に固定した二つの入力を区別する確率とは両立する。一方、決まった一ブロック以外が固定なら、そこの乱数が可逆なだけで一意になる。
+In the [restricted input theorem](../Akita/Restricted.lean), simply allowing the challenges c, d of two blocks and zero as inputs gives the same response for (d, 0) and (0, c) for a fixed Fold. Small coefficients alone generally do not suffice. This counterexample chooses two inputs after seeing the randomness, so it is compatible with probabilistic guarantees for distinguishing two previously fixed inputs. Conversely, if all blocks except one designated block are fixed, invertibility of that block's challenge suffices for uniqueness.

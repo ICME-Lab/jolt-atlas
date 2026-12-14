@@ -22,6 +22,7 @@ variable [Fintype F]
 /--
 id: F0313
 from: [I0049, I0108, F0040]
+keywords: [affine extraction, successful challenges, spanning set]
 
 Above density 1/q, differences from any one center span the whole
 space. F0040 supplies pairs that need not contain the center. They are
@@ -50,6 +51,7 @@ theorem full (s : Finset (I → F)) (a : I → F)
 /--
 id: F0314
 from: [I0108, F0313]
+keywords: [affine extraction, successful challenges, basis selection]
 
 Select only n more successes after choosing the base success.
 The selected differences are independent and come from this same family.
@@ -76,6 +78,7 @@ theorem choose (s : Finset (I → F)) (a : I → F)
 /--
 id: F0315
 from: [I0107, I0108, F0311, F0313]
+keywords: [affine extraction, successful challenges, adaptive rank]
 
 At any unfinished rank, even if the current subspace was chosen
 adaptively, at most 1/q of the whole challenge space lies inside it.
@@ -103,6 +106,7 @@ omit [DecidableEq I] in
 /--
 id: F0316
 from: [I0094, I0108, F0229]
+keywords: [affine extraction, successful challenges, constant offset]
 
 The old error and the provisional down values contribute a
 constant term. The new independent coefficients are the only variables.
@@ -116,6 +120,7 @@ theorem offset (old : F) (v w j t : I → F) :
 /--
 id: F0317
 from: [I0108, F0314, F0316]
+keywords: [affine extraction, successful challenges, base subtraction]
 
 Subtract the equation at the base before applying the homogeneous
 span test. A linear span of unshifted coefficients would not suffice.
@@ -142,6 +147,7 @@ theorem recover (c : F) (d a : I → F) (b : Set (I → F))
 /--
 id: F0318
 from: [I0049, I0108, F0042, F0317]
+keywords: [affine extraction, successful challenges, continuation witness]
 
 The subextractor only supplies a witness after a successful
 continuation. Either two such witnesses disagree at one fixed binding,
@@ -167,6 +173,7 @@ theorem extract {X Y : Type*} (bind : X → Y) (val : (I → F) → X)
 /--
 id: F0319
 from: [I0108, F0313, F0317]
+keywords: [affine extraction, successful challenges, density threshold]
 
 Equality at density 1/q is insufficient. In dimension one the
 single accepted coefficient 1 spans linearly but hides a false offset.
@@ -180,6 +187,7 @@ theorem boundary [Fintype F] :
 /--
 id: F0320
 from: [I0106, I0107, I0108, F0258, F0306, F0312]
+keywords: [affine extraction, successful challenges, field size]
 
 The pinned field is just below a power of two. At the root, the
 stock 52-claim charge needs six bits for the stated single-site target.
@@ -199,6 +207,7 @@ theorem charges :
 /--
 id: F0321
 from: [I0108, F0314, F0318]
+keywords: [affine extraction, successful challenges, dense continuation]
 
 Given a good continuation at each successful vector, the algebraic
 step needs only the agreed base and one more successful continuation per
@@ -220,6 +229,7 @@ theorem dense [Fintype F] {X Y : Type*} (bind : X → Y) (val : (I → F) → X)
 /--
 id: F0322
 from: [I0048, I0049, I0108, F0035, F0040, F0321]
+keywords: [affine extraction, successful challenges, missing common center]
 
 In a three by three grid, four points have density above 1/3
 without any point that admits a neighbor in both directions. The first

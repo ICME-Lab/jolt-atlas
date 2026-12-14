@@ -9,6 +9,7 @@ open Finset PackedResponse
 /--
 id: F0470
 from: [I0124, F0469]
+keywords: [panel Fold, packed response, batch schedule]
 
 The three schedules admit groups of six slabs and a bounded partial cache.
 -/
@@ -20,6 +21,7 @@ theorem job (m b : ℕ) (h : (m=12 ∧ b=8) ∨ (m=48 ∧ b=8) ∨ (m=198 ∧ b=
 /--
 id: F0471
 from: [I0124, F0388]
+keywords: [panel Fold, packed response, 792 blocks]
 
 Even the full 792-block sum fits a signed word at mass 53.
 -/
@@ -30,6 +32,7 @@ theorem reach (slabs blocks : ℕ) (small : slabs*blocks ≤ 792)
 /--
 id: F0472
 from: [I0124, F0391, F0470, F0471]
+keywords: [panel Fold, packed response, partial decoding]
 
 Decoding each small response before accumulation preserves both signed coordinates.
 -/
@@ -63,6 +66,7 @@ theorem accumulate {J B : Type*} (panel : Finset J) (blocks : Finset B)
 /--
 id: F0473
 from: [I0124, F0390, F0472]
+keywords: [panel Fold, packed response, accumulation counterexample]
 
 Decoding only after adding 33 packed responses fails on this bounded example.
 -/
@@ -74,6 +78,7 @@ theorem decodeFirst :
 /--
 id: F0474
 from: [I0124, F0389, F0470]
+keywords: [panel Fold, packed response, slab extent]
 
 The two larger position widths preserve each 24-axis slab and bound all byte offsets.
 -/

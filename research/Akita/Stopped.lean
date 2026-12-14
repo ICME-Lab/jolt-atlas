@@ -20,6 +20,7 @@ def generate (step : ℕ → Layer X) (embed : Y → X) (pick : X → Y) (p n : 
 /--
 id: F0211
 from: [I0090, F0186]
+keywords: [causal replay, stopped generation, prefix stability]
 
 Appending the next token cannot change an earlier input or output.
 -/
@@ -35,6 +36,7 @@ theorem stable (step : ℕ → Layer X) (embed : Y → X) (pick : X → Y) (p n 
 /--
 id: F0212
 from: [I0090, F0186, F0187, F0211]
+keywords: [causal replay, stopped generation, batched predictions]
 
 The unknown tail of the initial array is arbitrary. A batch of predictions
 is equivalent to matching the actual prefix obtained after r decoding steps.
@@ -74,6 +76,7 @@ def firstStop (stop : Y) (p r : ℕ) (ids : ℕ → Y) : Prop :=
 /--
 id: F0213
 from: [I0090, F0212]
+keywords: [causal replay, stopped generation, response boundary]
 
 Checking the response boundary alongside all batch claims certifies the
 first generated stop, even when the prompt itself contains the stop ID.
@@ -98,6 +101,7 @@ theorem complete (step : ℕ → Layer X) (embed : Y → X) (pick : X → Y) (p 
 /--
 id: F0214
 from: [I0091, F0167, F0168]
+keywords: [batched sumcheck, range check, nonnegative penalty]
 
 The four short tables have independent range tags and one common
 nonnegative width and padding check. The sum still has no modular wrap.
@@ -130,6 +134,7 @@ theorem penalties {I : Type*} (s : Finset I) (n : s.card ≤ 4*2^24)
 /--
 id: F0215
 from: [I0091, F0206, F0208]
+keywords: [batched sumcheck, range check, shared selector]
 
 The common selector lets the prover aggregate tagged histograms
 before the range evaluations. Tags must still weight their own tables.
@@ -144,6 +149,7 @@ theorem share {B K A : Type*} [Fintype B] [Fintype K] [Field A]
 /--
 id: F0216
 from: [I0091, F0201, F0210, F0215]
+keywords: [batched sumcheck, range check, round count]
 
 Increasing the number of groups does not add rounds. The largest
 individual table still fits the arity cap in the initial tagged test.

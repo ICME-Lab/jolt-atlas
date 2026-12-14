@@ -1,42 +1,43 @@
 ---
 id: I0116
 from: [I0001, I0089, I0098, I0102, I0103, I0104, I0111, I0112, I0114, I0115]
+keywords: [prover profiling, digit packing, gate sumcheck, Metal, peak memory, Akita opening]
 ---
 
-# 依頼ごとに消す価値がある計算はどれか
+# Which computations are worth eliminating per request?
 
-[3ビット桁の利用](I0114-packed-response.md) と [上位桁の集約](I0115-paired-limbs.md) の効果を、同じハードウェア上で登録、証人の処理、推論の検査、開示に分けて比較する。第何ラウンドまでが支配的か、追加メモリを使っても低ビットでの計算を長く続ける価値があるかを判断する。
+Compare the effects of [using 3-bit digits](I0114-packed-response.md) and [combining top digits](I0115-paired-limbs.md) on identical hardware, separating registration, witness processing, inference checks and opening. Determine how many early rounds dominate and whether extending low-bit computation justifies extra memory.
 
-[既存の低ビット処理](I0104-prior-work.md)を前提にする。[Dao らの分析](https://cs.nyu.edu/~zd2131/papers/26-speeding-ccs.pdf)は等値因子や格子をまとめて扱い、[Sable](https://arxiv.org/abs/2611.14083)は整数証人が小さい間に費用を減らす。ここではそれらを適用する対象が、全層と全応答位置でどれだけの時間と配列を占めるかを調べる。
+We build on [existing low-bit processing](I0104-prior-work.md). [Dao et al.’s analysis](https://cs.nyu.edu/~zd2131/papers/26-speeding-ccs.pdf) treats equality factors and grids jointly, while [Sable](https://arxiv.org/abs/2611.14083) cuts costs while integer witnesses remain small. We examine the time and array space occupied by the targets of these techniques across all layers and response positions.
 
-測る実装は Metal と CPU の混合。ホスト計測はボトルネックの分解用。CUDA 版の見積もり、FlashProve に対する速度比、単独 GPU のメモリ量には変換しない。
+The measured implementation mixes Metal and CPU work. Host measurements identify bottlenecks. They do not provide CUDA estimates, speed ratios against FlashProve or standalone GPU memory use.
 
-## 再現条件
+## Reproduction conditions
 
-Apple M3 Pro、4スレッド、重みの登録を含むプロセスを方式ごとに3回。順は7枚、6枚、6枚、7枚、7枚、6枚とした。各回で日本語、英語を順に処理し、同じ登録を再利用した。重みは圧縮マスクから読み、行縮約、根の重み応答と桁応答は Metal、推論の sumcheck と Akita の再帰などはホストで実行した。行の分割と桁の展開の深さはともに7。照合用に標準計算を同時実行せず、各回の出力全体を参照データと比較した。12件が一致した。
+On an Apple M3 Pro with 4 threads we ran 3 processes per method including weight registration, in the order 7, 6, 6, 7, 7, 6 tables. Each processed Japanese then English with the same registration. We read weights from compressed masks. Metal handled row reduction and root weight and digit responses. The host handled inference sumcheck, Akita recursion and other work. Row splitting and digit expansion both used depth 7. We compared each complete output against reference data without running the standard computation concurrently. All 12 matched.
 
-[依頼ごとの時間](../../bench/akita-opening-chain/results/qwen3-fold/phases.csv)はファイルからの桁の読出しとパック、コミット、帰着、開示、書出しを含む。トークンの生成、Trace の生成、登録、別プロセスでの検証を除く。先頭の日本語は Metal ライブラリとパイプラインの初回の費用も含み得る。固定のセットアップと重みの読込み、登録の合計の中央値は7枚が2,299 ms、6枚が2,314 ms。登録するのはどちらも重み36枚の同じ群である。
+[Per-request time](../../bench/akita-opening-chain/results/qwen3-fold/phases.csv) includes reading digits from files, packing, commitment, reduction, opening and writing. It excludes token generation, Trace generation, registration and separate-process verification. Japanese ran first and may include initial Metal library and pipeline costs. Median total fixed setup, weight loading and registration time was 2,299 ms for 7 tables and 2,314 ms for 6. Both register the same group of 36 weight tables.
 
-|登録後の証明、中央値 ms|日本語7枚|日本語6枚|英語7枚|英語6枚|
+|Post-registration proving, median ms|Japanese 7 tables|Japanese 6 tables|English 7 tables|English 6 tables|
 |---|---:|---:|---:|---:|
-|依頼全体|6,992.9|6,616.8|6,870.1|6,530.9|
-|桁の読込みとパック|56.5|47.6|56.0|49.2|
-|桁のコミット|138.5|119.2|136.7|118.0|
-|推論の帰着|6,195.2|5,878.7|6,113.8|5,802.2|
-|うち下位桁など D の集計準備|299.7|222.4|300.4|222.9|
-|うち D のメッセージ|2,940.0|2,233.2|2,926.1|2,226.2|
-|うちゲート表 H のメッセージ|2,525.6|2,993.7|2,532.0|2,999.0|
-|Akita 開示|582.2|564.7|550.6|551.3|
+|Whole request|6,992.9|6,616.8|6,870.1|6,530.9|
+|Digit loading and packing|56.5|47.6|56.0|49.2|
+|Digit commitment|138.5|119.2|136.7|118.0|
+|Inference reduction|6,195.2|5,878.7|6,113.8|5,802.2|
+|Of which preparation for aggregation of D including low digits|299.7|222.4|300.4|222.9|
+|Of which D messages|2,940.0|2,233.2|2,926.1|2,226.2|
+|Of which gate table H messages|2,525.6|2,993.7|2,532.0|2,999.0|
+|Akita opening|582.2|564.7|550.6|551.3|
 
-表は独立の中央値で、帰着の内訳は一部のみ。各回で6枚の方が短かったが、D の表を1枚除いた費用のかなりの部分が H に移った。D と H の和の比較が必要である。
+The medians are independent and show only part of the reduction breakdown. The 6-table method was faster in every run, but much of the cost removed with one D table moved to H. Compare the sum of D and H.
 
-|プロセス単位の中央値|7枚|6枚|
+|Per-process median|7 tables|6 tables|
 |---|---:|---:|
 |peak memory footprint|1,584,272,256 B|1,582,600,960 B|
 |maximum resident set size|1,779,859,456 B|1,767,931,904 B|
 
-6枚のピークは 1,581,372,224〜1,584,763,776 B。7枚は 1,583,059,712〜1,585,058,624 B で範囲が重なる。3ビットの表が6 MiB減った効果をそのままピークの減少とすることはできない。
+The 6-table peaks ranged from 1,581,372,224 to 1,584,763,776 B, overlapping the 7-table range of 1,583,059,712 to 1,585,058,624 B. Saving 6 MiB in 3-bit tables cannot be counted directly as a reduction in peak memory.
 
-[ラウンド別](../../bench/akita-opening-chain/results/qwen3-fold/rounds.csv)に、日英の計6回の各ラウンドの中央値を足した。6枚では最初の10ラウンドが D の98.93%、H の99.80%を占めた。最も大きいのは D の第4ラウンド約869 ms、H の第1ラウンド約1,095 ms。範囲の度数表を作る前処理とラウンド末の更新はここに含めていない。D の第1、第2ラウンドには H の8進桁の共通の度数表の評価が入る。H を完全に分離した推定ではない。
+We summed [per-round](../../bench/akita-opening-chain/results/qwen3-fold/rounds.csv) medians across 6 runs covering Japanese and English. With 6 tables the first 10 rounds accounted for 98.93% of D and 99.80% of H. The largest were D round 4 at about 869 ms and H round 1 at about 1,095 ms. This excludes preprocessing to build range histograms and updates at round end. D rounds 1 and 2 include evaluation of the common histogram for H’s octal digits. The estimate does not fully isolate H.
 
-このため、[下位桁の数値項と範囲項を分ける方法](I0117-low-projection.md) を先に調べ、H は最初の補間前の小さな整数を利用できるか調べる。D だけが高速になれば H が支配的となる可能性が高い。
+We therefore first examine [separating numerical and range terms for low digits](I0117-low-projection.md) and investigate whether H can exploit small integers before the first interpolation. If only D speeds up, H will likely dominate.

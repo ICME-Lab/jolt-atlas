@@ -1,50 +1,51 @@
 ---
 id: I0118
 from: [I0001, I0092, I0093, I0094, I0104, I0115, I0116, I0117, F0226, F0227, F0228, F0399, F0402]
+keywords: [SwiGLU gate, evaluation at infinity, ninth finite difference, integer grid, Metal, sumcheck]
 ---
 
-# 最初のゲート検査の評価点を小さく保てるか
+# Can we keep the evaluation points small for the first gate check?
 
-[段階別の計測](I0116-profile.md)では H の最初の1ラウンドだけで約1秒を要した。Akita の符号付き3ビット表に4を足した各桁は小さい。範囲の検査は既に度数表に分けたので、このラウンドではゲートの多項式の計算と、体の乱数による重み付けを分離できる。
+In [phase measurements](I0116-profile.md) the first round of H alone took about 1 second. Adding 4 to each digit in Akita’s signed 3-bit tables gives small integers. Range checks already use separate histograms, so in this round we can separate gate polynomial computation from weighting by field challenges.
 
-[Dao ら §2](https://cs.nyu.edu/~zd2131/papers/26-speeding-ccs.pdf#page=4) が扱う無限遠での評価は最高次係数である。小さい値で先頭の計算を行う手法も既知である。ここでは、具体的な符号で最高次の係数がどの桁に依存するかと、残る評価をどの整数幅まで落とせるかを問う。
+[Dao et al. §2](https://cs.nyu.edu/~zd2131/papers/26-speeding-ccs.pdf#page=4) treat evaluation at infinity as the leading coefficient. Using small values for early computations is also known. We ask which digits determine the leading coefficient for this encoding and how narrow the integers can be for the remaining evaluations.
 
-## 9次の項
+## The degree-9 term
 
-[元の検査](I0094-mlp.md)の18軸のうち、最初の1軸を X と書く。各入力の傾きは隣接2列の差であり、記号の前に Δ を付ける。s は符号、k は5値の区画番号、j は2値の分岐、U は上への射影、D は down の係数。k(k−1)(k−2)(k−3)/24 を T とする。
+Write X for the first of the 18 axes in the [original check](I0094-mlp.md). Each input slope is the difference between adjacent columns, denoted by prefixing Δ. Let s be the sign, k a five-valued segment index, j a binary branch, U the up projection and D the down coefficient. Set T to k(k−1)(k−2)(k−3)/24.
 
-範囲検査を分けた後、9次に達するのは D × 活性値 × U の中の −D s² T j U だけである。そこで最高次係数の24倍が次の式になる。
+Once range checks are separate, only −D s² T j U in D × activation × U reaches degree 9. Multiplying the leading coefficient by 24 gives
 
 ```
 −(Δs)² (Δk)⁴ Δj ΔU ΔD
 ```
 
-Δs、Δk、Δj、ΔU のどれかがゼロならこの積を作る必要はない。実データでは1,179,648組のうち4条件を全て満たすのは日本語114,691組、英語114,480組だった。ΔD を掛ける前の上限である。SwiGLU の等値重みを掛けた範囲項にはこの議論を適用しない。
+If any of Δs, Δk, Δj or ΔU vanishes, we can skip this product. Among 1,179,648 actual pairs, only 114,691 Japanese and 114,480 English pairs met all 4 nonzero conditions. These are upper bounds before multiplying by ΔD. This reasoning excludes range terms weighted by SwiGLU equality factors.
 
-## 小さい格子
+## A small grid
 
-0、2〜9の点を全て32ビットで評価することはできない。k と j の端点を合法な値で全列挙すると、基準値を表す式だけで2,168,357,376に届く。代わりに −3〜5 の9点と最高次の係数を用いる。9階差分が一定で 9!/24=15,120 倍の上記の積になることを使い、6〜9の4点を復元する。元の検証器に渡すメッセージ、乱数の順序、開示する点は変えない。
+We cannot evaluate all points 0 and 2–9 in 32 bits. Enumerating legal endpoints of k and j gives 2,168,357,376 for the reference value expression alone. Instead use 9 points from −3 to 5 and the leading coefficient. The ninth finite difference is constant at 9!/24=15,120 times the product above, allowing recovery of the 4 points from 6 to 9. Keep messages to the original verifier, challenge order and opening points unchanged.
 
-整数の上限は範囲検査で許される全ての桁から求める。範囲内の不正な証人でも溢れないことが必要である。2回目以降は既に拡大体の乱数が掛かっているため、整数の仮定をそのまま使うことはできない。
+Derive integer bounds from all digits allowed by range checks. Even incorrect in-range witnesses must avoid overflow. From round 2 onward, extension-field challenges have already been applied, so the integer assumptions no longer apply directly.
 
-## 同じ証明上での検査
+## Checks on the same proof
 
-[Lean F0416〜F0430](../Akita/SmallGrid.lean) では、[各項の次数](../Akita/GateFold.lean) を前提に最高次係数、一定の9階差分、整数幅と正確な整数除算の条件を調べた。区画と分岐の端点はそれぞれ 0〜4 と 0〜1。新しい格子では k が −16〜20、j が −4〜5 に収まり、基準値の絶対値の最大は98,854,720。符号付き32ビットでゲート、幅、合同条件と最高次係数の整数部分を計算する。活性値と上への射影の積には符号付き64ビットを使う。down の係数、他の乱数による重み付けと総和は初回から拡大体で計算する。Lean は実装の機械語や GPU 全体の正しさまでは扱わない。
+[Lean F0416–F0430](../Akita/SmallGrid.lean) use the [degree of each term](../Akita/GateFold.lean) to examine the leading coefficient, constant ninth finite difference, integer widths and conditions for exact integer division. Segment and branch endpoints lie in 0–4 and 0–1 respectively. On the new grid k stays in −16 to 20 and j in −4 to 5. The maximum absolute reference value is 98,854,720. Use signed 32-bit integers for the integer parts of the gate, width, congruence conditions and leading coefficient. Use signed 64-bit integers for the product of activation and up projection. From the first round compute down coefficients, weighting by other challenges and sums in the extension field. Lean does not cover machine code or correctness of the entire GPU implementation.
 
-[Metal](../../bench/akita-opening-chain/research/qwen-fold/gate.metal) が第1〜10ラウンドの H の部分和を作り、[証明者](../../bench/akita-opening-chain/research/qwen-fold/gates.rs) が元の9点へ戻す。最初の2ラウンドの8進桁と狭い範囲の検査は従来の度数表に残す。第3ラウンドの H は21個の範囲を直接計算し、既存のモーメント法でも照合した。第4〜10ラウンドは同じ21個の検査。第11ラウンドからは行が混ざるので元の処理に戻る。
+[Metal](../../bench/akita-opening-chain/research/qwen-fold/gate.metal) forms H partial sums in rounds 1–10 and the [prover](../../bench/akita-opening-chain/research/qwen-fold/gates.rs) converts them back to the original 9 points. Octal and narrow range checks for the first 2 rounds retain the existing histograms. Round 3 computes 21 H ranges directly and was also checked against the existing moment method. Rounds 4–10 use the same 21 checks. Row mixing starts in round 11, where the original procedure resumes.
 
-日本語と英語の1件ずつと、2件同時の左右で40ラウンドの360標本が従来と一致した。最初の整数格子は同じ GPU の拡大体での計算にも一致した。変更前の独立検証器が4件を受理した。深さ2と10での再生成、誤った証人13件と正しいゼロの別表現も確認した。範囲外を含む入力の拒否2件は証明者の入力検査である。
+Across standalone Japanese and English requests and both sides of a joint pair, 360 samples over 40 rounds matched the original. The first integer grid also matched extension-field computation on the same GPU. The unchanged independent verifier accepted all 4 cases. We also checked regeneration at depths 2 and 10, 13 incorrect witnesses and an alternative valid zero encoding. Two rejections involving out-of-range inputs occurred in prover input checks.
 
-## 実測
+## Measurements
 
-[段階](../../bench/akita-opening-chain/results/qwen3-fold/gate-phases.csv)、[ラウンド](../../bench/akita-opening-chain/results/qwen3-fold/gate-rounds.csv)、[GPU](../../bench/akita-opening-chain/results/qwen3-fold/gate-grids.csv) を I0117 の最速構成に固定した上で、H の方法だけを変えた。各方法が各実行順に1回ずつ入る。M3 Pro で9プロセス、各2件の18件全てで基準の検証材料と一致した。登録後は読み出し、乱数と証明の生成、書き出しを含む。トレース作成、登録、検証を除く。
+For [phases](../../bench/akita-opening-chain/results/qwen3-fold/gate-phases.csv), [rounds](../../bench/akita-opening-chain/results/qwen3-fold/gate-rounds.csv) and [GPU timings](../../bench/akita-opening-chain/results/qwen3-fold/gate-grids.csv) we fixed the fastest I0117 configuration and varied only the H method. Each method appeared once per execution position. All 18 cases across 9 M3 Pro processes with 2 requests each matched the reference verification material. Post-registration time includes reading, challenge and proof generation and writing. It excludes trace generation, registration and verification.
 
-| H の方法 | 日本語 ms | 英語 ms | H の全ラウンド ms | プロセスのピーク B |
+| H method | Japanese ms | English ms | All H rounds ms | Process peak B |
 | --- | ---: | ---: | ---: | ---: |
-| 従来の検査 | 4,409.273 | 4,314.642 | 2,997.300 | 1,581,093,760 |
-| GPU で全て拡大体 | 1,769.346 | 1,672.721 | 394.308 | 1,602,540,416 |
-| GPU で初回のみ整数格子 | 1,661.457 | 1,554.843 | 277.939 | 1,601,262,656 |
+| Original checks | 4,409.273 | 4,314.642 | 2,997.300 | 1,581,093,760 |
+| GPU extension field throughout | 1,769.346 | 1,672.721 | 394.308 | 1,602,540,416 |
+| GPU integer grid in the first round only | 1,661.457 | 1,554.843 | 277.939 | 1,601,262,656 |
 
-各言語とプロセスは3回の中央値、H は2言語合計6回の中央値。初回の GPU 区間は138.707から22.504 msへ減った。整数格子では評価が1点多いが、10点目は約90%の組で積を省ける。比較は計算幅と評価点と早期終了をまとめた効果である。第2、第3ラウンドはそれぞれ約75、76 ms でほぼ不変。10ラウンドの GPU 区間の和の中央値は373.882から257.419 ms。ホストの準備、転送と残り8ラウンドは上表に含まれる。
+Language and process figures are medians of 3 runs and H figures are medians of 6 across both languages. The initial GPU interval fell from 138.707 to 22.504 ms. The integer grid evaluates one more point, but about 90% of pairs can skip the product at the 10th point. The comparison combines effects of arithmetic width, evaluation points and early exit. Rounds 2 and 3 remained nearly unchanged at about 75 and 76 ms respectively. Median summed GPU time across 10 rounds fell from 373.882 to 257.419 ms. The table includes host preparation, transfers and the remaining 8 rounds.
 
-D のメッセージは手順を固定しても135から99 msに動いた。GPU の稼働状況の違いは分離できていない。従来の検査と比べたピークは約1.3%上昇した。登録後の開示に558 ms、重みのメッセージに100 ms が残る。これらの数値は同一の M3 Pro 上の比較である。
+D messages moved from 135 to 99 ms despite a fixed procedure. We could not isolate differences in GPU activity. Peak memory rose about 1.3% over the original checks. Post-registration opening still takes 558 ms and weight messages 100 ms. All comparisons use the same M3 Pro.

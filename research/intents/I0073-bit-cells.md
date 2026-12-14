@@ -1,34 +1,35 @@
 ---
 id: I0073
 from: [I0004, I0013, I0020, I0024, I0035, I0038, I0052, I0067, I0071, F0119]
+keywords: [Boolean digits, one-hot encoding, Qwen3, SiLU, lookup addresses, sumcheck, 4-bit LUT]
 ---
 
-# 4 bitの整数を16択に展開する必要はどれだけあるか
+# How often do we need to expand a 4-bit integer into 16 choices?
 
-同じ4 bitでも、必要な読出しの種類で符号を変える。丸めの余り、差の非負性、上位桁の幅だけに使う数値には4個の Boolean 変数で足りる。シグモイドや指数の表を任意の係数で読むアドレスには16択を残す。どちらも最後は Akita が小さい係数の表を1点で開示する。
+Choose the encoding of a 4-bit value according to the required reads. Four Boolean variables suffice for numbers used only for rounding remainders, nonnegativity of differences, or high digit widths. Retain 16 choices for addresses reading sigmoid or exponential tables with arbitrary coefficients. Both approaches end with Akita opening a table of small coefficients at 1 point.
 
-## Qwen3 の分類
+## Qwen3 classification
 
-[1,024トークンの28層](../../bench/akita-opening-chain/results/qwen3-v16-schedule-sweep/layers.csv)について、生成時の bench/qwen3_segment_input.py を Git 23c8aaf08 で確認した。指数は各ヘッドの因果三角形、SiLU は中間幅3,072に適用される。Q10 のシグモイド表は32,769項で4桁。指数の非零末尾の後に0を1個含める。シフト15と16で長さは1,633と3,264になり、どちらも3桁となる。
+For [28 layers with 1,024 tokens](../../bench/akita-opening-chain/results/qwen3-v16-schedule-sweep/layers.csv), we checked bench/qwen3_segment_input.py as used at generation time in Git revision 23c8aaf08. The exponential applies to each head's causal triangle and SiLU to intermediate width 3,072. The Q10 sigmoid table has 32,769 entries and 4 digits. Include 1 zero after the last nonzero exponential entry. Shifts 15 and 16 give lengths 1,633 and 3,264, both requiring 3 digits.
 
-| 種別 | 各層のアドレス行数 |
+| Type | Address rows per layer |
 |---|---:|
-| 指数 | 3 × 16 × 1,024 × 1,025 / 2 = 25,190,400 |
+| Exponential | 3 × 16 × 1,024 × 1,025 / 2 = 25,190,400 |
 | SiLU | 4 × 3,072 × 1,024 = 12,582,912 |
-| 合計 | 37,773,312 |
+| Total | 37,773,312 |
 
-全体の行数は18層が529,029,136、10層が537,425,936。合計14,896,783,808行のうち数値は13,839,131,072行で92.90%を占める。最大層でも数値は499,652,624行。2²⁵ 行単位で15表、アドレスは 2²⁵ と 2²³ 行の2表で足りる。これはこの版の推論関係に対する内訳である。128トークンの別の推論回路には独自の集計が要る。
+Total row counts are 529,029,136 for each of 18 layers and 537,425,936 for each of 10 layers. Numeric rows account for 13,839,131,072 of 14,896,783,808 rows, or 92.90%. Even the largest layer has 499,652,624 numeric rows. These fit in 15 tables of 2²⁵ rows each, while addresses need 2 tables of 2²⁵ and 2²³ rows. This breakdown applies to this version of the inference relation. A separate 128-token inference circuit needs its own counts.
 
-## 何を証明するか
+## What to prove
 
-[Lean の対応付け](../Akita/BitCells.lean)では、4個の Boolean 値は16個の鍵と全単射で、公開幅 b の検査は b 以上の桁位置を0にすることと同値。パディングの幅は0。数値の線形読出しは Σⱼ 2ʲ yⱼ で、各行の総和を1にする検査は不要である。任意の表引きには Boolean 性と生きた各行の総和1を課す。ここを省くと表の複数の値を足せてしまう。
+In the [Lean correspondence](../Akita/BitCells.lean), 4 Boolean values correspond bijectively to 16 keys, and checking public width b is equivalent to zeroing bit positions at or above b. Padding has width 0. The numeric linear read is Σⱼ 2ʲ yⱼ and requires no check that each row sums to 1. For arbitrary lookups, impose Booleanity and a sum of 1 per active row. Omitting this allows multiple table values to be added.
 
-禁止された全てのセルの集合を D とする。全セルが Boolean で |D| が標数より小さければ、Σᵢ∈D yᵢ = 0 だけで禁止位置が全て0になる。標数個の1があると破れる。実際には Akita の1 bit符号付き契約に収まる Y = −y をコミットする。各表で公開の線形係数 L、無作為の点 τ と係数 β, γ を使い、次の総和を検査する。
+Let D be the set of all forbidden cells. If all cells are Boolean and |D| is smaller than the characteristic, Σᵢ∈D yᵢ = 0 alone forces every forbidden position to zero. This fails when the number of ones equals the characteristic. In practice commit to Y = −y, which fits Akita's signed 1-bit convention. For each table use public linear coefficients L, a random point τ and coefficients β, γ to check the following sum.
 
 ```
 Σᵢ Yᵢ (Lᵢ + γ 1_D(i) + β eq(τ,i) (Yᵢ+1))
 ```
 
-L には符号を反転した数値や表引きの読出しと、必要な行総和の混合を含める。目標と表を先に固定する。[混合を固定した場合の反例](I0070-mixed-rows.md)に注意する。各変数の次数は3。数値表は下位2ラウンドの後に行だけが残る。[現在の4ラウンド](../../bench/akita-opening-chain/src/segment/selector.rs)と同じ種類の行バッファを使える。4個の数値を16セルに同居させる方法もあるが、読出しの構造を保てる場合は表を分ける方が単純である。
+Include in L the sign-reversed numeric or lookup reads and a mixture of the required row sums. Fix the target and table first. Beware of the [counterexample for fixed mixing](I0070-mixed-rows.md). The degree per variable is 3. For numeric tables only rows remain after the low 2 rounds. We can use the same kind of row buffer as in the [current 4 rounds](../../bench/akita-opening-chain/src/segment/selector.rs). Another option places 4 numbers together in 16 cells, though separate tables are simpler when they preserve the read structure.
 
-数値以外でも読出しが線形ならこの分類を使える。逆に後から任意の表を読まれる数値では、次数や追加の開示を再評価する必要がある。
+This classification also applies to nonnumeric data with linear reads. Conversely, if a number later serves for arbitrary table reads, reassess the degree and any extra openings required.

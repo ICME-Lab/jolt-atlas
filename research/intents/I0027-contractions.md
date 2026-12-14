@@ -1,8 +1,9 @@
 ---
 id: I0027
 from: [I0006, I0009, I0017]
+keywords: [contraction tables, model evaluation, row sums, column sums, shared commitments]
 ---
 
-# 縮約表WとΩの追加コミットメントを省けるか
+# Can we omit the extra commitments to contraction tables W and Ω?
 
-検討案13。両表を証明者の作業領域とし、列と行の和を順に共通のモデル評価まで帰着する。各段階で他の依頼と照合する対象と乱数の時点を求める。
+Proposal 13. Use both tables as prover workspace and reduce the column and row sums in turn to a common model evaluation. At each stage, identify what to cross-check against other requests and when to draw randomness.

@@ -1,22 +1,23 @@
 ---
 id: I0097
 from: [I0036, I0053, I0055, I0056, I0086, I0089, I0096, F0181, F0238]
+keywords: [fixed weights, bit planes, subset sums, Akita handles, row contraction]
 ---
 
-# 毎回異なる行の乱数に対する固定重みの縮約を、どこまで登録時に分離できるか
+# How much fixed-weight contraction for fresh row challenges can move to registration?
 
-行ごとの重みを符号付き8ビットの下位桁と疎な上位桁に分ける。同じ列で複数行の下位桁のビットを縦に並べ、どの行を足すかのアドレスを決めておく。乱数が届いた後に行係数の部分和を作り、全ての層と語彙で使う。上位桁は位置と係数で補正する。
+Split the weights in each row into signed eight-bit low digits and sparse high digits. Stack the low-digit bits for several rows in the same column vertically to precompute addresses selecting rows to sum. Once the challenges arrive, build partial sums of row coefficients and use them across all layers and the vocabulary. Correct high digits by position and coefficient.
 
-登録済みの重みと同じ値が Akita に入る必要がある。ファイル、現物の復元、開示のハンドル、入力 ID を含む語彙群の別方向の縮約を数える。部分和の構築を小さくできても、全体の読込みが減るとは限らない。
+Akita must receive exactly the registered weights. Account for files, reconstruction of actual values, opening handles and contraction along the other axis for vocabulary groups containing input IDs. Cheaper partial sum construction need not reduce total reads.
 
-[実データの集計](../../bench/akita-opening-chain/results/qwen3-fold/weight-keys.csv)では、入力と出力が共有する語彙を含む595,984,384個のうち586,288個が補正対象。位置を3バイト、上位を1バイトで置くと、全てのアドレスと補正で598,329,536バイト。ビット面のアドレスは592,785,781個が非零で、空の部分和の省略による効果は小さい。
+In the [actual data counts](../../bench/akita-opening-chain/results/qwen3-fold/weight-keys.csv), 586,288 of 595,984,384 values require correction, including the vocabulary shared between input and output. With three bytes for position and one for the high digit, all addresses and corrections take 598,329,536 bytes. There are 592,785,781 nonzero bit-plane addresses, leaving little benefit from skipping empty partial sums.
 
-[固定アドレスの条件](../Akita/FixedKeys.lean)。1,024行を8行ごとに分け、8ビットの各面に対して該当する行の係数の和を引く。128組の256通りの部分和は1回の乱数に対し合計512 KiB。8ビット目が負の係数であることと、最後に上位の256倍を足すことが必要。補正を除くと重みは元と異なる。
+See the [fixed address conditions](../Akita/FixedKeys.lean). Split 1,024 rows into groups of eight and look up the sum of the relevant row coefficients for each of eight bit planes. The 256 partial sums for each of 128 groups take 512 KiB in total per challenge. The eighth bit needs a negative coefficient and the final sum must include 256 times the high digit. Omitting corrections changes the weights.
 
-## 実際の開示に接続する
+## Connecting to actual openings
 
-[変換](../../bench/akita-opening-chain/research/qwen-fold/keys.py)で全ての値を逆変換して一致を確認し、[証明生成時の読出し](../../bench/akita-opening-chain/research/qwen-fold/rows.rs)では低い8行のアドレスを元の向きに戻して Akita の符号付き16ビット入力を作った。日本語を先に処理し、英語では同じ登録済みの38群に保持したハンドルをそのまま使う。新しい重みのコミット回数は38回から0回になる。行の乱数とオンライン7表は依頼ごとに変わる。行の縮約と、Akita の新しい Fold は毎回必要。選択された区画だけは入力の参照のために逆変換する。
+The [conversion](../../bench/akita-opening-chain/research/qwen-fold/keys.py) verified all values by inverting the transformation. The [proof generation reads](../../bench/akita-opening-chain/research/qwen-fold/rows.rs) restored the original orientation of the low eight-row addresses to produce signed 16-bit inputs for Akita. We processed Japanese first, then reused handles retained for the same 38 registered groups for English. New weight commitments dropped from 38 to 0. Row challenges and seven online tables change with each request. Each still needs row contraction and a fresh Akita Fold. Only selected tiles undergo inverse transformation for input lookups.
 
-ファイルから読む量は1件当たり598,329,536バイト。素の符号付き16ビットから余白を除いた1,191,968,768バイトと比較した。マスクを別に保存したまま開示ハンドルの16ビット列も保持するなら、両方の領域が要る。推論側も引き続き重みを読む。これは保持する重みの総量が半分になる計算ではない。
+File reads total 598,329,536 bytes per request, compared with 1,191,968,768 bytes for raw signed 16-bit values excluding padding. Keeping masks separately alongside the opening handles’ 16-bit sequences requires space for both. Inference still reads weights too. These figures do not imply a halving of total stored weights.
 
-[GPU での比較](I0100-limbs.md)では同じ1バイトの下位桁を使う場合でも、部分和の参照より桁ごとの整数の積和の方が短時間だった。
+In the [GPU comparison](I0100-limbs.md), even using the same one-byte low digits, per-limb integer multiply-adds took less time than partial sum lookups.

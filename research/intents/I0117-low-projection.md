@@ -1,41 +1,42 @@
 ---
 id: I0117
 from: [I0001, I0073, I0094, I0098, I0102, I0103, I0104, I0115, I0116, F0274, F0280, F0399, F0402, F0403]
+keywords: [low-digit projection, linear terms, range checks, sumcheck, histogram moments, Metal]
 ---
 
-# 3枚の下位桁の線形項を、最初に1,024個へ縮めてよいか
+# Can we reduce linear terms for three low-digit tables to 1,024 values up front?
 
-[重みの先行縮約](I0103-aligned.md)と同型の操作を毎回違う桁にも使う。[zkInf](https://arxiv.org/abs/2612.11503)は乱数を得てから作る評価表の費用を扱い、要素を作る時期と再利用を区別する。[既存の工夫](I0104-prior-work.md)のうち、[第3ラウンドの集計](I0102-moments.md)は引き続き範囲検査に使う。ここで検討するのは、同じ桁を別の目的でまた開いて計算する必要があるか。
+Apply the same operation as [early weight reduction](I0103-aligned.md) to digits that vary by request. [zkInf](https://arxiv.org/abs/2612.11503) discusses the cost of evaluation tables built after sampling challenges, distinguishing when elements are generated from how they are reused. Among [existing techniques](I0104-prior-work.md), [round 3 aggregation](I0102-moments.md) remains in use for range checks. We ask whether a second purpose requires expanding and processing the same digits again.
 
-## 残す項
+## Terms to retain
 
-桁の表の1枚を D[u,k] とする。u が16,384行、k が1,024列。乱数がそろった後、列に対して sumcheck を始める直前の数値項は、語彙の勝者の追加項を除くと次の形を持つ。
+Write one digit table as D[u,k], with 16,384 rows u and 1,024 columns k. After obtaining the challenges and just before starting sumcheck over columns, the numerical term excluding the additional vocabulary winner term takes this form.
 
 ```
 Σᵤₖ D[u,k] (a[k] L[u] + b[u] + q[u] D[u,k])
 ```
 
-7枚版では最上位桁の行に b=q=γ があり、任意の列補間後には x(x+1)=0 とは限らない。6枚版では最上位桁が別の検査の中にある。b は恒等的に0で、q が非零ならその行の生データは全てゼロであることを確認できる。すると最初の10軸について、数値項は S[k]=Σᵤ L[u] D[u,k] と a[k] の内積となる。S を先に作っても、将来の乱数に依存する列の補間と交換できる。
+In the 7-table version top-digit rows have b=q=γ and x(x+1)=0 need not hold after arbitrary column interpolation. In the 6-table version a separate check covers top digits. Here b is identically zero and we can check that every row with nonzero q has all raw data zero. Then for the first 10 axes the numerical term is the inner product of S[k]=Σᵤ L[u] D[u,k] and a[k]. Forming S first commutes with column interpolation depending on future challenges.
 
-第1、第2ラウンドの4桁の度数表を作るときの積を入れ替えて S を得る。前と同じ4×4の係数行列を S から組み直し、第3〜10ラウンドでは S 自体を a と一緒に折り畳む。列が全て固定された後は行の方向で q と D が混ざる。ここでは元の表と q の検査に戻す。勝者の選択、範囲検査、Akita の部分評価も省略しない。
+Obtain S by reordering products while building the four-digit histograms for rounds 1 and 2. Reconstruct the same 4×4 coefficient matrix from S and fold S itself alongside a in rounds 3–10. Once all columns are fixed, q and D mix along rows. Return to the original table and q checks there. Retain winner selection, range checks and Akita partial evaluations.
 
-## 費用
+## Cost
 
-1枚の第3〜10ラウンドにおける数値項の組数は 16,384×(128+64+…+1) から 128+64+…+1 へ減る。比較には、最初の列別集計、1,024個の拡大体要素の保持、GPU で残る範囲検査、表を読み直す場所も含める。第3ラウンドだけのモーメント法と全ラウンドを直接評価する方法を、実際の乱数とメッセージで照合する。
+For rounds 3–10 of one table the number of numerical term pairs drops from 16,384×(128+64+…+1) to 128+64+…+1. Include initial column aggregation, storage of 1,024 extension-field elements, remaining GPU range checks and table rereads in the comparison. Compare the round-3-only moment method against direct evaluation in all rounds using actual challenges and messages.
 
-## 成立条件と結果
+## Conditions and results
 
-[Lean F0406〜F0415](../Akita/LowProjection.lean) で、列を折る前後の射影の一致、4×4の係数と3点の復元を証明した。2値の最上位桁を残したときと、列の後で行を混ぜたときの反例もある。3枚で削れる数値項は12,532,995組で、S の保持は49,152バイト。該当しない行やオフセットを検出した表は元の手順で処理する。
+[Lean F0406–F0415](../Akita/LowProjection.lean) prove agreement of projections before and after column folding and reconstruction of the 4×4 coefficients and 3 points. Counterexamples cover retaining binary top digits and mixing rows after columns. Across 3 tables we eliminate 12,532,995 numerical term pairs and store S in 49,152 bytes. Tables with ineligible rows or offsets use the original procedure.
 
-[段階別の時間](../../bench/akita-opening-chain/results/qwen3-fold/low-phases.csv)、[ラウンド](../../bench/akita-opening-chain/results/qwen3-fold/low-rounds.csv)、[GPU](../../bench/akita-opening-chain/results/qwen3-fold/low-grids.csv) を同じ M3 Pro の16プロセスで採った。1プロセスに日本語、英語の順で2件、各方式が各実行順に1回ずつ入る。下表は4回の登録後の時間の中央値。桁データのロードから証明書の書き出しまでで、トレース作成、登録、独立検証を除く。メモリは2件と登録を含むプロセスの peak memory footprint である。
+We collected [phase timings](../../bench/akita-opening-chain/results/qwen3-fold/low-phases.csv), [round timings](../../bench/akita-opening-chain/results/qwen3-fold/low-rounds.csv) and [GPU measurements](../../bench/akita-opening-chain/results/qwen3-fold/low-grids.csv) in 16 processes on the same M3 Pro. Each process handled two requests, Japanese then English. Each method appeared once in each execution position. The table shows median post-registration times over 4 runs from digit loading through proof file output, excluding trace generation, registration and independent verification. Memory is process peak memory footprint including both requests and registration.
 
-| 6枚の配置での方法 | 日本語 ms | 英語 ms | ピーク B |
+| Method with 6 tables | Japanese ms | English ms | Peak B |
 | --- | ---: | ---: | ---: |
-| 従来の検査 | 6,638.808 | 6,538.605 | 1,576,612,800 |
-| 数値項を先行縮約 | 6,182.316 | 6,088.263 | 1,583,379,360 |
-| さらに範囲を Metal で直接評価 | 4,420.510 | 4,329.179 | 1,586,115,424 |
-| さらに第3ラウンドを度数で集計 | 4,407.514 | 4,309.838 | 1,583,166,336 |
+| Original checks | 6,638.808 | 6,538.605 | 1,576,612,800 |
+| Reduce numerical terms first | 6,182.316 | 6,088.263 | 1,583,379,360 |
+| Also evaluate ranges directly in Metal | 4,420.510 | 4,329.179 | 1,586,115,424 |
+| Also aggregate round 3 by frequency | 4,407.514 | 4,309.838 | 1,583,166,336 |
 
-前後の8件ずつで D の先頭の走査は222.248から99.785 ms、D のメッセージ全体は2,238.274から133.786 msへ減った。第3ラウンドでは1枚あたりの GPU 中央値が直接12.718、度数6.022 ms。差の大きな部分は稠密な範囲検査を GPU に移した効果である。H は2,995.929 ms 残った。ピークの削減や異なる機種への外挿はできない。
+Across 8 cases each before and after, the initial D scan fell from 222.248 to 99.785 ms and all D messages from 2,238.274 to 133.786 ms. In round 3 the per-table GPU median was 12.718 ms directly and 6.022 ms with frequencies. Much of the difference came from moving dense range checks to the GPU. H still took 2,995.929 ms. These results establish no peak reduction or extrapolation to other machines.
 
-計測した32件は元と同じ証明になった。別に単独2件と2件をまとめた両側で、12個の係数行列と度数、96表ラウンドの数値係数288個と範囲の標本768個を照合した。第3ラウンドは直接評価とも照合した。4件の配信物はいずれも変更前の独立検証器を通った。深さ2と10でも日本語の証明は同一だった。
+All 32 measured cases produced the original proof. Separately, across two standalone requests and both sides of a joint pair, we checked 12 coefficient matrices and histograms, 288 numerical coefficients and 768 range samples over 96 table rounds. We also checked round 3 against direct evaluation. All 4 deliveries passed the unchanged independent verifier. The Japanese proof was identical at depths 2 and 10 as well.

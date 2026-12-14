@@ -1,23 +1,24 @@
 ---
 id: I0096
 from: [I0013, I0038, I0052, I0088, I0089, I0091, I0094, I0095, F0203, F0208, F0238, F0239]
+keywords: [extension field, Fold, packed digits, memory traffic, lookup tables, sumcheck]
 ---
 
-# 拡大体での Fold のどの段階まで3ビットの表のままでよいか
+# How far into extension field folding can we keep the tables at three bits?
 
-等値重みの最初の2ビットに対し4セルが4,096語になる。次のビットでもそれぞれの位置に対する語の寄与は足し算に分離できる。未知の点が確定したら、既存の語の表の値 v を v−rv と rv に分ける。2ᵏセルを丸ごとアドレスにせず、2ᵏ⁻²個のアドレスの各々で語の寄与を引く。これなら同じ符号付き桁の全ての表で共用できる。
+For the first two bits of the equality weights, four cells give 4,096 possible words. At the next bit, contributions from words at different positions still separate additively. Once the unknown point is fixed, split each existing word table value v into v−rv and rv. Instead of addressing all 2ᵏ cells together, look up a word contribution at each of 2ᵏ⁻² addresses. All tables with the same signed digits can share this scheme.
 
-各ラウンドのメッセージを作った後に初めて次の r が届く。折った値が必要なときに元の語を読み直す選択と、逐次書いて次のラウンドで読む選択を比較する。実際の表の使用量、キャッシュ外の参照、全てのアドレスの寄与を足す費用を記録する。PCS が使う元データと、帰着に用いる短い表は区別する。
+The next r arrives only after the message for each round is ready. Compare rereading the original words when folded values are needed with writing them incrementally and reading them in the next round. Record actual table storage, accesses outside cache and the cost of summing contributions from all addresses. Distinguish original data used by the PCS from short tables used for reduction.
 
-## 実行で確かめたこと
+## What the runs confirmed
 
-[数式](../Akita/Residency.lean)、[読出しの実装](../../bench/akita-opening-chain/research/qwen-fold/response.rs)、[結果](../../bench/akita-opening-chain/results/qwen3-fold/residency.csv)。対象は Akita の開示前に行う LLM の sumcheck である。符号付き桁 d に4を加えた値でアドレスを作る。最初の2回の乱数で4,096語全ての符号付きの評価を作り、以降は上記のように各位置の寄与を更新する。ゲートで必要な非負の桁の評価は最後に4を加えるだけでよい。反転を使う箇所は[範囲多項式の寄与](I0095-reflection.md)に限る。
+See the [equations](../Akita/Residency.lean), [read implementation](../../bench/akita-opening-chain/research/qwen-fold/response.rs) and [results](../../bench/akita-opening-chain/results/qwen3-fold/residency.csv). We study the LLM sumcheck before Akita opening. Use signed digit d plus 4 to form addresses. With the first two challenges, compute signed evaluations for all 4,096 words, then update each position’s contribution as above. For the nonnegative digit evaluations needed by the gate, simply add 4 at the end. Use reflection only for [range polynomial contributions](I0095-reflection.md).
 
-日本語の全28層、入力16、応答11の同じ証明について、k=2…10の全てでコミットメント、帰着、開示、補助値が全バイト一致した。k は初めて各桁をまとめた結果を表に書くまでに消費した乱数の数。D は4×2²⁴セル、H は3表のうち使用する171面が各2¹⁸セル。N=111,935,488。H の未使用面は開示対象なので元データには含める。
+For the same Japanese proof covering all 28 layers, 16 inputs and 11 response tokens, commitments, reductions, openings and auxiliary values matched byte for byte across k=2…10. Here k counts challenges consumed before first writing combined digit results to a table. D has 4×2²⁴ cells. The 171 active planes across the three H tables each have 2¹⁸ cells. N=111,935,488. Include unused H planes in the original data because they are opened too.
 
-|k|拡大体の表 MiB|参照表 MiB|3ビットの元データを含む合計 MiB|主走査、参照表が全てヒット MiB|主走査、参照全量を加算 MiB|
+|k|Extension field tables MiB|Lookup tables MiB|Total including three-bit source MiB|Main scan with all lookup hits MiB|Main scan counting all lookup traffic MiB|
 |---:|---:|---:|---:|---:|---:|
-|従来 D 2 / H 1|598|別途|822 と一時領域| | |
+|Previous D 2 / H 1|598|Separate|822 plus temporary storage| | |
 |2|427|0.001|469.00|2602.02|3456.02|
 |4|106.75|0.125|148.88|760.58|2041.58|
 |6|26.69|0.5|69.19|360.27|2495.27|
@@ -26,16 +27,16 @@ from: [I0013, I0038, I0052, I0088, I0089, I0091, I0094, I0095, F0203, F0208, F02
 |9|3.34|4|49.34|340.25|3756.25|
 |10|1.67|8|51.67|370.28|4213.28|
 
-従来は元の桁が帰着用と PCS 用に112 MiBずつ。現在は [SignedBlockPoly の decoded_i8](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-cpu-backend/src/sources/signed_blocks/owned.rs) を使い、同一の42 MiBの配列から必要な箇所だけを復号する。7ラウンドの設定で日英とも3ビットのストリームから従来の証明に一致した。容量は配列の要素数または割当容量で数えた。重み、係数、復号用バッファ、別の段の一時領域、Akita 内部の配列、アロケータの余白は別途必要。プロセス全体のピークではない。
+Previously, the original digits took 112 MiB each for reduction and PCS. We now use [SignedBlockPoly’s decoded_i8](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-cpu-backend/src/sources/signed_blocks/owned.rs) to decode only the necessary portions of the same 42 MiB array. At seven rounds, the three-bit stream matched the previous proofs for both Japanese and English. Storage counts use array element counts or allocated capacity. Weights, coefficients, decoding buffers, temporary storage for other stages, internal Akita arrays and allocator overhead are additional. These figures exclude overall process peak memory.
 
-## どこまで遅らせるか
+## How long should we defer writing?
 
-深さ j の途中の表は Vⱼ=16N/2ʲ バイト。書き、メッセージのために読み、乱数を得てからさらに読む。代わりに元の桁をもう1回見る費用は3N/8バイトと、4セルにつき1個の16バイトの参照。参照に対し外部転送として数える割合を m とすると、3Vⱼ > N(3/8+4m) の場合に遅らせる利点がある。m=0 なら j=7 で同点、m=1 なら j=3 まで有利。これはアクセスの単位と回数を決めた算定である。キャッシュラインの浪費、並列性、実行時間には直接換算できない。
+An intermediate table at depth j takes Vⱼ=16N/2ʲ bytes. Write it, read it to produce the message and read it again after receiving the challenge. Revisiting the original digits instead costs 3N/8 bytes plus one 16-byte lookup per four cells. If m is the fraction of lookup traffic counted as external transfers, deferral pays when 3Vⱼ > N(3/8+4m). At m=0 the choices tie at j=7. At m=1 deferral pays through j=3. This calculation assumes particular access sizes and counts. It cannot directly predict cache line waste, parallelism or runtime.
 
-- 表の右2列は最初の2メッセージを作る処理を共通として除いた値。3回目から k 回目まで元データを1回ずつ参照し、k 回目の乱数を受けて表を作る際にもう1回参照する。k=2 だけは2セルにつき1参照。以降は D が深さ24、H が18で終わるまでの各表を3回、最後の1要素を2回数えた。
-- 各ラウンドで加算が必要である。k=7 なら最後の復元で64セル中16個の語の寄与を足す。表の更新には最初の64積を含む65,600積が必要。参照表の構築、最初の分布、符号付きの行列、H の数値部分、桁以外の計算、最後の開示は表の右2列に入らない。
-- D の終盤では9個の評価点を外側で走査する。同じ桁を8回余分に読む論理バイト数が extra_dense_tail_reads。勝者の9桁の特別な読出しが sparse_endpoint_reads（点の個数）。表の右2列にはどちらも含めていない。容量と転送量を混ぜずに比較する。
+- The last two columns exclude shared work on the first two messages. Read the original data once per round from round three through k and once more to build the table after challenge k. Only k=2 uses one lookup per two cells. Thereafter count each table three times until D ends at depth 24 and H at 18, counting the last single element twice.
+- Each round requires additions. For k=7, final reconstruction sums 16 word contributions per 64 cells. Table updates take 65,600 products including the initial 64. The last two columns exclude lookup table construction, initial distributions, signed matrices, the numerical part of H, computations unrelated to digits and the final opening.
+- Late in D, the outer loop traverses nine evaluation points. extra_dense_tail_reads counts logical bytes for eight extra reads of the same digits. sparse_endpoint_reads counts points for the special read of the winner’s nine digits. Both are excluded from the last two columns. Compare capacity and transfer volume separately.
 
-## 違う計算法を組み合わせる場合
+## Combining different computation methods
 
-以後の変更はこの表の容量のうち3項を維持する。第3ラウンドを[モーメント](I0102-moments.md)で扱うと、Rust では一時的に576 KiBの表が2枚要る。H のうち14面ずつを別途もう1回読む。さらに[Akita と共有](I0103-aligned.md)する設定では、第1ラウンド後から4.75 MiB、後半には最大5.15625 MiBを開示用に残す。上表の計算にはこれらを含めていない。Metal の測定コードは各設定の最大容量を事前確保して使い回すため、GPU の確保量を上表から求めることはできない。
+Later changes retain three storage terms from this table. Handling round three with [moments](I0102-moments.md) temporarily requires two 576 KiB tables in Rust. Each set of 14 H planes gets an additional read. The configuration [sharing with Akita](I0103-aligned.md) also retains 4.75 MiB for opening after round one and up to 5.15625 MiB later. These amounts are absent from the table above. The Metal measurement code preallocates and reuses maximum capacity for each configuration, so GPU allocations cannot be inferred from this table.

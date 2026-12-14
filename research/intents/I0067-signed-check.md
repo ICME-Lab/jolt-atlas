@@ -1,15 +1,16 @@
 ---
 id: I0067
 from: [I0024, I0052, I0065, I0066, F0069, F0083, F0084, F0085]
+keywords: [signed selectors, sumcheck, row sums, line interpolation, Akita opening, CUDA]
 ---
 
-# 符号付きの選択表をAkitaの1点の開示に帰着できるか
+# Can we reduce signed selector checks to one Akita opening point?
 
-[現在の選択表の検査](../../bench/akita-opening-chain/src/segment/selector.rs)には各主張の混合、行の使用条件、鍵ごとの桁幅、Boolean性の検査がある。4 bit鍵を[符号付きの行](I0065-signed.md)に変える場合でも全ての意味を保ちたい。
+The [current selector checks](../../bench/akita-opening-chain/src/segment/selector.rs) include claim mixing, row usage conditions, digit widths per key, and Booleanity. We want to preserve all these semantics when converting 4-bit keys to [signed rows](I0065-signed.md).
 
-## 2種類の帰着
+## Two reductions
 
-行 r、位置 j の表を Y とする。表、順序、live、桁幅、公開の関数、全ての読出し主張を固定してから混合係数を選ぶ。各読出しと禁止鍵のマスクを f にまとめる。通常の読出しからは主張の2倍を、禁止マスクからは0を要求する。禁止マスクには行ごとの違反の相殺を防ぐランダムな等値重みを付ける。W は行の等値重み、V は位置の等値重みとする。いずれも検証者が選んだ独立な点から作る。
+Let Y be the table indexed by row r and position j. Choose mixing coefficients after fixing the table, order, live, digit widths, public functions, and all read claims. Combine the reads and forbidden-key masks into f. Require twice the claimed value for ordinary reads and 0 for forbidden masks. Give the forbidden masks random equality weights to prevent violations in different rows from canceling. Let W and V be equality weights for rows and positions respectively, constructed from independent points chosen by the verifier.
 
 ```
 L(r,j) = f(r,8+j) − f(r,7−j)
@@ -17,40 +18,40 @@ Q(r,j) = f(r,8+j) + f(r,7−j) + γ W(r)
 C(r,j) = β W(r) V(j)
 ```
 
-和の目標値に γ Σᵣ W(r)live(r) を加える。β、γ、禁止マスクと各読出しの混合は独立に選ぶ。行と位置の Boolean 立方体で次のどちらかを合計する。
+Add γ Σᵣ W(r)live(r) to the target sum. Choose β, γ, and the mixing coefficients for forbidden masks and each read independently. Sum either of the following over the Boolean hypercube of rows and positions.
 
-| 各セルの式 | 各変数の次数 | 最後の要求 |
+| Expression per cell | Degree per variable | Final requirement |
 |---|---:|---|
 | L Y + Q Y² + C (Y³−Y) | 4 | Y |
-| L Y + Q Y² + C (Y²−T Y) | 3 | Y と T = Σⱼ Y |
+| L Y + Q Y² + C (Y²−T Y) | 3 | Y and T = Σⱼ Y |
 
-積の前に各入力表を多重線形拡張する。Boolean 点以外で Y の評価値を二乗したものは、二乗を格納した表の多重線形評価とは一般に一致しない。この違いを保ったまま sumcheck する。後者の T は行変数のみに依存し、位置軸では一定である。
+Extend each input table multilinearly before multiplying. Away from Boolean points, squaring the evaluation of Y generally differs from multilinearly evaluating a table of squares. Preserve this distinction in sumcheck. In the second reduction T depends only on the row variables and is constant along the position axis.
 
-## 行和の拘束
+## Binding the row sum
 
-[Lean の証明](../Akita/LaneLine.lean)で、行和を別の証人として許すと、1/2 が4個、残り0の行と偽の T = 1/2 が局所式を満たすことを確認した。正しい T は2である。
+The [Lean proof](../Akita/LaneLine.lean) confirms that allowing a separate witness for the row sum lets a row with 4 entries of 1/2 and zeros elsewhere satisfy the local equations with a false T = 1/2. The correct T is 2.
 
-最後の行点を固定し、位置の3次元の評価点を a とする。a から全成分 1/2 の点への直線上の Y を P(t) とする。P(0) は通常の開示値、8P(1) は行和。P は高々3次なので、証明者は通常の値と T に加え P(2)、P(3) を送る。これらを固定した後、検証者は新しい t を選び、補間した値を同じ表の1点のAkita開示に帰着する。位置軸を物理配置に合わせて置換する。端点のどちらかが違うと、正しい開示値に一致できる t は高々3個である。
+Fix the final row point and let a be the 3-dimensional position evaluation point. Let P(t) be Y along the line from a to the point with every coordinate 1/2. Then P(0) is the ordinary opening value and 8P(1) the row sum. Since P has degree at most 3, the prover sends P(2), P(3) in addition to the ordinary value and T. After fixing these, the verifier chooses a fresh t and reduces the interpolated value to a single-point Akita opening of the same table. Permute the position axes to match the physical layout. If either endpoint is wrong, at most 3 values of t can agree with the correct opening.
 
-これは各表についての、正しい PCS の開示を仮定した上限である。全体で必要な混合、sumcheck、PCS の誤り、変換後の非対話的な安全性は別に集計する。
+This bound applies per table assuming a correct PCS opening. Account separately for all mixing, sumcheck and PCS errors, and noninteractive security after transformation.
 
-## 何が増えるか
+## Additional costs
 
-1ラウンドで次数ぶんの体要素を送り、残り1値を和から復元する場合、元の17表は 17 × 29 × 3 = 1,479 要素。9表の場合、4次なら 9 × 29 × 4 = 1,044 要素。3次なら 9 × (29 × 3 + 3) = 810 要素であり、各表の T と直線上の追加2値を含む。いずれも通常の開示値、表ごとの最初の値、トランスクリプト、PCS 本体は別。3次では T を折り畳み、最後の行点が決まった後で8通りの位置評価を集計するために索引を再走査するか、追加の値を保持する必要がある。
+If each round sends as many field elements as the degree and recovers 1 remaining value from the sum, the original 17 tables take 17 × 29 × 3 = 1,479 elements. With 9 tables the quartic method takes 9 × 29 × 4 = 1,044 elements. The cubic method takes 9 × (29 × 3 + 3) = 810 elements, including T and 2 extra values on the line per table. All counts exclude ordinary opening values, each table's initial value, the transcript, and the PCS itself. The cubic method folds T and requires either rescanning indices or retaining extra values to aggregate the 8 position evaluations after the final row point becomes known.
 
-[現在の CUDA](../../cuda/qwen/selector.cu)は最初の4変数を鍵ごとのヒストグラムで処理し、行の最初の3ラウンドは小さい索引表から値を再構成している。2²⁵ 行のとき、1要素16バイトの拡大体で2列の作業領域は (2²³ + 2²²) × 2 × 16 = 384 MiB。2²⁶ 行で Y、L、Q を同じ方法で全て書くと 1,152 MiB、さらに T を持つと 1,536 MiB。ここだけでも[I0066 の理想的な削減量](I0066-merged.md)を超える。
+The [current CUDA code](../../cuda/qwen/selector.cu) handles the first 4 variables by key histograms and reconstructs values from a small index table for the first 3 row rounds. With 2²⁵ rows and 16-byte extension field elements, workspace for 2 columns is (2²³ + 2²²) × 2 × 16 = 384 MiB. With 2²⁶ rows, writing all of Y, L, Q the same way takes 1,152 MiB, rising to 1,536 MiB with T. Even this increase alone exceeds the [ideal savings in I0066](I0066-merged.md).
 
-対策候補は次の2つである。
+Consider 2 possible remedies.
 
-- 2表の切替ビットを位置3変数の直後に処理する。パディングを含む鍵の対を集計すれば最大 17² 種類。同じ対では最初の4ラウンドに必要な Y と T が全て同じ。L、Q、C の重みだけを側ごとに足すと[同じ値をまとめる式](../Akita/Sparse.lean)を使える。元の4回の代わりにこの4回を処理すると、残りは2²⁵行となる。区間ごとのビンの増加や集計負荷を計上する。
-- 数値桁の読出しはアフィンなので定数部分を目標値へ移せる。この区間の Q は等値重みと桁幅マスクだけで生成できる。係数を別に持つ必要のある任意の表引きは別の区間に置く。4次の場合は数値区間に限り Y と L の2列に戻せる。3次の場合、T を加えるだけで同じ行数でも576 MiBが必要になる。
+- Process the bit switching between the 2 tables immediately after the 3 position variables. Counting pairs of keys including padding gives at most 17² types. For identical pairs all Y and T values required by the first 4 rounds coincide. Summing only the weights of L, Q, C separately for each side allows the [formula for grouping equal values](../Akita/Sparse.lean). Performing these 4 rounds in place of the original 4 leaves 2²⁵ rows. Account for extra bins per segment and aggregation work.
+- Numeric digit reads are affine, so move the constant part to the target. In this segment equality weights and digit width masks alone can generate Q. Place arbitrary lookups requiring separate coefficients in another segment. The quartic method can return to 2 columns Y and L for numeric segments alone. In the cubic method, adding T alone requires 576 MiB even at the same row count.
 
-## 検査記録
+## Check records
 
-[有限体計算の結果](../../bench/akita-opening-chain/results/qwen3-signed-check.csv)は p = 2⁶⁴ − 59、128行 × 8位置、113行を使用、桁幅は行番号を4で割った余りに1を加えた。8通りの例で数値読出し、16項の任意の表引き、禁止鍵、パディングを混合した。乱数は Python の random.Random(7924103 + seed) から生成。各回の和の片方を復元して補間し、最後に物理配置から直接求めた評価値と照合した。表中のハッシュは各ラウンドの 0, 2, …, 次数 での値と終端の値を little-endian 64 bit で連結したもの。中断した場合はそれまでの列を使った。
+The [finite field computations](../../bench/akita-opening-chain/results/qwen3-signed-check.csv) used p = 2⁶⁴ − 59, 128 rows × 8 positions, 113 active rows, and digit width equal to the row index modulo 4 plus 1. In 8 examples we mixed numeric reads, arbitrary 16-entry lookups, forbidden keys, and padding. Python's random.Random(7924103 + seed) supplied randomness. In each round we reconstructed one summand and interpolated, finally checking against direct evaluation from the physical layout. Hashes in the table use the concatenation of each round's values at 0, 2, …, degree and the terminal values in little-endian 64-bit format. For interrupted runs we used the sequence up to interruption.
 
-- 2方式の正常16件が通った。使用した対は30〜36種類。対ごとの集計と密な表から独立に求めた最初の4ラウンドの全標本点が一致した。
-- 桁幅、パディング、符号、複数選択、振幅、4個の半分、最終ラウンド、開示値の変更、さらに3次での直線と T の変更の計144件は、和、終端の式、または直線の照合で相違を検出した。
-- 行和の照合を外した対照では、4個の半分を使う偽の証人が8回とも通った。これは誤った実装を識別するための例である。
+- All 16 valid cases across the 2 methods passed. They used 30–36 pair types. Pair aggregation and independent dense table computation agreed at every sample point of the first 4 rounds.
+- Across 144 cases involving changes to digit width, padding, signs, multiple selections, magnitude, 4 halves, the final round, opening values, and additionally the line and T in the cubic method, the sum, terminal equation, or line check detected a discrepancy.
+- In the control omitting the row sum check, a false witness using 4 halves passed all 8 times. This example helps identify faulty implementations.
 
-これらは素体での代数検査で、Akita 開示は直接評価で置き換えた。GPUでの実行時間や独立検証器の受理はまだ確認していない。
+These algebraic checks over the prime field used direct evaluation in place of Akita openings. GPU runtime and acceptance by an independent verifier remain unverified.

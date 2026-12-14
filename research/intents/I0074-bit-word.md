@@ -1,28 +1,29 @@
 ---
 id: I0074
 from: [I0072, I0073, F0125, F0131, F0135]
+keywords: [bit packing, Fold accumulation, negacyclic shifts, CUDA, shared correction, partial evaluation]
 ---
 
-# 4個のビットの Fold を一つの32 bit加算で進めるには
+# How can one 32-bit addition advance Fold for 4 bits?
 
-D = 1,024、部分環の変数 U = X⁸ とする。連続する4係数は常に同じ符号で同時に移る。ある出力位置に来る項のうち正を p 個、負を n 個とする。0,1 の列ごとの和 a は [−n,p] にある。重要なのは絶対値より、この区間に含まれる整数の個数である。
+Let D = 1,024 and use subring variable U = X⁸. Four consecutive coefficients always move together with the same sign. Among terms reaching an output position, let p count positive terms and n negative ones. Each column sum a for entries 0,1 lies in [−n,p]. The number of integers in this interval matters more than their absolute values.
 
 ```
 w(a,b,c,d) = a + 256 b + 65536 c + 16777216 d
-v = (Σ 符号 × w(4ビット) + n × 0x01010101) mod 2³²
+v = (Σ sign × w(4 bits) + n × 0x01010101) mod 2³²
 ```
 
-p+n ≤ 255 なら v の4バイトから各々 n を引くと四つの応答を復元できる。途中での符号や桁あふれは問わない。n は乱数と出力位置だけで決まり、全ての多項式位置で共有できる。−1,0 の表をコミットする場合は最後に符号を反転する。[Lean](../Akita/BitFold.lean)ではこの復号と境界での衝突を示した。正の項が256個あると w(256,0,0,0) = w(0,1,0,0) となり同じ補正では区別できない。保存するのは4個の応答で、Fold 前のブロックには戻せない。
+If p+n ≤ 255, subtracting n from each of the 4 bytes of v recovers the four responses. Intermediate signs and overflow do not matter. Only the challenges and output position determine n, so all polynomial positions can share it. When committing to a table of −1,0, reverse the sign at the end. [Lean](../Akita/BitFold.lean) establishes this decoding and a boundary collision. With 256 positive terms, w(256,0,0,0) = w(0,1,0,0), indistinguishable under the same correction. The encoding preserves 4 responses and cannot recover pre-Fold blocks.
 
-- s = 128 なら1ブロック31項で8ブロックずつ処理できる。4桁応答への退避について、独立な符号、エネルギー高々256 × 31、出力数高々 2²⁶ の条件では正しい入力の逸脱確率を 2⁻¹⁰⁰ 以下に抑えた。
-- s = 64 なら31個の単位項と10個の2倍項を重み付きで数える。合計51なので5ブロックまで、整列を優先すれば4ブロック。シフト X¹⁶ も4セルを保つ。2倍項を二つの独立な符号と数えることはできない。
+- For s = 128, 31 terms per block allow processing 8 blocks at a time. When saving to a 4-digit response, we bounded the overflow probability for valid inputs by 2⁻¹⁰⁰ under independent signs, energy at most 256 × 31, and at most 2²⁶ outputs.
+- For s = 64, count 31 unit terms and 10 doubled terms by weight. The total of 51 allows up to 5 blocks, or 4 for alignment. The shift X¹⁶ also preserves groups of 4 cells. A doubled term cannot count as two independent signs.
 
-## 計算の移動
+## Where the computation moves
 
-既存の CUDA の fold_response.cu では One-hot も4本の16 bitを一つの64 bit語に収めている。比較すべき量は既存の加算、展開、補正と、ここで必要な32 bit加算、共有補正、定期的な復号である。コミットの onehot_products は疎な入力から環の全係数を変換している。数値1桁あたりの論理係数が16から4になれば、同じ次数の環の個数も減る。ランダムな行列との積には短さを仮定しない。
+The existing CUDA fold_response.cu already packs 4 lanes of 16 bits into a single 64-bit word even for one-hot inputs. Compare its additions, expansion, and corrections with the 32-bit additions, shared correction, and periodic decoding required here. The commitment routine onehot_products transforms all ring coefficients from sparse input. Reducing logical coefficients per numeric digit from 16 to 4 also reduces the number of rings at fixed degree. Assume no shortness for products with random matrices.
 
-部分評価では、連続する8ビットに対応した8個の拡大体係数の部分和を各位置 p について256通り用意する案がある。P = 2,048 で 2,048 × 256 × 16 = 8 MiB。B × 128 回ずつ利用できる並びなら2桁に1回の表参照と加算になる。2個の16項の表を使う方がキャッシュに収まりやすい場合もある。読出しの段階で乱数が変わるので作表費も毎回含める。
+For partial evaluation, one option precomputes all 256 subset sums of the 8 extension field coefficients corresponding to 8 consecutive bits at each position p. With P = 2,048 this takes 2,048 × 256 × 16 = 8 MiB. A layout reusing each table B × 128 times allows 1 table access and addition per 2 digits. Two 16-entry tables may fit better in cache. Randomness changes at the read stage, so include table construction costs every time.
 
-[整数の照合結果](../../bench/akita-opening-chain/results/qwen3-bit-fold.csv)は [I0066](I0066-merged.md) の 2²⁶ 桁をブロック、位置、環内の256桁の順に配置した。q14_128 は128ブロック、2,048位置。q14_256 は256ブロック、1,024位置。q14_repeated は同じ桁列を2回繰り返した。人工入力の一様試験は初期値83952833、64 bit漸化式 u ← 6364136223846793005 u + 1 の上位4 bit。定数0と 0,0,15,15 の反復は全て同じ位置になるため1位置を使った。
+The [integer checks](../../bench/akita-opening-chain/results/qwen3-bit-fold.csv) arranged the 2²⁶ digits from [I0066](I0066-merged.md) by block, position, then the 256 digits in each ring. q14_128 used 128 blocks and 2,048 positions. q14_256 used 256 blocks and 1,024 positions. q14_repeated repeated the same digit sequence twice. Uniform synthetic tests used the top 4 bits of the 64-bit recurrence u ← 6364136223846793005 u + 1 starting at 83952833. Constant 0 and repeated 0,0,15,15 gave identical positions, so we used 1 position.
 
-36試験の31,473,664係数で最終補正の折返しは計94,466,511語。位置番号が127の倍数か末尾の合計303,104係数について、出力側からの負巡回積と補正後の符号付き応答が全て一致した。速度は未計測である。
+Across 31,473,664 coefficients in 36 tests, final correction wrapped around in 94,466,511 words in total. For all 303,104 coefficients at positions indexed by multiples of 127 or the last position, negacyclic products computed from the output side agreed with signed responses after correction. We have yet to measure speed.

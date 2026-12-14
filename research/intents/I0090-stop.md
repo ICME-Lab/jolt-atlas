@@ -1,10 +1,11 @@
 ---
 id: I0090
 from: [I0084, I0085, I0086, F0186, F0187, F0190, F0200]
+keywords: [EOS, greedy decoding, causal generation, stopping condition]
 ---
 
-# 既知の列から最初の終了までの応答を保証するには
+# How can a known sequence certify the response through its first stop?
 
-入力 ID が P 個、応答が R 個。各位置の貪欲選択と併せて、最後の ID が終了記号、応答内のそれより前の ID は全て終了記号以外と要求する。チャットのプロンプト中にも既に発言の終端があるため、判定するのは応答部分だけである。今回は EOS を 151645 に固定し、他の停止文字列、途中の打切り、確率的サンプリングを扱わない。
+There are P input IDs and R response IDs. In addition to greedy selection at each position, require the last ID to be an end marker and all preceding response IDs to be different from it. Chat prompts already contain turn endings, so apply this test only to the response. Here EOS is fixed at 151645. Other stop strings, truncation and stochastic sampling are outside scope.
 
-[Lean の条件](../Akita/Stopped.lean)。逐次生成が更新するのは毎回一つの位置である。前の全出力はそのまま固定され、次の出力に使う計算は因果的なので、尾部を任意に初期化しても最初の R 個との一致が示せる。終了を含めれば、その直後に生成を続けたという解釈も排除できる。モデルの実行規則を証明しても、出力の事実性は別の問題である。
+See the [conditions in Lean](../Akita/Stopped.lean). Sequential generation updates one position at a time. Earlier outputs stay fixed and the next output depends only on causal computation, so agreement on the first R outputs holds for arbitrary initialization of the tail. Including the stopping condition also rules out interpreting the sequence as continuing immediately afterward. Proving that execution follows the model’s rules leaves the factual accuracy of its outputs as a separate question.

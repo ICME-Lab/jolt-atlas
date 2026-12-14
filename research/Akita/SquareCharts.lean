@@ -9,6 +9,7 @@ namespace Akita.SquareCharts
 /--
 id: F0486
 from: [I0126]
+keywords: [range polynomial, centered square, quadratic extension]
 
 Two base products suffice for a square in the quadratic algebra with u squared equal to two.
 -/
@@ -19,6 +20,7 @@ theorem extensionSquare {R : Type*} [CommRing R] (a b : R) :
 /--
 id: F0487
 from: [I0126, F0486]
+keywords: [range polynomial, centered square, shift constants]
 
 The constants for shifts by half and a quarter are canonical representatives in the selected base field.
 -/
@@ -33,6 +35,7 @@ variable {F : Type*} [Field F]
 /--
 id: F0488
 from: [I0126, F0487]
+keywords: [range polynomial, centered square, binary alphabet]
 
 One centered square suffices for a two-value alphabet.
 -/
@@ -45,6 +48,7 @@ theorem binary (x : F) (h : (2:F) ≠ 0) :
 /--
 id: F0489
 from: [I0126, F0487]
+keywords: [range polynomial, centered square, four-value alphabet]
 
 Two centered squares suffice for the four-value upper digit and limb alphabets.
 -/
@@ -57,6 +61,7 @@ theorem quaternary (x : F) (h : (2:F) ≠ 0) :
 /--
 id: F0490
 from: [I0126, F0487]
+keywords: [range polynomial, centered square, five-way gate]
 
 The five-way chart key test uses two centered squares and one remaining product.
 -/
@@ -69,6 +74,7 @@ theorem quintary (x : F) (h : (2:F) ≠ 0) :
 /--
 id: F0491
 from: [I0126, F0487]
+keywords: [range polynomial, centered square, octal alphabet]
 
 The eight-root signed test is three squares followed by a small linear correction.
 -/
@@ -83,6 +89,7 @@ theorem octal (x : F) (h : (2:F) ≠ 0) :
 /--
 id: F0492
 from: [I0126, F0491]
+keywords: [range polynomial, centered square, product chain]
 
 The former three-product chain represents the same eight roots at arbitrary extension points.
 -/
@@ -101,6 +108,7 @@ def unpack (m v : ℕ) : ℕ × ℕ × ℕ × ℕ :=
 /--
 id: F0493
 from: [I0126]
+keywords: [gate lookup table, interpolation, four-digit address]
 
 Four digits give a collision-free table address for each of the three required alphabets.
 -/
@@ -112,6 +120,7 @@ theorem addresses (m a b c d : ℕ)
 /--
 id: F0494
 from: [I0126, F0493]
+keywords: [gate lookup table, interpolation, branch bit]
 
 A five-way key and one branch bit form one reversible decimal digit.
 -/
@@ -125,6 +134,7 @@ def four (r z a b c d : F) := mix z (mix r a b) (mix r c d)
 /--
 id: F0495
 from: [I0126, F0202]
+keywords: [gate lookup table, interpolation, centering offset]
 
 The offset of four is restored once after the two interpolations, for arbitrary challenges.
 -/
@@ -140,6 +150,7 @@ def lookup (m v : ℕ) (r z : F) (f : ℕ → F) : F :=
 /--
 id: F0496
 from: [I0126, F0493, F0494, F0495]
+keywords: [gate lookup table, interpolation, nonlinear chart]
 
 A table of full chart evaluations per ordered word agrees with applying any chart to the two folded columns.
 -/
@@ -155,6 +166,7 @@ theorem nonlinear (r z : F) (f : F → F → X) (a b c d : ℕ)
 /--
 id: F0497
 from: [I0126, F0496]
+keywords: [gate lookup table, interpolation, endpoint counterexample]
 
 Interpolating a nonlinear chart on raw endpoints can change the evaluation.
 -/
@@ -166,6 +178,7 @@ theorem unsafeInterpolation :
 /--
 id: F0498
 from: [I0126, F0496]
+keywords: [gate lookup table, interpolation, shared storage]
 
 Fourth-power table sizes permit sharing across all 38 panels. Extending the chart table one round further is expensive.
 -/

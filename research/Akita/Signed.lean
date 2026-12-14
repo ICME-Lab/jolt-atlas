@@ -15,6 +15,7 @@ def key (j : Lane) (s : Bool) : Key := if s then ⟨8+j.val, by omega⟩ else �
 /--
 id: F0081
 from: [I0065]
+keywords: [signed selector, lookup, key recovery]
 
 The lane and sign recover the entire key, including both central values.
 -/
@@ -37,6 +38,7 @@ def row (j : Lane) (s : Bool) (i : Lane) : R :=
 /--
 id: F0082
 from: [I0065, F0081]
+keywords: [signed selector, lookup, affine digit]
 
 A digit or packed address is affine in a live signed row.
 -/
@@ -55,6 +57,7 @@ def read (f : Key → R) (y : Lane → R) : R := ∑ j,
 /--
 id: F0083
 from: [I0024, I0065, F0081]
+keywords: [signed selector, lookup, odd and even parts]
 
 The odd and even parts give twice any requested lookup, including width masks.
 -/
@@ -79,6 +82,7 @@ private theorem roots (z : F) (h : z^3 = z) : z = 0 ∨ z = 1 ∨ z = -1 := by
 /--
 id: F0084
 from: [I0020, I0065]
+keywords: [signed selector, lookup, cubic membership]
 
 Cubic membership and the row mass characterize both live keys and empty padding.
 -/
@@ -134,6 +138,7 @@ theorem cubic (hp : 8 < p) (live : Bool) (y : Lane → F) :
 /--
 id: F0085
 from: [I0065, F0084]
+keywords: [signed selector, lookup, quadratic constraints]
 
 A linear row sum replaces the cubic test with quadratics. An independent
 constraint must tie that sum to the very same committed table.
@@ -173,6 +178,7 @@ def physical (g : Key) (u a : Lane) : Fin 1024 := ⟨64*g.val + 8*a.val + u.val,
 /--
 id: F0086
 from: [I0062, I0065, F0077]
+keywords: [signed selector, lookup, lane permutation]
 
 Reorder the three lane bits and three intra-ring row bits without changing capacity.
 -/
@@ -199,6 +205,7 @@ def weight (x : Indices) (r i : Pos) : ℤ :=
 /--
 id: F0087
 from: [I0065, F0079, F0086]
+keywords: [signed selector, lookup, monomial count]
 
 At most sixteen signed monomials per block can reach a fixed output coefficient.
 -/

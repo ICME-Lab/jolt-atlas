@@ -22,6 +22,7 @@ noncomputable def restriction (y : Corner → F) (a : Axis → F) : F[X] :=
 /--
 id: F0096
 from: [I0067, F0083]
+keywords: [lane sum, line restriction, multilinear opening]
 
 Evaluating the cubic on the line only asks for one multilinear opening.
 -/
@@ -40,6 +41,7 @@ theorem evaluate (y : Corner → F) (a : Axis → F) (t : F) :
 /--
 id: F0097
 from: [I0067, F0085, F0096]
+keywords: [lane sum, line restriction, row sum]
 
 The second endpoint of the line represents one eighth of the row sum.
 -/
@@ -60,6 +62,7 @@ theorem endpoints (two : (2:F) ≠ 0) (y : Corner → F) (a : Axis → F) :
 /--
 id: F0098
 from: [I0067, F0096]
+keywords: [lane sum, line restriction, cubic degree]
 
 All three lane coordinates move. Degree three is sufficient for the tie.
 -/
@@ -83,6 +86,7 @@ theorem degree (y : Corner → F) (a : Axis → F) : (restriction y a).natDegree
 /--
 id: F0099
 from: [I0067, F0097, F0098]
+keywords: [lane sum, line restriction, soundness error]
 
 If either endpoint is wrong, at most three fresh line choices can pass
 an exact opening. The claimed polynomial must be fixed before the choice.
@@ -105,6 +109,7 @@ theorem false_end (two : (2:F) ≠ 0) (y : Corner → F) (a : Axis → F)
 /--
 id: F0100
 from: [I0067, F0085]
+keywords: [lane sum, line restriction, missing tie counterexample]
 
 Omitting the tie admits four half entries with a false claimed row sum.
 -/

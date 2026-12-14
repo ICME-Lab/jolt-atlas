@@ -1,49 +1,50 @@
 ---
 id: I0108
 from: [I0009, I0048, I0049, I0094, I0106, I0107, F0034, F0035, F0040, F0041, F0229, F0230, F0311]
+keywords: [affine span, special soundness, claim batching, extraction, grinding loss, Akita]
 ---
 
-# 後から値を抽出する線形検査で、成功した枝の差を使えるか
+# Can a linear check with deferred extraction use differences between successful branches?
 
-## 何が既知か
+## What is known?
 
-[Akita の主張集約の説明](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/transcript.md#the-loss-of-a-claim-batching-challenge)は、N 個の独立な体の係数に対し、1本の基準と各座標を単独で変えた N 本を使う。対応する[係数の実装](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-params/src/transcript_grinding.rs#L939-L950)は N/q を使う。[以前の検討](I0049-source.md)で、基準を共有せず座標ごとに2本を取ると 1/q を超える密度で十分だが最大2N本になった。
+[Akita’s claim batching discussion](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/transcript.md#the-loss-of-a-claim-batching-challenge) uses one reference branch and N branches changing one coordinate each for N independent field coefficients. The corresponding [coefficient implementation](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-params/src/transcript_grinding.rs#L939-L950) uses N/q. In an [earlier investigation](I0049-source.md), taking two branches per coordinate without a shared reference made density above 1/q sufficient but required up to 2N branches.
 
-[Attema ら §1.3.1](https://link.springer.com/article/10.1007/s00145-025-09569-y)の Γ-special soundness は、線形写像の原像をまとめて示すとき、成功した係数が空間を張ればよいとする。線形独立な成功 N 本と、空間を張れない集合の密度の上限 1/q が得られる。これは既知の手法である。ここで調べるのは、LLM の途中の主張に以前の式の誤差が残り、かつ各応答の先まで進まないと値が抽出できない場合である。
+The Γ-special soundness of [Attema et al. §1.3.1](https://link.springer.com/article/10.1007/s00145-025-09569-y) requires only that successful coefficients span the space when jointly proving preimages of linear maps. This gives N linearly independent successes and an upper density bound of 1/q for nonspanning sets. This is a known technique. Here we study intermediate LLM claims carrying errors from earlier equations when extraction requires proceeding beyond each response.
 
-## 応用する式
+## Equation of interest
 
-[ゲートの帰着](I0094-mlp.md)では10座標を選んだ後に、28層の3区画ずつ計84個の down の仮の値を渡す。新しい係数 η を選ぶ前に仮値は固定される。以後の枝から対象の表 w が抽出でき、枝の検査を逆向きに通すと
+After selecting 10 coordinates, the [gate reduction](I0094-mlp.md) supplies 84 provisional down values for three tiles in each of 28 layers. Fix them before choosing fresh coefficients η. Assume that later branches allow extraction of the target table w and that working backward through the branch checks gives
 
 `c(w) + Σᵢ ηᵢ δᵢ(w) = 0`
 
-が成立すると仮定する。δ は仮値と実際の評価の差、c はそれまでの誤差と仮値の代入で生じる項。η は新たに選ぶので c の中には現れない。重みを登録者が公開し、その評価を既に確定できる側と、オンラインの桁を後で取り出す側は区別する。
+Here δ is the difference between provisional and actual evaluations, and c includes previous errors and terms arising from substituting provisional values. The fresh η does not occur in c. Distinguish weights published by the registrant whose evaluations can already be fixed from online digits extracted later.
 
-この式に対する仮説は、任意の成功を基準に取り、他の成功との差が体上で全空間を張れば、同じ表に関する全ての δ と c を確定できることである。抽出値が揃わない場合は、共通に拘束した像と異なる二つの値を示すところまで分ける。単なる証明のバイト列の違いや、同じ数の符号表現の違いは衝突と呼べない。
+Our hypothesis for this equation is that if differences from any reference success to other successes span the whole space over the field, we can determine all δ and c for the same table. If extractions disagree, treat obtaining two distinct values with a common bound image as a separate outcome. Differences in proof bytes alone or signed representations of the same number do not constitute a collision.
 
-疎な環の乱数にはこの変更を行わない。密な係数で逆行列を掛けても、短い分母、作用素ノルム、格子の核に必要な上界は保存されない。累乗で選んだ係数列も一様なベクトルではない。
+We leave sparse ring challenges unchanged. Multiplication by an inverse matrix of dense coefficients fails to preserve short denominators, operator norms and bounds needed for the lattice kernel. Coefficient sequences selected as powers also differ from uniformly sampled vectors.
 
-## 条件付きで得た結論
+## Conditional conclusions
 
-[Lean](../Akita/AffineBatch.lean) で以下を確認した。体の大きさを q、係数の個数を N とする。
+We checked the following in [Lean](../Akita/AffineBatch.lean). Let q be the field size and N the number of coefficients.
 
-1. 成功した係数の集合 S が全体の 1/q を超えれば、どの成功 a を基準にしても差 η−a は全空間を張る。[F0040](../Akita/Dense.lean) により各軸に沿った2点が S にあり、その軸の方向を基準からの差の引き算で作れるためである。ここで全ての軸の組を実際に集める必要はない。Mathlib の `exists_linearIndependent` を使うと、差からちょうど N 本の基底を選べる。
-2. まだ張っていない部分空間に次の差が入る係数は、全係数のうち高々 1/q。適応的に選んだ部分空間についても、次に一様な係数を引く前に確定していればよい。したがって成功率 p が試行を通じて同じなら、次に有用な成功を得る確率は少なくとも p−1/q である。密度がわずかに超えるだけでは、それを短時間で探せるとは言えない。
-3. 全ての成功で共通の像が認証され、各続きの抽出結果が式を満たすなら、基準と選んだ N 本について二つの場合に分かれる。異なる抽出結果なら同じ像に対する異なる値の組が得られる。同じなら基準の式を各式から引いて δ=0 を得る。基準の式に戻して c=0 も得る。最初から δ が分かっているとは仮定していない。
-4. 密度がちょうど 1/q の場合、1次元の式 −1+η=0 に対し成功は η=1 だけ。これは線形空間を張っても差は0であり、誤った定数項を見落とす。逆に3元体の2次元で (0,0)、(0,1)、(1,2)、(2,2) は密度 4/9。どの点も縦と横の両方に相手を持たないが、最初の3点で係数も定数も確定する。
+1. If the set S of successful coefficients occupies more than 1/q of the space, differences η−a span the entire space for any reference success a. By [F0040](../Akita/Dense.lean), S contains two points along each axis, and subtracting their differences from the reference yields that axis direction. We need not actually collect pairs for every axis. Mathlib’s `exists_linearIndependent` selects exactly N differences forming a basis.
+2. At most 1/q of all coefficients produce a next difference inside a proper subspace already spanned. The subspace may be chosen adaptively provided it is fixed before the next uniform coefficient draw. Thus if success probability p stays constant across trials, the probability of a useful next success is at least p−1/q. Density barely above the threshold offers no guarantee of finding one quickly.
+3. Suppose all successes authenticate a common image and each continuation’s extraction satisfies the equation. For the reference and N selected successes there are two cases. Distinct extractions give two distinct values for the same image. For identical extractions, subtract the reference equation from each equation to get δ=0. Returning to the reference equation gives c=0 too. We have not assumed prior knowledge of δ.
+4. At density exactly 1/q, the one-dimensional equation −1+η=0 succeeds only at η=1. This spans the linear space but its difference is 0, missing the erroneous constant term. Conversely, in dimension two over the three-element field, (0,0), (0,1), (1,2), (2,2) have density 4/9. No point has partners both vertically and horizontally, yet the first three determine the coefficients and constant.
 
-|条件|抽出に使う成功の本数|存在を保証する十分な密度|
+|Condition|Successful branches for extraction|Sufficient density for existence|
 |---|---:|---:|
-|共通の基準から1座標ずつ変更|N+1|N/q 超|
-|各座標で個別の2点|最大2N|1/q 超|
-|独立な差を使用、体の線形式に限定|N+1|1/q 超|
+|Change one coordinate at a time from a common reference|N+1|Above N/q|
+|Separate pair for each coordinate|At most 2N|Above 1/q|
+|Independent differences, limited to linear equations over a field|N+1|Above 1/q|
 
-84個の仮の値で必要な成功は基準を含む85本。受け取った記録を1回確認する通常の検証器はこの手続きを実行しない。抽出器が使える記録の形についての結果である。
+For 84 provisional values, 85 successes including the reference suffice. The ordinary verifier checking a received transcript once does not execute this procedure. The result concerns the shape of transcripts available to an extractor.
 
-## Akita への影響
+## Implications for Akita
 
-[Akita の論文](https://opencryptology.org/2026/1983/text)の §3.8、§10 は座標別の枝と入れ子の補間木を使う。ここでの独立な差をそのまま代入できる定理ではない。各成功から下流の証人を抽出する費用、異なる証人から短い核を得る条件、木全体の複数段の合成、枝ごとの問い合わせ費用、非対話化を示す必要がある。特に一つの抽選を変えると他の依頼の枝も変わる。[I0107](I0107-attempts.md) の理想化した木に実装が従うことも未証明である。
+Sections 3.8 and 10 of the [Akita paper](https://opencryptology.org/2026/1983/text) use coordinate-specific branches and nested interpolation trees. Their theorems do not allow direct substitution of these independent differences. We must establish the cost of extracting downstream witnesses from each success, conditions for obtaining a short kernel vector from distinct witnesses, multistage composition across the tree, per-branch query costs and noninteractive conversion. In particular, changing one draw changes the other request’s branch too. Conformance of the implementation to the idealized tree in [I0107](I0107-attempts.md) remains unproved.
 
-[現行の追加作業の規則](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/specs/grinding-nonce-encoding.md#claim-batching-sites)は、抽選ごとに L·2ᵇ ≤ q·2ᵍ を満たすよう g を選ぶ。b はその抽選の目標、L は抽出の損失係数。q=(2⁶⁴−59)²。52群の各1多項式に対する抽選で b=128 なら L=52 で g=6、仮に L=1 まで示せても g=1。b=120 なら L=52 でも g=0 である。
+The [current additional work rule](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/specs/grinding-nonce-encoding.md#claim-batching-sites) selects g per draw to satisfy L·2ᵇ ≤ q·2ᵍ. Here b is the target for that draw, L the extraction loss factor and q=(2⁶⁴−59)². For a draw covering one polynomial in each of 52 groups with b=128, L=52 gives g=6. Even proving L=1 would give g=1. For b=120, even L=52 gives g=0.
 
-一方、依頼の式をまとめる係数は日本語で 28×12+149+11+1+4+1+9×21=691 個、英語で689個。同じ価格付けを仮定した場合、b=120 なら L=691 で g=2、L=1 で g=0 になる。実装にはこのアプリケーション側の追加作業を導入していない。いずれも計算例であって、現行の安全性の変更ではない。重みの走査や桁の開示は減らない。ここで扱った数十回程度のハッシュの差を、推論証明全体の大幅な高速化の根拠にしない。
+Meanwhile the coefficients batching request equations number 28×12+149+11+1+4+1+9×21=691 for Japanese and 689 for English. Assuming the same pricing at b=120, L=691 gives g=2 and L=1 gives g=0. The implementation introduces no such application-side extra work. These calculations illustrate possibilities without changing current security. They save no weight scans or digit openings. A difference of a few dozen hashes here provides no basis for claiming a major speedup of inference proving overall.

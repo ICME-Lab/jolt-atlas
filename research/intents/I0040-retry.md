@@ -1,14 +1,15 @@
 ---
 id: I0040
 from: [I0009, I0031, F0010, F0011]
+keywords: [response shortness, retries, information lower bound, witness-dependent rejection, collisions]
 ---
 
-# 応答の短さによる再抽選は情報量の下界にどう影響するか
+# How does resampling for response shortness affect the lower bound on information?
 
-直積上での成功率の下界を、証人に依存するノルム検査を通った抽選だけの成功率には移せない。再抽選中も固定した情報からしか計算しない場合と、元の表を再生成できる場合を分ける。受理した一回の応答だけを正しく作ればよい場合に、候補数と保存量にどのような関係があるか。
+A lower bound on success probability over a Cartesian product need not carry over to draws that pass a witness-dependent norm check. Distinguish retries computed solely from fixed information from retries that can regenerate the original table. If only one accepted response needs to be correct, how does the number of candidates relate to storage?
 
-## 結果
+## Results
 
-[再抽選の計数](../Akita/Retry.lean)では、各座標に q 通りの選択肢があり、異なる値の差が可逆とする。独立な k 回分の候補を全て見て、保持状態と候補だけから一つ選べる。全ての入力で正しい応答を得る確率が (1 + k/q)/2 を超えるなら、保持状態から元の情報を復元できる必要がある。選んだ回の番号を残して衝突を数えると、確率の上限が k 倍にしかならないためである。
+The [retry count](../Akita/Retry.lean) assumes q choices per coordinate with invertible differences between distinct values. After seeing all k independently drawn candidates, we may select one using only the retained state and the candidates. If the probability of obtaining a correct response exceeds (1 + k/q)/2 for every input, the retained state must allow recovery of the original information. Keeping the index of the chosen trial when counting collisions increases the probability bound by at most a factor of k.
 
-分母は失敗した試行列も含む。入力の一部だけを扱える場合、抽選後に別の記憶領域を読める場合、元の入力から再生成できる場合には、その制約や追加情報を保持状態の定義に反映する。GPU 上に展開した表をそのまま残す必要性は導けない。
+The denominator includes sequences of failed trials. If only a subset of inputs is supported, other memory can be read after the draw, or values can be regenerated from the original input, reflect those restrictions or additional information in the definition of retained state. This does not imply that the expanded table must remain on the GPU as is.

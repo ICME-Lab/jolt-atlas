@@ -1,33 +1,34 @@
 ---
 id: I0113
 from: [I0001, I0017, I0103, I0104, I0105, I0106, I0111, I0112, F0301, F0356, F0362, F0367, F0378]
+keywords: [batch opening, independent verification, shared row reduction, Akita groups, client paths]
 ---
 
-# 依頼ごとの独立検証を保ちながら2件分を3群で開けるか
+# Can three groups open two requests while retaining independent verification per request?
 
-[I0106](I0106-pair.md) では、[Zhang らの検証者ごとの経路](https://www.usenix.org/system/files/sec22-zhang-jiaheng.pdf#page=10)と [FlashProve の重みの共有](https://assets.claude.com/8e1d181a83015078581c92d896757041713f0160.pdf#page=14)を出発点に、2件の依頼の間で行縮約と開示を共有した。[Jolt が使う同一点での列の開示](https://jolt.a16zcrypto.com/how/akita.html)を合わせると、共通点の重み36列と、依頼ごとに点が異なる桁7列ずつで済むかを確かめる。
+[I0106](I0106-pair.md) shared row reduction and opening across two requests, building on [Zhang et al.’s per-verifier paths](https://www.usenix.org/system/files/sec22-zhang-jiaheng.pdf#page=10) and [FlashProve’s weight sharing](https://assets.claude.com/8e1d181a83015078581c92d896757041713f0160.pdf#page=14). Combined with [Jolt’s column opening at a common point](https://jolt.a16zcrypto.com/how/akita.html), we test whether 36 weight columns at a shared point and 7 digit columns per request at distinct points suffice.
 
-先に全列にコミットしてから、入力行の10座標と主検査の先頭14座標だけを共有する。特に各層の down の3区画の係数は依頼ごとに決める。10個目の列座標を受け取ると各層の16区画のうち最後だけを捨てられる。係数と重みの両方で同じ写像を使う条件は [F0362 と F0364](../Akita/Columns.lean) による。残るタイルの4座標を決める前に、84個の置換値をそれぞれ拘束する。この順序なら2件が同じ重みに違う係数を与えても、両者の式を別々に検査できる。
+Commit to all columns first, then share only the 10 input row coordinates and first 14 main check coordinates. In particular, determine coefficients for the 3 down tiles in each layer separately per request. After receiving the 10th column coordinate, discard only the last of each layer’s 16 tiles. [F0362 and F0364](../Akita/Columns.lean) give conditions for applying the same map to coefficients and weights. Bind each request’s 84 replacement values before determining the remaining 4 tile coordinates. This order allows separate checks of both equations even when the requests assign different coefficients to the same weights.
 
-7枚の同一点での評価は1個のコミットメントに収める。相手の7個の値や10個の末尾座標は省けない。相手の経路だけを受け取った検証者が自分の入力に対する推論を検証できることと、全依頼に対する公開監査や秘匿は分けて考える。公開順を交換した場合と両方が同一内容の場合にも、各立場で検証できるかを調べる。
+One commitment covers evaluations of 7 tables at one point. The other party’s 7 values and 10 trailing coordinates remain necessary. A verifier who receives only the other party’s path for that side should be able to verify inference on their own input. Public auditing of all requests and hiding are separate questions. We also test verification from both sides with reversed public order and identical contents.
 
-## 実際の2件での検査
+## Checks on two actual requests
 
-共通の重みの点は行10軸、列10軸とタイル4軸を使う。自然な順番で点と値を復元する規則は [F0301](../Akita/Clients.lean) を再利用する。Akita のカタログに合わせる座標の並べ替えは、本人と相手の値を公開順に置いた後で行う。左の桁の群はパッキング3軸と位置10軸、右の桁の群は1軸と12軸で、どちらも途中の13軸を再利用できる。左右はカタログによって区別されるため、内容を入れ替えるときも先にスロットを決めてからやり直す。
+The common weight point uses 10 row axes, 10 column axes and 4 tile axes. We reuse [F0301](../Akita/Clients.lean) to recover points and values in natural order. Arrange both parties’ values in public order before permuting coordinates to match the Akita catalog. The left digit group uses 3 packing and 10 position axes, the right group 1 and 12 respectively. Both can reuse the middle 13 axes. Because the catalog distinguishes left and right, swapping contents requires assigning slots first and rerunning.
 
-|同じ日本語と英語の依頼|個別の2群を2回|共通の3群を1回|
+|Same Japanese and English requests|Two separate openings of 2 groups each|One shared opening of 3 groups|
 |---|---:|---:|
-|重みの行縮約、重みの応答、Akita の開示の各回数|2|1|
-|根の出力係数数|79,347,712|45,721,600|
-|部分評価の拡大体要素数|88,064|65,536|
-|重複を省いて保存した証明本体 B|167,634|94,683|
-|両者がそれぞれ受け取る証明本体の合計 B|167,634|170,230|
-|公開補助値の合計 B|18,470,272|18,470,272|
+|Calls each to weight row reduction, weight response and Akita opening|2|1|
+|Root output coefficients|79,347,712|45,721,600|
+|Extension-field elements in partial evaluations|88,064|65,536|
+|Proof body stored without duplication B|167,634|94,683|
+|Total proof bodies delivered to both parties B|167,634|170,230|
+|Total public auxiliary values B|18,470,272|18,470,272|
 
-[バイト数の内訳](../../bench/akita-opening-chain/results/qwen3-fold/bundle.csv)で共通の開示は75,035 B、両方の桁のコミットメントは計512 B。本人の帰着8,496 Bのほか、相手側の要約25個、末尾10座標と7個の値で1,072 Bが要る。各利用者の証明本体は85,115 Bである。モデルの定数、登録、カタログ、公開入力は別に数えた。保存量の節約が配信量の節約になるとは限らない。
+In the [byte breakdown](../../bench/akita-opening-chain/results/qwen3-fold/bundle.csv) the shared opening takes 75,035 B and both digit commitments total 512 B. Each party needs its own 8,496 B reduction plus 1,072 B for the other party’s 25 summaries, 10 trailing coordinates and 7 values. Each user’s proof body takes 85,115 B. Model constants, registration, catalog and public inputs count separately. Storage savings need not reduce delivery volume.
 
-日本語と英語の入力で参照した区画の和集合は13枚だった。残る556枚の GPU 行縮約を1回行い、重みを14回共有して縮約した。50個の部分評価の全座標と、共通の重みに対する GPU Fold の全座標を Akita の標準計算と照合した。桁の帰着は依頼ごとに実行した。行分割と展開時点を変更し、標準の Fold で作り直した場合も各ファイルが一致した。
+The union of tiles referenced by the Japanese and English inputs contained 13 tiles. We performed GPU row reduction once on the remaining 556 tiles and shared weights across 14 reduction rounds. We checked every coordinate of 50 partial evaluations and every coordinate of the shared GPU weight Fold against standard Akita computation. Digit reduction ran separately per request. Each file still matched after changing row splitting and expansion timing and regenerating with standard Fold.
 
-[配布例](../../bench/akita-opening-chain/results/qwen3-fold/bundle.tar.xz)の各検証者は9ファイルだけで受理した。位置や相手側の要約、本人と相手のコミットメント、末尾の点、評価、各トークン、長さなどの変更を左180件、右179件拒否した。英語を先頭にした別の証明と、日本語を両方にした別の証明も検証した。元の順序を含めて、相手の検証経路との交換は6件全て拒否した。誤った埋め込みを含む入力、短い相手の入力から新たに生成しようとした場合は開示を出す前に失敗した。
+Each verifier in the [distribution example](../../bench/akita-opening-chain/results/qwen3-fold/bundle.tar.xz) accepted using only 9 files. They rejected 180 changes on the left and 179 on the right, covering position, the other party’s summaries, both parties’ commitments, trailing points, evaluations, individual tokens, lengths and more. We also verified separate proofs with English first and with Japanese on both sides. Including the original order, swapping verification paths with the other party failed in all 6 cases. Attempts to regenerate from an input with an incorrect embedding or a short peer input failed before producing an opening.
 
-1件の計算が完了するまで2件を同期させるので、待ち時間や一時的に同時に保持する桁表の費用は残る。同じ点で評価できるという数学的な条件と、同時に2件が届くかという運用条件は異なる。元の [I0106](I0106-pair.md) と同様、各人の単独検証はシステム全体の非対話化や秘匿の安全性証明を与えない。
+Synchronizing both requests until a computation finishes retains waiting costs and the temporary cost of holding digit tables simultaneously. The mathematical condition of evaluation at a common point is distinct from the operational question of simultaneous arrivals. As in [I0106](I0106-pair.md), individual verification provides no security proof for system-wide noninteractive conversion or hiding.

@@ -1,10 +1,11 @@
 ---
 id: I0055
 from: [I0009, I0013, I0037, I0052, I0053, I0054, F0005, F0038, F0051]
+keywords: [sparse corrections, Q10, Fold witness, linear substitution, response shortness]
 ---
 
-# 例外だけを使ってFold後の証人を短くできるか
+# Can we shorten the witness after Fold using only exceptions?
 
-固定モデルで Q10 重みの上位補正が必要な位置だけを登録する。その座標の情報を次の証人に持ち越し、乱数による疎なシフトの和を、元の応答を使う全ての線形式の中で復元する。証明者が正しい補正値を選ぶとは仮定せず、許す全ての証人で応答の短さを満たせる配置を探す。
+For a fixed model, register only positions requiring high-digit corrections to Q10 weights. Carry information about those coordinates into the next witness and reconstruct the sum of random sparse shifts inside every linear expression using the original response. Without assuming the prover chooses correct corrections, seek a layout that guarantees response shortness for every admissible witness.
 
-ここには別々の目的がある。圧縮された証人から元の応答を計算できれば、検査式の代入には足りる。応答しか残さず補正そのものを復元する場合には、取り得る補正集合の上で単射であることが必要になる。位置の公開と拘束、検証者の係数評価、再帰での桁幅とメモリを費用に含める。
+There are two distinct goals. Computing the original response from a compressed witness suffices for substitution into the check equations. Recovering the corrections themselves from the response alone requires injectivity over the set of possible corrections. Include the costs of disclosing and binding positions, the verifier's coefficient evaluations, and digit widths and memory in recursion.

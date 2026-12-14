@@ -1,35 +1,36 @@
 ---
 id: I0065
 from: [I0019, I0020, I0024, I0052, I0060, I0062, F0069, F0079]
+keywords: [signed monomials, 4-bit digits, lookup addresses, ternary constraints, subring layout, LUT]
 ---
 
-# LLMの4 bit桁をAkitaの符号付き単項式で表せるか
+# Can signed Akita monomials represent 4-bit LLM digits?
 
-丸め残差の各桁や Lookup のアドレス d を、8個のうち1個だけが ±1 の行 Y で表す。位置 j を0から7とし、d = 8 + j のとき Yⱼ = 1、d = 7 − j のとき Yⱼ = −1 とする。例えば d が 0、7、8、15 のとき、同じ位置7または0で符号を変えるだけで区別できる。未使用行は全て0とする。
+Represent each rounding residual digit or lookup address d by a row Y with exactly 1 of 8 entries equal to ±1 and the rest zero. For position j from 0 to 7, set Yⱼ = 1 for d = 8 + j and Yⱼ = −1 for d = 7 − j. For instance, d values 0, 7, 8, 15 can be distinguished using only a change of sign at the same position 7 or 0 for each pair. Set all unused rows to zero.
 
-[証明](../Akita/Signed.lean)で次を確かめた。
+The [proof](../Akita/Signed.lean) verifies the following properties.
 
-- 16個の鍵と位置・符号の組は一対一に対応する。非零数を増やさず、格納する係数はAkitaの基数8の1桁に収まる。
-- 使用中の行では 2d = 15 + Σⱼ (2j+1)Yⱼ となる。パディングを含む場合の定数項は 15 × live。アドレスの再合成も同じ線形式を桁ごとに重み付けして足せばよい。
-- 任意の16項の表 f に対しても次の恒等式が成立する。桁幅が4 bit未満なら、許されない鍵で1となる f を使えばよい。右辺は未使用行で0。奇標数では2で割れる。
+- The 16 keys correspond bijectively to position and sign pairs. The nonzero count stays unchanged and the stored coefficient fits in 1 Akita radix-8 digit.
+- On active rows, 2d = 15 + Σⱼ (2j+1)Yⱼ. Including padding gives constant term 15 × live. To reconstruct addresses, weight and sum this same linear expression across digits.
+- The following identity holds for any 16-entry table f. For digits narrower than 4 bits, use f equal to 1 on forbidden keys. The right-hand side is 0 on unused rows. In odd characteristic we can divide by 2.
 
 ```
 2 f(d) = Σⱼ ((f(8+j) − f(7−j)) Yⱼ + (f(8+j) + f(7−j)) Yⱼ²)
 ```
 
-## 正しい入力集合を拘束する
+## Constraining the valid input set
 
-標数が8より大きい体、公開 live ∈ {0,1} で、次のどちらかを全行に課せば正しい行とちょうど一致する。
+Over a field of characteristic greater than 8 with public live ∈ {0,1}, either of the following systems imposed on all rows characterizes exactly the valid rows.
 
-1. 各位置で Yⱼ³ = Yⱼ、各行で Σⱼ Yⱼ² = live。
-2. 行和 T = Σⱼ Yⱼ を使い、各位置で Yⱼ² = T Yⱼ、各行で Σⱼ Yⱼ² = live。
+1. Require Yⱼ³ = Yⱼ at each position and Σⱼ Yⱼ² = live in each row.
+2. Use the row sum T = Σⱼ Yⱼ and require Yⱼ² = T Yⱼ at each position and Σⱼ Yⱼ² = live in each row.
 
-後者では T² = live。T が0なら全て0であり、T が非零なら各非零項が T に等しい。T の値は同じ表の行和に必ず拘束する。これとは別に、正しいアドレスや演算結果に結び付ける既存の主張が必要である。
+In the second system T² = live. If T is 0 then all entries vanish. If T is nonzero then each nonzero entry equals T. Always bind T to the row sum of the same table. We also need the existing claims tying the row to the correct address or operation result.
 
-## 部分環との対応
+## Mapping to the subring
 
-[16択の配置](I0062-selector-orbit.md)を8択に変える。1環の128組を 8g + u とし、係数位置は 64g + 8j + u とする。g は0から15、j と u は0から7。これは全単射で、U = X⁸ による一つの出力係数の計算に関係する位置は高々16個。絶対値は1以下。符号と負巡回の反転は両方とも加算時に扱える。
+Change the [16-choice layout](I0062-selector-orbit.md) to 8 choices. Index the 128 groups per ring by 8g + u and use coefficient position 64g + 8j + u, with g from 0 to 15 and j and u from 0 to 7. This is bijective. At most 16 positions contribute to one output coefficient under U = X⁸. Their absolute values are at most 1. Addition can handle both the sign and the negacyclic reversal.
 
-[既存の One-hot 処理](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-cpu-backend/src/sources/onehot/decompose_fold.rs)は連続位置と正の単項式を想定している。新しく必要なのは、コミットメント、応答、部分評価、開示点の置換で同一の符号・位置規則を使うこと。入力の非零数は元と同じであり、1桁1バイトの索引列の保存量も書式のままなら減らない。縮むのは展開したときの表の長さと、それに由来する証明作業である。
+The [existing one-hot implementation](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-cpu-backend/src/sources/onehot/decompose_fold.rs) assumes consecutive positions and positive monomials. Commitments, responses, partial evaluations, and the opening point permutation must use the same new sign and position rules. The input nonzero count stays unchanged, and keeping the index format at 1 byte per digit saves no index storage. The savings come from the shorter expanded table and the resulting reduction in proving work.
 
-この単射は1行の符号化に対するもの。複数の行をランダムに混ぜた後から全ての鍵を復元できるという主張は含まない。
+Injectivity here concerns the encoding of 1 row. It makes no claim that all keys can be recovered after randomly mixing multiple rows.

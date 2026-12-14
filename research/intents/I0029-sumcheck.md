@@ -1,8 +1,9 @@
 ---
 id: I0029
 from: [I0007, I0009, I0013]
+keywords: [sumcheck, Akita, inference, variable order, shared scans]
 ---
 
-# 推論とAkitaのSumcheckを接続して走査を共有できるか
+# Can we connect the inference and Akita sumchecks to share scans?
 
-検討案15。一方の終端主張を他方の始点で使える条件を、体、変数順、次数、乱数、先に拘束する対象の順に照合する。
+Proposal 15. Determine when the terminal claim of one can serve as the initial claim of the other. Check the field, variable order, degree, randomness, and what must be bound in advance, in that order.

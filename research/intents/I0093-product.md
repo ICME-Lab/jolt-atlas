@@ -1,12 +1,13 @@
 ---
 id: I0093
 from: [I0021, I0027, I0087, I0089, I0092, F0058, F0192, F0197]
+keywords: [quantized multiplication, rounding carry, low digits, SiLU, MLP]
 ---
 
-# 量子化した積の丸めが正しいことを短い繰り上がりで検査できるか
+# Can a short carry verify rounding of a quantized product?
 
-[7セルの式](I0092-seven.md)の出力を A、up の符号付き20 bit値を U とする。U+2¹⁹ を下から八進6桁と最上位2 bitで表す。A·U を16で割って丸める。下位の差 z∈[−8,7] を渡すだけでは、体上の (A·U−z)/16 が整数であることを示せない。
+Let A be the output of the [seven-cell formula](I0092-seven.md) and U the signed 20-bit up value. Represent U+2¹⁹ with six octal digits from the low end and two top bits. Divide A·U by 16 and round. Sending only the low difference z∈[−8,7] cannot establish that the field expression (A·U−z)/16 represents an integer quotient.
 
-U の下位2桁を u、A の短い代表を A₀=(1−s)((L mod 16)+a)−D とする。L mod 16 は10個の定数を先に変換してから補間する。A−A₀ と U−u はともに16の倍数。u は0…63、A₀ は−4…78。従って小さな繰り上がり t を使って A₀u=16t+z を整数として検査できる。t+64 を3桁、z+8 を2桁にする。
+Let u be the low two digits of U and take the short representative A₀=(1−s)((L mod 16)+a)−D for A. For L mod 16, reduce the 10 constants first and then interpolate. Both A−A₀ and U−u are multiples of 16. Since u ranges over 0…63 and A₀ over −4…78, we can check A₀u=16t+z over the integers using a small carry t. Encode t+64 in three digits and z+8 in two.
 
-このとき下流が使う J=(A·U−z)/16 は正しく丸めた積として読める。A と U の証明された値域により J の30 bit検査を省ける。G と A が7セル、U が7セル、積が5セルの合計19セル。J 自体の保存は要らない。式の局所的な正しさは [Gate](../Akita/Gate.lean)に置く。
+Downstream operations can then read J=(A·U−z)/16 as the correctly rounded product. The proved ranges for A and U let us omit the 30-bit check for J. G and A share seven cells, U uses seven and the product uses five for 19 cells in total. There is no need to store J itself. [Gate](../Akita/Gate.lean) contains the local correctness argument.

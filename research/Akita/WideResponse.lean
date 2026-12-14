@@ -12,6 +12,7 @@ def fits (m r : ℤ) : Prop :=
 /--
 id: F0450
 from: [I0121, I0122]
+keywords: [wide response, packed accumulation, digit diameter]
 
 The exact maximum difference of two centered digits is attained at opposite endpoints.
 -/
@@ -28,6 +29,7 @@ theorem diameter (m r : ℤ) (hm : 0 < m) : fits m r ↔ 2*m-1 ≤ r := by
 /--
 id: F0451
 from: [I0121, F0450]
+keywords: [wide response, packed accumulation, octal limit]
 
 Among the four candidate alphabets only octal fits the original outer difference bound.
 -/
@@ -39,6 +41,7 @@ theorem fixedLimit (b : ℕ) (l : 3 ≤ b) (h : b ≤ 6) :
 /--
 id: F0452
 from: [I0122, F0387]
+keywords: [wide response, packed accumulation, 192 blocks]
 
 A partial sum of at most 192 blocks is short when each block has absolute mass 31.
 -/
@@ -52,6 +55,7 @@ theorem wider {B : Type*} (s : Finset B) (x : B → ℤ) (size : s.card ≤ 192)
 /--
 id: F0453
 from: [I0122, F0390, F0452]
+keywords: [wide response, packed accumulation, decoding bias]
 
 The expanded bound permits exact recovery and the decoding bias fits signed 32 bits.
 -/
@@ -66,6 +70,7 @@ theorem recover (x y : ℤ) (hx : |x| ≤ 23808) (hy : |y| ≤ 23808) :
 /--
 id: F0454
 from: [I0122, F0452, F0453]
+keywords: [wide response, packed accumulation, paired result]
 
 Packed accumulation of the widened batch returns the two intended signed sums.
 -/
@@ -81,6 +86,7 @@ theorem response {B : Type*} (T : Finset B) (cap : T.card ≤ 192)
 /--
 id: F0455
 from: [I0122, F0388, F0454]
+keywords: [wide response, packed accumulation, mass requirement]
 
 The old cap is insufficient and the worst-case mass of the shorter subring would break recovery.
 -/
@@ -95,6 +101,7 @@ def layout (h p blocks : ℕ) : Prop :=
 /--
 id: F0456
 from: [I0122, F0389]
+keywords: [wide response, packed accumulation, slab extent]
 
 All new digit layouts preserve the extent of the input slab and halve or retain the output size.
 -/
@@ -107,6 +114,7 @@ theorem extents (h p blocks : ℕ) (ok : layout h p blocks) :
 /--
 id: F0457
 from: [I0122, F0392, F0456]
+keywords: [wide response, packed accumulation, adjacent lanes]
 
 Adjacent lanes move together for each retained and new 128-coefficient geometry.
 -/

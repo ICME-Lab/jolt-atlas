@@ -1,10 +1,11 @@
 ---
 id: I0039
 from: [I0011, I0012, I0023, F0001, F0003, F0005, F0009]
+keywords: [partial evaluation, Fold response, additive maps, challenge ring, retained state]
 ---
 
-# 部分評価と一つの応答を合わせると、後続のどの読み出しが可能か
+# Which later reads can a partial evaluation and one response support together?
 
-単一グループの一つの開示を考える。ブロック i の元の桁を xᵢ とし、部分評価と内側の像を H(xᵢ) とする。ここでは H はチャレンジ環上の共通線形写像と仮定する。残す状態は各 H(xᵢ) と z = Σ cᵢ xᵢ とする。対象は再構成した値で、別途保持する桁や圧縮情報が追加の区別を与える場合はその分を含め直す。
+Consider one opening for a single group. Let xᵢ denote the original digits of block i and H(xᵢ) its partial evaluation and inner image. Assume H is a common linear map over the challenge ring. Retain each H(xᵢ) and z = Σ cᵢ xᵢ. We consider reconstructed values. If separately retained digits or compression data allow further distinctions, include that information in the analysis.
 
-後続の読み出し Σ Lᵢ(xᵢ) を決定できる条件を、H が消した方向だけで書けるか。列別の読み出しのように Lᵢ は加法的でもチャレンジ環上で線形とは限らない。同じ写像を全ブロックで個別に読み直す場合には必要な追加情報量まで求めたい。
+Can we express the condition for determining a later read Σ Lᵢ(xᵢ) solely in terms of the directions H annihilates? As with columnwise reads, Lᵢ may be additive without being linear over the challenge ring. When rereading the same map separately for every block, we also want to determine how much additional information is necessary.

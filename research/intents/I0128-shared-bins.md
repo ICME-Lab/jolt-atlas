@@ -1,33 +1,34 @@
 ---
 id: I0128
 from: [I0001, I0088, I0101, I0102, I0104, I0117, I0118, I0124, I0126, I0127, F0406, F0414, F0430]
+keywords: [split-eq, shared histograms, mirror symmetry, delayed modular reduction, digit sumcheck, gate aggregation]
 ---
 
-# 下位桁とゲートの先頭2ラウンドの集計でどこまで計算を共有できるか
+# How much aggregation can low digits and gates share in the first two rounds?
 
-[I0127](I0127-long-reply.md)の長い応答では、24変数の3ビット多項式が270本必要になる。下位桁 D の156本について、4個ずつの語を鏡像でまとめると2,048種類になる。1本の表には2²²個の語があり、各語に同じ点 τ に依存する係数を掛ける。各ゲート H では区画内に2¹⁶個の語がある。
+The long response in [I0127](I0127-long-reply.md) requires 270 polynomials of 24 variables with 3-bit digits. For the 156 low-digit D polynomials, grouping four-digit words by reflection gives 2,048 classes. Each table contains 2²² words, each multiplied by a coefficient depending on the same point τ. Each gate H has 2¹⁶ words per tile.
 
-[Jolt の split-eq](https://jolt.a16zcrypto.com/how/optimizations/eq.html)と[Dao ら §6](https://cs.nyu.edu/~zd2131/papers/26-speeding-ccs.pdf)に従って、残り22軸の係数を分割する。計算は登録済みの桁の並びに合わせ、4個の語を指定する下位2軸を除いて、次の16軸がゲートと同じ形になるようにする。高い6軸を後から掛ける。小さい2値、4値、5値のゲートには記号の検査と符号を残す。
+Following [Jolt’s split-eq](https://jolt.a16zcrypto.com/how/optimizations/eq.html) and [Dao et al. §6](https://cs.nyu.edu/~zd2131/papers/26-speeding-ccs.pdf), split the coefficients for the remaining 22 axes. Match computation to the registered digit order so that after excluding the low 2 axes selecting a group of 4, the next 16 axes have the same shape as the gates. Multiply by factors for the high 6 axes later. Retain symbol checks and signs for small gates with 2, 4 and 5 values.
 
     M[d,k] = Σ_b eq(τ[18..24], b) Σ_i eq(τ[2..18], i) [mirror(word[d,b,i])=k]
 
-d は表、b は2¹⁶語の区画、k は鏡像で選んだ語。D の各表では、2²²個の積を64×2048個の積にする。表を束ねる乱数を掛ける前の M[d,k] は後の計算にも使う。符号つきの数値項と勝者への補正は同じ分類で束ねられない。ホスト側の並列化だけの場合、分割を追加した場合と照合し、準備や後続を含む GPU 併用の時間を比較する。
+Here d is the table, b a tile of 2¹⁶ words and k the word selected by reflection. Each D table replaces 2²² products with 64×2048 products. Later computations also use M[d,k] before multiplying by challenges that combine tables. Signed numerical terms and winner corrections cannot use the same grouping. Compare host parallelism alone against the additional split and measure combined GPU and host times including preparation and subsequent work.
 
-[Lean の F0510〜F0520](../Akita/SharedBins.lean)。鏡像で集計する範囲項の素になる内積は、長い応答の D だけで654,311,424個から20,447,232個に減る。先に表別の値を残さず全ての表をまとめてしまうと、後から与えられた別の係数を使う読出しができない。範囲の検査と数値の検査は同じ走査で計算するが、後者に使う符号を保つ。
+See [Lean F0510–F0520](../Akita/SharedBins.lean). For D alone in the long response, the underlying inner products for range terms aggregated by reflection drop from 654,311,424 to 20,447,232. Combining all tables before retaining per-table values would prevent later reads with different coefficients supplied afterward. Compute range and numerical checks in one scan while retaining signs for the latter.
 
-数値の項は2,617,245,696個の桁を使う。各列の加数は最大16,384個。標準代表を128ビットに足しておき、最後に上位64ビットを59倍して下位に足し、必要なら p=2⁶⁴−59 を1度引く。F0518 の前提は総和が2⁸⁰未満であること。H の小さいアルファベットの符号と5値の反転は既存の検査を残した。
+Numerical terms use 2,617,245,696 digits. Each column has at most 16,384 summands. Accumulate canonical representatives in 128 bits, then multiply the high 64 bits by 59, add to the low bits and subtract p=2⁶⁴−59 once if necessary. F0518 assumes a total below 2⁸⁰. We retained existing checks for signs in H’s small alphabets and five-value reflection.
 
-## 4方式を同じ長い応答に適用した結果
+## Four methods on the same long response
 
-[実測の全行](../../bench/akita-opening-chain/results/qwen3-fold/bins-times.csv)。[I0126 の両方の変更](I0126-square-charts.md)を有効にし、各方式が各順番に1回ずつ来るように4巡した。M3 Pro、ホスト4スレッドと Metal、一括トレースを既に持つ場合。単位は秒、証明のプロセスのピークのみ10進 MB。各列の中央値を個別に計算した。
+See [all measurement rows](../../bench/akita-opening-chain/results/qwen3-fold/bins-times.csv). With [both I0126 changes](I0126-square-charts.md) enabled we ran 4 cycles so each method appeared once in each execution position. We used an M3 Pro, 4 host threads and Metal with a batched trace already available. Units are seconds except for proving process peaks in base-10 MB. Each column’s median was computed independently.
 
-|方式|D 先頭|H 先頭|証明|ピーク MB|検証|
+|Method|Initial D|Initial H|Proving|Peak MB|Verification|
 |---|---:|---:|---:|---:|---:|
-|従来|5.226|2.899|35.885|4,335|2.960|
-|表単位の並列化|1.375|0.794|29.975|4,276|2.950|
-|並列化と16軸の共有|0.920|0.790|29.495|4,301|2.955|
-|さらに遅延還元|0.877|0.794|29.465|4,315|2.955|
+|Original|5.226|2.899|35.885|4,335|2.960|
+|Parallelize across tables|1.375|0.794|29.975|4,276|2.950|
+|Parallelize and share 16 axes|0.920|0.790|29.495|4,301|2.955|
+|Also delay reduction|0.877|0.794|29.465|4,315|2.955|
 
-4種16回とも1,001予測の従来の証明と全バイト一致し、独立検証に通った。証明の6.420秒の短縮のうち、並列化だけで5.910秒を短縮した。D の数式の変更の寄与は並列化を行った後の0.456秒、遅延還元の追加が0.043秒。H の改善はほぼ並列化による。後ろの2手法の総時間は近く、遅延還元が常に速いとはいえない。ゲートの和8.188秒、下位桁の和4.730秒、桁のコミット5.514秒がなお残る。
+All 16 runs across 4 methods matched every byte of the original proof for 1,001 predictions and passed independent verification. Of the 6.420 seconds saved in proving, parallelism alone saved 5.910 seconds. After parallelization, changing the D formula contributed 0.456 seconds and delayed reduction another 0.043 seconds. Nearly all H improvement came from parallelization. The last two methods had similar total times, so delayed reduction cannot be called consistently faster. Gate sums still took 8.188 seconds, low-digit sums 4.730 seconds and digit commitment 5.514 seconds.
 
-54位置、17予測でも同じ4方式を4巡した。証明の中央値は順に4.650、4.450、4.425、4.425秒、検証は全て0.210秒。末尾の2方式で全体の短縮に差は見られなかった。こちらも全16回で元の証明に一致した。短い例でも同じモデルを読み直す費用を含む。
+We also ran 4 cycles of the same 4 methods at 54 positions and 17 predictions. Median proof times in order were 4.650, 4.450, 4.425 and 4.425 seconds. Verification took 0.210 seconds throughout. The final two methods showed no difference in overall savings. All 16 runs here also matched the original proof. Even the short example includes rereading the same model.

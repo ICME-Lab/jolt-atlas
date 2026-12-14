@@ -1,18 +1,19 @@
 ---
 id: I0095
 from: [I0038, I0069, I0088, I0091, I0092, I0094, F0203, F0206, F0207, F0215, F0228]
+keywords: [reflection symmetry, range polynomials, signed digits, gate witness, Fold]
 ---
 
-# 同じ符号付き桁に入る異なる値域の検査を共有するには
+# How can we share checks for different ranges stored in the same signed digits?
 
-ゲートの証人では19成分のうち14成分が通常の8種類。残りは2種類が3成分、4種類と5種類が各1成分である。格納する桁は全て −4…3 だが、先に4だけ足した x に対し値域を 0…n−1 と指定する。Rₙ(x)=∏ᵢ(x−i) は反転 x↦n−1−x で (−1)ⁿ 倍になる。
+Of the gate witness’s 19 components, 14 have the usual eight values. Three have two values and one each has four and five values. All stored digits lie in −4…3, but we specify a range 0…n−1 for x obtained by first adding 4. Reflection x↦n−1−x multiplies Rₙ(x)=∏ᵢ(x−i) by (−1)ⁿ.
 
-[一般の代数的な条件](../Akita/Alphabet.lean)。4セルの符号を基数 n で作る。組全体の反転は符号を最大値から引く操作に等しい。偶数幅では反転した二つの重みを足し、5種類の表では引く。中央の全てが2の組は Fold 後も2になるので寄与がない。元の符号付き演算の方では各入力の違いを保持する必要がある。
+See the [general algebraic conditions](../Akita/Alphabet.lean). Encode four cells in radix n. Reflecting the entire group amounts to subtracting its code from the maximum. For even widths, add the weights of the two reflected patterns. For the five-value table, subtract them. The central pattern of all 2s stays at 2 after Fold and contributes nothing. The original signed computation must still distinguish each input.
 
-[最初の2ラウンド](I0088-word-fold.md)を評価する32組と2,048組の重みに8種類の成分を合流させる。異なる表でも最初の2座標と評価点が同じなら可能。小さい3種類の値域では、ペアと4セルの代表元が合計470個増える。後続の数値計算では4セルで作った表を二度引いて、8セル分を初めて拡大体のベクトルに書き込む。
+Merge the eight-value components into the weights of the 32 and 2,048 classes used to evaluate the [first two rounds](I0088-word-fold.md). This works across tables sharing the first two coordinates and the evaluation point. The three smaller ranges add 470 representatives in total for pairs and four-cell groups. Subsequent numerical computation looks up the four-cell table twice before first writing eight cells’ worth of data into an extension field vector.
 
-この方法は新たに作ったゲートの表の処理を減らす。ゲートを送っていた元の方式より総計算が少ないかは別に評価する。
+This method reduces work on the newly introduced gate tables. Whether total computation falls below the original method that sent the gate values requires a separate evaluation.
 
-[実装](../../bench/akita-opening-chain/research/qwen-fold/mlp.rs)では狭い3種類の表だけを追加し、8種類の検査は D の分布に合流させた。H の範囲多項式の評価回数は403,438,077回から100,862,595回になる。D を含めると554,451,705回から251,876,223回。最初の2メッセージでも区間、桁上がり、積と符号付きの値の計算は続ける。その後に初めて表に書く時点は[2回から10回まで](I0096-residency.md)選べる。
+The [implementation](../../bench/akita-opening-chain/research/qwen-fold/mlp.rs) adds only the three narrow tables and merges eight-value checks into the distribution for D. Evaluations of the range polynomial for H fall from 403,438,077 to 100,862,595. Including D gives a decrease from 554,451,705 to 251,876,223. Interval, carry, product and signed-value computations continue during the first two messages. The first subsequent table write can occur [after 2 to 10 rounds](I0096-residency.md).
 
-ここでの回数は分布による最初の2回の検査までを変更した比較。次に [D の標本の共有](I0101-range-cost.md)と[第3ラウンドのモーメント](I0102-moments.md)を組み合わせた。8セルの反転を含めた種類は D の8,388,608組のうち日英で4,064,646組と3,981,745組。H の14成分も含めると12,517,376組のうち5,010,828組と4,962,869組になる。いずれも300万組以上が1回しか出現しない。単純に大きいアドレスを作る効果には限度がある。
+These counts compare changes confined to the first two checks using distributions. We next combined [sharing D samples](I0101-range-cost.md) with [third-round moments](I0102-moments.md). Accounting for eight-cell reflection, D has 4,064,646 and 3,981,745 distinct classes among 8,388,608 groups for Japanese and English respectively. Including the 14 components of H gives 5,010,828 and 4,962,869 classes among 12,517,376 groups. In both cases more than three million classes occur only once. Simply enlarging the address has limited benefit.

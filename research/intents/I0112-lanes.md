@@ -1,59 +1,60 @@
 ---
 id: I0112
 from: [I0001, I0062, I0063, I0072, I0077, I0098, I0100, I0104, I0105, I0111, F0079, F0125, F0127, F0356]
+keywords: [negacyclic convolution, subring shifts, 16-bit accumulation, Q10 weights, Akita Fold, Metal]
 ---
 
-# 重みを置いたまま Akita の応答をどこまで短い整数で作れるか
+# How narrow can the integers be when computing Akita responses with resident weights?
 
-[同じ点での列の共有](I0111-columns.md)によって、登録済みの36列は内側の桁が1個になった。1列は8ブロック、1ブロックは1024個の環の元を含む。X²⁰⁴⁸=−1、U=X¹⁶ とする。各ブロックの乱数は U の異なる31か所に ±1 を置く。実際の抽選と再試行は Akita に任せる。
+[Sharing columns at one point](I0111-columns.md) reduced the 36 registered columns to one inner digit each. Each column contains 8 blocks of 1024 ring elements. Let X²⁰⁴⁸=−1 and U=X¹⁶. Each block’s challenge places ±1 at 31 distinct positions in U. Akita handles sampling and retries.
 
-## 出発点
+## Starting point
 
-- [Akita の乱数の規則](https://layerzero-labs.github.io/akita/how/transcript.html)と[固定版の分布](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-challenges/src/config.rs)を維持する。[Akita の最適化](https://layerzero-labs.github.io/akita/how/optimizations.html)は one-hot のコミット時に [−a,a] の連続読み出しを使う。符号ごとのずらし加算や、[Dilithium の小さい多項式の積](https://arxiv.org/abs/2306.01989)は既知である。手元の akita-cuda の fold_response.cu も、ブロック単位で共有メモリに読み込んだ桁を使い回す。
-- ここでは上記の負巡回積を、Q10 の重みを読み出す行縮約と同じ配列、同じ並びで行う。符号を含めた窓をその場で作れば、積ごとの折り返しの判定も消せる。どちらが速いかは GPU ごとに異なる。
-- 出力 16i+k に対し、どの項も同じ k を保つ。別々のシフトから同じ元の係数を2度読むことはない。したがって登録する固定重みの各行を16の剰余類に分ければ、31個の絶対値の和を上から抑えられる。選ぶ点は未定のままでよい。全体の最大値だけなら 31×2048 が16ビットを超える。
+- Retain [Akita’s challenge rules](https://layerzero-labs.github.io/akita/how/transcript.html) and the [pinned version’s distribution](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-challenges/src/config.rs). [Akita’s optimizations](https://layerzero-labs.github.io/akita/how/optimizations.html) use contiguous reads of [−a,a] for one-hot commitments. Signed shift-and-add methods and [small polynomial multiplication in Dilithium](https://arxiv.org/abs/2306.01989) are known. The local akita-cuda fold_response.cu also reuses digits loaded into shared memory per block.
+- Compute this negacyclic product using the same array and ordering as the row reduction that reads Q10 weights. Constructing signed windows on the fly can also eliminate wraparound tests per product. Which method runs faster depends on the GPU.
+- For output 16i+k every term preserves k. Distinct shifts never read the same source coefficient twice. Splitting each row of fixed registered weights into 16 residue classes thus bounds the sum of 31 absolute values before selecting the positions. Using only the global maximum gives 31×2048, exceeding signed 16-bit capacity.
 
-## 判断条件
+## Decision criteria
 
-列ごとに16ビットで加算し、その外で32ビットに広げる条件と費用を調べる。上限の成立範囲は現物の全座標で確かめる。元の32ビット積和、符号付きの窓、短い加算を同じ入力と乱数で試し、計算時間と一時領域を比較する。実際の証明の Fold で同じ応答を再現できることと、独立検証を通ることが条件となる。全体の計算量がどれだけ残るかを併記する。
+Examine the conditions and cost of adding within each column in 16 bits and widening to 32 bits outside it. Verify the bound over every actual coordinate. Compare runtime and scratch space for the original 32-bit multiply-adds, signed windows and narrow additions with identical inputs and challenges. Require reproduction of the same response in the Fold of an actual proof and successful independent verification. Report the remaining overall work as well.
 
-## 成立条件
+## Conditions
 
-[負巡回積の補題 F0370–F0374](../Akita/Lanes.lean)で、16i+k の位置に現れる入力は 16((i−j) mod 128)+k となる。i<j のときのみ X²⁰⁴⁸=−1 による反転がある。1行を A とし、作業領域に [−A,A,−A] を置く。正のシフトは 2048−16j、負のシフトは 4096−16j を始点に選ぶと、全座標で所望の符号になる。最大の参照先も3行分に収まる。
+By [negacyclic product lemmas F0370–F0374](../Akita/Lanes.lean), the input appearing at 16i+k is 16((i−j) mod 128)+k. The sign flips due to X²⁰⁴⁸=−1 exactly when i<j. For a row A, place [−A,A,−A] in scratch space. Starting at 2048−16j for positive shifts and 4096−16j for negative shifts gives the required sign at every coordinate. Even the largest index fits within three rows.
 
-各列の固定した行と k について、ブロック b とシフト j が違えば読む座標も違う。8ブロックを合わせた最長の加算は248項。x をこの行と剰余類に属する 8×128 個の重みとし、c≥0 とすると、任意の途中の和について
+For fixed row and k in each column, distinct pairs of block b and shift j read distinct coordinates. The longest accumulation across 8 blocks has 248 terms. Let x range over the 8×128 weights in this row and residue class. For c≥0 every partial sum satisfies
 
     |sum| ≤ 248 c + Σ max(|x|−c, 0)
 
-が成立する。各項を c と超過分に分け、超過分だけは未選択の座標も全て数えて上から抑える。[F0375–F0380](../Akita/Lanes.lean) は途中までの任意の部分集合を対象とする。係数が ±2 になったり同じシフトが重複したりすれば、この式の前提を満たさない。GPU に渡す前に乱数の長さ、位置、重複、絶対値と桁の設定を確かめる。乱数の選び直しに頼らない。
+Split each term into a part bounded by c and an excess, counting even unselected coordinates for the excess alone. [F0375–F0380](../Akita/Lanes.lean) cover any intermediate subset. Coefficients of ±2 or repeated shifts violate the assumptions. Before passing challenges to the GPU, check length, positions, duplicates, absolute values and digit settings. We do not rely on resampling.
 
-[既存の Akita の狭い累積器](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-cpu-backend/src/sources/poly_helpers/decompose_fold_partitioned.rs#L61-L111)は、係数の最大絶対値と乱数の絶対値の和で項を分割する。ここで調べた差は、固定重みの偏りと部分環のシフトを使い、1列の8ブロックを連続で足せる条件である。
+[Akita’s existing narrow accumulator](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-cpu-backend/src/sources/poly_helpers/decompose_fold_partitioned.rs#L61-L111) partitions terms using the maximum absolute coefficient and the sum of absolute challenge values. We examine when the uneven distribution of fixed weights and the subring shifts allow continuous addition across all 8 blocks of one column.
 
-## 固定した Q10 重みでの検査
+## Checks on fixed Q10 weights
 
-[全36列の走査](../../bench/akita-opening-chain/results/qwen3-fold/lanes.csv)は欠けた最後の行をゼロで埋めて、36×1,024×16通りを検査した。最大絶対値は1,264。全係数の絶対値を足すと最大40,008で、18列の計355か所が32,767を超える。これは上からの評価が粗すぎる箇所であり、実際のオーバーフローを意味しない。
+The [scan of all 36 columns](../../bench/akita-opening-chain/results/qwen3-fold/lanes.csv) zero-padded missing final rows and checked 36×1,024×16 cases. The maximum absolute value was 1,264. The sum of all absolute coefficients reached 40,008, exceeding 32,767 in 355 places across 18 columns. This indicates a loose bound, with no implication of actual overflow.
 
-|上限の計算法|全ての行と剰余類での最大値|
+|Bound calculation|Maximum across all rows and residue classes|
 |---|---:|
-|各ブロックで大きい順に31個|23,641|
+|Largest 31 magnitudes per block|23,641|
 |c=32|26,850|
 |c=48|26,752|
 |c=64|28,597|
 |c=80|31,404|
 |c=96|34,511|
 
-c=48 を採用すると、1列を読みながら既存の行縮約の検査と同時に1,024×16個の32ビットカウンタを更新すればよい。64 KiB を1列ずつ使い回す。超過分の和が20,863を超えたら16ビット経路を拒否する。乱数の分布も検証者のノルム判定も変更しない。36列の間は32ビットで加算する。短い経路での絶対値は最大1,179,612、元の Q10 の範囲だけを使っても18,284,544以下である。
+With c=48, update 1,024×16 counters of 32 bits while reading each column alongside existing row reduction checks. Reuse 64 KiB across columns. Reject the 16-bit path if the excess sum exceeds 20,863. The challenge distribution and verifier norm test remain unchanged. Add across the 36 columns in 32 bits. The absolute value is at most 1,179,612 on the narrow path and at most 18,284,544 even using only the original Q10 range.
 
-## 実際の開示での比較
+## Comparison on actual openings
 
-[測定値](../../bench/akita-opening-chain/results/qwen3-fold/weight-fold.csv)は Apple M3 Pro。1件の証明に現れた同じ8,928項について各方式を一度ずつ予熱し、3方式の全6順列を実行した。GPU コマンドの先頭から末尾までを測った。各経路は同じ重みバッファを4列ずつ9回処理し、1つの8 MiB の結果を更新する。符号付きの窓はスレッドグループごとに4 KiBから12 KiBに増える。出力をホストへコピーする時間、カーネル準備、乱数生成、証明の残りは含まない。
+For the [measurements](../../bench/akita-opening-chain/results/qwen3-fold/weight-fold.csv) on an Apple M3 Pro, we warmed up each method once on the same 8,928 terms from one proof and ran all 6 permutations of the 3 methods. We timed GPU commands from start to finish. Each path processes the same weight buffer in 9 passes of 4 columns, updating one 8 MiB result. Signed windows increase storage per threadgroup from 4 KiB to 12 KiB. Timing excludes copying output to the host, kernel preparation, challenge generation and the rest of the proof.
 
-|手法|日本語の中央値 ms|英語の中央値 ms|合わせた12回の中央値 ms|
+|Method|Japanese median ms|English median ms|Median across 12 runs ms|
 |---|---:|---:|---:|
-|位置ごとに符号を選び32ビットで加算|39.30|39.33|39.30|
-|符号付きの窓から32ビットで加算|27.27|27.28|27.27|
-|符号付きの窓から列内は16ビットで加算|22.55|22.53|22.53|
+|Choose sign per position and add in 32 bits|39.30|39.33|39.30|
+|Add from signed windows in 32 bits|27.27|27.28|27.27|
+|Add from signed windows in 16 bits within columns|22.55|22.53|22.53|
 
-窓と16ビット化を合わせて約1.74倍、短い加算だけの寄与は約1.21倍。比較は同じ Metal 実装内の3経路である。各依頼とも全ての出力が一致し、標準 Akita の応答とも全2,097,152係数が一致した。GPU の応答を使って生成した証明は通常の検証器を通り、標準の証明と全バイト一致した。
+Windows and 16-bit arithmetic together gave about 1.74× speedup, with narrow addition alone contributing about 1.21×. The comparison covers three paths in one Metal implementation. For each request all outputs agreed and all 2,097,152 coefficients matched standard Akita responses. Proofs generated with GPU responses passed the ordinary verifier and matched standard proofs byte for byte.
 
-行縮約が終わっても Fold の乱数はまだ決まらない。Fold は重み1,192,755,200バイトを改めて読み、ゼロを含む18,487,705,600個の寄与を加える。係数の数、証明の長さ、重みの走査回数は変わらない。1件あたりの証明時間を t ms とすれば、他の処理との重なりを無視した差は約16.77/t であり、推論証明全体の倍率はここから決まらない。
+Fold challenges remain unknown when row reduction finishes. Fold rereads 1,192,755,200 bytes of weights and adds 18,487,705,600 contributions including zeros. Coefficient count, proof length and number of weight scans remain unchanged. For proof time t ms per request, the fractional difference ignoring overlap with other work is about 16.77/t. This alone cannot determine the speedup for the full inference proof.

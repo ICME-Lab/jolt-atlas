@@ -1,8 +1,9 @@
 ---
 id: I0014
 from: [I0006, I0009, I0012, I0013]
+keywords: [Fold order, tree folding, batching, response norms, recursion depth]
 ---
 
-# どの順序でFoldするのがよいか
+# In what order should we apply Fold?
 
-検討案33。逐次、木、一括で、固定順序と読み出しが許す組合せを求める。乱数の独立性、応答のノルム、再帰の深さ、同時に必要な表の量がどう変わるか。
+Proposal 33. For sequential, tree, and batch folding, find which combinations the order of fixing values and the required reads permit. How do the independence of random draws, response norms, recursion depth, and the volume of tables needed simultaneously change?

@@ -18,6 +18,7 @@ def signed (w : I → ℝ) (s : I → Bool) : ℝ := ∑ i, if s i then w i else
 /--
 id: F0045
 from: [I0037, I0050]
+keywords: [random signs, concentration bound, moment generating function]
 
 Exponential sum for one response coefficient over the sign cube.
 -/
@@ -45,6 +46,7 @@ theorem signed_mgf (w : I → ℝ) (t : ℝ) :
 /--
 id: F0046
 from: [I0050, F0045]
+keywords: [random signs, concentration bound, coefficient tail]
 
 A tail bound for a single coefficient given its squared weights.
 -/
@@ -87,6 +89,7 @@ theorem sign_tail (w : I → ℝ) {V L : ℝ} (hv : 0 < V) (hl : 0 ≤ L)
 /--
 id: F0047
 from: [I0044, I0050, F0046]
+keywords: [random signs, concentration bound, shared signs]
 
 Any number of responses may share the same signs. The bound counts
 all tested coefficients and requires no independence of their values.
@@ -113,6 +116,7 @@ theorem joint_tail [Fintype J] (w : J → I → ℝ) {V L : ℝ} (hv : 0 < V) (h
 /--
 id: F0048
 from: [I0045, I0050, F0047]
+keywords: [random signs, concentration bound, 342 blocks]
 
 Example for 342 blocks and squared weights at most 71 per block,
 normalized by the digit cap. This bounds honest rejections only.

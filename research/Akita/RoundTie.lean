@@ -14,6 +14,7 @@ abbrev P := 18446744073709551557
 /--
 id: F0158
 from: [I0035, I0079, F0057]
+keywords: [integer projection, rounding, vocabulary norm]
 
 A full-vocabulary norm budget leaves headroom for the rounding offset.
 -/
@@ -29,6 +30,7 @@ theorem budget {I : Type*} [Fintype I] (w x : I → ℤ)
 /--
 id: F0159
 from: [I0078, F0057]
+keywords: [integer projection, rounding, 12-bit weights, 24-bit inputs]
 
 With a signed twelve-bit registered row and a signed twenty-four-bit
 public vector the entire projection still fits the no-wrap budget.
@@ -48,6 +50,7 @@ theorem coordinate (w x : Fin 1024 → ℤ)
 /--
 id: F0160
 from: [I0078, F0058, F0159]
+keywords: [integer projection, rounding, negative ties]
 
 Even on negative ties the ten-bit remainder specifies a unique
 public rounded value. The field equation has no integer wrap here.
@@ -97,6 +100,7 @@ def total (w : Word) := 1024*upper w + lower w - 512
 /--
 id: F0161
 from: [I0079, F0080]
+keywords: [integer projection, rounding, sumcheck correction]
 
 The correction belongs on the positive side of the sumcheck goal.
 -/
@@ -109,6 +113,7 @@ theorem balance (w : Word) :
 /--
 id: F0162
 from: [I0079, F0080, F0161]
+keywords: [integer projection, rounding, quotient and remainder]
 
 Ten signed cells simultaneously describe the remainder and the
 quotient, using all possible words in the supported interval.
@@ -126,6 +131,7 @@ theorem bounds (w : Word) (h : valid w) :
 /--
 id: F0163
 from: [I0079, F0080, F0158, F0162]
+keywords: [integer projection, rounding, digit encoding]
 
 Registered projections always admit such a representation.
 -/
@@ -142,6 +148,7 @@ theorem encode (a : ℤ) (ha : -134217728 ≤ a+512 ∧ a+512 < 134217728) :
 /--
 id: F0164
 from: [I0042, I0079, F0058, F0162]
+keywords: [integer projection, rounding, field injectivity]
 
 The scalar image is injective on legal words, even after reduction
 to the actual prime field.
@@ -172,6 +179,7 @@ theorem injective (u v : Word) (hu : valid u) (hv : valid v)
 /--
 id: F0165
 from: [I0079, F0158, F0160, F0162, F0164]
+keywords: [integer projection, rounding, exact decoding]
 
 One field equality gives the exact quotient and remainder.
 -/

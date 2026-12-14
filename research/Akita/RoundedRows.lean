@@ -29,6 +29,7 @@ private theorem split (d : ℤ) (ds : List ℤ) :
 /--
 id: F0193
 from: [I0085, I0086, F0166]
+keywords: [signed octal, integer comparison, nonnegative gap]
 
 Every sequence of signed octal cells decodes to a nonnegative
 gap with the exact advertised bit capacity.
@@ -47,6 +48,7 @@ theorem bounded (ds : List ℤ) (h : validDigits ds) :
 /--
 id: F0194
 from: [I0085, I0086, F0193]
+keywords: [signed octal, integer comparison, representation completeness]
 
 An integer in that interval always has a valid representation.
 -/
@@ -71,6 +73,7 @@ theorem complete (n : ℕ) (x : ℤ) (h : 0 ≤ x ∧ x < 8^n) :
 /--
 id: F0195
 from: [I0042, I0086, F0193]
+keywords: [signed octal, integer comparison, digit uniqueness]
 
 Distinct legal digits of the same length cannot represent the
 same integer. The challenge field is not used to infer shortness.
@@ -95,6 +98,7 @@ theorem unique (xs ys : List ℤ) (hx : validDigits xs) (hy : validDigits ys)
 /--
 id: F0196
 from: [I0035, I0086, F0159]
+keywords: [signed octal, integer comparison, projection bound]
 
 One bound covers down, the split output and the vocabulary head.
 The largest permitted input here is a signed 30-bit gated activation.
@@ -114,6 +118,7 @@ theorem projection {n : ℕ} (hn : n ≤ 3072) (w x : Fin n → ℤ)
 /--
 id: F0197
 from: [I0086, F0160, F0193, F0196]
+keywords: [signed octal, integer comparison, rounding remainder]
 
 Read the same balanced word for the ten-bit or sixteen-bit rounding
 remainder. Only the top cell is binary.
@@ -138,6 +143,7 @@ theorem exact_round (ds : List ℤ) (b a y : ℤ)
 /--
 id: F0198
 from: [I0086, F0193]
+keywords: [signed octal, integer comparison, comparison constants]
 
 Exact constants shared by the signed rounding and comparison reads.
 -/
@@ -147,6 +153,7 @@ theorem constants : offset 3 = 292 ∧ offset 5 = 18724 ∧ offset 9 = 76695844 
 /--
 id: F0199
 from: [I0085, I0086, F0193, F0196]
+keywords: [signed octal, integer comparison, modular wraparound]
 
 If the raw matrix row and its signed gap word agree modulo p,
 the integer difference is uniquely fixed.
@@ -169,6 +176,7 @@ theorem exact_gap (ds : List ℤ) (a y : ℤ) (i w : ℕ)
 /--
 id: F0200
 from: [I0085, I0086, F0190, F0199]
+keywords: [signed octal, integer comparison, greedy vocabulary head]
 
 Ordinary field tests on each of the candidates and the winning
 entry imply first-maximum greedy decoding on the rounded logits.
@@ -193,6 +201,7 @@ theorem head (a : ℕ → ℤ) (ds : ℕ → List ℤ) (n w : ℕ) (hw : w < n) 
 /--
 id: F0201
 from: [I0081, I0086, F0175, F0178, F0185]
+keywords: [signed octal, integer comparison, interactive soundness]
 
 All 498 tagged errors have arity at most 24. Five challenge
 messages precede the 24 degree-nine rounds.

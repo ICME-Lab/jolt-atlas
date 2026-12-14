@@ -16,6 +16,7 @@ def order (right : Bool) (own peer : D) : D × D :=
 /--
 id: F0299
 from: [I0017, I0106]
+keywords: [multi-client verification, shared challenges, owner slots]
 
 Both views supply the same ordered pair. The owner's slot
 always contains the locally computed object, regardless of its peer.
@@ -34,6 +35,7 @@ def chain (h : T × D × D → T) (init : T) : List (D × D) → T
 /--
 id: F0300
 from: [I0106, F0299]
+keywords: [multi-client verification, shared challenges, sequence collision]
 
 A different sequence with the same number of steps and final
 root gives a concrete collision in the compression map. This
@@ -58,6 +60,7 @@ omit [Field F] in
 /--
 id: F0301
 from: [I0106, F0289, F0299]
+keywords: [multi-client verification, shared challenges, root reconstruction]
 
 Both clients reconstruct the same root claims without
 transmitting the other client's first fourteen coordinates.
@@ -76,6 +79,7 @@ theorem restore (r u s t : List F) (w : List F) (x y : List F)
 /--
 id: F0302
 from: [I0106, F0175]
+keywords: [multi-client verification, shared challenges, error cancellation]
 
 The shortcut of checking only the sum of local errors is invalid.
 -/
@@ -84,6 +88,7 @@ theorem cancellation : (1:F) + (-1) = 0 ∧ (1:F) ≠ 0 := by simp
 /--
 id: F0303
 from: [I0106, F0178]
+keywords: [multi-client verification, shared challenges, early challenge]
 
 Knowing the next challenge before sending the polynomial
 permits an arbitrary false difference at the sum. A quadratic is
@@ -104,6 +109,7 @@ variable {n d : ℕ} [Fintype F] [DecidableEq F]
 /--
 id: F0304
 from: [I0106, F0178]
+keywords: [multi-client verification, shared challenges, adaptive union bound]
 
 A union bound for different adaptive trees driven by the very
 same random tape. No independence of their error events is needed.
@@ -121,6 +127,7 @@ theorem either (a b : Play F d n) :
 /--
 id: F0305
 from: [I0106, F0258, F0304]
+keywords: [multi-client verification, shared challenges, interactive soundness]
 
 With the stated per-request assumptions the elementary bound
 for any false acceptance is under 2^-119, but does not give 2^-120.
@@ -132,6 +139,7 @@ theorem bound :
 /--
 id: F0306
 from: [I0106, F0293, F0301]
+keywords: [multi-client verification, shared challenges, opening payload]
 
 Native precommitted groups, transient coordinates, opening
 payload beyond the local packet, and the two first successors.

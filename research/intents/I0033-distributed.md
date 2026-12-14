@@ -1,8 +1,9 @@
 ---
 id: I0033
 from: [I0008, I0014, I0031]
+keywords: [multi-GPU proving, aggregation, communication volume, synchronization]
 ---
 
-# 複数GPUに分配できる処理はどれか
+# Which operations can we distribute across GPUs?
 
-検討案19。独立して計算できる寄与と、乱数確定前に集約する値を区別する。必要な通信量と同期回数を求める。
+Proposal 19. Distinguish independently computable contributions from values we must aggregate before the randomness becomes fixed. Determine the communication volume and number of synchronizations required.

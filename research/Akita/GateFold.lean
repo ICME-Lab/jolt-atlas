@@ -17,6 +17,7 @@ set_option maxHeartbeats 1000000 in
 /--
 id: F0226
 from: [I0092, I0094, F0217]
+keywords: [gate Fold, sumcheck, Newton interpolation]
 
 Newton coefficients after clearing 24. The low base is interpolated
 from reduced constants, never by applying a remainder to a field element.
@@ -53,6 +54,7 @@ private theorem times (x : p.natDegree ≤ a) (y : q.natDegree ≤ b) :
 /--
 id: F0227
 from: [I0094, F0226]
+keywords: [gate Fold, sumcheck, Horner evaluation]
 
 A five-point chart evaluated in Horner form and a linear branch.
 -/
@@ -68,6 +70,7 @@ theorem chartDegree (k j u v : F[X]) (c d e f g : F)
 /--
 id: F0228
 from: [I0094, F0218, F0223, F0227]
+keywords: [gate Fold, sumcheck, degree bound]
 
 A common linear row coefficient still leaves degree nine, even for
 the down matrix multiplied by the recovered rounded product.
@@ -104,6 +107,7 @@ variable {F : Type*} [Field F]
 /--
 id: F0229
 from: [I0094, F0180]
+keywords: [gate Fold, sumcheck, provisional weight]
 
 A provisional weight w' becomes a coefficient of the gate check.
 The very same w' is tested using a new coefficient.
@@ -114,6 +118,7 @@ theorem transfer (old w w' j a : F) :
 /--
 id: F0230
 from: [I0094, F0229]
+keywords: [gate Fold, sumcheck, fresh challenge]
 
 After fixing every other coefficient, at most one value of the fresh
 coefficient can restore a false claim.
@@ -132,6 +137,7 @@ noncomputable def high (e : Row 6 → F) : MvPolynomial (Fin 6) F :=
 /--
 id: F0231
 from: [I0094, F0118, F0171]
+keywords: [gate Fold, sumcheck, zero lanes]
 
 Once the 57 provisional values and the seven zero lanes are fixed,
 one bad lane in one group costs at most 6/q. The selector can be shared.
@@ -168,6 +174,7 @@ end Finish
 /--
 id: F0232
 from: [I0094, F0201, F0228, F0230, F0231]
+keywords: [gate Fold, sumcheck, interactive soundness]
 
 Conditional interactive arithmetic only. The additional risks are
 one late weight test and one six-coordinate evaluation.

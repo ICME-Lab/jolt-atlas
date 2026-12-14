@@ -1,8 +1,9 @@
 ---
 id: I0003
 from: [I0001]
+keywords: [fixed weights, sparsity, signed integers, rounding, saturation]
 ---
 
-# どの推論上の制約を証明に再利用できるか
+# Which inference constraints can the proof reuse?
 
-固定重みを掛ける線形部分、選択や疎性、符号付き整数の値域を調べる。丸め、飽和、余りを含めてどこまで同じ推論結果が導けるか。
+Examine linear operations that multiply by fixed weights, selection and sparsity, and the ranges of signed integers. How far can we derive the same inference result when accounting for rounding, saturation, and remainders?

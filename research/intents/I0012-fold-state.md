@@ -1,10 +1,11 @@
 ---
 id: I0012
 from: [I0004, I0010]
+keywords: [Fold, state recovery, kernel inclusion, partial evaluation, table lifetime]
 ---
 
-# Foldの前後でいつ元の表を破棄できるか
+# When can we discard the original table before or after Fold?
 
-検討案31。固定した状態 S(x) から後続の読み出し L(x) を正確に復元できる条件を求める。体上の線形写像では ker S ⊆ ker L が候補になる。非線形な復元や許す入力の制限も調べる。
+Proposal 31. Find conditions for recovering a later read L(x) exactly from a fixed state S(x). For linear maps over a field, ker S ⊆ ker L is a candidate condition. Also investigate nonlinear recovery and restrictions on admissible inputs.
 
-乱数の抽選前と応答生成後で必要な状態は違うか。部分評価、内側の像、応答、再計算できる値を明示する。[別区間が読む表](../../bench/akita-opening-chain/pcs-dependency-review.md#区間をまたぐ参照)で検討する。
+Does the required state differ before drawing randomness and after generating the response? Specify the partial evaluation, the inner image, the response, and which values can be recomputed. Examine [tables read by another segment](../../bench/akita-opening-chain/pcs-dependency-review.md#区間をまたぐ参照).

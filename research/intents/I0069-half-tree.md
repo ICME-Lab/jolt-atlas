@@ -1,17 +1,18 @@
 ---
 id: I0069
 from: [I0006, I0020, I0025, I0028, I0052, I0065, I0068, F0103, F0104, F0105, F0106, F0107, F0108]
+keywords: [range checks, arbitrary lookups, polynomial division, sumcheck, Akita, interpolation, 4-bit LUT]
 ---
 
-# 4 bitの値域検査と任意の読出しを、二つの中間値だけで証明できるか
+# Can we prove a 4-bit range check and arbitrary reads with just two intermediate values?
 
-[Akita §6.1](https://opencryptology.org/2026/1983/text) の16値の範囲検査は x と −x−1 を組にして s = x(x+1) を使い、8個の根を4個ずつに分ける。この構造を元の LLM の桁に適用する。目的は整数桁を1係数に保ったまま、任意の16項の表引きもこの木で検査することである。ここで述べる構成は研究案であり、公開 PCS の既存機能として扱わない。
+The 16-value range check in [Akita §6.1](https://opencryptology.org/2026/1983/text) pairs x with −x−1 using s = x(x+1) and splits 8 roots into groups of 4. Apply this structure to the original LLM digits. The goal is to keep each integer digit in 1 coefficient while checking arbitrary 16-entry lookups with this tree. This construction is a research proposal. It is not an existing feature of the public PCS.
 
-## 値域と読出しを一つの式にする
+## Combining the range and read in one equation
 
-4 bit鍵 d の証人を x = d − 8 とし、αⱼ = j(j+1) とする。A は j = 0,1,2,3 に対応する (s−αⱼ) の積、B は残り4個の積とする。A(s)B(s) が0になることは、x が −8 から7の整数のいずれかであることと同値である。各次数は s に関して数える。
+Let x = d − 8 be the witness for a 4-bit key d and set αⱼ = j(j+1). Let A be the product of the factors (s−αⱼ) for j = 0,1,2,3 and B the product of the remaining 4. Then A(s)B(s) vanishes exactly when x is one of the integers from −8 through 7. Measure degrees in s.
 
-各行で検査すべき任意の表 f を考える。s = αⱼ を共有する二つの鍵の値から、次を満たす7次以下の多項式 a, b が定まる。標数は16以上とする。
+Consider any table f to check in a given row. The values at the two keys sharing s = αⱼ determine polynomials a, b of degree at most 7 satisfying the following equations. Assume characteristic at least 16.
 
 ```
 a(αⱼ) = ((j+1) f(8+j) + j f(7−j)) / (2j+1)
@@ -19,38 +20,38 @@ b(αⱼ) = (f(8+j) − f(7−j)) / (2j+1)
 f(d)  = a(s) + x b(s)
 ```
 
-a と b をそれぞれ A で割る。余りの組を R、商の組を Q とし、各組の二つの成分を R₀, R₁ と Q₀, Q₁ とする。R(s,x) = R₀(s) + x R₁(s)、Q も同様で、各成分は3次以下。任意の x で次が成立する。
+Divide a and b separately by A. Let R be the pair of remainders and Q the pair of quotients, with components R₀, R₁ and Q₀, Q₁. Write R(s,x) = R₀(s) + x R₁(s) and similarly for Q. Each component has degree at most 3. The following holds for arbitrary x.
 
 ```
 R(s,x) + A(s) (W B(s) + Q(s,x))
     = a(s) + x b(s) + W A(s) B(s)
 ```
 
-従って、正しい x では W の値によらず f(d) が得られる。誤った x では W を変えると結果が必ず変わる。[Lean の証明](../Akita/HalfTree.lean)は、8組の4対4の分け方を任意に取ってこの性質を示した。[積に補助変数を入れる案](I0068-digit-tree.md)で必要だった7個の上位係数とその集計、補助乱数、行重みの逆数を使わない。
+Thus valid x yields f(d) for every W. For invalid x, changing W always changes the result. The [Lean proof](../Akita/HalfTree.lean) establishes this property for any 4 versus 4 split of the 8 pairs. This avoids the 7 higher coefficients and their aggregation, auxiliary randomness, and inverse row weights required by the [proposal introducing an auxiliary variable into the product](I0068-digit-tree.md).
 
-元の表が等値重みと少数の共通の表の線形結合なら、補間と固定多項式による除算も線形である。表の種類ごとに R と Q の変換を行い、行ごとの係数は後から掛けられる。表が行ごとに独立に与えられる場合、検証者がその全項を走査してよいとは限らない。
+If the original table is a linear combination of a few shared tables with equality weights, interpolation and division by a fixed polynomial are also linear. Transform each table type into R and Q and apply the row coefficients later. If each row has an independently supplied table, the verifier may be unable to afford scanning every entry.
 
-## 検査する3段
+## Three stages of checks
 
-公開の配置と値域、関数、読出し主張を固定し、x だけを Akita にコミットする。数値のアフィンな読出しについては定数を移し、Σᵢ Lᵢ xᵢ = M という別の主張にして最後まで残す。後で使う A, B, Z, R, Q, s は x が決まれば計算できる。これらには別の PCS を使わない。
+Fix the public layout, ranges, functions, and read claims, and commit only x with Akita. For affine numeric reads, move the constants and retain a separate claim Σᵢ Lᵢ xᵢ = M until the end. Once x is known we can compute A, B, Z, R, Q, s as needed. Use no separate PCS for them.
 
-1. 各行の Wᵢ = β eq(τ,i) を新たに抽選し、Z = W B + Q を作る。証明者が ΣR と ΣAZ を送り、合計を表引きの混合目標値と照合する。積の和を2次の sumcheck で検査し、同じ行点 r で A と Z の二つの評価値を要求する。
-2. 前段の値を固定してから独立に u と v を引き、Σᵢ [Rᵢ + eq(r,i)(u Aᵢ + v Zᵢ)] を検査する。Boolean 行ごとに公開係数を先にまとめると、各項は C₀ + … + C₄ s⁴ + x(D₀ + … + D₃ s³) の形。Cₖ と Dₖ、s と x をそれぞれ多重線形拡張すると、各変数の次数は最大5である。最後に同じ点 r′ で s と x を要求する。
-3. s の評価を x の評価から単純に計算することはできない。新しい乱数 c, e を使い、Σᵢ [Lᵢ xᵢ + eq(r′,i)(c xᵢ + e xᵢ(xᵢ+1))] を M と二つの主張に照合する。3次の sumcheck の後、唯一残る要求は x の1点の開示である。
+1. Draw fresh randomness for Wᵢ = β eq(τ,i) in each row and form Z = W B + Q. The prover sends ΣR and ΣAZ. Check their total against the mixed lookup target. Verify the sum of products by quadratic sumcheck and request the two evaluations of A and Z at the same row point r.
+2. After fixing the previous values, draw u and v independently and check Σᵢ [Rᵢ + eq(r,i)(u Aᵢ + v Zᵢ)]. Combining public coefficients first at each Boolean row gives terms of the form C₀ + … + C₄ s⁴ + x(D₀ + … + D₃ s³). Extending Cₖ, Dₖ, s, and x separately and multilinearly gives degree at most 5 per variable. Finally request s and x at the same point r′.
+3. We cannot simply compute the evaluation of s from that of x. Use fresh randomness c, e to check Σᵢ [Lᵢ xᵢ + eq(r′,i)(c xᵢ + e xᵢ(xᵢ+1))] against M and the two claims. After cubic sumcheck, the sole remaining request is a single-point opening of x.
 
-ここで1段目の積は多重線形拡張した A と Z の積。2段目の Q や W B の公開係数を作るときは Boolean 上の積を先に計算する。この順序が異なると検査対象そのものが変わる。乱数の順序と誤り確率は[行の混合](I0070-mixed-rows.md)に記す。
+The first-stage product multiplies the multilinear extensions of A and Z. When forming public coefficients for Q and W B in the second stage, compute products on the Boolean cube first. Changing this order changes what we check. See [row mixing](I0070-mixed-rows.md) for the order of random draws and error probabilities.
 
-### 狭い上位桁とパディング
+### Narrow high digits and padding
 
-幅 b = 1,2,3 のとき x = d − 2^(b−1) とする。1段目は A と Z の列を0にし、2段目の R に W と最初の 2^(b−1) 個の根による積を掛けたものを加える。任意の読出しはこの個数の点に対する補間なので商が不要で、余りの次数は3以下。未使用行は A と Z を0にし、R に W x を設定する。全ての行で同じ3段目を使える。
+For width b = 1,2,3 take x = d − 2^(b−1). Zero the A and Z columns in stage 1. In stage 2 add to R the product of W and the factors for the first 2^(b−1) roots. Arbitrary reads interpolate over this many points, so no quotient is necessary and the remainder degree is at most 3. On unused rows set A and Z to 0 and R to W x. All rows can use the same stage 3.
 
-### 2列の正規化
+### Normalizing the 2 columns
 
-定数 a₀, b₀ で A と B を割るとき、Q を a₀ 倍する。W A B の係数は固定の非零定数倍になる。連続した4個ずつで a₀ = 40,320、b₀ = 5,760 を使うと、正しい行上の値は次の通り。
+When dividing A and B by constants a₀, b₀, multiply Q by a₀. The coefficient of W A B changes by a fixed nonzero factor. For consecutive groups of 4 with a₀ = 40,320, b₀ = 5,760, valid rows have the following values.
 
 | j | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | A / 40,320 | 0 | 0 | 0 | 0 | 1 | 9 | 45 | 165 |
 | B / 5,760 | 245 | 189 | 105 | 33 | 0 | 0 | 0 | 0 |
 
-どちらも1バイトに収まり、A+B は8組を区別する。これは元の整数表を読んで最初の和を作るときの性質。乱数で畳んだ値や、W と Q を含む Z が1バイトに収まるという意味はない。連続した2行の A と B を同じ t で補間したとき、積は t(1−t)(A₀ B₁ + A₁ B₀)。Z で W を含む場合には B の各項にその行の W が掛かり、表引きのある行では Q の寄与も残る。
+Both fit in 1 byte, and A+B distinguishes the 8 pairs. This property applies when reading the original integer table to form the first sum. It does not imply that randomly folded values or Z containing W and Q fit in 1 byte. Interpolating A and B for 2 consecutive rows at the same t gives product t(1−t)(A₀ B₁ + A₁ B₀). With W in Z, each term of B carries its row's W, and lookup rows also retain the contribution of Q.

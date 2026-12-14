@@ -1,8 +1,9 @@
 ---
 id: I0038
 from: [I0007, I0018, I0035]
+keywords: [quantization, Akita, digit decomposition, radix, zero point]
 ---
 
-# 量子化表現とAkitaの桁分解を共通化できるか
+# Can quantization and Akita use the same digit representation?
 
-検討案24。符号、基数、許容桁、ゼロ点を照合する。同じ桁から推論とコミットメントの両方を復元できる場合に、どの変換を省けるか。
+Proposal 24. Compare signs, radices, allowed digits, and zero points. If we can reconstruct both inference and the commitment from the same digits, which conversions can we omit?

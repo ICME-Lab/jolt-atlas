@@ -1,20 +1,21 @@
 ---
 id: I0076
 from: [I0048, I0049, I0060, I0075, F0036, F0038, F0070, F0145]
+keywords: [Akita Fold, response scaling, two-fork extraction, kernel norm, public offset]
 ---
 
-# 応答を半分にするとき、Akita の二つの検査と抽出はどう変わるか
+# How does halving the response change Akita’s two checks and extraction?
 
-[Akita Fold の関係](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/akita-fold.md)の内側の像と開示先への射影をまとめた線形写像を H と書く。入力群と検査先が同じ環の作用を受け、2に逆元があるとする。eᵢ は各ブロックに対する二つの検査先、cᵢ は乱数。z を3桁から再構成し、全係数36の固定ベクトル o を足す。
+Let H denote the linear map combining the inner image and the projection to the opening target in the [Akita Fold relation](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/akita-fold.md). Assume the same ring acts on the input groups and check targets and that 2 is invertible. For each block, eᵢ denotes the pair of check targets and cᵢ the random challenge. Reconstruct z from three digits and add a fixed vector o with every coefficient equal to 36.
 
 ```
 H(2(o+z)) = Σᵢ cᵢ eᵢ   ⇔   H(o+z) = Σᵢ cᵢ (eᵢ/2)
 ```
 
-これなら元の公開イメージを保ち、小さい桁だけを次の段へ送れる。検証器の計算には H(o) の寄与を入れる。開示点に依存する部分は前計算できるとは限らない。
+This preserves the original public image and passes only small digits to the next stage. The verifier must include the contribution of H(o). Precomputation may be impossible for the part that depends on the opening point.
 
-## 二分岐の条件
+## Conditions for extraction from two forks
 
-[Lean](../Akita/Scaled.lean)では、同じ e に対して i だけ乱数が異なる2本があり、差 d が単元なら、d x = z−z′ と H(2x) = eᵢ を満たす x を抽出できることを示した。公開補正は消える。誠実な証明者の応答の偶奇は仮定しない。元の像の等しい二つの異なる抽出値 2x, 2y がある場合、2を除いたまま分母を払う。分母作用のノルムが各々62以下、桁から復元した値の差が511以下なら、非零の核ベクトルのノルムは高々 2 × 62 × 511 = 63,364。
+[Lean](../Akita/Scaled.lean) shows that given two transcripts with the same e and challenges differing only at i, if the difference d is a unit, we can extract x satisfying d x = z−z′ and H(2x) = eᵢ. The public correction cancels. No assumption about the parity of an honest prover’s response is needed. Given two distinct extracted values 2x, 2y with the same original image, cancel the factor of 2 and clear denominators. If each denominator acts with norm at most 62 and the reconstructed values differ by at most 511, the nonzero kernel vector has norm at most 2 × 62 × 511 = 63,364.
 
-これは指定した線形写像についての条件付き結果である。外側の行列、分岐時に固定できるデータ、異なる射影からの抽出値の一致、Fiat–Shamir、再帰段、秘匿化、パラメータの再評価が残る。現在のプランナーで通常の符号付き係数を受理できても、半分にした応答の検査がそのまま認められたことにはならない。
+This result is conditional on the specified linear map. Open issues include the outer matrix, which data can be fixed at the fork, agreement of values extracted from different projections, Fiat–Shamir, recursive stages, hiding and parameter reassessment. The current planner’s acceptance of ordinary signed coefficients does not establish that the check for halved responses is valid as is.

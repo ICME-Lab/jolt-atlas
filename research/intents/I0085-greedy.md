@@ -1,16 +1,17 @@
 ---
 id: I0085
 from: [I0009, I0020, I0028, I0038, I0079, I0084, F0165, F0168]
+keywords: [greedy decoding, vocabulary projection, argmax, tie-breaking, integer gaps]
 ---
 
-# 全語彙の丸めと最大値比較を一つの整数差にできるか
+# Can a single integer gap handle rounding and maximum comparison across the vocabulary?
 
-整数の語彙内積 Aᵢ を floor((Aᵢ+512)/1024) に丸め、最大値のうち最小 ID を出す。送るのは選んだ ID w とその丸め前の1値だけ。検証者がそこから計算した丸め値 Y に対して
+Round integer vocabulary dot products Aᵢ to floor((Aᵢ+512)/1024) and return the smallest ID attaining the maximum. Send only the chosen ID w and its single unrounded value. With Y the rounded value the verifier computes from it, use
 
 ```
 gᵢ = 1024Y + 511 − 1024·[i<w] − Aᵢ
 ```
 
-を使う。全ての g が非負で、g_w が送った値から得る 0..1,023 の差に一致すれば勝者が定まる。Aᵢ を全て丸める必要はない。厳密な同値と、勝者の検査を外す反例は [Causal](../Akita/Causal.lean)。検証時の体で整数の差が一意に戻ることは別条件。
+If all g are nonnegative and g_w matches the gap in 0..1,023 obtained from the transmitted value, the winner is determined. There is no need to round every Aᵢ. See [Causal](../Akita/Causal.lean) for the exact equivalence and a counterexample omitting the winner check. Unique recovery of integer gaps in the verification field is a separate condition.
 
-gᵢ の上限を 2²⁷ 未満とした場合は、各差を符号付き3 bit桁9個で表す。全ての桁に4を足して基数8で読めばよい。勝者の桁は別の線形形式として同じ表から読む。表現できない正しい入力はこの実験で失敗する。飽和してよいという意味ではない。
+Assuming an upper bound below 2²⁷ for gᵢ, represent each gap by nine signed 3-bit digits. Add 4 to each digit and read in radix 8. Read the winner’s digits as another linear form on the same table. Valid inputs outside the representation fail this experiment. Saturation is impermissible.

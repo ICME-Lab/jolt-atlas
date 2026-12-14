@@ -1,37 +1,38 @@
 ---
 id: I0105
 from: [I0097, I0099, I0100, I0103, I0104, F0260, F0288, F0293]
+keywords: [resident weights, Akita, row contraction, Metal, shared buffers, sparse Fold]
 ---
 
-# 同じ重み表を Akita の入力と行縮約で共有できるか
+# Can Akita input and row contraction share a single weight table?
 
-[I0103](I0103-aligned.md) の配置で、タイル内の行を 128h+l、列を128u+2m+b と書く。h,u は3ビット、l は7ビット、m は6ビット、b は1ビット。物理添字は 2¹⁷u+2¹⁰l+16m+2h+b。従って1列を8本に分け、h を固定した各担当が l を順に読み、同じ b に対する隣接する4本ずつの和を計算すれば、[I0100](I0100-limbs.md) が使う512行ずつの積和になる。最後だけ広い整数で合算する。
+In the [I0103](I0103-aligned.md) layout, write the row within a tile as 128h+l and the column as 128u+2m+b. Here h,u use three bits each, l seven bits, m six bits and b one bit. The physical index is 2¹⁷u+2¹⁰l+16m+2h+b. Split a column into eight streams, have each worker fix h and read successive l, then sum adjacent groups of four streams with the same b. This yields the 512-row multiply-adds used by [I0100](I0100-limbs.md). Use wide integers only for the final combination.
 
-1,024行の並びで使う係数は並べ替えない。区画を埋めた分も含めて列方向に絶対値の和を点検する。128行の部分和、256行の和、512行の和はそれぞれ512行の絶対値の和で抑えられる。上限を満たさないモデルに同じ32ビットの加算を適用しない。
+Keep coefficients in 1,024-row order. Check column sums of absolute values including tile padding. The 128-row partial sums, 256-row sums and 512-row sums are each bounded in magnitude by the sum of absolute values over 512 rows. Avoid the same 32-bit additions for models failing this bound.
 
-単一配置にできるかの判定には、埋め込みの ID が選ぶ行、末尾の0、初回の並べ替え、2件目のファイル読出し、Akita が実際に受け取る表、後段の疎な Fold を含める。1件目から重みがGPUに常駐していることは前提としない。
+To judge whether a single layout suffices, include rows selected by embedding IDs, trailing zeros, initial reordering, file reads on the second request, tables actually received by Akita and subsequent sparse Fold. Do not assume weights already reside on the GPU for the first request.
 
-## 結果と条件
+## Results and conditions
 
-[F0294〜F0298](../Akita/Resident.lean)で、物理座標と行・列を両方向に戻せること、128行の歩幅、先に読んだ区画の項を置き換える十分条件、区画数を確認した。和の安全性には [F0263](../Akita/Limbs.lean) を使う。
+[F0294–F0298](../Akita/Resident.lean) check bidirectional conversion between physical coordinates and rows and columns, the 128-row stride, sufficient conditions for replacing terms from previously read tiles and the tile count. Sum safety uses [F0263](../Akita/Limbs.lean).
 
-[日本語](../../bench/akita-opening-chain/results/qwen3-fold/balanced-jp.csv)と[英語](../../bench/akita-opening-chain/results/qwen3-fold/balanced-en.csv)での Apple M3 Pro の計測。全569区画の行縮約を取り出し、同じ拡大体係数の中央化を含めて12回の中央値を取った。3方式とも毎回582,656列が証明器の値と一致した。
+Apple M3 Pro measurements for [Japanese](../../bench/akita-opening-chain/results/qwen3-fold/balanced-jp.csv) and [English](../../bench/akita-opening-chain/results/qwen3-fold/balanced-en.csv) isolate row contraction for all 569 tiles. Medians cover 12 runs including centering the same extension field coefficients. All three methods matched the prover for all 582,656 columns on every run.
 
-|16ビット表の操作|日本語 ms|英語 ms|
+|Operation on 16-bit tables|Japanese ms|English ms|
 |---|---:|---:|
-|通常配置、1列1スレッド|12.070|11.235|
-|通常配置、1列8スレッド|10.561|10.878|
-|Akita 配置、1列8スレッド|9.347|9.400|
-|通常配置からの並べ替えだけ|20.133|18.797|
+|Standard layout, one thread per column|12.070|11.235|
+|Standard layout, eight threads per column|10.561|10.878|
+|Akita layout, eight threads per column|9.347|9.400|
+|Reordering from standard layout alone|20.133|18.797|
 
-[最初の日英比較の日本語](../../bench/akita-opening-chain/results/qwen3-fold/shared-jp.csv)と[英語](../../bench/akita-opening-chain/results/qwen3-fold/shared-en.csv)では同時にスレッド数も変えていた。上表の中央2行は[同じ関数](../../bench/akita-opening-chain/research/qwen-fold/projection.metal)で読出し先だけを変えた。1回の並べ替えをこの差額だけで回収するなら日本語17件、英語13件が目安。実際の初回の準備はホスト側で行っており、この試算は全体時間の損益分岐ではない。
+The initial comparison for [Japanese](../../bench/akita-opening-chain/results/qwen3-fold/shared-jp.csv) and [English](../../bench/akita-opening-chain/results/qwen3-fold/shared-en.csv) also changed thread counts. The middle two rows above use the [same function](../../bench/akita-opening-chain/research/qwen-fold/projection.metal) changing only read locations. Recovering a single reordering cost from this difference alone would take about 17 Japanese or 13 English requests. Actual initial preparation runs on the host, so this estimate gives no overall runtime break-even point.
 
-## 証明生成への接続
+## Connecting to proof generation
 
-[共有した配列](../../bench/akita-opening-chain/research/qwen-fold/resident.rs)は語彙末尾の640行を埋めた1,138 MiB。初回の重み読出しの後に、全列の半分ずつの絶対値の和を点検する。各38群を[同じポインタから Metal に渡し](../../bench/akita-opening-chain/research/qwen-fold/resident.mm)、計算終了まで配列を保持する。[Apple の既存バッファの参照](https://developer.apple.com/documentation/metal/mtldevice/makebuffer%28bytesnocopy%3Alength%3Aoptions%3Adeallocator%3A%29)を使う。Akita のコミットと疎な Fold にも同じ整数の列を渡す。桁に使う表と推論の重みの読出しは別である。
+The [shared array](../../bench/akita-opening-chain/research/qwen-fold/resident.rs) occupies 1,138 MiB after padding the final 640 vocabulary rows. After the first weight read, check sums of absolute values for each half of every column. [Pass each of the 38 groups to Metal from the same pointer](../../bench/akita-opening-chain/research/qwen-fold/resident.mm) and retain the array until computation finishes. Use [Apple’s reference to an existing buffer](https://developer.apple.com/documentation/metal/mtldevice/makebuffer%28bytesnocopy%3Alength%3Aoptions%3Adeallocator%3A%29). Supply the same integer sequences to Akita commitment and sparse Fold. Digit tables and inference weight reads are separate.
 
-- 日本語から英語の順に、7ビットで行を分け、深さ7で拡大体に展開した。1件目の入力は低い8ビットと補正の598,329,536バイト、2件目の入力は0バイト。開示のためのハンドルを作る重みのコミット回数は順に38と0。既存の語彙検査で触れた12枚と4枚はホストの部分和を使い、GPU は557枚と565枚だけを読む。
-- 順序を逆にして符号付き16ビット入力、5ビットの分割、深さ9に変えた。1件目の入力は1,191,968,768バイト、2件目は0バイト。どちらの順でも各依頼の証明は[参照結果](../../bench/akita-opening-chain/results/qwen3-fold/checks.log)と全バイト一致した。
-- [ファイルを切り離す検査](../../bench/akita-opening-chain/research/qwen-fold/resident.py)では初回の読出し後に専用の入力ディレクトリを移し、7ビットの分割、深さ4で2件を続けた。入力ファイルをもう一度開けない状態でも両方の証明が一致した。先頭の列に2,047を512個置く別試験では、GPU に渡す前に拒否した。
+- Processing Japanese then English, split rows at seven bits and expand into the extension field at depth 7. The first request read 598,329,536 input bytes for low eight bits and corrections and the second read 0 bytes. Weight commitments for opening handles numbered 38 and 0 respectively. The 12 and four tiles visited by the existing vocabulary check use host partial sums, so the GPU reads only 557 and 565 tiles.
+- Reverse the order and switch to signed 16-bit input, a five-bit split and depth 9. The first request read 1,191,968,768 bytes and the second 0 bytes. In both orders, each request’s proof matched the [reference results](../../bench/akita-opening-chain/results/qwen3-fold/checks.log) byte for byte.
+- In the [file disconnection test](../../bench/akita-opening-chain/research/qwen-fold/resident.py), we moved the dedicated input directory after the first read and continued with two requests at a seven-bit split and depth 4. Both proofs matched even though the input files could no longer be reopened. A separate test placing 512 copies of 2,047 in the first column was rejected before reaching the GPU.
 
-省けたのは行縮約用の別ファイルからの読込みと、選択区画の24 MiBまたは8 MiBの複製。低位を縮約した部分和は7ビット分割なら1.5 MiBまたは0.5 MiB。重みは依頼ごとにメモリから読み、Akita の後段の環演算でも参照する。推論と Trace は別途重みを読む。単独のプロセス内で保持した場合の結果で、2件の開示は独立に実行している。
+We eliminated a separate file read for row contraction and a 24 MiB or 8 MiB copy of selected tiles. Partial sums contracted over the low bits occupy 1.5 MiB or 0.5 MiB at a seven-bit split. Each request reads weights from memory and Akita’s subsequent ring operations access them too. Inference and Trace read weights separately. These results hold for retention within a single process, with the two openings executed independently.

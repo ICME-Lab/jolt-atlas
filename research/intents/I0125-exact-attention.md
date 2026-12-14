@@ -1,55 +1,56 @@
 ---
 id: I0125
 from: [I0001, I0082, I0084, I0098, I0124]
+keywords: [quantized Attention, exact rounding, causal QK, zero-weight pruning, adaptive integer width, Metal]
 ---
 
-# 量子化された Attention で丸めを保ち、二乗時間のどこを減らせるか
+# Where can we reduce quadratic work in quantized Attention while preserving rounding?
 
-1,024位置で16ヘッド、28層、各128次元。因果的 QK と AV はそれぞれ 28×16×1024×1025/2×128 = 30,094,131,200 個の積を含む。現状は証明と検証が両方とも、公開された Q、K、V から同じ整数 Attention を計算する。行の数とともに費用が急増する。ここで行う最適化は公開する必要のある中間値の削減とは独立である。
+At 1,024 positions there are 16 heads, 28 layers and 128 dimensions per head. Causal QK and AV each involve 28×16×1024×1025/2×128 = 30,094,131,200 products. Currently the prover and verifier both compute identical integer Attention from public Q, K and V. Cost rises rapidly with row count. This optimization is independent of reducing the intermediate values that must be public.
 
-[FlashAttention](https://arxiv.org/abs/2205.14135) と [FlashAttention-2](https://arxiv.org/abs/2307.08691) の行単位の処理と並列分割を使いたい。[BLASST](https://arxiv.org/abs/2512.12087) の閾値による省略、[I-BERT](https://arxiv.org/abs/2101.01321) と [SageAttention](https://arxiv.org/abs/2410.02367) の整数化とも比較する。今回は重みの値域、指数の表と丸めが既に固定されている。
+We want to use rowwise processing and parallel partitioning from [FlashAttention](https://arxiv.org/abs/2205.14135) and [FlashAttention-2](https://arxiv.org/abs/2307.08691). We also compare threshold-based skipping in [BLASST](https://arxiv.org/abs/2512.12087) and integer methods in [I-BERT](https://arxiv.org/abs/2101.01321) and [SageAttention](https://arxiv.org/abs/2410.02367). Here the weight range, exponential table and rounding are already fixed.
 
-各行の最大スコア m に対し、スコア s の整数重みは e[min(4095, ⌊(m−s)/2²⁰⌋)]。登録済みの e は添字0で127、0から62は正、63以降は全て0である。差が63×2²⁰以上ならこの項を AV の積と分母の和から除ける。最大値そのものを求める QK には別途根拠が要る。途中の最大値から計算した整数重みを後から一律に再スケールできるかも確かめる。
+For row maximum score m, the integer weight for score s is e[min(4095, ⌊(m−s)/2²⁰⌋)]. The registered e equals 127 at index 0, is positive from 0 through 62 and is zero everywhere from 63 onward. A difference of at least 63×2²⁰ lets us omit this term from AV products and the denominator sum. Skipping QK work to find the maximum itself needs separate justification. We also check whether integer weights computed from an interim maximum allow uniform rescaling later.
 
-各積には符号付き24ビットの入力が2つある。1つのスコアは絶対値が 2⁵³ 以下、分子は 1024×127×2²³ 以下。表の上限、分母の下限と負数の丸めまで確かめる。さらに実際の入力に依存する小さい上限を低費用で証明中に計算できれば、その部分は狭い型を使える。承認条件は同じ入力から従来と完全に同じ出力を得て、同じバイト列の証明を従来の検証器が受理することとする。
+Each product has two signed 24-bit inputs. A score has absolute value at most 2⁵³ and the numerator at most 1024×127×2²³. Check the table bound, lower denominator bound and rounding of negative values. If smaller bounds depending on actual inputs are inexpensive to compute during proving, narrower types can cover those parts. Acceptance requires exactly the original outputs on identical inputs and acceptance by the original verifier of a byte-identical proof.
 
-## 最大値を確定する前の丸め
+## Rounding before fixing the maximum
 
-[Lean](../Akita/ExactAttention.lean) の F0475–F0485。最大値を0として差が0と2²⁰−1なら両方とも表の先頭の127になる。後で最大値が1に上がると片方は127、もう片方は117。元の重みに対して一律の再スケールでは再現できない。各クエリの因果的なスコアを先に計算し、行内で最大値を確定してから整数の表を引く。
+See [Lean](../Akita/ExactAttention.lean) F0475–F0485. With maximum 0 and differences 0 and 2²⁰−1, both entries use 127 at the start of the table. If the maximum later rises to 1, one becomes 127 and the other 117. Uniform rescaling of the original weights cannot reproduce this. Compute each query’s causal scores first, then fix the row maximum before looking up integer weights.
 
-## 計算を減らす条件
+## Conditions for reducing work
 
-- K の各列で最大絶対値を Aᵢ とする。Σᵢ |qᵢ| Aᵢ が 2³¹ 未満なら、そのクエリの全キーに対する積と部分和は符号付き32ビットに収まる。将来位置も含めた Aᵢ は上限にだけ使う。実際の積と最大値の計算は現在位置まで。差の計算は64ビット。
-- 値の絶対値の最大を B、整数重みの総和を d とすると、分子の任意の部分和の絶対値は Bd 以下。重みが非負であることを使う。最大スコアを取る項があるため d≥127。Bd が 2³¹ 未満のときだけ32ビットで加算する。最後の割り算は負の場合も含めて元の床関数を保つ。
-- 上限を超えたとき、GPU は4個の積の和を25ビットで2個に分けて32レーンで別々に合計し、64ビットで復元する。V の加重和も必要に応じて64ビットで処理する。境界を試すテストには負の値、同点、真の幅の切り替えと添字62、63を含めた。
-- GPU はクエリとヘッドに1つの128スレッドの組を使う。最大1,024個のスコアと重みを共有メモリに置き、表全体をメインメモリに実体化しない。ホスト側も1回に1行を使う。上限の算出、正規化と回転、GPU の場合はバッファの複写と同期も Attention 区間に含める。
+- Let Aᵢ be the maximum absolute value in column i of K. If Σᵢ |qᵢ| Aᵢ is below 2³¹, products and partial sums against all keys for this query fit signed 32 bits. Aᵢ includes future positions only for bounding. Actual products and maxima cover positions through the current one. Compute differences in 64 bits.
+- Let B be the maximum absolute value in V and d the integer weight sum. Every numerator partial sum has magnitude at most Bd by nonnegativity of weights. A term attains the maximum score, so d≥127. Accumulate in 32 bits only if Bd is below 2³¹. Final division preserves the original floor operation even for negative inputs.
+- If the bound is exceeded, the GPU splits a sum of 4 products into two parts at bit 25, sums them separately across 32 lanes and reconstructs in 64 bits. It also uses 64 bits for weighted V sums when necessary. Boundary tests include negatives, ties, actual width switches and indices 62 and 63.
+- The GPU uses one group of 128 threads per query and head. Store at most 1,024 scores and weights in shared memory without materializing the full table in main memory. The host also works one row at a time. The Attention interval includes bounding, normalization and rotation, plus buffer copies and synchronization on GPU.
 
-[層別・ヘッド別の積数](../../bench/akita-opening-chain/results/qwen3-fold/attention-bounds.csv)。表の値が0なら V との積を省く。スコアを求める QK の数は変わらない。下表は1回の再計算に対する数学的な数。GPU の実行命令数は別である。
+See [product counts by layer and head](../../bench/akita-opening-chain/results/qwen3-fold/attention-bounds.csv). Skip products with V when the table entry is zero. The number of QK operations for scores remains unchanged. The following mathematical counts per recomputation differ from GPU instruction counts.
 
-|位置|因果的な組|非零の重み|ヘッドごとの上限が32ビットに入る数|クエリごとの上限が32ビットに入る数|
+|Positions|Causal pairs|Nonzero weights|Head bounds fitting 32 bits|Query bounds fitting 32 bits|
 |---:|---:|---:|---:|---:|
 |54|665,280|255,422|446/448|24,192/24,192|
 |216|10,499,328|2,549,268|431/448|96,768/96,768|
 |1,024|235,110,400|26,836,832|396/448|458,752/458,752|
 
-1,024位置では V との積のうち26,659,016,704個を省く。V 側も全クエリで Bd が32ビットに入った。これは同じ文章を繰り返すシステムメッセージを使った3件での観測である。他の入力でも上限を確認する。
+At 1,024 positions we skip 26,659,016,704 products with V. On the V side Bd also fit 32 bits for all queries. These observations cover 3 requests whose system messages repeat the same text. Check bounds on other inputs too.
 
-## 同じ証明での測定
+## Measurements with the same proof
 
-[全プロセスの時刻、内訳とピーク](../../bench/akita-opening-chain/results/qwen3-fold/attention-times.csv)。M3 Pro、CPU は4ワーカー。3通りの実行順について、各方式がそれぞれの順番に1度ずつ現れる。27件の証明を全て元の4ファイルと照合し、新たなプロセスで27件の検証に成功した。検証側にあるのは8個の公開ファイルだけ。監査モードでは、従来の計算、CPU と GPU の自動幅、CPU と GPU の強制64ビットで全出力が一致した。
+See [whole-process timings, breakdown and peaks](../../bench/akita-opening-chain/results/qwen3-fold/attention-times.csv). We used an M3 Pro and 4 CPU workers. Across 3 execution orders each method occupied each position once. We checked all 27 proofs against the original 4 files and successfully verified all 27 in fresh processes. Only 8 public files were available to verification. In audit mode every output matched across the original computation, automatic widths on CPU and GPU and forced 64-bit paths on CPU and GPU.
 
-時間とピークは各3回の中央値。証明生成は CPU と Metal を併用し、公開 Attention の計算方法だけを変更する。モデルの登録、通常の生成、トレース構築は含まない。毎回重みを読み、コミットメントを確認し、パック済みのストリームと公開中間値を読み、証明ファイルを出力する。検証は従来と並列 CPU の場合は GPU 依存のない実行ファイル、Metal の場合は GPU を含む実行ファイルで行った。全体の時間は /usr/bin/time -l の 0.01 秒単位。内訳はホストの経過時間。
+Times and peaks are medians over 3 runs each. Proving uses CPU and Metal, varying only the public Attention method. It excludes model registration, ordinary generation and trace construction. Each run reads weights, checks commitments, reads the packed stream and public intermediates and writes proof files. Verification used a GPU-independent executable for original and parallel CPU methods and a GPU-enabled executable for Metal. Overall times use /usr/bin/time -l in 0.01-second units. Breakdowns use elapsed host time.
 
-|位置|公開 Attention|証明 s|うち Attention s|検証 s|うち Attention s|証明ピーク B|検証ピーク B|
+|Positions|Public Attention|Proving s|Of which Attention s|Verification s|Of which Attention s|Prover peak B|Verifier peak B|
 |---:|---|---:|---:|---:|---:|---:|---:|
-|54|従来|4.86|0.1201|0.22|0.1205|1,704,596,800|48,661,568|
-|54|並列 CPU|4.77|0.0390|0.14|0.0380|1,705,497,984|53,216,640|
+|54|Original|4.86|0.1201|0.22|0.1205|1,704,596,800|48,661,568|
+|54|Parallel CPU|4.77|0.0390|0.14|0.0380|1,705,497,984|53,216,640|
 |54|Metal|4.77|0.0494|0.21|0.1106|1,706,464,448|133,678,976|
-|216|従来|11.28|1.8106|2.18|1.8219|2,025,199,680|142,902,592|
-|216|並列 CPU|9.72|0.2552|0.62|0.2570|2,020,169,664|145,131,072|
+|216|Original|11.28|1.8106|2.18|1.8219|2,025,199,680|142,902,592|
+|216|Parallel CPU|9.72|0.2552|0.62|0.2570|2,020,169,664|145,131,072|
 |216|Metal|9.64|0.1810|0.62|0.2534|2,020,726,784|228,558,848|
-|1,024|従来|67.81|37.9949|40.01|38.2387|3,546,194,944|578,209,920|
-|1,024|並列 CPU|32.95|3.2820|4.89|3.2301|3,534,317,312|576,129,152|
+|1,024|Original|67.81|37.9949|40.01|38.2387|3,546,194,944|578,209,920|
+|1,024|Parallel CPU|32.95|3.2820|4.89|3.2301|3,534,317,312|576,129,152|
 |1,024|Metal|30.83|1.2081|2.92|1.2569|3,486,196,608|672,222,464|
 
-1,024位置では証明全体が約2.20倍、検証が約13.70倍に速くなった。Metal での検証はピークが約94 MB増加する。短い列では追加の初期化とバッファの費用を回収できず、216位置でも並列 CPU の検証と時間は同程度だった。比較は処理順の変更、短い積、ゼロの省略、並列化を含む。どれか一つの効果とは解釈できない。中間値を送る量、検証者が全層を処理する必要性、モデル変換の精度は変わらない。
+At 1,024 positions overall proving sped up about 2.20× and verification about 13.70×. Metal verification adds about 94 MB to peak memory. Short sequences cannot recover extra initialization and buffer costs. Even at 216 positions verification took about as long as parallel CPU verification. The comparison combines processing order changes, narrow products, skipping zeros and parallelism. It cannot isolate one effect. Intermediate transmission volume, the verifier’s need to process every layer and model conversion accuracy remain unchanged.

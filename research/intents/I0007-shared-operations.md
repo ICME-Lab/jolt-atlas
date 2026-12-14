@@ -1,8 +1,9 @@
 ---
 id: I0007
 from: [I0002, I0003, I0004]
+keywords: [linear forms, basis choice, coefficient order, digit reconstruction]
 ---
 
-# 同じ演算を推論と証明で共有できる条件は何か
+# When can inference and proving share an operation?
 
-検討案26。同じ値に見える二つの線形形式で、添字、基底、係数の確定順を比較する。並べ替えや桁復元で節約分が相殺される場合も調べる。
+Proposal 26. For two linear forms that appear to give the same value, compare their indices, bases, and the order in which their coefficients become fixed. Investigate when reordering or reconstructing digits cancels out the savings.

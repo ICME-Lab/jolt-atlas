@@ -15,6 +15,7 @@ def lower (w : ℤ) := w - 32768 * upper w
 /--
 id: F0125
 from: [I0072, F0077]
+keywords: [packed pair, signed accumulation, negacyclic shift]
 
 Every U = X^8 shift respects each adjacent pair and its wrap sign.
 -/
@@ -26,6 +27,7 @@ theorem rotate (i : Fin 512) (s : Fin 128) :
 /--
 id: F0126
 from: [I0072, F0120]
+keywords: [packed pair, signed accumulation, exact decoding]
 
 Exact decoding for every partial or full sum under the stated envelope.
 -/
@@ -39,6 +41,7 @@ theorem decode (x y : ℤ) (hx : |x| ≤ 15872) (hy : |y| ≤ 15872) :
 /--
 id: F0127
 from: [I0072, F0120, F0126]
+keywords: [packed pair, signed accumulation, 32-bit addition]
 
 One signed 32-bit addition per contribution suffices for both
 coordinates, in any order. Neither accumulator is reduced modulo the field.
@@ -57,6 +60,7 @@ theorem partial_sum {I : Type*} (S : Finset I) (cap : S.card ≤ 256*31)
 /--
 id: F0128
 from: [I0072, F0119, F0125]
+keywords: [packed pair, signed accumulation, affine read]
 
 The same signs fold the centered numeric key. This read does not
 determine the two separately required response coordinates.
@@ -74,6 +78,7 @@ theorem affine {I : Type*} (S : Finset I) (c : I → ℤ) (i : I → PairGrid.In
 /--
 id: F0129
 from: [I0072, F0080]
+keywords: [packed pair, signed accumulation, octal response]
 
 The accepted four-digit response interval in the existing negative-biased alphabet.
 -/
@@ -91,6 +96,7 @@ theorem octal (z : ℤ) : (-2340 ≤ z ∧ z ≤ 1755) ↔
 /--
 id: F0130
 from: [I0072, F0047, F0120, F0129]
+keywords: [packed pair, signed accumulation, overflow probability]
 
 Conditioned on positions, a fixed honest coordinate has at most
 31 times 256 sign contributions of magnitude two. All outputs may share

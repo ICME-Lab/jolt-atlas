@@ -16,6 +16,7 @@ def test (x : F) :=
 /--
 id: F0166
 from: [I0069, I0079, F0103, F0109]
+keywords: [octal range check, boundary cells, degree eight]
 
 The same degree-eight relation suffices for all ten cells.
 -/
@@ -55,6 +56,7 @@ def legal (k : Kind) (x : ℤ) : Prop :=
 /--
 id: F0167
 from: [I0079, F0135, F0166]
+keywords: [octal range check, boundary cells, nonnegative penalty]
 
 On legal octal cells every extra restriction has a bounded
 nonnegative integer defect, including the signed bit.
@@ -67,6 +69,7 @@ theorem cost (k : Kind) (x : ℤ) (h : box x) :
 /--
 id: F0168
 from: [I0079, F0058, F0135, F0167]
+keywords: [octal range check, boundary cells, aggregate check]
 
 The extra sum is exact at the public size even against arbitrary
 malicious choices of the octal cells.
@@ -97,6 +100,7 @@ theorem single {I : Type*} (s : Finset I) (n : s.card ≤ 2^24)
 /--
 id: F0169
 from: [I0079, F0164, F0168]
+keywords: [octal range check, boundary cells, missing binary constraint]
 
 Without the binary restriction, an octal change of two in the
 boundary plane can cancel a change in the quotient.
@@ -112,6 +116,7 @@ theorem missing_bit :
 /--
 id: F0170
 from: [I0079, F0164, F0168]
+keywords: [octal range check, boundary cells, missing octal constraint]
 
 Without the octal restriction, an oversized low cell can also
 cancel a unit change of the output while passing the narrow sum.

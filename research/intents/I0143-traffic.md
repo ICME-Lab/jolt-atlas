@@ -1,34 +1,35 @@
 ---
 id: I0143
 from: [I0001, I0089, I0094, I0098, I0109, I0125, I0138, I0141]
+keywords: [Qwen3-0.6B, public intermediates, Zstandard, Bitshuffle, QK products, verifier cost, long context, communication]
 ---
 
-# 公開する中間値の量と検証の仕事を分けて減らすには
+# How can we reduce public intermediate data and verification work separately?
 
-Qwen3-0.6B の整数推論では T=P+R−1 とすると、現行の公開ファイル hints はちょうど次の長さになる。E は各射影で −32767 から 32767 までに収まらず32ビットの値を追加した回数。
+For Qwen3-0.6B integer inference with T=P+R−1, the current public hints file has exactly the following length. E counts occasions across projections when a value outside −32767 to 32767 required an additional 32-bit value.
 
     2·1024·T + 28·6·1024·2·T + 4·E + 4·R
 
-最初は語彙の埋め込み。各層の6本は Q が2本、K、V、O、down が各1本。最後は各勝者の得点。[I0131](I0131-head-cover.md) の被覆を使う版だけは得点を別に求め、最後の 4·R は参照先の 2·R に変わる。[I0094](I0094-mlp.md) により gate と up は既に含まない。T=1,024 で少なくとも354,418,688バイトと勝者の分を読む。T=8,192 で少なくとも2,835,349,504バイト、T=32,768 で少なくとも11,341,398,016バイト。長い二例は形式をそのまま延ばした場合の計算である。
+The first term covers vocabulary embeddings. Each layer has six vectors, two for Q and one each for K, V, O and down. The last term covers each winner’s score. Only the version using the cover in [I0131](I0131-head-cover.md) obtains scores separately, replacing the final 4·R with 2·R for references. [I0094](I0094-mlp.md) already excludes gate and up. At T=1,024, reads total at least 354,418,688 bytes plus the winners. At T=8,192 the minimum is 2,835,349,504 bytes and at T=32,768 at least 11,341,398,016 bytes. The two long cases extrapolate the format unchanged.
 
-一方で、実際に内積が必要な QK の整数積の個数は 28·16·128·T(T+1)/2。重みが0の項を省く AV はこれ以下。1層の因果マスクの行を処理してすぐに捨てても、時間に二次の項が残る。正規化、位置回転、残差と各射影を検査用に縮約する処理は線形に残る。
+Meanwhile QK dot products require 28·16·128·T(T+1)/2 integer products. AV takes at most this many when skipping zero-weight terms. Even processing and immediately discarding each row of a layer’s causal mask leaves a quadratic time term. Normalization, positional rotation, residuals and contraction of each projection for checking remain linear.
 
-[Zstandard](https://www.rfc-editor.org/rfc/rfc8878) と [Bitshuffle](https://github.com/kiyo-masui/bitshuffle) を参照し、可逆圧縮の実効サイズと復元費用を別に測る。圧縮後のバイト列は証明の入力にしない。元の列を一意に復元して証明に渡す。公開する意味も再計算量も変わらない。ここでの値は通信の下限ではない。さらに検査を証明に移す方法と比較する。
+Following [Zstandard](https://www.rfc-editor.org/rfc/rfc8878) and [Bitshuffle](https://github.com/kiyo-masui/bitshuffle), measure effective lossless size and reconstruction cost separately. Keep compressed bytes out of proof inputs. Uniquely reconstruct the original sequence and pass it into the proof. Disclosure semantics and recomputation volume remain unchanged. These figures provide no communication lower bound. Compare against moving further checks into the proof.
 
-## 実測
+## Measurements
 
-[内訳](../../bench/akita-opening-chain/results/attention/public.csv)と[転送量](../../bench/akita-opening-chain/results/attention/traffic.csv)。4通りの Blosc 1.11.4、Zstandard 1.5.6 レベル1、8 MiB ごとに長さを含むフレームで測定。符号を下位ビットに移す処理はエスケープも含めて16ビットの単語列全体に適用した。各方式で元のバイト列と完全一致し、最後の方式で復元した11件全てを独立検証した。復元はメモリ内での1回の参考値で、ファイルの読書き、転送、元々の検証時間を含めない。
+See the [breakdown](../../bench/akita-opening-chain/results/attention/public.csv) and [transfer volumes](../../bench/akita-opening-chain/results/attention/traffic.csv). We measured four variants using Blosc 1.11.4 and Zstandard 1.5.6 level 1 with frames containing the length every 8 MiB. Moving the sign to the low bit applied to the entire sequence of 16-bit words including escapes. Every method reproduced the original bytes exactly. We independently verified all 11 cases reconstructed by the final method. Reconstruction times are single in-memory reference measurements excluding file I/O, transfer and original verification time.
 
-|入力|未圧縮 B|Zstd B|バイトをまとめる B|ビットをまとめる B|符号移動も行う B|最後の復元 s|
+|Input|Uncompressed B|Zstd B|Byte shuffle B|Bit shuffle B|Also moving sign B|Final reconstruction s|
 |---|---:|---:|---:|---:|---:|---:|
 |38 + 17|18,824,780|15,997,799|15,832,471|16,983,885|14,982,083|0.011|
 |209 + 8|75,295,500|64,017,461|63,370,781|68,211,278|60,096,616|0.047|
 |1,017 + 8|356,882,372|302,643,400|299,514,150|322,978,298|284,067,695|0.214|
-|24 + 1,001、被覆あり|356,592,414|302,195,470|298,862,909|321,854,541|283,283,762|0.208|
-|WikiText 先頭、1,024 + 1|357,039,208|303,689,857|300,595,366|323,113,236|285,202,924|0.216|
+|24 + 1,001 with cover|356,592,414|302,195,470|298,862,909|321,854,541|283,283,762|0.208|
+|WikiText start, 1,024 + 1|357,039,208|303,689,857|300,595,366|323,113,236|285,202,924|0.216|
 
-最下行では埋め込み2,097,152バイト、Q 119,460,700、K 59,200,712、V 58,765,748、O 58,726,676、down 58,788,216、勝者4。これらに別途証明本体197,389バイトと依頼がある。公開値の転送は最後の方式でも約20%しか減っていない。この単独の測定では暗号学的に省ける量は分からない。
+In the last row, embeddings take 2,097,152 bytes, Q 119,460,700, K 59,200,712, V 58,765,748, O 58,726,676, down 58,788,216 and the winner 4. The 197,389-byte proof proper and request are separate. Even the final method cuts public value transfers by only about 20%. This measurement alone cannot establish potential cryptographic savings.
 
-## 次に消したい仕事
+## Work to eliminate next
 
-[F0654](../Akita/Quotient.lean)。1,024位置で約301億、8,192位置で約1兆9,244億の QK の整数積がある。後者は現行の形状を延ばしたときの演算数。検証者が重みなしで行う計算の時間は別途要測定。単に Q と K の代わりに全ての差を渡すと二次の通信になる。[商と余りの帰着](I0144-quotient.md)を使って差、指数と積和を証明に移す。これだけでは6本の射影の公開は消えない。Q,K の生成を一緒に証明するか、より手前の値に取り替えても元の計算に一致する方法を探す。
+See [F0654](../Akita/Quotient.lean). There are about 30.1 billion QK integer products at 1,024 positions and about 1.9244 trillion at 8,192 positions. The latter extrapolates the current shape. Runtime for verifier computations without weights still needs separate measurement. Simply sending all differences in place of Q and K gives quadratic communication. Use [quotient and remainder reduction](I0144-quotient.md) to move differences, exponentials and multiply-adds into the proof. This alone leaves all six projections public. Investigate proving Q,K generation together or replacing them with earlier values while matching the original computation.

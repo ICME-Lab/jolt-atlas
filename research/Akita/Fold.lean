@@ -18,6 +18,7 @@ def response (c : I → R) (x : I → X) : X := ∑ i, c i • x i
 /--
 id: F0005
 from: [I0010, I0023]
+keywords: [Fold response, linear recovery, common linear check]
 
 The same response supplies every common linear check over the challenge ring.
 For example, take the product of a packing map and an inner commitment map.
@@ -29,6 +30,7 @@ theorem map_response (H : X →ₗ[R] Y) (c : I → R) (x : I → X) :
 /--
 id: F0006
 from: [I0010]
+keywords: [Fold response, linear recovery, challenge difference]
 
 Varying one challenge isolates the corresponding source contribution.
 -/
@@ -42,6 +44,7 @@ theorem response_sub (c d : I → R) (i : I) (same : ∀ j, j ≠ i → c j = d 
 /--
 id: F0007
 from: [I0010, F0006]
+keywords: [Fold response, linear recovery, unit difference]
 
 If two exact responses agree for two sources and the changed coefficient
 has unit difference, those sources coincide at the varied position.
@@ -56,6 +59,7 @@ theorem fork_eq {c d : I → R} {i : I} (same : ∀ j, j ≠ i → c j = d j)
 /--
 id: F0008
 from: [I0009, I0010, F0005, F0007]
+keywords: [Fold response, linear recovery, fork extraction]
 
 A candidate per-block relation is forced at the forked slot, provided
 the two recomposed responses differ by the indicated source contribution
@@ -72,6 +76,7 @@ theorem fork_relation (H : X →ₗ[R] Y) {c d : I → R} {i : I}
 /--
 id: F0009
 from: [I0012, I0031, F0007]
+keywords: [Fold response, linear recovery, pre-challenge state]
 
 A state formed before the draw can support every admissible response
 exactly iff it retains the represented source. The input type can encode
@@ -97,6 +102,7 @@ variable {C : Type*} [Fintype C] [DecidableEq I]
 /--
 id: F0010
 from: [I0010, F0007]
+keywords: [Fold response, linear recovery, collision count]
 
 For distinct inputs at most one in |C| challenge tuples can give equal
 responses, counted over the full Cartesian support. This is a counting bound
@@ -124,6 +130,7 @@ theorem collision_count (a : C → R) (units : ∀ u v, u ≠ v → IsUnit (a u 
 /--
 id: F0011
 from: [I0012, F0009, F0010]
+keywords: [Fold response, linear recovery, failure probability]
 
 Even allowing failures, two distinct inputs with the same state cannot
 both succeed on more than (1 + 1/|C|)/2 of the draws with a fixed decoder.

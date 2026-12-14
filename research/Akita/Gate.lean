@@ -37,6 +37,7 @@ set_option maxHeartbeats 1200000 in
 /--
 id: F0217
 from: [I0092, F0166]
+keywords: [gate activation, integer constraints, complementary distances]
 
 The eight inner intervals use two octal pairs as complementary distances.
 The two outer intervals overlap, but every decoding stays inside the
@@ -51,6 +52,7 @@ theorem intervals (s c a b : ℤ) (h : ok s c a b) :
 /--
 id: F0218
 from: [I0092, I0093, F0217]
+keywords: [gate activation, integer constraints, cell projections]
 
 Both projections of the same seven cells have their intended integer
 meaning. Only the short activation is needed for the carry check.
@@ -104,6 +106,7 @@ private theorem cover (s x : ℤ) (hs : s = 0 ∨ s = 1) (lo : 0 ≤ x) (hi : x 
 /--
 id: F0219
 from: [I0092, F0217]
+keywords: [gate activation, integer constraints, 14-bit coverage]
 
 Coverage is over every signed 14-bit gate, without sampling.
 -/
@@ -118,6 +121,7 @@ theorem coverage (g : ℤ) (h : -8192 ≤ g ∧ g < 8192) :
 /--
 id: F0220
 from: [I0092, F0166, F0219]
+keywords: [gate activation, integer constraints, octal encoding]
 
 A sign, a five-way key, a branch bit and four ordinary octal digits
 suffice. All seven are stored after subtracting four.
@@ -134,6 +138,7 @@ theorem cells (s c a b : ℤ) (h : ok s c a b) :
 /--
 id: F0221
 from: [I0093, F0058]
+keywords: [gate activation, integer constraints, integer lift]
 
 A field equality on a three-cell carry is an integer equality.
 The other two cells store the centered low four bits.
@@ -150,6 +155,7 @@ theorem lift (a u z t : ℤ) (ha : -4 ≤ a ∧ a ≤ 78) (hu : 0 ≤ u ∧ u < 
 /--
 id: F0222
 from: [I0093, F0218]
+keywords: [gate activation, integer constraints, carry bound]
 
 The low activation and carry bounds are sufficient for every legal
 encoding and every signed 20-bit up value.
@@ -167,6 +173,7 @@ theorem carryFits (s c a b u : ℤ) (h : ok s c a b) (hu : 0 ≤ u ∧ u < 64) :
 /--
 id: F0223
 from: [I0093, F0221]
+keywords: [gate activation, integer constraints, exact rounding]
 
 Small congruences ensure that division means actual integer rounding.
 This is the only use of the three-cell carry.
@@ -183,6 +190,7 @@ theorem rounding (A a U u z t : ℤ) (ha : 16 ∣ A-a) (hu : 16 ∣ U-u)
 /--
 id: F0224
 from: [I0093, F0218, F0223]
+keywords: [gate activation, integer constraints, 20-bit operand]
 
 The activation times any signed 20-bit operand automatically meets
 the signed 30-bit bound after the Q4 division.
@@ -200,6 +208,7 @@ theorem autoBound (g u : ℤ) (hg : -8192 ≤ g ∧ g < 8192)
 /--
 id: F0225
 from: [I0087, I0093]
+keywords: [gate activation, integer constraints, remainder counterexample]
 
 A claimed remainder in range is not sufficient by itself. A field
 solution can represent a noninteger quotient even at a zero product.

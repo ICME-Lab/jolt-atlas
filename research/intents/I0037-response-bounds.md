@@ -1,8 +1,9 @@
 ---
 id: I0037
 from: [I0010, I0019, I0035]
+keywords: [Akita, response bounds, sparse ring multiplication, block sums, shortness]
 ---
 
-# 既知の値域からAkitaの応答の上限を改善できるか
+# Can known ranges tighten the bound on Akita responses?
 
-検討案23。入力の上限を疎な環乗算とブロック和に伝播する。新しい応答の桁数を減らしても成立する短さの条件を求める。
+Proposal 23. Propagate input bounds through sparse ring multiplication and block sums. Find shortness conditions that still hold when we reduce the digit count of the new response.

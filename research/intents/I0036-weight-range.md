@@ -1,8 +1,9 @@
 ---
 id: I0036
 from: [I0015, I0018, I0035]
+keywords: [fixed weights, range proofs, model publication, quantization scale]
 ---
 
-# 固定重みの範囲証明を一度で済ませられるか
+# Can we prove the range of fixed weights once?
 
-検討案22。モデル公開時に保証した桁、符号、スケールと、各推論で参照する整数が同じだとどのように確認できるか。
+Proposal 22. How can we check that each inference uses the same integers whose digits, signs, and scales were certified at model publication?

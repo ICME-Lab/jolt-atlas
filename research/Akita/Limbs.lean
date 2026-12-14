@@ -16,6 +16,7 @@ def read (a b c d : ℤ) := a+65536*(b+65536*(c+65536*d))
 /--
 id: F0260
 from: [I0100, F0249]
+keywords: [integer limbs, dot product, overflow correction]
 
 Unsigned overflow of the biased word needs the correction 59.
 The corrected word stays within 64 bits.
@@ -31,6 +32,7 @@ theorem fits (x : ℤ) (lo : 0 ≤ x) (hi : x < p) :
 /--
 id: F0261
 from: [I0100, F0260]
+keywords: [integer limbs, dot product, signed decoding]
 
 No per-column offset is needed, including when the top bit
 of the field representative is set.
@@ -52,6 +54,7 @@ theorem decode (x : ℤ) (lo : 0 ≤ x) (hi : x < p) :
 /--
 id: F0262
 from: [I0100, F0261]
+keywords: [integer limbs, dot product, digit bound]
 
 All four signed digits obey a common bound, independent of the
 prime, the challenge distribution and the choice of limb.
@@ -66,6 +69,7 @@ variable {I : Type*}
 /--
 id: F0263
 from: [I0100, F0262]
+keywords: [integer limbs, dot product, partial sums]
 
 This applies to every partial sum and arbitrary sign patterns.
 The only condition on the weights is a local absolute sum.
@@ -88,6 +92,7 @@ theorem safe (s t : Finset I) (sub : s ⊆ t) (w x : I → ℤ)
 /--
 id: F0264
 from: [I0100, F0247, F0261]
+keywords: [integer limbs, dot product, delayed reduction]
 
 Fold all four accumulators only once, at the end of the dot.
 The same identity applies separately to both extension components.
@@ -103,6 +108,7 @@ theorem dot (s : Finset I) (w a b c d : I → ℤ) :
 /--
 id: F0265
 from: [I0100, F0264]
+keywords: [integer limbs, dot product, 32-bit halves]
 
 Reassemble the two 32-bit halves including a signed carry and
 one pseudo-Mersenne correction after the complete contraction.
@@ -118,6 +124,7 @@ theorem reduce (a b c d : ℤ) :
 /--
 id: F0266
 from: [I0100, F0263]
+keywords: [integer limbs, dot product, Q10 overflow]
 
 The Q10 range alone does not suffice to justify one i32 partial
 per full tile. The lower endpoints already overflow at 32 rows.

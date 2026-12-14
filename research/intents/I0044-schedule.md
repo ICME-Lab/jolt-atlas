@@ -1,10 +1,11 @@
 ---
 id: I0044
 from: [I0014, I0030, I0043, F0007, F0020, F0022]
+keywords: [Fold randomness, block pairing, extraction, cancellation, response reuse]
 ---
 
-# 応答を分けたまま、どの対応でFold乱数を共有できるか
+# Which block correspondences allow shared Fold randomness with separate responses?
 
-一つの乱数を複数の応答に使っても、各応答の中で変わる位置が一か所なら、同じ二つの枝からその位置の寄与を取り出せる可能性がある。逆に同じ応答で二か所に同じ乱数を使うと相殺が起きる。この境界を、乱数の番号から見たブロック配置の条件として書けるか。
+Even if multiple responses use one random value, we may be able to extract the contribution at a given position from the same two branches if only one position changes within each response. Reusing that random value at two positions within one response allows cancellation. Can we express this boundary as a condition on the block layout for each random draw index?
 
-再利用する qa や xbO では一つの応答が複数の検査に必要になり得る。異なる区間の ZZ を待つ場合の追加保持量と、別々に処理する場合の応答数を比較する。単一の応答には共通の写像を適用できるブロックだけをまとめる。
+For reused qa or xbO, several checks may need one response. Compare the additional storage required to wait for ZZ from different segments with the number of responses required to process them separately. Group blocks into a single response only if a common map applies to all of them.

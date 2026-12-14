@@ -1,49 +1,50 @@
 ---
 id: I0131
 from: [I0001, I0007, I0038, I0058, I0085, I0089, I0099, I0117, I0123, I0127, I0129, F0499, F0501, F0502]
+keywords: [maximum inner product search, tied embeddings, vocabulary pruning, norm bounds, greedy decoding, representative positions]
 ---
 
-# 出力が次の埋め込みになることを使って、全語彙の検査を何回省けるか
+# How many full vocabulary checks can we skip by reusing each output as the next embedding?
 
-[最大内積探索の上界](https://www.comp.hkbu.edu.hk/~edisonchan/publication/FEXIPRO.pdf)と[LEMP](https://madoc.bib.uni-mannheim.de/42428/1/teflioudi16lemp-draft.pdf)では、固定した行の情報から候補を絞る。ここでは[全語彙で正確に判定する](I0085-greedy.md)条件を保ち、Akita がすでに拘束した情報から、複数の予測を同じ検査に帰着できるかを調べる。近似探索の上位候補が十分であるという仮定を置かない。
+[Maximum inner product search bounds](https://www.comp.hkbu.edu.hk/~edisonchan/publication/FEXIPRO.pdf) and [LEMP](https://madoc.bib.uni-mannheim.de/42428/1/teflioudi16lemp-draft.pdf) narrow candidates using information about fixed rows. We retain [exact decisions over the full vocabulary](I0085-greedy.md) and ask whether information already bound by Akita lets us reduce multiple predictions to one check. We make no assumption that top candidates from approximate search suffice.
 
-## 先に利用できる情報
+## Information available in advance
 
-モデルの入力埋め込みと出力行列が同じで、依頼の全 ID が判明しているとする。最後を除く勝者の行は必ず次の入力として[I0099](I0099-row-first.md)で検査される。最後の ID は以前の入力に含まれていればその行を使う。含まれなければ従来の検査を使うか、追加の行を同じ埋め込み検査に加える必要がある。
+Assume the model ties input embeddings and the output matrix and all request IDs are known. Every winning row except the last is necessarily checked as the next input in [I0099](I0099-row-first.md). For the final ID use its row if it occurred in earlier inputs. Otherwise use the original check or add another row to the same embedding check.
 
-すでに公開して検査する相異なる行の集合を S とする。各予測の正規化後の入力 x は公開中間値から復元できる。全ての i∈S について内積を直接比較し、勝者の値と最小 ID 優先を確かめる。これは検証器に増える計算である。
+Let S be the distinct rows already published and checked. Each prediction’s normalized input x can be recovered from public intermediates. Directly compare inner products for all i∈S to confirm the winning value and smallest-ID tie rule. This adds verifier computation.
 
-## 残りの行
+## Remaining rows
 
-S に入らない全ての重みの行のユークリッドノルムが M 以下であることを、固定した重みへの登録で保証する。ある代表位置の正規化入力 a について wᵢ·a ≤ U が全ての i∉S で成立することを証明する。h≥0、p>0 として
+At fixed weight registration guarantee that every weight row outside S has Euclidean norm at most M. For normalized input a at a representative position, prove wᵢ·a ≤ U for every i∉S. For h≥0 and p>0, suppose
 
     h U + M ‖p x − h a‖₂ ≤ p (1024 z + 511 − 1024)
 
-が成り立てば、残りの全行の丸め値は勝者の丸め値 z より小さい。右辺を一律に厳しくしたため、勝者より ID が大きい候補の同点は通せない場合がある。証明できない位置は元の全語彙の検査に戻す。h は体の乱数ではなく非負の整数。両辺の差の符号を見てから二乗すれば平方根は不要。
+Then every remaining row rounds strictly below the winner’s rounded value z. Uniformly tightening the right side can exclude otherwise valid ties with candidates having larger IDs than the winner. Revert to the original full vocabulary check for positions we cannot certify. Here h is a nonnegative integer, independent of field challenge sampling. Checking the sign of the difference before squaring avoids square roots.
 
-代表位置の検査で S を抜くには、元の語彙射影に対するマスクが重みの縮約を壊さないことを示す必要がある。例えば S だけは既知の積を検査の右辺に直接代入し、対応する差の桁を符号付きゼロで埋める。これで全ての語彙区画が共通の入力を維持できる。削減が十分なら実装を検討する。
+To exclude S from checks at representative positions, show that masking the original vocabulary projection preserves weight reduction. For example, substitute known products directly into the right side of the check only for S and fill corresponding difference digits with signed zero. All vocabulary tiles can then retain a common input. Consider implementation if savings suffice.
 
-## 整数での判定と実際の件数
+## Integer test and actual counts
 
-[証明した条件](../Akita/HeadCover.lean)。p、h は全ての候補に共通で、p>0、h≥0。T=1024z+511−1024 とする。既知でない各行について、登録済みの二乗ノルムの上限 r と代表位置で拘束した上限 U があれば、次の2式だけを調べる。
+See the [proved conditions](../Akita/HeadCover.lean). Use common p and h for every candidate with p>0 and h≥0. Let T=1024z+511−1024. For each unknown row, given a registered squared norm bound r and a bound U tied to a representative position, check only these two expressions.
 
     b = p T − h U ≥ 0
     r Σⱼ (p xⱼ − h aⱼ)² ≤ b²
 
-例えば w=x=a=1、p=h=U=1、T=0 なら b=−1。距離が0なので二乗だけなら通ってしまう。上の符号検査も含めると、元の勝者の丸めを計算した既知の行に対し、全語彙での最小 ID の規則まで戻せる。登録の時点で r を重みに結び付ける必要がある。
+For example, w=x=a=1, p=h=U=1 and T=0 give b=−1. Zero distance would pass the squared test alone. Including the sign check lets us recover the full vocabulary smallest-ID rule for the known row used to compute the original winner’s rounded value. Registration must bind r to the weights.
 
-[実験](../../bench/akita-opening-chain/research/qwen-fold/head-cover.py)では、公開中間値から最終の正規化後の入力を復元し、既知の行の積と全勝者の生の積を再検査した。元の桁を復号して未知の各グループの最大値 U を求めた。先頭、中央、末尾の予測では全語彙の積を再計算して照合した。代表位置を順に追加し、各予測を直近の代表から順に試した。p=1 は h=1 固定。p=1,024 では h は p⟨x,a⟩/⟨a,a⟩ を最も近い非負整数にした値。
+The [experiment](../../bench/akita-opening-chain/research/qwen-fold/head-cover.py) recovered final normalized inputs from public intermediates and rechecked products for known rows and raw products for every winner. We decoded original digits to find the maximum U per unknown group. For initial, middle and final predictions we recomputed full vocabulary products for comparison. Add representative positions sequentially and test each prediction against the most recent representative first. For p=1 fix h=1. For p=1,024 choose the nearest nonnegative integer to p⟨x,a⟩/⟨a,a⟩ for h.
 
-[全40件](../../bench/akita-opening-chain/results/qwen3-fold/head-cover.csv)のうち1,001予測の結果。既知の行は132個。最後の勝者もこの中にあった。登録で測った行のノルムの切上げは310から1,414。幅を指定した行は、ノルムをその幅の倍数へ切り上げて分類した。
+These are results for 1,001 predictions among [all 40 cases](../../bench/akita-opening-chain/results/qwen3-fold/head-cover.csv). The 132 known rows included the final winner. Row norms measured at registration and rounded up ranged from 310 to 1,414. For specified widths we classified rows by rounding norms up to multiples of that width.
 
-|ノルムの幅|群数|省ける予測 p=1|省ける予測 p=1,024|後者の D の枚数|後者の U を全て32ビットで渡す B|
+|Norm bin width|Groups|Predictions skipped p=1|Predictions skipped p=1,024|D tables for latter|Bytes for all U at 32 bits in latter|
 |---|---:|---:|---:|---:|---:|
-|共通|1|132|141|144|3,440|
+|Common|1|132|141|144|3,440|
 |512|3|179|182|141|9,828|
 |128|10|228|238|136|30,520|
 |32|35|244|254|135|104,580|
 |8|130|248|256|135|387,400|
 
-幅128の場合、頭からの順で316,163組を試した。選定側に最大323,750,912個の座標ごとの積を見込む。スクリプトは全組のグラム行列を先に作った。既知の行の直接比較は別に135,303,168積。検証者は割当を受け取れば、移した238組の不等式だけを検査すればよい。U と割当を先にダイジェストで固定し、未知の候補は代表位置の差を証明する。既知の行は実際の積を右辺に入れ、差の整数値を0にできる。符号付きの3ビット表現への定数補正は他と同じである。
+At width 128 we tried 316,163 pairs proceeding from the beginning. Selection may require up to 323,750,912 coordinatewise products. The script formed the Gram matrix for all pairs first. Direct comparison of known rows costs another 135,303,168 products. Given the assignment, the verifier need only check inequalities for the 238 reassigned pairs. Fix U and assignments first with a digest and prove representative-position differences for unknown candidates. For known rows substitute actual products on the right to set integer differences to 0. The same constant correction applies to signed 3-bit representation as elsewhere.
 
-元の156枚に比べて20枚、125,829,120 B が減る計算になる。語彙の積37,028,626,432個を省けるのは、割当がその計算より先に用意できた場合に限る。この集計には元の証明の全ての積を使った。17予測と8予測の3件では効果がなく、長い例でも反復が多い。これらを区別した上で、計算、通信と検証に与える影響を実装で確かめる。
+This would save 20 of the original 156 tables, or 125,829,120 B. Skipping 37,028,626,432 vocabulary products requires preparing assignments before computing those products. These counts used every product of the original proof. There was no benefit in the 3 cases with 17 or 8 predictions and the long example contains much repetition. Keeping these distinctions in mind, test the effects on computation, communication and verification in an implementation.

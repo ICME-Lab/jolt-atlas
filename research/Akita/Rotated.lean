@@ -52,6 +52,7 @@ private theorem strip (m : ℤ) (odd : Odd m) (n : ℕ) (x y : ℤ)
 /--
 id: F0337
 from: [I0109, I0110, F0331]
+keywords: [RoPE, Gaussian integers, odd norm divisibility]
 
 An odd norm lets both coordinates divide by the power of two
 without assigning a new integer witness for either quotient. -/
@@ -66,6 +67,7 @@ theorem oddLift (n : ℕ) (a u v : Pair) (odd : Odd (sq a))
 /--
 id: F0338
 from: [I0110, F0337]
+keywords: [RoPE, Gaussian integers, quotient elimination]
 
 After factoring the rotation as f times a of odd norm,
 one composed equation and one image constraint are necessary
@@ -87,6 +89,7 @@ theorem eliminate (n : ℕ) (f a u h : Pair) (hf : sq f ≠ 0) (odd : Odd (sq a)
 /--
 id: F0339
 from: [I0110, F0337]
+keywords: [RoPE, Gaussian integers, opposite parity]
 
 Removing a real power of two suffices for opposite parities. -/
 theorem mixed (a b : ℤ) (h : a%2 ≠ b%2) : Odd (sq (a,b)) := by
@@ -99,6 +102,7 @@ theorem mixed (a b : ℤ) (h : a%2 ≠ b%2) : Odd (sq (a,b)) := by
 /--
 id: F0340
 from: [I0110, F0339]
+keywords: [RoPE, Gaussian integers, factorization]
 
 Two odd coordinates need exactly one more factor, 1+i. -/
 theorem split (a b : ℤ) (ha : a%2 = 1) (hb : b%2 = 1) :
@@ -109,6 +113,7 @@ theorem split (a b : ℤ) (ha : a%2 = 1) (hb : b%2 = 1) :
 /--
 id: F0341
 from: [I0110, F0340]
+keywords: [RoPE, Gaussian integers, low-bit parity]
 
 Multiples of p(1+i) have a shared low bit once p is removed. -/
 theorem paired (p x y : ℤ) (hp : p ≠ 0) :
@@ -133,6 +138,7 @@ theorem paired (p x y : ℤ) (hp : p ≠ 0) :
 /--
 id: F0342
 from: [I0110, F0338, F0341]
+keywords: [RoPE, Gaussian integers, four low bits]
 
 The low four bits suffice when f divides 16. Thus only the
 centered rotation remainders need the image condition. -/
@@ -156,6 +162,7 @@ theorem low (f z t : Pair) (div : image f (16,0)) :
 /--
 id: F0343
 from: [I0109, I0110, F0331, F0342]
+keywords: [RoPE, Gaussian integers, missing divisibility counterexample]
 
 Without the low-bit condition, the composed equation can accept
 a half integer at the identity rotation, with a legal final remainder. -/
@@ -172,6 +179,7 @@ theorem missing :
 /--
 id: F0344
 from: [I0109, I0110, F0332, F0333]
+keywords: [RMSNorm, RoPE, integer rounding, numerator magnitude bound]
 
 The exact RMS relation gives a tighter bound than treating
 normalization scale and input magnitude as independent. -/
@@ -200,6 +208,7 @@ theorem numerator (x u root s g r : ℤ) (hu : x^2 ≤ u) (cap : u ≤ 2^53)
 /--
 id: F0345
 from: [I0110, F0058, F0334, F0344]
+keywords: [RMSNorm, RoPE, integer rounding, modular wraparound]
 
 One coordinate of the composed equation lifts without wrapping
 over the same prime. No modular division by 2^24 is used. -/
@@ -219,6 +228,7 @@ theorem lift (a b c s z t : ℤ) (ha : |a| < 2^45) (hb : |b| < 2^45)
 /--
 id: F0346
 from: [I0110, F0333, F0334, F0344]
+keywords: [RMSNorm, RoPE, integer rounding, negative inputs]
 
 Correct Euclidean rounding also on negative inputs. -/
 theorem decode (a r y h z t : ℤ) (hr : 0 ≤ r ∧ r < 2^24)
@@ -232,6 +242,7 @@ theorem decode (a r y h z t : ℤ) (hr : 0 ≤ r ∧ r < 2^24)
 /--
 id: F0347
 from: [I0073, I0110, F0333]
+keywords: [RMSNorm, RoPE, integer rounding, gain divisibility]
 
 The low bits of the first remainder are known before the proof
 whenever a power of two divides the public gain times scale. -/
@@ -244,6 +255,7 @@ theorem stripGain (x m r y p : ℤ) (hm : p ∣ m) (hd : p ∣ (2:ℤ)^24)
 /--
 id: F0348
 from: [I0109, I0110, F0332]
+keywords: [RMSNorm, RoPE, integer rounding, input cell count]
 
 The cell count for x can use a public upper bound on its
 magnitude. The rotation bound can then be evaluated by the verifier. -/
@@ -258,6 +270,7 @@ theorem normWidth (x m cap : ℤ) (hx : |x| ≤ cap) :
 /--
 id: F0349
 from: [I0109, I0110, F0334, F0348]
+keywords: [RMSNorm, RoPE, integer rounding, output magnitude bound]
 
 A per-component bound for the signed output, valid on ties. -/
 theorem rotWidth (a b c s A B : ℤ) (ha : |a| ≤ A) (hb : |b| ≤ B) :
@@ -273,6 +286,7 @@ theorem rotWidth (a b c s A B : ℤ) (ha : |a| ≤ A) (hb : |b| ≤ B) :
 /--
 id: F0350
 from: [I0110, F0338, F0342, F0345]
+keywords: [RMSNorm, RoPE, integer rounding, composed equations]
 
 Two base-field equations plus a condition on the two centered
 low remainders suffice. The right side asserts existence of actual
@@ -308,6 +322,7 @@ open Finset
 /--
 id: F0351
 from: [I0110, F0336, F0344]
+keywords: [RMSNorm, RoPE, integer rounding, 24-bit projection, scale bound]
 
 The projection is checked as a signed 24-bit value before
 normalization. Multiply 5|x| ≤ root by the nonnegative factor 2s−1. -/
@@ -329,6 +344,7 @@ theorem scaleCap (x u root s : ℤ) (hu : x^2 ≤ u) (hx : |x| ≤ 2^23)
 /--
 id: F0352
 from: [I0110, F0348, F0351]
+keywords: [RMSNorm, RoPE, integer rounding, static gain bound]
 
 A fixed envelope per public gain, independent of this request. -/
 theorem staticGain (x g s : ℤ) (hs : 0 ≤ s) (cap : |x| * s ≤ 218942668) :
@@ -339,6 +355,7 @@ theorem staticGain (x g s : ℤ) (hs : 0 ≤ s) (cap : |x| * s ≤ 218942668) :
 /--
 id: F0353
 from: [I0079, I0110, F0158, F0336]
+keywords: [RMSNorm, magnitude bound, sum of squares, input mass]
 
 Bound a 1024-wide pre-projection normalization by a certified
 input-gain vector. The output l1 bound works for every permitted row. -/
@@ -381,6 +398,7 @@ theorem inputMass (a g : Fin 1024 → ℤ) (root s : ℤ)
 /--
 id: F0354
 from: [I0110, F0159, F0353]
+keywords: [RMSNorm, magnitude bound, 12-bit weights, projection]
 
 Under the input mass cap, a signed 12-bit weight row has a
 signed 21-bit projection. The layer gain check is external. -/
@@ -400,6 +418,7 @@ theorem projection (x w : Fin 1024 → ℤ) (mass : ∑ i, |x i| ≤ 448512)
 /--
 id: F0355
 from: [I0098, I0110, F0335, F0347, F0349, F0352, F0354]
+keywords: [RoPE, RMSNorm, layout cost]
 
 Arithmetic for this particular layout, independent of the claim
 that the actual model tables meet the stated gain and rotation bounds. -/

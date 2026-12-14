@@ -8,6 +8,7 @@ open Causal HeadCover HeadThreshold
 /--
 id: F0569
 from: [I0134, F0189]
+keywords: [vocabulary projection, generation-time maxima, Q10 rounding]
 
 The upper end of the Q10 bin also holds at a negative rounded score.
 -/
@@ -19,6 +20,7 @@ theorem endpoint (y v : ℤ) :
 /--
 id: F0570
 from: [I0134, F0547, F0548]
+keywords: [vocabulary projection, generation-time maxima, seen token IDs]
 
 All previously observed IDs including the current winner are exceptions if the final token was also an input.
 -/
@@ -35,6 +37,7 @@ theorem earlier (ids : ℕ → ℕ) (j : ℕ) (hj : j < 1001)
 /--
 id: F0571
 from: [I0134, F0569, F0570]
+keywords: [vocabulary projection, generation-time maxima, bucket upper bound]
 
 Each recorded group maximum bounds every final unlisted candidate, without knowing future exceptions.
 -/
@@ -49,6 +52,7 @@ theorem maxOutside {I : Type*} (history finalSet : I → Prop) (y : I → ℤ)
 /--
 id: F0572
 from: [I0134, F0557, F0571]
+keywords: [vocabulary projection, generation-time maxima, raw score]
 
 A certified budget at a rounded upper endpoint implies the raw candidate bound.
 -/
@@ -61,6 +65,7 @@ theorem overestimate (p h t z raw hint : ℤ) (hh : 0 < h) (hz : 0 ≤ z)
 /--
 id: F0573
 from: [I0134, F0557]
+keywords: [vocabulary projection, generation-time maxima, untrusted hint]
 
 A false low hint could pass screening, so only the recomputed root check enters verification.
 -/
@@ -71,6 +76,7 @@ theorem weakHint :
 /--
 id: F0574
 from: [I0134, F0504]
+keywords: [vocabulary projection, generation-time maxima, assignment size]
 
 The optional maxima and the public assignment have different sizes and distinct consumers.
 -/

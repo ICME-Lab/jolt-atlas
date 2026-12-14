@@ -15,6 +15,7 @@ def physical (g u : Chunk) (a : Lane) : Fin 1024 := ⟨128*g.val + 8*a.val + u.v
 /--
 id: F0077
 from: [I0056, I0062]
+keywords: [one-hot selector, ring layout, index permutation]
 
 The new hot indices form a permutation of the 1024 ring coefficients.
 -/
@@ -35,6 +36,7 @@ theorem reindex : Function.Bijective
 /--
 id: F0078
 from: [I0056, I0062, F0077]
+keywords: [one-hot selector, ring layout, axis exchange]
 
 The table and evaluation weights use the same exchange of axes.
 All other axes can be fixed or summed outside this identity.
@@ -58,6 +60,7 @@ def weight (x : Indices) (r i : Pos) : ℤ :=
 /--
 id: F0079
 from: [I0024, I0062, I0063, F0073, F0077]
+keywords: [one-hot selector, ring layout, active shifts]
 
 Each active shift identifies a different source chunk, for any digit
 assignment. A missing entry is allowed for an unused chunk.
@@ -87,6 +90,7 @@ theorem good (x : Indices) (r : Pos) : Good (weight x r) := by
 /--
 id: F0080
 from: [I0038, I0063, F0076]
+keywords: [one-hot selector, ring layout, balanced octal]
 
 Exact asymmetric reach of three balanced octal digits, including
 negative endpoints. The offset below is the sum of the three digit biases.

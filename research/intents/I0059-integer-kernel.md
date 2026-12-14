@@ -1,30 +1,31 @@
 ---
 id: I0059
 from: [I0010, I0012, I0052, I0054, I0057, I0058, F0053, F0054, F0056, F0058, F0061]
+keywords: [integer kernel, interval decoding, Hermite normal form, LLL, Fold injectivity, QKV]
 ---
 
-# 環の次元より多い桁を一つのFoldから復元できるか
+# Can a single Fold recover more digits than the ring dimension?
 
-整数行列 A の列数 k が64を超えても、整数の核に許容差分があるとは限らない。応答を符号付き整数へ一意に戻せることを前提とする。入力の各成分の区間幅を B とする。核を整数係数で生成する基底 v₁,…,vₙ を取り、各 i でそれ以前の基底を消し、vᵢ との内積 dᵢ が正になる整数行 sᵢ を作る。
+Even if the column count k of an integer matrix A exceeds 64, its integer kernel need not contain an admissible nonzero difference. Assume we can lift the response uniquely to signed integers. Let B be the interval width for each input component. Take a basis v₁,…,vₙ generating the kernel over the integers. For each i, construct an integer row sᵢ annihilating all earlier basis vectors and having positive inner product dᵢ with vᵢ.
 
-B ‖sᵢ‖₁ < dᵢ が全ての i で成り立つとする。衝突の差をこの基底で表し、係数が非零の最後の i を取る。すると sᵢ と差の内積は非零の dᵢ の倍数になるが、絶対値は dᵢ より小さい。よって衝突はない。異なる幅の場合は Σⱼ Bⱼ |sᵢⱼ| を使える。
+Suppose B ‖sᵢ‖₁ < dᵢ for every i. Express the difference of a colliding pair in this basis and take the last i with nonzero coefficient. The inner product of sᵢ with the difference is then a nonzero multiple of dᵢ, yet its absolute value is less than dᵢ. Thus no collision exists. For unequal widths, use Σⱼ Bⱼ |sᵢⱼ|.
 
-復元には、同じ像を持つ任意の整数解を起点とする。最後の基底から順に、sᵢ と許容入力の内積の下限、上限を計算する。幅が dᵢ より小さいので、起点の内積をそこへ移す dᵢ の倍数は高々一つ。商を求め vᵢ の係数を更新すればよい。範囲外の入力や不正な応答を受けた場合は、復元後の範囲と元の像を再確認する。
+For recovery, start from any integer solution with the same image. Working backward from the last basis vector, compute the lower and upper bounds on the inner product of sᵢ with admissible inputs. Since the width is less than dᵢ, at most one multiple of dᵢ moves the starting inner product into the interval. Find the quotient and update the coefficient of vᵢ. For potentially out-of-range inputs or invalid responses, recheck the range and original image after recovery.
 
-## どの仮定が必要か
+## Required assumptions
 
-[実験の行列](../../bench/akita-opening-chain/results/qwen3-kernel.csv)は整数で作った。python-flint 0.6.0 の fmpz_mat で A の転置を行 Hermite 標準形へ変換し、変換行列の行列式が ±1、零行以外の像が正方で正則であることを確認した。零行に対応する基底だけを LLL で短くし、ここでも等式と行列式を確認した。従って整数解を取りこぼさない。Gram 行列と基底を横に連結して分数なしの消去を行い、直交条件、各 dᵢ と上の不等式を整数で検査した。LLL の品質の仮定は使わない。初めに大きな重みで像を罰する方法も試したが、112 bit の重みでは最初の65列でも核を取り出せなかった。
+We constructed the [experimental matrices](../../bench/akita-opening-chain/results/qwen3-kernel.csv) over the integers. With fmpz_mat in python-flint 0.6.0, we transformed the transpose of A to row Hermite normal form and verified that the transformation matrix had determinant ±1 and the image excluding zero rows was square and nonsingular. We used LLL to shorten only the basis corresponding to zero rows and again checked the equality and determinant. This preserves all integer solutions. We horizontally concatenated the Gram matrix and basis, performed fraction-free elimination, and checked orthogonality, each dᵢ, and the inequality above using integers. We make no assumption on LLL quality. We first tried penalizing the image with a large weight, but even for the first 65 columns a 112-bit weight failed to recover the kernel.
 
-[8回の乱数](I0057-parity.md)を共通に用いた。対象は交換前に補正が64個を超える9列と、[既存例の98種類のID](I0058-token.md)に対応する係数和。前者は登録する補正の絶対値を行列の列に掛けた。列名は層、射影、入力チャネルで、添字は0から始まる。first_keys は第1回の ID 昇順の先頭 k 列だけを残した対照。bound は全ての行で通る最大の一様な整数幅、smallest_vector は得た基底行のうち最も小さい最大絶対値で、核全体の最短長は求めていない。decoded_alphabet は実際に別途復元したテスト値のアルファベットの大きさで、0は復元を試していない。
+We used the same [8 sets of challenges](I0057-parity.md). The targets were the 9 columns with more than 64 corrections before swapping and the coefficient sums for the [98 distinct IDs of the existing example](I0058-token.md). For the former, we multiplied matrix columns by the registered correction magnitudes. Column names give layer, projection, and input channel, indexed from 0. For comparison, first_keys keeps only the first k columns in ascending ID order for the first trial. bound is the largest uniform integer width passing every row. smallest_vector is the smallest maximum absolute entry among the basis rows obtained. We did not determine the shortest length over the entire kernel. decoded_alphabet is the alphabet size of separately decoded test values, with 0 indicating no recovery attempt.
 
-- 補正が79個ある列では許容差分幅394〜474を得た。全ての8 bit入力を区別できる。補正が158個ある二列では二値の保証にも届かなかった。逆に得られた核ベクトルの最大絶対値は5〜7なので、任意の4 bitを許すと実際に衝突する。各位置を ±1 に限定する場合の結論は出ていない。
-- 98種類のIDの列では幅25〜37。4 bitなら全98個を一意に保てる。実際の最初の正規化や Q/K/V 全体が4 bitに入るわけではない。桁を別々に扱うときや、小さい読み出しに限定した結果である。
-- 最大で612 bitのピボットを使った。完全性の事例や特定の配置の比較には使えるが、毎回の証明での高速化には直結しない。正しい写像の構成、乱数選択、検証者による所属判定と抽出に必要な費用を比較する。
+- For the column with 79 corrections, admissible difference widths were 394–474, distinguishing all 8-bit inputs. For the two columns with 158 corrections, we could not guarantee even binary recovery. The kernel vectors obtained had maximum absolute entries of 5–7, so allowing arbitrary 4-bit values actually causes collisions. The case restricting each position to ±1 remains open.
+- For the columns of the 98 distinct IDs, widths were 25–37. With 4 bits we can preserve all 98 values uniquely. The actual first normalization and Q/K/V values do not all fit in 4 bits. This result applies to separate digits or small reads.
+- Pivots reached 612 bits. This can support examples of completeness or comparisons of specific layouts, but does not directly accelerate each proof. Compare the costs of constructing the correct map, selecting challenges, verifier membership testing, and extraction.
 
-## 元の行が減っても情報量は減るか
+## Does reducing the row count reduce the information volume?
 
-[区間からの復元](../Akita/Interval.lean)を Lean で証明した。各行の消去条件、許容区間の幅、同じ像の差を生成する整数基底が得られることを仮定する。次の[具体例](../../bench/akita-opening-chain/results/qwen3-kernel-check.log)の数値は外部の整数計算で確認した。
+We proved [interval recovery](../Akita/Interval.lean) in Lean, assuming the elimination conditions for each row, bounds on the admissible interval widths, and an integer basis generating differences with the same image. We checked the numbers in the following [concrete example](../../bench/akita-opening-chain/results/qwen3-kernel-check.log) by external integer computation.
 
-第1回について98行の Q/K/V を下位から4 bitずつ5組に分け、最上位の組だけ符号付きとした。各組について64行の応答から区間法で復元し、401,408個の整数が全て一致した。復元した表のハッシュは ID 昇順で I0058 と同じ符号化。短い入力なら合計8,028,160 bitで、応答は実測幅でも 12, 12, 12, 13, 11 bit × 64 × 4,096 で合計15,728,640 bitになる。後者が約1.96倍大きい。元の表を保存する代わりにこの応答を保存する利点はなかった。既に計算する応答から別の読み出しに答える場合と、短い表を残して応答を検査式の中だけで使う場合を比べるべきである。
+For the first trial, we split 98 rows of Q/K/V into 5 groups of 4 bits from the low end, with only the highest group signed. We recovered each group from 64 response rows by the interval method. All 401,408 integers matched. We hashed the recovered table in ascending ID order using the encoding of I0058. The short inputs total 8,028,160 bits. Even at the measured widths, the responses use 12, 12, 12, 13, 11 bits × 64 × 4,096 for a total of 15,728,640 bits, about 1.96 times as large. Storing this response in place of the original table offered no advantage. Compare answering another read from an already computed response with keeping the short table and using the response only inside check equations.
 
-同じ第1回で補正が158個ある二列の衝突も直接検査した。記録した差 v に対して各位置で a, a + v がともに [−5,5] の非零整数となる最小の a を選び、全64個の応答が等しいことを確認した。位置を固定しただけでは、この許容集合での衝突は防げない。
+In the same first trial we also checked collisions directly for the two columns with 158 corrections. For the recorded difference v, at each position we chose the smallest a such that a, a + v were both nonzero integers in [−5,5], and confirmed equality of all 64 responses. Fixing positions alone fails to prevent collisions in this admissible set.

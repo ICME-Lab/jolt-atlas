@@ -1,30 +1,31 @@
 ---
 id: I0124
 from: [I0001, I0082, I0084, I0091, I0098, I0111, I0112, I0114, I0115, I0118, I0119, I0121, I0122, I0123]
+keywords: [Qwen3 prefill, long-sequence verification, causal recomputation, gate panels, Akita opening, public intermediates]
 ---
 
-# 同じ登録済み重みで長い推論を証明し、第三者が検証できるか
+# Can a third party verify long inference proved with the same registered weights?
 
-[I0123](I0123-panels.md) の重み検査とパネルの分離を実際の Qwen3 に適用する。長さを増やしたときに最初に問題になるのが Akita の寸法、GPU 側の短い加算、桁の保持量、因果的な Attention、公開する値のどれかを区別する。
+Apply the separation of weight checks and panels in [I0123](I0123-panels.md) to actual Qwen3. As length grows, distinguish which first becomes limiting among Akita dimensions, narrow GPU additions, digit storage, causal Attention and public values.
 
-Q10 の重み表を維持し、[元の整数計算](../../bench/qwen3_segment_input.py)で定めた位置回転を列全体に拡張する。目標は1,024位置。小さな境界での対照には分割前と同じ応答を使う。登録の指紋、終端、残差のつながり、予測する全位置の語彙検査を独立に確認し、短い入力の範囲を超えた測定であることを区別する。
+Keep the Q10 weight tables and extend the positional rotation defined by the [original integer computation](../../bench/qwen3_segment_input.py) across the sequence. Target 1,024 positions. For controls at small boundaries use the same responses as before partitioning. Independently check registration fingerprints, termination, residual continuity and vocabulary checks for all prediction positions. Distinguish measurements beyond the short-input range.
 
-## 実測
+## Measurements
 
-[各入力の時刻とバイト数](../../bench/akita-opening-chain/results/qwen3-fold/panels.csv)と[証明内の区間](../../bench/akita-opening-chain/results/qwen3-fold/panel-phases.csv)。M3 Pro で CPU と Metal を併用。入力ごとに1プロセスを起動して1回ずつ順に実行した。推論、登録、トレース生成を除き、重みの読み込みと再コミット、事前に生成したファイルからのストリーム入力、証明ファイル出力を含む。ピークは /usr/bin/time -l のプロセスの peak memory footprint。純粋な GPU 専用メモリの値とは区別する。
+See [times and bytes per input](../../bench/akita-opening-chain/results/qwen3-fold/panels.csv) and [phases within proofs](../../bench/akita-opening-chain/results/qwen3-fold/panel-phases.csv). We combined CPU and Metal on an M3 Pro, starting one process per input and running each once in sequence. We excluded inference, registration and trace generation but included loading and recommitting weights, streaming pregenerated files and writing proof files. Peaks measure process peak memory footprint via /usr/bin/time -l, distinct from dedicated GPU memory.
 
-|T|P|R|下位桁表|ゲート表|証明生成 s|検証 s|生成ピーク B|検証ピーク B|本体 B|公開中間値 B|
+|T|P|R|Low-digit tables|Gate tables|Proving s|Verification s|Prover peak B|Verifier peak B|Body B|Public intermediates B|
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 |54|38|17|6|6|4.89|0.21|1,704,744,128|48,579,648|87,135|18,824,780|
 |216|209|8|24|24|11.32|2.16|2,042,075,200|142,886,272|105,575|75,295,500|
 |1024|1017|8|84|114|67.52|40.21|3,555,140,928|578,259,136|197,401|356,882,372|
 
-P は入力、R は最初の EOS を含む出力、T=P+R−1。各入力は長さを揃えるために英文を繰り返したシステムメッセージと短い算数の質問。216 と1,024位置で生成されたのは両方とも「2 + 3 = 5」と EOS。これは長い応答を128個検査した測定ではない。54位置では出力17個を確認した。短い日本語と英語の既存例を54位置の計画に移しても重みと公開中間値の全バイトが同じで、未使用のパネルを含めて受理された。
+P counts input, R counts output through the first EOS and T=P+R−1. Each input used a system message repeating English text to adjust length and a short arithmetic question. At both 216 and 1,024 positions generation produced “2 + 3 = 5” and EOS. This measurement did not check 128 outputs of a long response. At 54 positions we checked 17 outputs. Moving the existing short Japanese and English examples into the 54-position plan preserved every byte of weights and public intermediates and passed verification including unused panels.
 
-[逐次生成と因果的な再計算の照合](../../bench/akita-opening-chain/results/qwen3-fold/panel-trace.log)では層ごとに全位置の線形演算結果と隠れ状態のハッシュを照合し、応答用の全語彙は直接比較した。1,024位置では352,321,536個の丸め前の値、29,360,128個の隠れ状態、1,215,488個の語彙スコア。指定した整数モデルの照合であり、元の BF16 モデルとの等価性は調べていない。
+The [comparison of sequential generation and causal recomputation](../../bench/akita-opening-chain/results/qwen3-fold/panel-trace.log) checked hashes of linear operation results and hidden states across all positions per layer and directly compared the full response vocabulary. At 1,024 positions this covered 352,321,536 prerounding values, 29,360,128 hidden states and 1,215,488 vocabulary scores. We checked the specified integer model. Equivalence with the original BF16 model remains unexamined.
 
-[配置と計画](../../bench/akita-opening-chain/results/qwen3-fold/panel-plans.csv)は登録時の重みを共用し、1件の依頼で2組の Akita 開示をまとめる。1,024位置で36本の重みと198本のオンライン多項式。上位桁とゲートの表は27行ずつ。重みを評価する点を全位置で1つに保つ。位置係数をパネル境界でリセットしない。GPU の桁の応答は6表ごとにペアを展開してから加算する。[符号と上限](../Akita/PanelFold.lean)も参照。参照実装との比較では1,024位置で87,552個の拡大体の部分値、重みと桁の応答が全て一致した。高速設定の生成物も4ファイルが完全一致した。
+The [layout and plan](../../bench/akita-opening-chain/results/qwen3-fold/panel-plans.csv) share registered weights and batch two Akita opening groups for one request. At 1,024 positions there are 36 weight and 198 online polynomials. Top-digit and gate tables cover 27 rows each. Keep one weight evaluation point across all positions. Position coefficients never reset at panel boundaries. GPU digit responses unpack pairs every 6 tables before adding. See also [signs and bounds](../Akita/PanelFold.lean). At 1,024 positions all 87,552 extension-field partial values and weight and digit responses matched the reference implementation. All 4 output files of the fast configuration also matched exactly.
 
-公開ファイルだけを別に置いた検証器で、全件を受理し、2種類の列交換と2種類の点の変更を拒否した。54位置については194か所の変更を個別に拒否。さらに証明前の桁を変更し、0起点で27行目、53行目、第2パネルの符号と上位桁、下位桁とゲートの余白の6例はいずれも新しい証明を作れなかった。これらは実行経路の検査であり、暗号学的健全性の証明の代用にはならない。
+A verifier isolated with only public files accepted all cases and rejected two types of column swap and two types of point change. At 54 positions it individually rejected 194 mutations. We also modified digits before proving. None of 6 cases produced a new proof, covering zero-based rows 27 and 53, second-panel sign and top digit, and padding in low digits and gates. These execution checks cannot substitute for a cryptographic soundness proof.
 
-1,024位置の最終開示は1.113秒、入力側の再計算と縮約は39.224秒。後者は検証者も実行する。通信も含めると1件の検証に357,079,773 Bに加えて公開のモデル記述と依頼が要る。公開中間値には秘匿性がない。FlashProveとの同一条件での速度とメモリの比較は残る。
+At 1,024 positions final opening took 1.113 seconds and input-side recomputation and reduction took 39.224 seconds. The verifier also performs the latter. Including communication, verifying one request requires 357,079,773 B plus the public model description and request. Public intermediate values provide no hiding. Speed and memory comparison against FlashProve under identical conditions remains open.

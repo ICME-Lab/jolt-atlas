@@ -1,17 +1,18 @@
 ---
 id: I0083
 from: [I0001, I0006, I0008, I0009, I0012, I0029, I0038, I0077, I0080, I0081, I0082]
+keywords: [Akita registration, digit tables, inference trace, quantization, Fold]
 ---
 
-# Akitaの登録表と、推論中に必要な桁表を起点にすると何が残るか
+# What remains if we start with Akita’s registered tables and the digit tables needed during inference?
 
-モデルの行列を同形の区画に分ける。登録時に値域と余白を確認して Akita にコミットし、正規化の係数と公開表を一緒に固定する。推論時は量子化で既に発生する下位桁を選ぶ。次に読むのが重み付き和だけなら上位桁も同じ表に置く。直接開示した丸め値の上位桁を別に残す必要はない。
+Split the model matrices into equally shaped tiles. At registration, check ranges and padding, commit the tiles with Akita and fix the normalization coefficients and public tables alongside them. At inference time, select low digits already produced by quantization. If the next read needs only a weighted sum, put the high digits in the same table. Rounded values disclosed directly need no separate copy of their high digits.
 
-証明の範囲を決めるのは出力からたどった依存関係である。入力の共有は ID、重みの共有は行列、積の検査は同じ寸法、範囲関係は同じ短い桁を単位として別々に適用する。一つの粒度に全てを揃える必要はない。全体の計算量は少なくとも次の項に分けて測る。
+Tracing dependencies back from the output determines the proof’s scope. Share inputs by ID and weights by matrix, check products together by dimension and group range relations by common short digits. Each can use its own granularity. Measure total work in at least the following categories.
 
-- 登録とモデルごとの保存。公開側の拘束、秘密側の開示用データ、次の証明で再計算する値を分ける。
-- 既知の列のトレース。全行を残す必要がある区間、前層だけを持てばよい区間、後から読み直す桁を区別する。
-- 公開境界とオンラインのコミットメント。検証者側で再計算する操作、通信に載る補助値、短い証人に載る操作を比較する。
-- 全ての拘束が済んだ後の乱数、和の検査、Akita の開示。既存の Fold が何を消せるかを、必要な後続読出しごとに調べる。
+- Registration and per-model storage. Separate public bindings, private opening data and values recomputed for the next proof.
+- The trace of a known sequence. Distinguish intervals requiring all rows, intervals requiring only the preceding layer and digits read again later.
+- The public boundary and online commitments. Compare operations recomputed by the verifier, auxiliary values sent over the wire and operations represented in the short witness.
+- Challenges after all bindings are in place, sum checks and Akita openings. For each required downstream read, determine what the existing Fold can eliminate.
 
-[複数位置](I0084-causal.md)で同じ問いを繰り返す。公開の補助値を大きく取ると検証者の非線形処理が増える。従って小さい実験で成立しても、1,024トークンの全体で同じ分割を選ぶとは限らない。
+Repeat the question for [multiple positions](I0084-causal.md). Making more auxiliary values public increases the verifier’s nonlinear work. A split that works in a small experiment may therefore change for the full 1,024 tokens.

@@ -1,33 +1,34 @@
 ---
 id: I0134
 from: [I0001, I0084, I0085, I0099, I0124, I0127, I0129, I0131, I0132, I0133, F0499, F0545, F0550]
+keywords: [vocabulary projection, greedy decoding, top-k, norm buckets, generation-time maxima, MLX, Metal]
 ---
 
-# 生成時に10個の丸め済みスコアを残せば、証明時の語彙の積そのものを減らせるか
+# Can retaining 10 rounded scores during generation reduce vocabulary products at proving time?
 
-[オンラインの集約と TopK](https://arxiv.org/abs/1805.02867)や[大語彙でのタイル処理](https://arxiv.org/abs/2411.09009)に従い、スコアを得た時点で後に必要なごく少数の数値を残す。今回必要な値は確率の近似値ではない。語彙の重みを登録したノルムで10群に分ける。上位の1個は出力 ID を決めるので、ほかの候補を証明に使える単位でまとめられるかを調べる。
+Following [online aggregation and TopK](https://arxiv.org/abs/1805.02867) and [tiling for large vocabularies](https://arxiv.org/abs/2411.09009), keep the few values needed later as soon as scores become available. This task needs exact score bounds. Approximate probabilities would be insufficient. Group vocabulary weights into 10 buckets by registered norm. The top 1 determines the output ID. Can we group the remaining candidates in units useful to the proof?
 
-現時点で入力した ID と今決めた勝者を合わせて Sᵢ とする。最後の勝者も含めて全勝者が入力行にあるという[I0133](I0133-certified-head.md)の条件の下では Sᵢ⊆S。各群で Sᵢ の外の最大の丸め値 v を記録する。全ての k∉S はこの段階の候補に含まれるから、生の整数内積の上限は 1024v+511。この上限が余分に大きければ転用の機会を逃す。
+Let Sᵢ include all input IDs seen so far and the winner just chosen. Under the [I0133](I0133-certified-head.md) condition that all winners, including the last, occur among the input rows, Sᵢ⊆S. In each bucket record the maximum rounded value v outside Sᵢ. Since every k∉S is still a candidate at this point, 1024v+511 bounds the raw integer inner product. A loose bound can miss opportunities for transfer.
 
-1,001個の出力で追加する値は10×1,001×4=40,040 B。生スコアを保持せず、予測の割当が決まる前に作れる。選定は証明者が行い、検証者はこの記録を必要としない。偽の小さい値で代表を減らしても、検証者が計算した上限と本来の行列積の差を拘束する検査が残る。
+For 1,001 outputs this adds 10×1,001×4=40,040 B. The record can be built before prediction assignment without retaining raw scores. The prover selects the assignment. The verifier needs no record. Even if falsely low values reduce the number of representatives, a check still constrains the difference between the verifier's bound and the actual matrix product.
 
-普通の生成で使うモデルが異なる場合、この記録を正しい上限と仮定できない。候補を選ぶためだけに使う。再試行と元の位置ごとの検査を含めた費用も問題になる。1件の反復の多い応答を、一般の応答に対する削減の根拠にはしない。
+If ordinary generation uses a different model, treat the record only as a selection heuristic. It may give invalid bounds. Count retries and the original per-position checks as well. One repetitive response cannot establish savings on responses in general.
 
-## 実測
+## Measurements
 
-[Lean の条件](../Akita/DecodeMax.lean)と[1,001回の対比較](../../bench/akita-opening-chain/results/qwen3-fold/readout-times.csv)。[MLX の Metal カーネル](https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.core.fast.metal_kernel.html)を用いた。すでに出力が得られた同じ位置で、通常の argmax と10群の最大値を加えた処理の順を交互に替えた。両者の測定区間には結果の受取りを含め、後者には既出マスクの更新と記録への追記も含めた。
+See the [Lean conditions](../Akita/DecodeMax.lean) and [1,001 paired comparisons](../../bench/akita-opening-chain/results/qwen3-fold/readout-times.csv) using an [MLX Metal kernel](https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.core.fast.metal_kernel.html). At each position with output already available, alternate the order of ordinary argmax and the version that adds maxima for 10 buckets. Both timings include retrieving the result. The latter also includes updating the seen-ID mask and appending to the record.
 
-- 通常の読み出しの合計は192.165 ms、追加ありは249.438 ms。差は57.273 ms。通常が先の501個で27.165 ms、後の500個で30.109 ms。
-- 順次推論を実行した部分の合計は37.515秒。読み出しを2通り実行し、別途全ての値を検算しているため、これを単独で実行したときの生成速度とはしない。
-- [検算結果](../../bench/akita-opening-chain/results/qwen3-fold/cover-checks.log)では全10,010個の最大値が整数の対照と一致した。各位置で同じラベルを出力した。丸め後の全候補を順番にハッシュした149個の値も一致した。
-- 最終的に出現する ID を前もって除外し全スコアで選んだ場合と同じ693個の代表になった。公開8ファイルと圧縮した証人の全バイトも一致した。偽の過小値では再計算後の差に失敗し、過大値では厳密な代表が見つからなかった。
+- Ordinary readout totaled 192.165 ms and the extended version took 249.438 ms, a difference of 57.273 ms. The difference was 27.165 ms over the 501 positions with ordinary readout first and 30.109 ms over the 500 with it second.
+- The sequential inference section took 37.515 seconds in total. This included both readouts and separate checks of all values, so it cannot measure standalone generation speed.
+- The [cross-check](../../bench/akita-opening-chain/results/qwen3-fold/cover-checks.log) matched all 10,010 maxima to the integer reference. Both paths emitted the same label at every position. All 149 hashes of the ordered rounded candidates also matched.
+- The same 693 representatives were selected as when excluding all eventual IDs in advance and using all scores. The 8 public files and packed witness matched byte for byte. A false underestimate failed the recomputed difference check. An overestimate left no representative meeting the strict bound.
 
-| 証明時の行列積 | 全位置 | 代表だけ | 減少 |
+| Matrix products at proof time | All positions | Representatives only | Reduction |
 |---|---:|---:|---:|
-| 丸め前の整数出力 | 504,409,472 | 457,613,184 | 46,796,288 |
-| 元の積和 | 606,709,612,544 | 558,790,213,632 | 47,919,398,912 |
-| 桁に分けた積和 | 1,515,853,709,312 | 1,386,426,925,056 | 129,426,784,256 |
+| Integer outputs before rounding | 504,409,472 | 457,613,184 | 46,796,288 |
+| Original multiply-accumulates | 606,709,612,544 | 558,790,213,632 | 47,919,398,912 |
+| Digit-decomposed multiply-accumulates | 1,515,853,709,312 | 1,386,426,925,056 | 129,426,784,256 |
 
-減るのは最終射影の約30.8%で、元の行列積全体では約7.9%。この表に既知の行の直接積、探索の内積、ゲートの証明などは含まない。生成時の最大値なしで同じ割当を探す版は、約608 MB の生スコアを一度保持する。記録を使う版はその領域を省ける。ピークがそのまま608 MB下がるとは限らない。
+The saving is about 30.8% of the final projection and about 7.9% of the original matrix products overall. This table excludes direct products for known rows, search inner products and gate proofs, among other costs. Finding the same assignment without generation-time maxima temporarily holds about 608 MB of raw scores. The record avoids that allocation. Peak memory need not fall by the full 608 MB.
 
-[I0129 に4方式の比較を記載した](I0129-trace.md)。生成済みの最大値があれば全スコアを使う33.350秒、3.921 GBから32.920秒、3.860 GBになった。生成時の追加読出しを足すと差は約0.37秒。
+[I0129 compares four methods](I0129-trace.md). Using previously generated maxima brought the all-scores result of 33.350 seconds and 3.921 GB to 32.920 seconds and 3.860 GB. Including extra generation-time readout leaves a difference of about 0.37 seconds.

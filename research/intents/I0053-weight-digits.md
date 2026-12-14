@@ -1,20 +1,21 @@
 ---
 id: I0053
 from: [I0015, I0016, I0018, I0036, I0038, I0052, F0005]
+keywords: [Qwen3, Q10, balanced digits, sparse corrections, weight commitments, 8-bit weights, exception correction]
 ---
 
-# Qwen3の重みを精度を変えずに短い桁と例外だけで扱えるか
+# Can we represent Qwen3 weights exactly using only short digits and exceptions?
 
-[既存の Q10 変換](../../bench/qwen3_segment_input.py)を保つ。重み w を平衡下位桁 l と上位補正 h に w = l + B h と分ける。推論と Akita の応答で同じ桁を使うとき、非零の h だけを処理すればどの走査を省けるか。重みは固定されているので例外位置、行ごとの中心、桁の短さを一度だけ調べられる。モデルの拘束に使う正規表現、毎回読む補正、応答そのものの幅を区別する。
+Keep the [existing Q10 conversion](../../bench/qwen3_segment_input.py). Split weight w into a balanced low digit l and a high correction h as w = l + B h. If inference and Akita responses use the same digits, which scans can we eliminate by processing only nonzero h? Fixed weights allow us to examine exception positions, row centers, and digit shortness once. Distinguish the canonical representation used to bind the model, the corrections read each time, and the width of the response itself.
 
-## 固定した整数推論の例
+## Example with fixed integer inference
 
-[Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B/tree/c1899de289a04d12100db370d81485cdf75e47ca)の全28層について q, k, v, o, gate, up, down を順番に数えた。[集計表](../../bench/akita-opening-chain/results/qwen3-q10-fold.csv)の行列は出力チャネルを行、入力チャネルを列とした。BF16 を floor(1024 w + 0.5) で整数にし、行優先の little-endian int16 でこの順に連結した SHA-256 は `2ae235a7f057ecdb56d771bf75d6d03079ae15331d241546b332900fdb01db6b`。埋め込み、正規化の係数、語彙への最終射影を含めていない。
+For all 28 layers of [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B/tree/c1899de289a04d12100db370d81485cdf75e47ca), we counted q, k, v, o, gate, up, down in that order. Matrices in the [summary table](../../bench/akita-opening-chain/results/qwen3-q10-fold.csv) use output channels as rows and input channels as columns. Converting BF16 to integers with floor(1024 w + 0.5) and concatenating them in that order as row-major little-endian int16 gave SHA-256 `2ae235a7f057ecdb56d771bf75d6d03079ae15331d241546b332900fdb01db6b`. We excluded embeddings, normalization coefficients, and the final vocabulary projection.
 
-196枚のどれも8 bitには収まらず、全体で −1264 から 1128。l を [−128,127] とすると全440,401,920個を厳密に再合成できた。h が非零の574,888個のうち573,544個は絶対値1、最大は5。下位桁を b bit としたときの非零個数が exceptions〈b〉で、b = 7, 9, 10 ではそれぞれ15,619,265、12,354、412になる。桁を広げると補正の処理は減るが、符号付き1バイトのままで扱える利点が失われる。
+None of the 196 matrices fit in 8 bits. The overall range was −1264 to 1128. Taking l in [−128,127] allowed exact reconstruction of all 440,401,920 values. Of the 574,888 nonzero h values, 573,544 had absolute value 1 and the maximum magnitude was 5. The nonzero count for a b-bit low digit is exceptions〈b〉, giving 15,619,265, 12,354, and 412 for b = 7, 9, 10 respectively. Wider digits reduce correction work but lose the advantage of retaining a single signed byte.
 
-## 何を削れるか
+## Potential savings
 
-- 重みを int16 で置くと880,803,840バイト。12 bitで詰めると660,602,880バイト。下位桁を1バイト、補正を行列内位置3バイトと値1バイトで置くと442,701,472バイト。索引と整列の余分は含まない。
-- [既存の射影計算](../../cuda/qwen/attention.cu)のように上下の桁を別々に掛ける場合、入力1行の各桁につき上位側の440,401,920積を574,888個の補正に置き換えられる。補正前には丸めない。下位桁の全積と最終の丸めが残り、位置の読み取り、不規則な加算、幅の大きい累算が増える。元から1桁で掛ける実装には同じ削減はない。
-- 上位桁を公開できるなら、重みの線形な読み出しは下位桁に対する Akita 開示と公開補正の和で済み得る。このとき位置と値の認証、検証者が補正を読む費用、同じ整数モデルを拘束できることが条件となる。非公開の補正を扱う場合と分けて比較する。
+- Storing weights as int16 takes 880,803,840 bytes. Packing them into 12 bits takes 660,602,880 bytes. Using 1 byte per low digit and, for each correction, 3 bytes for its position within the matrix and 1 byte for its value takes 442,701,472 bytes. These counts exclude index and alignment overhead.
+- When multiplying high and low digits separately as in the [existing projection computation](../../cuda/qwen/attention.cu), we can replace 440,401,920 high-digit products per digit of each input row with 574,888 corrections. Do not round before correction. All low-digit products and final rounding remain, with added position reads, irregular additions, and wide accumulations. Implementations already multiplying in a single digit do not see the same reduction.
+- If high digits can be public, a linear read of the weights may require only the sum of an Akita opening for the low digits and a public correction. This requires authenticating positions and values, accounting for the verifier's cost of reading corrections, and binding the same integer model. Compare separately with private corrections.

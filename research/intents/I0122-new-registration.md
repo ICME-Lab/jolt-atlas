@@ -1,44 +1,45 @@
 ---
 id: I0122
 from: [I0001, I0103, I0111, I0112, I0113, I0114, I0115, I0118, I0119, I0120, I0121, F0370, F0380, F0381, F0393, F0440, F0444, F0448]
+keywords: [Akita registration, coefficient packing, subring embedding, opening width, paired accumulation, Metal]
 ---
 
-# 桁幅に合わせた登録で実際の Akita 開示と証明はどう変わるか
+# How does registration matched to digit width affect actual Akita openings and proofs?
 
-[I0121](I0121-opening-basis.md) で開示用の幅を広げるには登録を変える必要があると分かった。モデルの Q10 の値、推論、オンライン6枚の符号付き3ビット表は維持する。重みの登録、配信用の指紋、開示用の並びは、新しい構成で検証者が独立に確認する。
+[I0121](I0121-opening-basis.md) showed that widening opening digits requires changing registration. Keep the model’s Q10 values, inference and 6 online signed 3-bit tables unchanged. Under the new configuration the verifier independently checks weight registration, the distributed fingerprint and opening order.
 
-[公式の係数パッキング](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/field-ring-reduction.md#subring-coefficient-packing-shorter-partials)と[物理的なシフト](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/root-fold-ring-switch.md)に合わせる。単独の4ビット計画では、桁の内側の環次数が256、ブロックごとに2,048位置、ブロック数32、開示幅256。128次の部分環に対して係数の間隔は2で、下位1軸と続く11軸を終えたときに残る4,096個の拡大体の値をそのまま使える。2件同時では第1の桁の間隔が8となるが、位置は512、残る値の個数は同じである。
+Follow [official coefficient packing](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/field-ring-reduction.md#subring-coefficient-packing-shorter-partials) and [physical shifts](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/root-fold-ring-switch.md). In the standalone 4-bit plan the digit inner ring has degree 256 with 2,048 positions per block, 32 blocks and opening width 256. Coefficient stride is 2 for the degree-128 subring. This lets us directly reuse the 4,096 extension-field values remaining after the low axis and the next 11 axes. With two simultaneous requests the first digit group has stride 8 and 512 positions, leaving the same number of values.
 
-シフトは1ブロックにつき31個の ±1、6表、32ブロック。符号付き3ビットの最大絶対値4から、どの途中の和も6×32×31×4=23,808以内に入る。2個並べた加算は [I0114](I0114-packed-response.md) の条件を満たす。全ての係数と部分評価を標準の応答に照らす。
+There are 31 shifts of ±1 per block, 6 tables and 32 blocks. The maximum signed 3-bit magnitude of 4 bounds every partial sum by 6×32×31×4=23,808. Paired addition satisfies the conditions of [I0114](I0114-packed-response.md). Check all coefficients and partial evaluations against standard responses.
 
-## どの配置を使ったか
+## Layouts used
 
-[Lean F0452〜F0457](../Akita/WideResponse.lean) では短い加算と物理配置を調べた。32ブロックでも各シフトの絶対値1、個数31なら、65536を基数に2個まとめて足すときの途中の絶対値は1,560,304,896以下。取り出しのために32,768を加えても符号付き32ビットに入る。64次の部分環で使う係数の絶対値の総和53までを同じ条件で許すと、下の桁が上の桁を壊す場合がある。
+[Lean F0452–F0457](../Akita/WideResponse.lean) examine narrow addition and physical layout. Even with 32 blocks, provided there are 31 shifts of magnitude 1 each, paired addition in radix 65536 keeps intermediate magnitudes at most 1,560,304,896. Adding 32,768 for extraction still fits signed 32 bits. Allowing the absolute coefficient sum of up to 53 used in a degree-64 subring under the same conditions can let the lower digit corrupt the upper one.
 
-|固定幅|単独の桁の配置|共同の左|共同の右|
+|Fixed width|Standalone digit layout|Joint left|Joint right|
 |---|---|---|---|
 |3|1024×1024×16|1024×1024×16|512×2048×16|
 |4|256×2048×32|1024×512×32|256×2048×32|
 |5|512×2048×16|1024×512×32|1024×1024×16|
 |6|256×2048×32|1024×1024×16|1024×1024×16|
 
-内側の環次数×位置数×ブロック数。重みは全て2048×1024×8。非終端の後半だけを変える2方式は元の3ビットと同じ配置である。32ブロックにした場合、出力は半分でも読んでいる元の桁の個数と31個ずつのシフトを掛けるべき入力総数は減らない。GPU では実行前に表数と寸法、シフトの位置と絶対値を確認した。
+Entries give inner ring degree × positions × blocks. Weights always use 2048×1024×8. Both methods changing only later nonterminal stages retain the original 3-bit layout. Moving to 32 blocks halves output but leaves unchanged the original digit count read and total inputs requiring 31 shifts each. Before GPU execution we checked table count and dimensions, shift positions and magnitudes.
 
-## 証明と検証
+## Proving and verification
 
-[全24件の証明の内訳](../../bench/akita-opening-chain/results/qwen3-fold/width-sizes.csv)は評価値と部分評価を標準実装に照合して作った。単独2件と共同の両側の計4件を6構成で用意した。事前登録とカタログを含めて独立に照合する。各件の検証者には自分の検証用ファイルだけを渡し、重み、証人、相手の依頼も渡さず、元のAkita検証器を含む別ビルドで受理を確認した。残り5通りを誤って指定した計120件は全て登録時点で拒否された。
+We prepared the [breakdown of all 24 proofs](../../bench/akita-opening-chain/results/qwen3-fold/width-sizes.csv) by checking evaluations and partial evaluations against the standard implementation. For each of 6 configurations we prepared 4 cases covering 2 standalone requests and both sides of the joint pair. Independent checks included preregistration and the catalog. Each verifier received only its own verification files, without weights, witnesses or the other request. A separate build containing the original Akita verifier confirmed acceptance. All 120 attempts specifying one of the other 5 configurations incorrectly failed at registration.
 
-|方式|単独の本体 B 日本語 / 英語|共同の本体 B 片側|日本語の証明 ms|英語の証明 ms|共同の証明 ms|単独2件のピーク B|共同のピーク B|
+|Method|Standalone body B Japanese / English|Joint body B per side|Japanese proof ms|English proof ms|Joint proof ms|Peak for 2 standalone requests B|Joint peak B|
 |---|---:|---:|---:|---:|---:|---:|---:|
 |3|83,970 / 83,960|85,317|1550.345|1447.806|2282.603|1,604,678,688|1,724,699,904|
-|後半5|84,892 / 84,903|86,208|1575.097|1463.831|2303.088|1,607,480,352|1,723,176,352|
-|後半6|81,728 / 81,685|83,062|1552.312|1437.985|2282.249|1,606,448,160|1,723,815,072|
+|Later stages 5|84,892 / 84,903|86,208|1575.097|1463.831|2303.088|1,607,480,352|1,723,176,352|
+|Later stages 6|81,728 / 81,685|83,062|1552.312|1437.985|2282.249|1,606,448,160|1,723,815,072|
 |4|88,370 / 88,363|89,818|1850.981|1743.182|2483.905|1,784,649,056|1,899,689,760|
 |5|95,032 / 95,065|96,552|2053.196|1950.529|2622.322|2,005,276,480|2,092,382,144|
 |6|89,082 / 89,118|91,479|2396.166|2293.086|2949.061|2,174,933,056|2,346,752,352|
 
-[区間ごとの結果](../../bench/akita-opening-chain/results/qwen3-fold/width-times.csv) の opening。Apple M3 Pro、4スレッド、Akita のホスト処理と Metal を併用した。各方式各列は6回の中央値。各方式が実行順の各位置に1回ずつ現れ、単独組と共同組の順も半分ずつ入れ替えた。単独は1プロセスで日本語、英語を順に処理し、共同は別プロセスで両件を同時に処理した。重みの読み込みと登録の再計算は時間から除き、メモリには含めた。各依頼の時間は保存済みの桁と入力の読込みからディスクへの書き出しまで。共同では公開する補助値を各検証ディレクトリにも書く。推論、トレースの生成、独立検証は含まない。比較中は詳細な開示のログと標準計算の重複を外した。メモリはプロセスの peak memory footprint で、GPU 専用メモリではない。
+These are the opening entries in the [phase results](../../bench/akita-opening-chain/results/qwen3-fold/width-times.csv). We used an Apple M3 Pro with 4 threads, Akita host processing and Metal. Each column per method reports the median of 6 runs. Each method appeared once in each execution position, with standalone and joint sets running first equally often. One process handled standalone Japanese then English and another handled both jointly. Timings exclude weight loading and registration recomputation, both included in memory figures. Each request runs from reading stored digits and inputs through writing to disk. Joint runs also write public auxiliary values into each verification directory. We exclude inference, trace generation and independent verification. During comparison we disabled detailed opening logs and redundant standard computations. The reported peak footprint covers the entire process and cannot be interpreted as dedicated GPU memory.
 
-3ビットで2件の単独時間の和と共同の時間を各試行で比較すると、短縮率の中央値は23.97%。共同で片側に届く証明本体は1,347または1,357バイト増える。どの構成も本体とは別に日本語9,059,096バイト、英語9,411,176バイトの中間値が必要で、秘匿性はない。
+At 3 bits, comparing summed standalone times against joint time per trial gives a median reduction of 23.97%. Joint proof bodies delivered per side grow by 1,347 or 1,357 bytes. In every configuration the body requires additional intermediate values of 9,059,096 bytes for Japanese and 9,411,176 bytes for English, with no hiding.
 
-固定6ビットで日本語の開示は557.443から1,275.125 ms、入力と桁のコミットなども176.839から305.537 msになった。減った根の係数だけで速さやピークを予測できない。後半6は重みの再コミットを伴わず、ほぼ同じ時間で本体を小さくできた。速度の優劣はこの差では決められない。元の3ビットを長い列の基準にする。
+With fixed 6-bit width the Japanese opening increased from 557.443 to 1,275.125 ms and input processing, digit commitment and related work from 176.839 to 305.537 ms. Fewer root coefficients alone cannot predict speed or peak memory. Using 6 bits in later stages reduced body size at roughly unchanged time without recommitting weights. This difference cannot establish which is faster. Use the original 3-bit configuration as the baseline for long sequences.

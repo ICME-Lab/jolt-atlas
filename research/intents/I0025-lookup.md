@@ -1,8 +1,9 @@
 ---
 id: I0025
 from: [I0003, I0006, I0015]
+keywords: [lookup tables, multiplicities, function domain, scaling, LUT]
 ---
 
-# 固定Lookup表の証明を共有できるか
+# Can we share a proof for a fixed lookup table?
 
-検討案11。関数表、スケール、定義域を一度固定し、各依頼ではアクセスと多重度の一致だけを確認できるか。
+Proposal 11. Can we fix the function table, scale, and domain once and check only that accesses and multiplicities agree for each request?

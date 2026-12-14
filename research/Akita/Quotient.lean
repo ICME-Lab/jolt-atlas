@@ -13,6 +13,7 @@ def rem (d u : ℤ) := d - 1048576*u
 /--
 id: F0645
 from: [I0144]
+keywords: [causal attention, score gap, 20-bit remainder]
 
 A nonnegative quotient and a twenty-bit remainder give both the ordering and the exact bin.
 -/
@@ -25,6 +26,7 @@ theorem divRem (d u : ℤ) :
 /--
 id: F0646
 from: [I0144, F0325, F0645]
+keywords: [causal attention, score gap, modular wraparound]
 
 A bounded directed score difference cannot be congruent to another admitted quotient and remainder.
 -/
@@ -39,6 +41,7 @@ theorem liftGap (d u r : ℤ) (hd : |d| ≤ 2^54) (hu : 0 ≤ u ∧ u < 2^35)
 /--
 id: F0647
 from: [I0144, F0477, F0645]
+keywords: [causal attention, score gap, reference maximum]
 
 An actual reference key and a valid decomposition for every causal pair force an attained maximum, all table addresses and a positive denominator.
 -/
@@ -63,6 +66,7 @@ def hi (n z v : ℤ) := 2*z-1-lo n z v
 /--
 id: F0648
 from: [I0144]
+keywords: [causal attention, score gap, virtual remainder]
 
 Two short virtual integers characterize the required quotient including negative half-integer ties.
 -/
@@ -80,6 +84,7 @@ theorem rounding (n z v t : ℤ) (hz : 0 < z ∧ z ≤ 127*t) :
 /--
 id: F0649
 from: [I0144, F0481, F0648]
+keywords: [causal attention, score gap, rounding bounds]
 
 For at most 131072 positions the bounded rounding constraints lift from the prime field under the stated numerator and output bounds.
 -/
@@ -108,6 +113,7 @@ theorem roundedLift (n z v t a b : ℤ)
 /--
 id: F0650
 from: [I0144, F0648]
+keywords: [causal attention, score gap, negative ties]
 
 A negative half tie uses the lower endpoint. Testing only the upper slack can accept an incorrect output.
 -/
@@ -120,6 +126,7 @@ variable {T S C F : Type*} [Field F] [Fintype T] [Fintype S] [Fintype C]
 /--
 id: F0651
 from: [I0144, F0328]
+keywords: [causal attention, score gap, prefix sums]
 
 A masked gap with product weights reduces to prefix sums of the weighted keys and a weighted sum of row maxima.
 -/
@@ -138,6 +145,7 @@ theorem gap (mask : T → S → F) (a : T → F) (b : S → F)
 /--
 id: F0652
 from: [I0144, F0648]
+keywords: [causal attention, score gap, centered numerator]
 
 A linear combination of denominator and centered numerator checks only needs one channel projection each of values and outputs.
 -/
@@ -160,6 +168,7 @@ theorem values (w : T → S → F) (v : S → C → F) (y : T → C → F)
 /--
 id: F0653
 from: [I0144, F0633, F0652]
+keywords: [causal attention, score gap, lookup histogram]
 
 Collecting the projected weights by lookup index preserves the scalar claim.
 -/
@@ -173,6 +182,7 @@ end contraction
 /--
 id: F0654
 from: [I0143, I0144]
+keywords: [causal attention, score gap, communication cost]
 
 Per-position transport and the two causal arithmetic counts for this fixed shape.
 -/

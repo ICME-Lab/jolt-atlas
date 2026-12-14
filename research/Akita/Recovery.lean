@@ -14,6 +14,7 @@ variable {R V W U A : Type*} [Ring R] [AddCommGroup V] [AddCommGroup W] [AddComm
 /--
 id: F0001
 from: [I0012]
+keywords: [linear recovery, summary kernel, vanishing read]
 
 A read is determined by a linear summary precisely when it vanishes on lost directions.
 This criterion allows arbitrary decoders, even over a ring.
@@ -31,6 +32,7 @@ theorem recover_iff (S : V →ₗ[R] W) (L : V →ₗ[R] U) :
 /--
 id: F0002
 from: [I0012, F0001]
+keywords: [linear recovery, summary kernel, linear decoder]
 
 Over a field one can take the decoder linear on the entire state space,
 including states that the encoder never attains.
@@ -53,6 +55,7 @@ theorem linear_recovery_iff {K : Type*} [Field K] [Module K V] [Module K W] [Mod
 /--
 id: F0003
 from: [I0012, I0031, F0001]
+keywords: [linear recovery, summary kernel, extra state capacity]
 
 Exact capacity of additional state for a linear read. Its alphabet must
 accommodate the image of the missing directions, and that is sufficient.
@@ -88,6 +91,7 @@ theorem extra_state_iff (S : V →ₗ[R] W) (L : V →ₗ[R] U) (A : Type*) :
 /--
 id: F0004
 from: [I0012, I0016]
+keywords: [linear recovery, summary kernel, separating family]
 
 A future family of exact reads that separates the admissible inputs forces
 lossless retention, even for a nonlinear state or a restricted set of tables.

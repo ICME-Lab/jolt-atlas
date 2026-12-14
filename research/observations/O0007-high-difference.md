@@ -1,12 +1,13 @@
 ---
 id: O0007
 from: [I0146, I0147, O0005]
+keywords: [Qwen3-0.6B, residual stream, adjacent states, high limb difference, signed 16-bit decomposition]
 ---
 
-# 連続する状態の上位の差は 127 に達する
+# The high-part difference between consecutive states reached 127
 
-Qwen3-0.6B の Q10 の9入力で、各位置、各チャネルの値を符号付き16ビットの下位と 65536 倍の上位に分けた。最初の埋め込みから28層の2回ずつの更新まで、隣接する状態の計426,524,672個の組を比較した。
+For 9 Qwen3-0.6B Q10 inputs, we split each position and channel into a signed 16-bit low part and a high part scaled by 65536. We compared 426,524,672 adjacent pairs of values from the initial embedding through two updates per layer over 28 layers.
 
-上位の差の絶対値は最大127。p54、p216、p1024、pmax のいずれも更新6で127に達した。全504個の更新のうち最大値が127なのはこの4個。入力を変えても同じ境界が成り立つとは限らない。実行時に境界を検査する場合と、任意の入力に上限を保証する場合を区別する。
+The largest absolute high-part difference was 127. The inputs p54, p216, p1024 and pmax each reached 127 at update 6. Only these 4 of 504 updates had a maximum of 127. Other inputs may exceed this boundary. Checking it at runtime and guaranteeing it for arbitrary inputs are distinct claims.
 
-[測定値の maxHdiff と over127](../../bench/akita-opening-chain/results/normal/residual.csv)と[測定式](../../bench/akita-opening-chain/research/normal/scan.py)。
+See [maxHdiff and over127 in the measurements](../../bench/akita-opening-chain/results/normal/residual.csv) and [the formulas used](../../bench/akita-opening-chain/research/normal/scan.py).

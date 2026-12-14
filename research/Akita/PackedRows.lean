@@ -29,6 +29,7 @@ def digitSide (U : Type*) (low radix : S) :
 /--
 id: F0024
 from: [I0042, I0043, F0017, F0019]
+keywords: [packed rows, digit decomposition, zero padding]
 
 On full blocks, and on tails padded by the digit representation of zero,
 subtracting the public offset in each lane is exactly the packed TIE relation.
@@ -49,6 +50,7 @@ theorem digit_equation (θ : U → J → S) (low radix : S) (mask : Fin 3 → S)
 /--
 id: F0025
 from: [I0043, F0024]
+keywords: [packed rows, digit decomposition, Theta contraction]
 
 The Theta contraction can be moved onto public row weights. This is
 algebraic equality of folded checks, not an optimization of initial commits.

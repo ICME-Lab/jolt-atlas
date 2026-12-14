@@ -1,20 +1,21 @@
 ---
 id: I0080
 from: [I0006, I0007, I0029, I0030, I0052, I0058, I0078, I0079, F0069, F0165, F0168]
+keywords: [Qwen3, tiled matrix products, attention, grouped-query attention, Akita opening, RoPE]
 ---
 
-# 7行列とAttentionを重み1点、桁1点に帰着できるか
+# Can seven matrices and attention reduce to one weight point and one digit point?
 
-[第1層の実験条件](../../specs/akita-qwen-fold.md)。最後の位置だけを出すとき、Q はその位置の2区画、K,V は全プレフィックスの異なる R 種類の ID に対して求める。K,Q は公開して正規化と位置回転に使うため下位4桁でよい。V は10桁で商と余りを保持する。必要なセルは (14R+8)·1,024。R=98 で1,413,120セルとなり、2²¹に入る。
+See the [first-layer experimental conditions](../../specs/akita-qwen-fold.md). When only the last position is output, compute two Q tiles for that position and K,V for the R distinct IDs in the entire prefix. Publishing K,Q for normalization and positional rotation means only their four low digits are needed. V retains the quotient and remainder in 10 digits. The required (14R+8)·1,024 cells amount to 1,413,120 cells at R=98, fitting in 2²¹.
 
-## 共通の行と異なる読出し
+## Shared rows and distinct reads
 
-一辺1,024の区画を Q×2、K、V、O×2、gate×3、up×3、down×3、零の順で登録する。行座標 r の下位7変数をヘッド内チャネルに使う。区画 t、行 i、列 j の重みを W(t,i,j) とする。各入力に行列の出力ごとの係数を掛け、K,V だけはさらに ID の点で縮約する。得られた X(t,j) に対し検査する積は Σₜⱼ (Σᵢ eq(r,i) W(t,i,j)) X(t,j)。O と down は入力を分けたので同じ出力に向かう区画の係数を共通にする。積を足してから一度だけ丸める。[分配則と順序を取り違えた反例](../Akita/Tiled.lean)を参照。
+Register square tiles of side 1,024 in the order Q×2, K, V, O×2, gate×3, up×3, down×3, zero. Use the low 7 variables of row coordinate r for channels within a head. Write W(t,i,j) for the weight at tile t, row i and column j. Multiply each input by the coefficient for its matrix output and, for K,V only, also contract at the ID point. Given the resulting X(t,j), check the product Σₜⱼ (Σᵢ eq(r,i) W(t,i,j)) X(t,j). Since O and down split their inputs, tiles contributing to the same output share a coefficient. Sum the products before rounding once. See [distributivity and a counterexample for the wrong order](../Akita/Tiled.lean).
 
-各位置で回転した K でスコアを計算する。V に掛かる指数を各ヘッド内で ID ごとに足す。二つの Q ヘッドから一つの V ヘッドへの読出しを、異なる係数で混ぜてから V の上位6桁へ渡す。変数の異なる式を束ねるため、行列側12、分子16、値域と幅に各1の係数を使う。重みの14ラウンドを桁のラウンドに重ねる。桁の最終点 u に対し重みは u[0..10]、r、u[10..14] の順で開く。
+Compute scores using K rotated at each position. Within each head, sum the exponential weights on V by ID. Mix the reads from two Q heads into one V head with distinct coefficients before passing them to the six high digits of V. To batch equations with different variables, use 12 coefficients for the matrices, 16 for the numerators and one each for range and width. Overlap the 14 weight rounds with the digit rounds. For terminal digit point u, open the weights in the order u[0..10], r, u[10..14].
 
-## 費用と限界
+## Costs and limitations
 
-[実際の通信量](../../bench/akita-opening-chain/results/qwen3-fold/summary.csv)。R=98 のとき桁コミット256、帰着3,056、開示71,661で74,973バイト。丸め後の Q,K と整数の AV 分子、O、gate、up、down の補助値245,760を足すと320,733バイト。最終出力は別に4,096。全検証材料は688,704バイト。検証者は QK の積2,097,152個、正規化、位置回転、表引き、残差を計算する。補助値の幅は試験条件である。
+See [measured communication](../../bench/akita-opening-chain/results/qwen3-fold/summary.csv). At R=98 the digit commitment takes 256 bytes, the reduction 3,056 and the opening 71,661, totaling 74,973 bytes. Adding 245,760 bytes of auxiliary values for rounded Q,K, integer AV numerators, O, gate, up and down brings the total to 320,733 bytes. The final output takes another 4,096. All verification material occupies 688,704 bytes. The verifier computes 2,097,152 QK products, normalization, positional rotation, lookups and residuals. Auxiliary widths are experimental settings.
 
-7箇所の補助値の下位ビットを各々変えて、乱数を取り直し正しい重みと桁で帰着を再生成した。後続の入力が同一でも7件とも終端で失敗した。これは一般的な不正証明者への帰着の代わりにはならない。全層の証明では次層が過去の状態も使うので、この最終位置だけを28個つなぐことはできない。
+We changed a low bit of an auxiliary value at each of seven sites separately, drew fresh challenges and regenerated the reduction with the correct weights and digits. All seven cases failed at the terminal check even when downstream inputs were identical. A reduction against a general malicious prover remains necessary. A proof for all layers cannot simply chain 28 of these final-position computations because subsequent layers also use past states.

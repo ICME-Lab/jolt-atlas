@@ -13,6 +13,7 @@ def row (c a x : ℤ) := a*x + max (-a) 0*c
 /--
 id: F0589
 from: [I0137]
+keywords: [rational interpolation, third-round lookup, negative coefficient]
 
 A negative coefficient is handled by complementing a digit before multiplication.
 -/
@@ -29,6 +30,7 @@ theorem bound (c a x : ℤ) (h : 0 ≤ x) (k : x ≤ c) :
 /--
 id: F0590
 from: [I0137, F0589]
+keywords: [rational interpolation, third-round lookup, address radix]
 
 Two digit contributions always fit in the address base including signed sample directions.
 -/
@@ -45,6 +47,7 @@ theorem radix (x y a b c : ℤ) (hx : 0 ≤ x ∧ x ≤ c) (hy : 0 ≤ y ∧ y �
 /--
 id: F0591
 from: [I0137]
+keywords: [rational interpolation, third-round lookup, field division]
 
 Unshifting and dividing by the denominator evaluates the specified affine combination.
 -/
@@ -58,6 +61,7 @@ theorem linear (a b x y c : F) (hd : a+b ≠ 0) :
 /--
 id: F0592
 from: [I0137, F0591]
+keywords: [rational interpolation, third-round lookup, common shift]
 
 The common shift survives arbitrary prior evaluation weights whose sum is one.
 -/
@@ -77,6 +81,7 @@ theorem merged (s : Finset I) (w x y : I → F) (a b c : F)
 /--
 id: F0593
 from: [I0137]
+keywords: [rational interpolation, third-round lookup, seven directions]
 
 With positive denominator and integer weight at most three only seven finite directions occur.
 -/
@@ -98,6 +103,7 @@ def pair (i : Fin 10) : ℤ × ℤ :=
 /--
 id: F0594
 from: [I0137, F0593]
+keywords: [rational interpolation, third-round lookup, ten directions]
 
 Ten distinct finite directions are realized with integer weight at most four.
 -/
@@ -112,6 +118,7 @@ noncomputable def node (i : Fin 10) : F := (coord i:F)/12-1
 /--
 id: F0595
 from: [I0137, F0594]
+keywords: [rational interpolation, third-round lookup, distinct points]
 
 The ten rational nodes remain distinct in every field of characteristic above 36.
 -/
@@ -129,6 +136,7 @@ theorem distinct [CharP F p] (hp : 36 < p) : Function.Injective (node (F:=F)) :=
 /--
 id: F0596
 from: [I0137, F0595]
+keywords: [rational interpolation, third-round lookup, polynomial recovery]
 
 Interpolation on a sufficiently large subset recovers the entire round polynomial, hence the old transcript samples.
 -/
@@ -142,6 +150,7 @@ def entries (c : ℕ) := (c+1)^4+(2*c+1)^4+2*(3*c+1)^4+2*(4*c+1)^4
 /--
 id: F0597
 from: [I0137, F0590]
+keywords: [rational interpolation, third-round lookup, table size]
 
 Shared orientations reduce the exact sizes of the third-round tables for the four alphabets.
 -/

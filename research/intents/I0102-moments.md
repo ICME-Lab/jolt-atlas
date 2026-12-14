@@ -1,31 +1,32 @@
 ---
 id: I0102
 from: [I0052, I0088, I0095, I0096, I0098, I0101, F0206, F0238, F0241, F0267, F0271]
+keywords: [mixed moments, range polynomial, binomial expansion, sumcheck, Metal]
 ---
 
-# 8桁の全アドレスを使わず、4桁の表と25個の混合モーメントで第3ラウンドを作れるか
+# Can four-digit tables and 25 mixed moments produce round three without using every eight-digit address?
 
-最初の二つの乱数による4桁の評価を x,y とする。次の点 t に対する符号付きの検査 R では X=2x+1 と Y=2y+1 に直すと次数が偶数に限られる。256 R((1−t)x+ty) は、Z=(1−t)X+tY として (Z²−1)(Z²−9)(Z²−25)(Z²−49)。必要なのは j+k が0,2,4,6,8である25個の和 Σ w XʲYᵏ。
+Let x,y be evaluations of four digits at the first two challenges. For the signed check R at the next point t, changing variables to X=2x+1 and Y=2y+1 leaves only even total degrees. With Z=(1−t)X+tY, 256 R((1−t)x+ty) equals (Z²−1)(Z²−9)(Z²−25)(Z²−49). We need the 25 sums Σ w XʲYᵏ where j+k is 0,2,4,6,8.
 
-左側の4桁のアドレス a ごとに Mₐₖ=Σ w Yᵏ をまとめる。Yᵏ はアドレスが4,096通りなので、重みに依存せず表引きできる。最後に Xʲ を掛けて全ての a について足す。8セルの組が全て同じ数字なら、乱数や t にかかわらず R の根にとどまるため組ごと外せる。
+Aggregate Mₐₖ=Σ w Yᵏ for each left four-digit address a. The 4,096 possible addresses allow lookups of Yᵏ independent of the weights. Finally multiply by Xʲ and sum over all a. A group of eight identical digits stays at a root of R regardless of the challenges or t, so omit the entire group.
 
-同時反転後に8セル全体をアドレスにすると128 MiBの分布が必要。左だけを使う分布は4,096×9要素でよいが位置のグループ化が追加される。毎回の並べ替え、重みの生成、整列の偏り、最後の集計を含めて比較する。
+Addressing all eight cells after simultaneous reflection requires a 128 MiB distribution. Using only the left side needs just 4,096×9 elements but adds grouping by position. Compare costs including reordering on every pass, generating weights, skew in the sorted groups and final aggregation.
 
-## 検証結果
+## Verification results
 
-[F0274〜F0280](../Akita/Moments.lean)では偶数次数への変換、重み付きの二項展開、アドレスごとの総和、定数の組を除く条件を証明した。重みは各位置で異なる拡大体の元でよい。各項に対し t をまたいで同じ重みを使うことが必要。両半分がそれぞれ定数という条件だけでは省けない。左が0、右が3なら t=2 で範囲から外れる。
+[F0274–F0280](../Akita/Moments.lean) prove the conversion to even degrees, weighted binomial expansion, summation by address and conditions for removing constant groups. Weights may be distinct extension field elements at each position. Each term must keep the same weight across t. Having each half constant separately is insufficient for omission. With 0 on the left and 3 on the right, t=2 gives an out-of-range value.
 
-[実装](../../bench/akita-opening-chain/research/qwen-fold/response.rs)は第3ラウンドで数値制約のために両端を読むときに集計する。深さ2は直接評価。深さ3以上では D の全4表と [H](../../bench/akita-opening-chain/research/qwen-fold/mlp.rs) の19列中14列を集計する。H は列の係数と区画ごとの乱数を保ち、他の5列は狭い値域のまま検査する。日英とも深さ7で従来の証明と全バイトが一致した。
+The [implementation](../../bench/akita-opening-chain/research/qwen-fold/response.rs) aggregates while reading both endpoints for numerical constraints in round three. Depth 2 uses direct evaluation. At depth 3 or more it aggregates all four D tables and 14 of 19 columns of [H](../../bench/akita-opening-chain/research/qwen-fold/mlp.rs). H retains column coefficients and per-tile challenges, checking the other five columns with their narrow ranges. At depth 7 both Japanese and English proofs matched previous proofs byte for byte.
 
-[GPU での集計](../../bench/akita-opening-chain/research/qwen-fold/moments.metal)は実データを前後に二分し、各組の右のキー12ビットと半分内の位置20ビットを1語に収める。2²¹組について最大8 MiBの並べ替え領域と、度数と位置に約64 KiB、冪の表に576 KiB、分割した9個の和に1,152 KiBを使う。さらに等値重み、縮約の作業領域と出力を要する。全て同じ根で除ける組は日本語303,213、英語234,281。残りには左右の数値をまとめられない組もあるが、左の4,096種のキーで分類できる。
+The [GPU aggregation](../../bench/akita-opening-chain/research/qwen-fold/moments.metal) splits actual data into first and second halves, packing each group’s 12-bit right key and 20-bit position within its half into one word. For 2²¹ groups it uses at most 8 MiB of reordering space, about 64 KiB for frequencies and positions, 576 KiB for the power table and 1,152 KiB for the nine partitioned sums. Equality weights, reduction workspace and output are additional. Groups omitted because all values share a root numbered 303,213 for Japanese and 234,281 for English. Some remaining groups cannot combine their left and right numerical values, but all can be classified by the 4,096 left keys.
 
-Apple M3 Pro の先頭の D 表。各行は同一試行内の比較。上の2行は16回、下の2行は7回の中央値で、準備の1回は除いた。
+The first D table ran on an Apple M3 Pro. Each comparison is within the same trial. The first two rows give medians of 16 runs and the last two of seven, excluding one warm-up.
 
-|対象|方式|日本語 ms|英語 ms|
+|Scope|Method|Japanese ms|English ms|
 |---|---|---:|---:|
-|第3ラウンド|[直接8点](../../bench/akita-opening-chain/results/qwen3-fold/mom-jp.csv)|12.787|12.793|
-|第3ラウンド|[並べ替え込み](../../bench/akita-opening-chain/results/qwen3-fold/mom-en.csv)|5.789|5.888|
-|第3〜10ラウンド、深さ7|[全て直接8点](../../bench/akita-opening-chain/results/qwen3-fold/combined-jp.csv)|27.747|28.257|
-|第3〜10ラウンド、深さ7|[第3だけ置き換え](../../bench/akita-opening-chain/results/qwen3-fold/combined-en.csv)|20.459|20.260|
+|Round 3|[Eight direct points](../../bench/akita-opening-chain/results/qwen3-fold/mom-jp.csv)|12.787|12.793|
+|Round 3|[Including reordering](../../bench/akita-opening-chain/results/qwen3-fold/mom-en.csv)|5.789|5.888|
+|Rounds 3–10, depth 7|[Eight direct points throughout](../../bench/akita-opening-chain/results/qwen3-fold/combined-jp.csv)|27.747|28.257|
+|Rounds 3–10, depth 7|[Replace only round 3](../../bench/akita-opening-chain/results/qwen3-fold/combined-en.csv)|20.459|20.260|
 
-第3ラウンドだけで整列済みの入力を使えば4.176、4.325 ms。整列も毎回必要なので表の値を採る。[再試行の日本語](../../bench/akita-opening-chain/results/qwen3-fold/repeat-mom-jp.csv)と[英語](../../bench/akita-opening-chain/results/qwen3-fold/repeat-mom-en.csv)では直接8点12.809、12.814 ms に対して整列込み6.040、6.447 ms。深さ4で第3〜10ラウンドをまとめた場合は19.537、19.621 msで、深さ7より短くても[表の容量](I0096-residency.md)が増える。証明器の標本と照合し、各深さで得る最後の16,384要素も照合した。H の全演算、乱数生成、開示の時間は含まない。既存のラウンド集約と比較するときは [I0104](I0104-prior-work.md) を参照。
+Presorted input gave 4.176 and 4.325 ms for round three alone. Use the table values because sorting is required every time. Repeat trials for [Japanese](../../bench/akita-opening-chain/results/qwen3-fold/repeat-mom-jp.csv) and [English](../../bench/akita-opening-chain/results/qwen3-fold/repeat-mom-en.csv) gave 12.809 and 12.814 ms for eight direct points versus 6.040 and 6.447 ms including sorting. Combining rounds 3–10 at depth 4 took 19.537 and 19.621 ms, faster than depth 7 but requiring more [table storage](I0096-residency.md). We checked samples against the prover and also checked the final 16,384 elements at each depth. Timings exclude full H arithmetic, challenge generation and opening. See [I0104](I0104-prior-work.md) for comparison with existing round aggregation.

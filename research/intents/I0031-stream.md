@@ -1,8 +1,9 @@
 ---
 id: I0031
 from: [I0012, I0013, I0015]
+keywords: [streaming commitments, input lifetime, block contributions, regeneration]
 ---
 
-# 生成直後にコミットするといつ入力を解放できるか
+# When can we release inputs if we commit as soon as we generate them?
 
-検討案17。ブロックごとに寄与を足した後で、どの乱数が元の値を再び要求するか。再生成できる範囲と保存に必要な情報を比較する。
+Proposal 17. After we add each block's contribution, which random draws require the original values again? Compare what we can regenerate with the information we need to store.

@@ -12,6 +12,7 @@ omit [Fintype J] in
 /--
 id: F0252
 from: [I0099, F0180]
+keywords: [shared rows, weight opening, dense tile decomposition]
 
 Low and high bits of a dense read of a tile can be separated
 without assuming any relation between their challenges.
@@ -23,6 +24,7 @@ theorem split (w : B → I → J → A) (a : I → A) (b : B → A) (j : J) :
 /--
 id: F0253
 from: [I0099, F0181, F0252]
+keywords: [shared rows, weight opening, retained partials]
 
 Dotting just the retained partials with the input selector is
 enough for the remaining row rounds.
@@ -35,6 +37,7 @@ theorem middle (w : I → J → A) (a : I → A) (h : J → A) :
 /--
 id: F0254
 from: [I0099, F0069]
+keywords: [shared rows, weight opening, embedding selector]
 
 A block outside the support of the fixed ID selector contributes
 zero even at non-Boolean sample points of its low coordinates.
@@ -45,6 +48,7 @@ theorem inactive (s w : I → A) (a : I → A) (z : ∀ i, s i = 0) :
 /--
 id: F0255
 from: [I0099, F0254]
+keywords: [shared rows, weight opening, cross-block mixing]
 
 The high part can only be skipped before it mixes with active
 blocks. A zero selector at one endpoint is insufficient.
@@ -55,6 +59,7 @@ theorem cross_block :
 /--
 id: F0256
 from: [I0099, F0181, F0253]
+keywords: [shared rows, weight opening, merged claims]
 
 Merge the terminal row claim at its actual point into the dense
 read with an independent tag, keeping the same column variables.
@@ -68,6 +73,7 @@ theorem merge (w x : T → J → A) (s : T → A) (h : J → A) (tag : A) :
 /--
 id: F0257
 from: [I0099, F0173, F0256]
+keywords: [shared rows, weight opening, tag isolation]
 
 Conditional on earlier draws and messages, at most one value of
 the final tag can cancel a nonzero embedding residual.
@@ -79,6 +85,7 @@ theorem unique_tag (g h x y : A) (bad : g ≠ 0)
 /--
 id: F0258
 from: [I0099, F0175, F0176, F0232, F0257]
+keywords: [shared rows, weight opening, interactive soundness]
 
 The estimate is conditional on the interactive error bounds.
 A false input and a true input with a different false constraint are
@@ -98,6 +105,7 @@ theorem budget (inputBad : Bool) (first suffix loss : ℚ)
 /--
 id: F0259
 from: [I0098, I0099, F0252, F0253]
+keywords: [shared rows, weight opening, extra work]
 
 The extra work is a selection of row blocks, a dot product on
 partial rows, and finishing the original projection from those partials.

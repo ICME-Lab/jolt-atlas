@@ -11,6 +11,7 @@ variable {R X I J C : Type*} [Ring R] [AddCommGroup X] [Module R X]
 /--
 id: F0043
 from: [I0040, F0010]
+keywords: [retry, response recovery, adaptive selection]
 
 A selector can adapt to the list. Remembering its chosen index in
 the counting injection costs a factor equal to the number of attempts.
@@ -52,6 +53,7 @@ theorem retry_count (a : C → R) (units : ∀ u v, u ≠ v → IsUnit (a u - a 
 /--
 id: F0044
 from: [I0040, F0011, F0043]
+keywords: [retry, response recovery, success probability]
 
 If every source can be answered correctly with probability strictly
 above (1 + attempts/q)/2, retained state determines the represented source.

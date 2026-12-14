@@ -15,6 +15,7 @@ def diff (p h : ℤ) (x a : D → ℤ) (j : D) := p * x j - h * a j
 /--
 id: F0543
 from: [I0131]
+keywords: [vocabulary projection, representative cover, residual decomposition]
 
 Rewriting an input as a multiple of a representative and a residual is exact over integers.
 -/
@@ -27,6 +28,7 @@ theorem error (w x a : D → ℤ) (p h : ℤ) :
 /--
 id: F0544
 from: [I0131]
+keywords: [vocabulary projection, representative cover, squared norm]
 
 An upper bound on the squared norm suffices. Squaring a budget requires a sign check.
 -/
@@ -40,6 +42,7 @@ theorem bound (w v : D → ℤ) (r b : ℤ) (norm : sq w ≤ r)
 /--
 id: F0545
 from: [I0131, F0543, F0544]
+keywords: [vocabulary projection, representative cover, score transfer]
 
 An authenticated upper score at a reference vector certifies a target row under this integer budget.
 -/
@@ -56,6 +59,7 @@ theorem transfer (w x a : D → ℤ) (r p h u t : ℤ)
 /--
 id: F0546
 from: [I0131, F0545]
+keywords: [vocabulary projection, representative cover, negative budget counterexample]
 
 An identical query still gives a false transfer if a negative budget is squared.
 -/
@@ -68,6 +72,7 @@ theorem signNeeded :
 /--
 id: F0547
 from: [I0131, F0499]
+keywords: [vocabulary projection, representative cover, causal token reuse]
 
 Each internal winner of this causal prefix has a subsequent authenticated input occurrence.
 -/
@@ -77,6 +82,7 @@ theorem nextInput (ids : ℕ → ℕ) (j : ℕ) (hj : j < 1000) :
 /--
 id: F0548
 from: [I0131, F0547]
+keywords: [vocabulary projection, representative cover, final token]
 
 The last token may need an independent row check.
 -/
@@ -87,6 +93,7 @@ theorem lastFresh :
 /--
 id: F0549
 from: [I0131, F0190, F0547]
+keywords: [vocabulary projection, representative cover, greedy winner]
 
 Direct comparisons on known tokens and strict upper bounds elsewhere suffice for the original tie rule.
 -/
@@ -109,6 +116,7 @@ theorem direct (w : ℕ → D → ℤ) (x : D → ℤ) (winner : ℕ)
 /--
 id: F0550
 from: [I0131, F0545, F0549]
+keywords: [vocabulary projection, representative cover, unknown labels]
 
 All vocabulary labels are bounded by an authenticated representative plus exact tied exceptions.
 -/
@@ -137,6 +145,7 @@ theorem covered (w : ℕ → D → ℤ) (x a : D → ℤ) (winner : ℕ)
 /--
 id: F0551
 from: [I0131, F0550]
+keywords: [vocabulary projection, representative cover, known rows]
 
 Known candidate products can enter the right side without changing the common projection on the left.
 -/
@@ -151,6 +160,7 @@ theorem masked {I K : Type*} [CommRing K] (s : Finset I)
 /--
 id: F0552
 from: [I0131, F0504]
+keywords: [vocabulary projection, representative cover, norm buckets]
 
 The observed ten-bucket census saves twenty whole low tables before selector, registration and verification costs.
 -/

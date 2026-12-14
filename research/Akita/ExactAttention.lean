@@ -13,6 +13,7 @@ def weight (e : ℕ → ℤ) (m s : ℤ) : ℤ :=
 /--
 id: F0475
 from: [I0125]
+keywords: [exact attention, integer arithmetic, exponential lookup, zero suffix]
 
 The registered zero suffix gives an exact distance threshold in raw score units.
 -/
@@ -25,6 +26,7 @@ theorem live (e : ℕ → ℤ) (e0 : ∀ i < 4096, e i = 0 ↔ 63 ≤ i)
 /--
 id: F0476
 from: [I0125, F0475]
+keywords: [exact attention, integer arithmetic, sparse value products]
 
 Removing weights outside the live interval preserves the sum for each V channel.
 -/
@@ -42,6 +44,7 @@ theorem sparseSum (e : ℕ → ℤ) (e0 : ∀ i < 4096, e i = 0 ↔ 63 ≤ i)
 /--
 id: F0477
 from: [I0125]
+keywords: [exact attention, integer arithmetic, denominator lower bound]
 
 An attained causal maximum contributes at least 127 to the denominator.
 -/
@@ -56,6 +59,7 @@ theorem denominator (e : ℕ → ℤ) (hn : ∀ i < 4096, 0 ≤ e i)
 /--
 id: F0478
 from: [I0125, F0475]
+keywords: [exact attention, integer arithmetic, rescaling counterexample]
 
 A one-unit increase in the maximum cannot be applied to rounded weights alone.
 -/
@@ -71,6 +75,7 @@ theorem cannotRescale (e : ℕ → ℤ) (a : e 0 = 127) (b : e 1 = 117) :
 /--
 id: F0479
 from: [I0125]
+keywords: [exact attention, integer arithmetic, score magnitude bound]
 
 A coordinatewise key bound controls every partial dot product of this query.
 -/
@@ -86,6 +91,7 @@ theorem scoreCap (a t : Finset ι) (sub : t ⊆ a)
 /--
 id: F0480
 from: [I0125, F0479]
+keywords: [exact attention, integer arithmetic, signed accumulator]
 
 A successful cap test protects arbitrary partial sums in a signed 32-bit dot product.
 -/
@@ -98,6 +104,7 @@ theorem signedScore (a t : Finset ι) (sub : t ⊆ a)
 /--
 id: F0481
 from: [I0125, F0479]
+keywords: [exact attention, integer arithmetic, numerator bound]
 
 The denominator times a bound on absolute V controls every partial numerator.
 -/
@@ -111,6 +118,7 @@ theorem numeratorCap (a t : Finset ι) (sub : t ⊆ a)
 /--
 id: F0482
 from: [I0125]
+keywords: [exact attention, integer arithmetic, split score]
 
 A wide sum of lane contributions can be reconstructed from high and low sums.
 -/
@@ -123,6 +131,7 @@ theorem splitScore (a : Finset ι) (parts : ι → ℤ) :
 /--
 id: F0483
 from: [I0125, F0482]
+keywords: [exact attention, integer arithmetic, 32-lane reduction]
 
 A 32-lane reduction of four signed 24-bit products per lane fits two signed 32-bit sums.
 -/
@@ -149,6 +158,7 @@ theorem laneBounds (a : Finset ι) (n : a.card ≤ 32) (p : ι → ℤ)
 /--
 id: F0484
 from: [I0125]
+keywords: [exact attention, integer arithmetic, floor division]
 
 Floor division with a positive divisor can use a division on nonnegative operands.
 -/
@@ -171,6 +181,7 @@ theorem exactFloor (n d : ℤ) (hd : 0 < d) :
 /--
 id: F0485
 from: [I0125, F0481, F0483, F0484]
+keywords: [exact attention, integer arithmetic, wide arithmetic]
 
 The concrete head, row and table parameters fit signed wide arithmetic, including rounding.
 -/

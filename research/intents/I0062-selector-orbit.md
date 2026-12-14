@@ -1,45 +1,46 @@
 ---
 id: I0062
 from: [I0010, I0013, I0022, I0024, I0037, I0052, I0056, I0060, F0005, F0047, F0069]
+keywords: [one-hot selectors, negacyclic shifts, subring orbits, Qwen3, Shout, Akita, lookup]
 ---
 
-# One-hotの選択肢をAkitaのシフトが通る位置に並べると何が変わるか
+# What changes if we place one-hot choices in positions reached by Akita shifts?
 
-[実際の Qwen3 の選択表](../../bench/akita-opening-chain/src/segment/selector.rs)は、4 bitの桁ごとに16通りの位置を持つ。同じ値を多数の行が選んでも、各組の非零は高々1個である。[v16 の設定](../../bench/akita-opening-chain/results/qwen3-v16-schedule-1024.log)では17枚を置き、各表が 2²⁵ 組を収容する。[設定本体](../../bench/akita-opening-chain/results/qwen3-v16-schedule-1024.akita)の全4種類の先頭段で、環の次数 D = 1,024、ブロックの位置数 P = 2,048、ブロック数 B = 256、チャレンジの次元 s = 128、絶対値1の項数31。対象はこの選択表の応答だけである。
+The [actual Qwen3 selector table](../../bench/akita-opening-chain/src/segment/selector.rs) has 16 positions for each 4-bit digit. Even if many rows choose the same value, each group has at most 1 nonzero entry. The [v16 configuration](../../bench/akita-opening-chain/results/qwen3-v16-schedule-1024.log) allocates 17 tables, each holding 2²⁵ groups. In the first stage of all 4 variants in the [configuration itself](../../bench/akita-opening-chain/results/qwen3-v16-schedule-1024.akita), the ring degree is D = 1,024, the number of positions per block P = 2,048, the block count B = 256, the challenge dimension s = 128, and the number of terms of absolute value 1 is 31. We consider only the responses for these selector tables.
 
-## 配置の仮説
+## Proposed layout
 
-U = X⁸ とすると、負巡回シフトで動くのは係数番号を8で割った余りが同じ128箇所の間に限られる。各環の64組を 8g + u 番目とし、g と u は0から7、選択肢 a は0から15とする。
+For U = X⁸, negacyclic shifts move only among the 128 positions whose coefficient indices have the same remainder modulo 8. Number the 64 groups of each ring by 8g + u with g and u from 0 to 7 and choice a from 0 to 15.
 
-- [現行の並び](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-cpu-backend/src/sources/onehot/decompose_fold.rs)は 128g + 16u + a 番目。同じ値を全員が選ぶと一つの余りに64個が集中する。
-- 提案は 128g + 8a + u 番目。同じ余り u の中に16択が8組ある。値の分布によらず、出力係数ごとに掛かり得る入力はブロックあたり高々8個となる。ブロックや行列の位置数を変えない。
-- 4個の選択ビットと3個の組番号ビットの順を交換する。多重線形評価点にも同じ軸交換を施す。元の Shout の選択、アドレス、Boolean性、許される選択肢、総和1の検査を残す。全ゼロのパディングは区別する。
+- The [current layout](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-cpu-backend/src/sources/onehot/decompose_fold.rs) uses index 128g + 16u + a. If everyone selects the same value, all 64 entries concentrate in one residue class.
+- The proposal uses index 128g + 8a + u. Each residue class u contains 8 groups of 16 choices. Regardless of the value distribution, at most 8 inputs per block can contribute to a given output coefficient. The numbers of block and matrix positions stay unchanged.
+- Swap the order of the 4 choice bits and the 3 group index bits. Apply the same axis swap to the multilinear evaluation point. Retain the original Shout checks on selection, addresses, Booleanity, permitted choices, and a total of 1. Treat all-zero padding separately.
 
-4 bitをブロック番号に移す案もある。その場合も全ブロックを合わせた非零数の上限は2,048個だが、ブロックごとの8個という上限は使えない。まず環内で完結する案を扱う。
+Another option moves 4 bits into the block index. The nonzero count across all blocks is still at most 2,048, but the bound of 8 per block no longer applies. Start with the layout confined to each ring.
 
-## 実際に変える場所
+## What actually changes
 
-[Akita 論文の定理 K.5](https://opencryptology.org/2026/1983/text) は既に One-hot に対する確率評価を持つ。[公開実装の計算](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-params/src/sis/onehot_source.rs)は通常の並びで1環に存在する最大 D/K 個を使う。今回変えるのは、一つの出力から見える最大数が s/K 個になるように、同じ行の全ての選択肢を部分環によるシフトの届く範囲に並べる点である。[配置と係数の定理](../Akita/Selector.lean)で、この置換が全単射であり、評価点の対応を変えると同じ値を読み出せることを証明した。
+[Theorem K.5 of the Akita paper](https://opencryptology.org/2026/1983/text) already gives a probability bound for one-hot inputs. The [public implementation's calculation](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-params/src/sis/onehot_source.rs) uses the maximum D/K entries present in one ring in the usual layout. Here we place every choice of a row within reach of the subring shifts so that a single output sees at most s/K entries. The [layout and coefficient theorems](../Akita/Selector.lean) prove this permutation is bijective and that remapping the evaluation point retrieves the same value.
 
-[既存の疎な処理](https://layerzero-labs.github.io/akita/how/optimizations.html)では元から1組1個の索引を持つ。保存する索引数、内側のコミットメントに加える単項式数、乱数の符号数を増やす必要はない。新しい式では、索引から単項式の位置を計算する箇所をコミット、部分評価、応答の全てで変更する。連続した16箇所という契約をそのまま使うと不整合を起こす。論理的な One-hot の検査と物理的な配置を同じモデルとスケジュールに拘束する。
+The [existing sparse implementation](https://layerzero-labs.github.io/akita/how/optimizations.html) already holds one index per group. We need no additional stored indices, monomials added to the inner commitment, or random signs. The new formula changes how indices map to monomial positions in commitments, partial evaluations, and responses alike. Keeping the assumption of 16 consecutive positions would introduce inconsistencies. Bind the logical one-hot checks and physical layout to the same model and schedule.
 
-## 実寸の比較
+## Full-size comparison
 
-[測定表](../../bench/akita-opening-chain/results/qwen3-selector-orbit.csv)は D = 1,024、P = 2,048、B = 256 とした1表の整数計算。位置数が1の試験では全ての位置が同じなので1箇所を代表とした。各試験で元の配置と新しい配置の乱数を同じにした。範囲は全ての抽選の全係数の最小・最大、失敗は基数8の3桁で表せない係数があった抽選の回数を示す。
+The [measurements](../../bench/akita-opening-chain/results/qwen3-selector-orbit.csv) use integer arithmetic for 1 table with D = 1,024, P = 2,048, B = 256. Tests with 1 position use a representative position because all positions are identical. Each test uses the same randomness for both layouts. Ranges give the minimum and maximum over all coefficients in all draws. Failures count draws with any coefficient unrepresentable in 3 radix-8 digits.
 
-| 入力 | 抽選回数 | 現行配置の範囲 | 失敗 | 新配置の範囲 | 失敗 |
+| Input | Draws | Current range | Failures | New range | Failures |
 |---|---:|---:|---:|---:|---:|
-| Qwen3 の丸め残差 | 4 | [−130,137] | 0 | [−113,111] | 0 |
-| 全行が0を選択 | 8 | [−140,158] | 0 | [−71,66] | 0 |
-| 一様な4 bit | 2 | [−112,104] | 0 | [−111,107] | 0 |
-| 0か1 | 8 | [−203,206] | 0 | [−111,118] | 0 |
-| 0か8 | 8 | [−283,284] | 7 | [−113,113] | 0 |
+| Qwen3 rounding residuals | 4 | [−130,137] | 0 | [−113,111] | 0 |
+| All rows select 0 | 8 | [−140,158] | 0 | [−71,66] | 0 |
+| Uniform 4-bit values | 2 | [−112,104] | 0 | [−111,107] | 0 |
+| 0 or 1 | 8 | [−203,206] | 0 | [−111,118] | 0 |
+| 0 or 8 | 8 | [−283,284] | 7 | [−113,113] | 0 |
 
-0か8のとき、選択肢の下位3 bitが同じになる。現行配置で3桁を超えたのは合計128係数。元の4桁では全試験で収まった。新配置で二乗和が増える場合もあるため、二乗ノルムの上限をこの結果だけで変更してはならない。
+For 0 or 8, the low 3 choice bits coincide. A total of 128 coefficients exceeded 3 digits in the current layout. The original 4 digits sufficed in every test. The new layout sometimes increases the sum of squares, so these results alone cannot justify changing the squared norm bound.
 
-## 再現条件
+## Reproduction conditions
 
-- [I0058 の1,024トークンの既存例](I0058-token.md)を使い、最初の Q14 入力正規化の24 bit、Q/K/V 射影の各10 bit、Q/K ヘッド正規化の各24 bitの丸め残差をこの順に並べた。演算ごとに下位4 bitから順に、同じ桁を行優先でまとめ、計37,748,736桁の先頭 2²⁵ 個を用いた。1桁1バイトの SHA-256 は `0f10c5b9cf926d1b9669d30fd39d469a96252156fdfeeaceccb2da6eb6ef2e33`。実装のシャード順序は模していない。
-- 人工入力は初期値 83952833、次の値を 6364136223846793005 x + 1 とする64 bit剰余演算。更新後の上位4 bit、または最上位1 bitを使用した。0か8の試験はそのビットを3桁左にずらす。
-- 乱数は Python の random.Random(3410061).getrandbits(129) を各回256個ずつ生成した。上位98 bitを31個の位置集合の colex 順の番号、下位31 bitを位置昇順の負号とした。各位置に負号なら128を足し、8回分をバイト列にした SHA-256 は `83cafc3c62957f25b16cf8d6feaa8b96e886e98cdf49e76d6e782dbee8f47c54`。
-- 負巡回和を入力側から計算し、位置の先頭、中央、末尾について出力側から独立に求めた各1,024係数とも照合した。表のビット i を下位から数え、法 2³² − 99 で点の各成分を 13723491 + 1234567 i とした。partial_check は置換した多重線形評価の一致を調べるための値。この検査は暗号学的な開示証明を実行しない。
+- Using the [existing 1,024-token example from I0058](I0058-token.md), we arranged rounding residuals in the following order. We took 24 bits from the first Q14 input normalization, 10 bits each from the Q/K/V projections, and 24 bits each from Q/K head normalization. For each operation, starting at the low 4 bits, we grouped equal digit positions in row-major order and used the first 2²⁵ of 37,748,736 digits. SHA-256 at 1 byte per digit was `0f10c5b9cf926d1b9669d30fd39d469a96252156fdfeeaceccb2da6eb6ef2e33`. We did not reproduce the implementation's shard order.
+- Synthetic inputs used 64-bit modular arithmetic starting at 83952833 with update 6364136223846793005 x + 1. We took the top 4 bits or the single highest bit after each update. The 0 or 8 test shifted that bit left by 3 places.
+- For each draw, we generated 256 values with Python's random.Random(3410061).getrandbits(129). The high 98 bits gave the colex rank of the set of 31 positions and the low 31 bits gave negative signs in ascending position order. Adding 128 to each position with a negative sign and encoding 8 draws as bytes gave SHA-256 `83cafc3c62957f25b16cf8d6feaa8b96e886e98cdf49e76d6e782dbee8f47c54`.
+- We computed negacyclic sums from the input side and checked all 1,024 coefficients independently from the output side for the first, middle, and last positions. Numbering table bits i from the low end, we set each point component to 13723491 + 1234567 i modulo 2³² − 99. partial_check tests agreement of permuted multilinear evaluations. This check runs no cryptographic opening proof.

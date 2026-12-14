@@ -1,48 +1,49 @@
 ---
 id: I0142
 from: [I0001, I0009, I0031, I0081, I0084, I0085, I0086, I0099, I0104, I0111, I0113, I0127, I0138, I0139, I0140, F0175, F0502, F0622]
+keywords: [FlashProve, integer MoE, Akita PCS, routed matrix products, greedy decoding, H100]
 ---
 
-# FlashProveと同じ整数MoEの応答を全PCSがAkitaの証明で照合する
+# Checking the same integer MoE responses as FlashProve using Akita for every PCS
 
-[FlashProve の公式 PyTorch 推論器](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/integrations/vllm/integer_model/integer_model/model.py)では学習済み行列を使う演算が `_product` に集まる。ここを境にする。位置回転と丸めの順序、正規化、クランプ、ルーター、整数の指数表、活性化関数、残差と証明対象の最初の位置は元のまま残せる。[公式の小型設定](https://github.com/anthropics/FlashProve/tree/main/prover/examples/target_small_f2_roomy)と[公開証明](https://github.com/anthropics/FlashProve/tree/main/examples/accepted-proof)で policy.txt と KL.bin が同一。この2件は 64 位置に対して P=16, R=49 と P=61, R=4。[以前のGPU対照](../../bench/akita-opening-chain/results/omega/small/metrics.json)の1件目は前者と同じ。学習済み Qwen3 の比較をこれで代用することはできない。
+In [FlashProve’s official PyTorch inference engine](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/integrations/vllm/integer_model/integer_model/model.py), operations using learned matrices converge at `_product`. We use that boundary. This preserves the order of positional rotation and rounding, normalization, clipping, router, integer exponential table, activation function, residuals and first position covered by the proof. The [official small configuration](https://github.com/anthropics/FlashProve/tree/main/prover/examples/target_small_f2_roomy) and [published proof](https://github.com/anthropics/FlashProve/tree/main/examples/accepted-proof) have identical policy.txt and KL.bin. These two cases use P=16, R=49 and P=61, R=4 for 64 positions. The first case in the [earlier GPU control](../../bench/akita-opening-chain/results/omega/small/metrics.json) matches the former. This cannot substitute for comparison on trained Qwen3.
 
-[Thaler の行列積の和検査](https://arxiv.org/abs/1304.3812)、[FlashProve の整数モデル](https://github.com/anthropics/FlashProve/blob/main/docs/model.md)、[Sable](https://arxiv.org/abs/2611.14083)、[Akita の同じ点での開示](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/opening-points-layout.md)を参照する。
+We draw on [Thaler’s matrix product sumcheck](https://arxiv.org/abs/1304.3812), [FlashProve’s integer model](https://github.com/anthropics/FlashProve/blob/main/docs/model.md), [Sable](https://arxiv.org/abs/2611.14083) and [Akita openings at the same point](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/opening-points-layout.md).
 
-## 下向き射影を分離しない
+## Keeping down projections together
 
-出力を512個ずつに分け、同じ位置 t、出力 j で加算される積をまとめる。行列片 m が属する加算先を f(m) とする。Xₘ は要素を k で分けた入力であり、そのエキスパートが選択されなかった t では零とする。
+Split outputs into groups of 512 and collect products added at the same position t and output j. Let f(m) denote the destination sum of matrix fragment m. Xₘ is the input indexed by component k, set to zero at t where that expert was not selected.
 
     Yₒ(t,j) = Σ_{m:f(m)=o} Σ_k Wₘ(j,k) Xₘ(t,k)
 
-幅1,024の dense 層は k の上位ビットで2個に分かれる。MoE 層では共有1個と選択した1個を足す。元の整数モデルは足し終わってから1回丸めるので、各々の値を送る必要はない。検証者は自分で求めたルーターの結果で X を選び、同じ t に戻す。ルーターの出力自体も検査する。ルーターが間違えば、その積の残差も含めて調べる必要がある。依頼に登場しなかった重みまで再度読みたいわけではないが、ここではまず全体の比較を優先する。
+A dense layer of width 1,024 splits into 2 by the high bit of k. An MoE layer adds 1 shared and 1 selected expert. The original integer model rounds once after finishing addition, so individual values need not be sent. The verifier selects X using its own router result and places it back at the same t. Check the router output itself too. An incorrect router requires examining the residual of its product as well. We would prefer to avoid rereading weights absent from a request, but prioritize the overall comparison here.
 
-全ての公開情報と依頼のコミットメントを乱数より前に固定する。出力ごとのタグ λₒ、行の等値重み a と位置の等値重み b を選び、W ごとに同じ9座標 k の和へ移す。
+Fix all public information and the request commitment before sampling challenges. Choose per-output tags λₒ, row equality weights a and position equality weights b and reduce every W to a sum over the same 9 coordinates of k.
 
     Σₒ λₒ Σ_{t,j} bₜ aⱼ Yₒ(t,j)
       = Σ_k Σₘ (Σ_j aⱼ Wₘ(j,k)) (λ_{f(m)} Σ_t bₜ Xₘ(t,k))
 
-k の抽選後、どの W でも同じ点になる。これは重みの積に加えて、公開した各成分が元の整数の積であることも要求する。元の積と申告値が同じ素体の剰余にならない整数上の範囲を別に確認する。埋め込みは公式の公開 seed から必要行だけを検証者が計算する。
+After sampling k, every W has the same point. Alongside weight products this requires every published component to equal the original integer product. Check integer ranges separately to prevent distinct original products and claimed values from sharing a base-field residue. For embeddings the verifier computes only necessary rows from the official public seed.
 
-## 予測と二群目の開示
+## Predictions and the second opening group
 
-512候補の最後の積は、主張された勝者 w の整数値 v だけ公開する。他の候補 i の値を v−[i<w]−Gᵢ として、G を11個の8進桁で表す。i=w では係数を零にし、必ず v を直接使う。よって最大値の申告を実際より大きくする自由度がない。|logit| ≤ 512·2047·4095 なら全ての正しい差が 2³³ 未満になる。
+For the final product over 512 candidates, disclose only integer value v for claimed winner w. Express each other candidate i as v−[i<w]−Gᵢ, representing G with 11 octal digits. For i=w zero the coefficient and always use v directly. This removes the freedom to overstate the maximum. If |logit| ≤ 512·2047·4095, every correct difference is below 2³³.
 
-Akita の第2群は、位置6ビット、候補9ビット、桁の下位3ビットで指定する2枚の表。入力の値域を宣言しただけでは範囲検査にはならない。[I0068](I0068-digit-tree.md) と同じ符号付き3ビットの範囲検査と値の読出しを重みの和と合わせる。補助値を開示してから選ぶ点を混ぜず、9ラウンドで重みを、18ラウンドで桁を終える。毎回の第三者の検証に全重みも他の依頼も渡さない。
+Akita’s second group contains 2 tables addressed by 6 position bits, 9 candidate bits and the low 3 digit bits. Declaring the input range alone provides no range check. Combine the same signed 3-bit range check and value read as in [I0068](I0068-digit-tree.md) with the weight sum. Keep points chosen after auxiliary disclosure separate and finish weights in 9 rounds and digits in 18 rounds. Third-party verification never receives all weights or other requests.
 
-中間の積を公開するため、秘匿性はなく通信量が増え得る。元の証明の秘匿、非対話化後の健全性、常駐する登録・起動の費用を同一視せずに測る。
+Publishing intermediate products provides no hiding and may increase communication. Measure separately from the original proof’s hiding, soundness after noninteractive conversion and costs of resident registration and startup.
 
-## 数学的な条件と形式検証
+## Mathematical conditions and formal verification
 
-[Lean F0633–F0644](../Akita/Routed.lean)。加算先の共通のタグと行列積の和、部分和を丸める順序で結果が変わる例、勝者の選択と桁の同値を証明した。実際に現れる28,581,888個の係数は121枚、31,719,424要素に収まる。各桁の符号付き表現は −4 から 3 で、読み出すときに4を加える。13ビットの重みを2次拡大体の乱数の各32ビット部分と掛けたとき、512項の絶対値の和が2⁵³未満になることも確認した。
+[Lean F0633–F0644](../Akita/Routed.lean) prove the sum of matrix products with common tags per destination, an example where the order of rounding partial sums changes the result and equivalence of winner selection and the digit conditions. The 28,581,888 actual coefficients fit in 121 tables with 31,719,424 elements. Each digit uses signed representation from −4 through 3 and adds 4 on readout. We also verified that multiplying 13-bit weights by each 32-bit part of quadratic extension field challenges gives an absolute sum below 2⁵³ over 512 terms.
 
-初段で誤っている表が少なくとも一つあり、各表が指定の抽選以前に固定されているなら、独立なタグ123個と行9、時刻6、桁18座標で最初の損失は19/q。続く18回の次数9以下の和検査には適応的に選ばれるメッセージを許し、追加は162/q。中間の9回目で重みを評価して差し引く値と、最後の桁の値が実際の開示と一致する前提。対話式の算術部分の上限は181/q。非対話化後の安全性、PCS の抽出や実装の忠実性を保証する数値ではない。
+If at least one initial table is wrong and each table is fixed before its designated draws, the initial loss is 19/q with 123 independent tags and 9 row, 6 time and 18 digit coordinates. The next 18 sumcheck rounds of degree at most 9 allow adaptively chosen messages and add 162/q. This assumes that weight evaluations subtracted at round 9 and final digit values match actual openings. The interactive arithmetic bound is 181/q. This figure gives no guarantee of security after noninteractive conversion, PCS extraction or implementation fidelity.
 
-## 同じ整数計算から証明を作る
+## Proving from identical integer computation
 
-[実行方法と単独検証のデータ](../../bench/akita-opening-chain/research/roomy/README.md)。公式の2入力と新規の3入力を使った。元の実装はブロック形式の合成重みを使う。通常の SyntheticWeights は埋め込みが一致しても行列が違い、53個の公式予測全てで選んだ ID が違った。[参照器](../../bench/akita-opening-chain/results/roomy/reference.json)で、公開2入力のプロンプトからの逐次推論と一括推論を照合した。さらに証明器側で応答の512候補全ての整数列のハッシュを比較した。
+See [execution instructions and standalone verification data](../../bench/akita-opening-chain/research/roomy/README.md). We used the 2 official inputs and 3 new ones. The original implementation uses block-structured synthetic weights. Ordinary SyntheticWeights gives different matrices even when embeddings agree and selected different IDs in all 53 official predictions. Using the [reference engine](../../bench/akita-opening-chain/results/roomy/reference.json), we compared sequential inference starting from the two public prompts with batched inference. The prover also compared hashes of integer sequences for all 512 response candidates.
 
-|入力|P|R|最後のID|コア B|公開値 B|
+|Input|P|R|Final ID|Core B|Public values B|
 |---|---:|---:|---:|---:|---:|
 |roomy|16|49|284|79,064|8,393,188|
 |example|61|4|199|79,146|8,392,828|
@@ -50,25 +51,25 @@ Akita の第2群は、位置6ビット、候補9ビット、桁の下位3ビッ�
 |new|16|49|210|79,142|8,393,188|
 |full|1|64|87|79,047|8,393,308|
 
-[検証結果](../../bench/akita-opening-chain/results/roomy/verify.log)。検証器に重み行列を渡さず、5件の全167予測を独立に検査した。constant では選ばれなかったエキスパートもある。検証者は推論器の行列積に入る値を自分で作る。[25件の変更](../../bench/akita-opening-chain/results/roomy/negative.log)には中間の応答 ID、勝者、設定、公開値、開示の変更と、最初から不一致な値で作り直した内積の検査を含めた。
+See [verification results](../../bench/akita-opening-chain/results/roomy/verify.log). We independently checked all 167 predictions across 5 cases without giving weight matrices to the verifier. Some experts went unselected in constant. The verifier constructs inputs to the inference engine’s matrix products itself. The [25 mutations](../../bench/akita-opening-chain/results/roomy/negative.log) included changes to an intermediate response ID, winner, configuration, public values and opening, plus an inner product check regenerated from inconsistent values from the outset.
 
-これまでの Ω 版と違い元の PCS を一つも呼び出さない。公開値が多く、検証者が Attention や非線形演算を再計算する点は同じ入力規模で比較する費用に含める。
+Unlike the earlier Ω version, this version makes no calls to the original PCS. Include the large public data volume and verifier recomputation of Attention and nonlinear operations in costs compared at the same input scale.
 
-## 公式版との H100 比較
+## H100 comparison with the official version
 
-[実行環境](../../bench/akita-opening-chain/results/roomy/h100/machine.json)。いずれも同じ2件の応答を1件につき49予測ずつ、8組生成した。公開の入力と合成重みを使う。原版は2件を1バッチに、Akita 版は常駐プロセスで個々に生成した。推論と重みの射影が CUDA、和検査と Akita はホスト。下表の連続処理は最初の組と最後の組がそろった時刻の差から求めた。別々の単独検証にかかった時間は含めていない。
+See the [execution environment](../../bench/akita-opening-chain/results/roomy/h100/machine.json). Both versions generated 8 pairs of the same two responses with 49 predictions per request using public inputs and synthetic weights. The original batched the 2 requests together. The Akita version generated them individually in a resident process. CUDA handled inference and weight projection, while the host handled sumcheck and Akita. The table derives sustained throughput from the time between completion of the first and last pairs. Separate standalone verification times are excluded.
 
-|測定項目|公式版|Akita 版|
+|Metric|Official version|Akita version|
 |---|---:|---:|
-|生成プロセスの経過秒、起動込み|12.330|43.111|
-|連続処理の入力位置数/秒|97.94|26.79|
-|連続処理の予測数/秒|74.98|20.51|
-|1件当たりの平均送信量 B|4,155,605.5|8,472,291|
-|生成時の GPU 最大 B|6,051,135,488|1,657,602,048|
-|生成時のホスト RSS 最大 B|1,039,564,800|1,392,734,208|
+|Generation process elapsed seconds including startup|12.330|43.111|
+|Sustained input positions per second|97.94|26.79|
+|Sustained predictions per second|74.98|20.51|
+|Average bytes transmitted per request|4,155,605.5|8,472,291|
+|Peak GPU bytes during generation|6,051,135,488|1,657,602,048|
+|Peak host RSS bytes during generation|1,039,564,800|1,392,734,208|
 
-[生成と内訳](../../bench/akita-opening-chain/results/roomy/h100/cuda.log)。同じ機械での小型モデルの比較では速度と通信量で目標に届かない。登録を含めた最大値と混同しない。原版の [登録](../../bench/akita-opening-chain/results/roomy/h100/commit.json)での GPU 最大は78,224,621,568バイト、Akita は準備済みの行列ファイルとカタログを使い [再コミット](../../bench/akita-opening-chain/results/roomy/h100/register.json)した。生成の原版では登録済みの鍵を読み、Akita では登録を再計算して照合する。
+See [generation and breakdown](../../bench/akita-opening-chain/results/roomy/h100/cuda.log). On the same machine with the small model we fell short on speed and communication volume. Keep these peaks distinct from those including registration. The original [registration](../../bench/akita-opening-chain/results/roomy/h100/commit.json) peaked at 78,224,621,568 GPU bytes. Akita [recommitted](../../bench/akita-opening-chain/results/roomy/h100/register.json) using prepared matrix files and a catalog. During generation the original reads registered keys while Akita recomputes and checks registration.
 
-[公式検証器](../../bench/akita-opening-chain/results/roomy/h100/native-checked.json)の中央値は1.414秒。[Akita](../../bench/akita-opening-chain/results/roomy/h100/cuda-checked.json) は Python を開いたままRustは毎回起動したときに0.775秒、[両方を起動](../../bench/akita-opening-chain/results/roomy/h100/client-cold.json)した1件で2.383秒。16件ずつ独立検証し、最後のIDと検証範囲が一致した。両者の起動と処理の範囲が異なり、この差から純粋な検証器の優劣は決められない。
+Median [official verification](../../bench/akita-opening-chain/results/roomy/h100/native-checked.json) took 1.414 seconds. [Akita](../../bench/akita-opening-chain/results/roomy/h100/cuda-checked.json) took 0.775 seconds with Python kept running and Rust launched each time, and 2.383 seconds in one case [launching both](../../bench/akita-opening-chain/results/roomy/h100/client-cold.json). We independently verified 16 cases each and matched final IDs and verification spans. Differences in startup and processing scope prevent ranking the verifiers alone from these timings.
 
-別途 [5件の照合](../../bench/akita-opening-chain/results/roomy/h100/audit.log)で全167予測の各512候補と重みの射影を確認した。作成した公開中間値と証明本体も Mac と同じハッシュだった。[持ち帰った1件の独立検証](../../bench/akita-opening-chain/results/roomy/h100/returned.log)では先に配布した roomy.tar.xz と4ファイルの内容が一致した。
+Separately, [checks on 5 cases](../../bench/akita-opening-chain/results/roomy/h100/audit.log) confirmed all 512 candidates for each of 167 predictions and the weight projections. Generated public intermediates and proof bodies also had the same hashes as on Mac. In [independent verification of one returned case](../../bench/akita-opening-chain/results/roomy/h100/returned.log), 4 files matched the previously distributed roomy.tar.xz.

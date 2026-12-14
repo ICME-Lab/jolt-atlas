@@ -1,8 +1,9 @@
 ---
 id: I0023
 from: [I0010, I0012, I0022]
+keywords: [subring, retained axis, column coefficients, partial evaluation, scalar reconstruction]
 ---
 
-# 部分環に残った軸から任意の列係数を扱えるか
+# Can an axis retained in a subring support arbitrary column coefficients?
 
-検討案9。[部分評価の案](../../bench/akita-opening-chain/akita-retained-axis.md)で、公開の列係数だけを変えてよい条件を求める。スカラーの再構成と元の表への整合性の両方が必要になる。
+Proposal 9. Find conditions under which we may vary only the public column coefficients in the [partial evaluation proposal](../../bench/akita-opening-chain/akita-retained-axis.md). We need both scalar reconstruction and consistency with the original table.

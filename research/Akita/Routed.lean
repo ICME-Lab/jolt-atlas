@@ -12,6 +12,7 @@ variable {F M O T I K : Type*} [Field F]
 /--
 id: F0633
 from: [I0142, F0253]
+keywords: [FlashProve, routed MoE, tile tags]
 
 Tagging after the sum over all tiles for a common output is equivalent to tagging each tile with its owner.
 -/
@@ -25,6 +26,7 @@ theorem group [Fintype M] [Fintype O] [DecidableEq O] (owner : M → O)
 /--
 id: F0634
 from: [I0142]
+keywords: [FlashProve, routed MoE, expert dispatch]
 
 Zero filling all unselected experts recovers the unique routed contribution.
 -/
@@ -35,6 +37,7 @@ theorem dispatch [Fintype M] [DecidableEq M] (pick : T → M) (w : M → F) (t :
 /--
 id: F0635
 from: [I0142, F0253]
+keywords: [FlashProve, routed MoE, shared matrix product]
 
 Two independent contractions of a matrix product share a single inner index.
 -/
@@ -53,6 +56,7 @@ variable [Fintype M] [Fintype O] [Fintype T] [Fintype I] [Fintype K] [DecidableE
 /--
 id: F0636
 from: [I0142, F0633, F0635]
+keywords: [FlashProve, routed MoE, grouped contractions]
 
 An arbitrary grouping of tiled and routed products leaves a single inner sum per tile.
 -/
@@ -84,6 +88,7 @@ end matrices
 /--
 id: F0637
 from: [I0142]
+keywords: [FlashProve, routed MoE, premature rounding]
 
 Rounding the two halves separately can change the prescribed result even for nonnegative inputs.
 -/
@@ -101,6 +106,7 @@ def Valid (a : ℕ → ℤ) (w : ℕ) (v : ℤ) :=
 /--
 id: F0638
 from: [I0142, F0193]
+keywords: [FlashProve, routed MoE, modular wraparound]
 
 Eleven valid octal cells and bounded logits make a congruence over the Akita base field an integer equality.
 -/
@@ -118,6 +124,7 @@ theorem noWrap (z v : ℤ) (w i : ℕ) (ds : List ℤ) (dz : |z| ≤ cap) (dv : 
 /--
 id: F0639
 from: [I0142, F0193, F0194, F0638]
+keywords: [FlashProve, routed MoE, first maximum]
 
 Under these bounds the masked gaps characterize exactly the first index attaining the unrounded maximum.
 -/
@@ -166,6 +173,7 @@ theorem first (a : ℕ → ℤ) (w : ℕ) (v : ℤ) (hw : w < 512)
 /--
 id: F0640
 from: [I0142]
+keywords: [FlashProve, routed MoE, octal gap bound]
 
 Eleven octal cells suffice. Both the down projection and the separate 32-bit contractions stay below the integer precision limit of binary64.
 -/
@@ -176,6 +184,7 @@ theorem bounds :
 /--
 id: F0641
 from: [I0142]
+keywords: [FlashProve, routed MoE, padding cost]
 
 Count the real and padded matrix elements and the two gap tables for the 64-position fixture.
 -/
@@ -191,6 +200,7 @@ variable {F : Type*} [Field F] [Fintype F] [DecidableEq F]
 /--
 id: F0642
 from: [I0142, F0604, F0612, F0618]
+keywords: [FlashProve, routed MoE, adaptive sumcheck]
 
 After the initial random linear combination, an adaptive nonzero residual has eighteen degree-nine rounds.
 -/
@@ -210,6 +220,7 @@ theorem after (ok : Good F 8) (t : Messages F 8 18) (z : F) (ne : z ≠ 0)
 /--
 id: F0643
 from: [I0142, F0616, F0642]
+keywords: [FlashProve, routed MoE, interactive soundness]
 
 Count accepting histories for a false fixed residual family with correct terminal reads, including a shared evaluation point.
 -/
@@ -229,6 +240,7 @@ end sound
 /--
 id: F0644
 from: [I0142, F0643]
+keywords: [FlashProve, routed MoE, error budget]
 
 Numerical allowance for the interactive algebraic bound plus nineteen hypothetical independent error contributions, without assigning any such bound to the implementation.
 -/

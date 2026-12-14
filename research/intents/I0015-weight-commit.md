@@ -1,8 +1,9 @@
 ---
 id: I0015
 from: [I0002, I0003, I0006]
+keywords: [fixed weights, commitment precomputation, block layout, compression]
 ---
 
-# 固定重みのコミットメントをどこまで前計算できるか
+# How much of a commitment to fixed weights can we precompute?
 
-検討案1。ブロックごとの寄与をどの配置とパラメータで再利用できるか。圧縮の前後で足せる値と再度拘束すべき対象を確かめる。
+Proposal 1. Which layouts and parameters allow reuse of each block's contribution? Determine which values can be added before and after compression and what must be bound again.

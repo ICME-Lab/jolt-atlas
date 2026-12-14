@@ -21,6 +21,7 @@ def rounded (s : ℕ → ℤ) (peak : ℤ) (lut v : ℕ → ℤ) (t : ℕ) :=
 /--
 id: F0323
 from: [I0082, I0109, F0186]
+keywords: [attention, score gap, RoPE, shift invariance]
 
 A single shift after RoPE preserves a maximizing index and every
 integer lookup address. Both sums use only the causal prefix. -/
@@ -38,6 +39,7 @@ theorem shift (s : ℕ → ℤ) (h t : ℕ) (z : ℤ) (lut v : ℕ → ℤ)
 /--
 id: F0324
 from: [I0109, F0160, F0323]
+keywords: [attention, score gap, RoPE, premature rounding]
 
 Shifting after a coordinate-wise rounding is essential. Shifting
 before the rotation and then rounding can change a score difference. -/
@@ -49,6 +51,7 @@ theorem early :
 /--
 id: F0325
 from: [I0078, I0109, F0159]
+keywords: [attention, score gap, RoPE, 24-bit coordinates]
 
 For 128 signed 24-bit coordinates on each side, a directed
 difference fits exactly in seven bytes. The lower endpoint -2^23
@@ -69,6 +72,7 @@ theorem fit (q k b : Fin 128 → ℤ)
 /--
 id: F0326
 from: [I0098, I0109, F0281, F0325]
+keywords: [attention, score gap, RoPE, communication crossover]
 
 Counting only the disclosed numbers, before any proof overhead.
 7 bytes per difference, 16 heads, and no number for the first key. -/
@@ -89,6 +93,7 @@ def dot (x y : D → R) := ∑ d, x d * y d
 /--
 id: F0327
 from: [I0082, I0109, F0323]
+keywords: [attention, score gap, RoPE, relative keys]
 
 Only the first valid key is needed as reference, with no division. -/
 theorem relative (q k b : D → R) :
@@ -101,6 +106,7 @@ def scan (mask : I → J → R) (b : J → R) (k : J → D → R) (o : J) (i : I
 /--
 id: F0328
 from: [I0082, I0109, F0253, F0327]
+keywords: [attention, score gap, RoPE, causal prefix sum]
 
 For the causal mask this is one prefix sum per channel.
 The algebra holds over the field and also over the integers. -/
@@ -120,6 +126,7 @@ def suffix (mask : I → J → R) (u : I → R) (b : J → R) (j : J) :=
 /--
 id: F0329
 from: [I0109, F0253, F0328]
+keywords: [attention, score gap, RoPE, adjoint read]
 
 One query to the prefix table is a linear functional on the
 original rotated key table. The reference key has a correction. -/
@@ -150,6 +157,7 @@ noncomputable def residual (e : Fin m → Fin n → F) : MvPolynomial (Fin (m+n)
 /--
 id: F0330
 from: [I0081, I0107, I0109, F0173, F0175, F0328]
+keywords: [attention, score gap, RoPE, shared key challenge]
 
 Flatten layer, head and query into i. Key-position randomness is
 shared even across these rows. Masked and reference cells have zero
@@ -186,6 +194,7 @@ open RoundTie
 /--
 id: F0331
 from: [I0079, I0109, F0160]
+keywords: [attention, integer lift, quotient range counterexample]
 
 Dropping the quotient range is unsound even with a plausible
 integer sum of squares. Four copies of 1/2 have squared norm one.
@@ -199,6 +208,7 @@ theorem fractional :
 /--
 id: F0332
 from: [I0079, I0109, F0058, F0331]
+keywords: [attention, integer lift, RMSNorm, sum of squares]
 
 A public integer sum of squares suffices to recover the exact
 normalization factor when it is linked to 128 bounded coordinates. -/
@@ -218,6 +228,7 @@ theorem squared (x : Fin 128 → ℤ) (u : ℤ)
 /--
 id: F0333
 from: [I0109, F0058, F0160, F0332]
+keywords: [attention, integer lift, RMSNorm, modular wraparound]
 
 The numerator may exceed p/2, so bound its difference with
 the claimed rounded result directly instead of using F0058 verbatim. -/
@@ -237,6 +248,7 @@ theorem normalize (x y g s r : ℤ)
 /--
 id: F0334
 from: [I0109, F0058, F0333]
+keywords: [attention, integer lift, RoPE, Q4 rounding]
 
 The two Q4 coefficients are individually bounded by 16. Rounding
 uses Euclidean division also for a negative rotated coordinate. -/
@@ -257,6 +269,7 @@ theorem rotation (x y c s z r : ℤ)
 /--
 id: F0335
 from: [I0098, I0106, I0109, F0284, F0305, F0330]
+keywords: [attention, integer lift, digit counts]
 
 Cell counts for one concrete authenticated encoding. Other
 encodings may use fewer cells. Even a single additional 2/q charge would exceed the
@@ -272,6 +285,7 @@ theorem budgets :
 /--
 id: F0336
 from: [I0109, F0326, F0332, F0333]
+keywords: [attention, integer lift, RMSNorm, communication]
 
 Charging one eight-byte squared sum for each of 16 Q heads and
 8 K heads tightens the crossover. The bound on the public root

@@ -1,24 +1,25 @@
 ---
 id: I0088
 from: [I0010, I0013, I0038, I0052, I0069, I0086, F0069, F0166, F0180, F0193]
+keywords: [sumcheck, octal digits, reflection symmetry, quadratic forms, Fold]
 ---
 
-# 低ビットの桁と符号を使い分けて最初の2回の Fold をまとめられるか
+# Can we combine the first two folds by using low-bit digits and signs separately?
 
-[証明した等式と反例](../Akita/WordFold.lean)と[実験の Prefix](../../bench/akita-opening-chain/research/qwen-fold/response.rs)。ここでは Akita に渡す評価主張を作るための sumcheck を扱う。Akita 内部の環上の Fold とは区別する。
+See the [proved identities and counterexamples](../Akita/WordFold.lean) and the [experimental Prefix](../../bench/akita-opening-chain/research/qwen-fold/response.rs). Here we study the sumcheck that produces evaluation claims for Akita. Akita’s internal Fold operates over a ring and is a separate procedure.
 
-1セルは −4..3 の8通り。4セルの組 i を dᵢ として、同じ4成分の係数 v で折る。最初の2ラウンドは v=(1−x,x,0,0) と (0,0,1−x,x) の二つの和、次に v=((1−r)(1−x),r(1−x),(1−r)x,rx) を使う。r は1回目の乱数、x は今送る多項式の評価点である。
+Each cell has eight possible values, −4..3. Write dᵢ for group i of four cells and fold each group with the same four-component coefficient vector v. The first round uses the two sums with v=(1−x,x,0,0) and (0,0,1−x,x), then the second uses v=((1−r)(1−x),r(1−x),(1−r)x,rx). Here r is the first challenge and x the evaluation point of the polynomial currently being sent.
 
-## どの情報を捨てられるか
+## Which information can we discard?
 
-- 数値の項 D·(L+qD) には符号が要る。q が4セルで共通なら、Mₐᵦ=Σᵢ dᵢₐ(Lᵢᵦ+qᵢdᵢᵦ) の16成分だけで vᵀMv が出る。L は面の係数と行の等値重みの積、定数、勝者の9桁ずつの読出しに分かれる。このため巨大な L を作る必要がない。
-- 範囲の項 R(d)=s(s−2)(s−6)(s−12), s=d(d+1) は反転 d↦−1−d で不変。係数の和が1なら、組全体の同時反転は Fold と可換。2セルの64通りを32組、4セルの4,096通りを2,048組に畳み、各組へ等値重みを足す。最初の組別の和は2番目の分布から作れる。単射でなくても成立する。
-- 符号を消してから桁を Fold すると数値は回復できない。各セルの s を先に求めてその像を Fold しても今の R にはならない。後のラウンドのために元の符号付き桁は残す。
+- The numerical term D·(L+qD) needs signs. If q is shared across the four cells, the 16 entries Mₐᵦ=Σᵢ dᵢₐ(Lᵢᵦ+qᵢdᵢᵦ) suffice to compute vᵀMv. L decomposes into products of plane coefficients and row equality weights, constants and reads of nine digits per winner. This avoids materializing a huge L.
+- The range term R(d)=s(s−2)(s−6)(s−12), s=d(d+1) is invariant under reflection d↦−1−d. If the coefficients sum to 1, simultaneous reflection of the entire group commutes with Fold. Collapse the 64 two-cell patterns into 32 classes and the 4,096 four-cell patterns into 2,048 classes, summing equality weights within each. The second distribution yields the first set of class sums. This works even without injectivity.
+- Discarding signs before folding digits makes the numerical value unrecoverable. Computing s for each cell first and folding the images also fails to produce the current R. Keep the original signed digits for later rounds.
 
-[Akita の既存手法](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-cpu-backend/src/opaque/sumcheck/digit_range/direct_range_leaf/octet_prefix.rs)も像の等値重みをまとめる。今回は LLM の数値を読む式を同じ証明に含む。この部分だけを符号付きの行列にして、範囲用の反転と両立させる。
+[Akita’s existing method](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/crates/akita-cpu-backend/src/opaque/sumcheck/digit_range/direct_range_leaf/octet_prefix.rs) also aggregates equality weights by image. Here the same proof includes an equation reading numerical LLM values. Using a signed matrix just for that part lets us retain reflection for the range check.
 
-## 何が減ったか
+## What did we save?
 
-2²⁴セルで各ラウンド9点とすると R の評価回数は 9(2²⁴−1) から 9(32+2048+2²²−1) へ減る。初期に D,L,eq を二次拡大体で丸ごと三つ持つ直接法では768 MiB。実験では2回の Fold 後に64 MiB の D を作り、短い係数の表を別に持つ。3回目の8セルの組は全列挙すると既にペアの数を超える。
+For 2²⁴ cells and nine points per round, the number of evaluations of R drops from 9(2²⁴−1) to 9(32+2048+2²²−1). The direct method initially holds three full quadratic extension field tables D,L,eq, taking 768 MiB. The experiment builds a 64 MiB D after two folds and keeps separate tables of short coefficients. Enumerating all eight-cell patterns for round three already exceeds the number of pairs.
 
-[同じ6件](../../bench/akita-opening-chain/results/qwen3-fold/response.csv)で直接法と証明が全バイト一致した。消えるのはこの局所計算である。元の桁、集計、重みの縮約、後続のアクセス、Akita 自身のコミットと開示は残る。時間とピークメモリの改善率は未計測。
+On the [same six cases](../../bench/akita-opening-chain/results/qwen3-fold/response.csv), proofs matched the direct method byte for byte. The savings cover this local computation only. The original digits, aggregation, weight contraction, subsequent accesses and Akita’s own commitments and openings remain. Improvements in time and peak memory have yet to be measured.

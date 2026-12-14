@@ -13,6 +13,7 @@ def body (n z u : ℕ) := z + n*u
 /--
 id: F0356
 from: [I0111, I0077]
+keywords: [column batching, opening cost, fixed parameters]
 
 Combining two batches with fixed parameters removes one response.
 -/
@@ -24,6 +25,7 @@ theorem merged (m n z u : ℕ) :
 /--
 id: F0357
 from: [I0111, F0356]
+keywords: [column batching, opening cost, parameter change]
 
 New parameters can also change both terms in the cost.
 -/
@@ -34,6 +36,7 @@ theorem repriced (m z z' u u' : ℕ) :
 /--
 id: F0358
 from: [I0111, F0356]
+keywords: [column batching, opening cost, position doubling]
 
 Doubling positions and halving blocks at fixed digit widths.
 -/
@@ -43,6 +46,7 @@ theorem double (z u : ℕ) :
 /--
 id: F0359
 from: [I0111, F0358]
+keywords: [column batching, opening cost, dyadic scaling]
 
 If the two terms are within a factor of two, scaling either axis\nby any integer factor of at least two cannot improve this model.
 -/
@@ -69,6 +73,7 @@ def unpack (t : ℕ) := if t < 420 then 16*(t/15)+t%15 else t+28
 /--
 id: F0360
 from: [I0111, F0294]
+keywords: [compact columns, tile layout, compact index]
 
 Every real tile in the padded proof has a unique compact position.
 -/
@@ -80,6 +85,7 @@ theorem into (i : ℕ) (hi : realTile i) : pack i < 569 ∧ unpack (pack i) = i 
 /--
 id: F0361
 from: [I0111, F0360]
+keywords: [compact columns, tile layout, prefix coverage]
 
 All positions of the compact prefix are covered.
 -/
@@ -91,6 +97,7 @@ theorem back (t : ℕ) (ht : t < 569) :
 /--
 id: F0362
 from: [I0111, F0360]
+keywords: [compact columns, tile layout, down projection]
 
 All three provisional down projections of each layer are retained.
 -/
@@ -102,6 +109,7 @@ theorem down (l j : ℕ) (hl : l < 28) (hj : j < 3) :
 /--
 id: F0363
 from: [I0111, F0360]
+keywords: [compact columns, tile layout, vocabulary tail]
 
 The last vocabulary tile has only 384 live rows.
 -/
@@ -116,6 +124,7 @@ variable {A : Type*} [CommRing A]
 /--
 id: F0364
 from: [I0111, F0360, F0361]
+keywords: [compact columns, tile layout, column fold]
 
 After the tenth column round, the padded inner product and the\ncompact one agree when unused tiles have weight zero.
 -/
@@ -143,6 +152,7 @@ theorem reindex (w a : ℕ → A) (h : ∀ i < 608, ¬ realTile i → w i = 0) :
 /--
 id: F0365
 from: [I0111, F0364]
+keywords: [compact columns, tile layout, zero extension]
 
 Give the seven unused tile slots in the last polynomial zero weight.
 -/
@@ -159,6 +169,7 @@ def offset (t r c : ℕ) := (t/2)*2097152 + 2048*r + 1024*(t%2) + c
 /--
 id: F0366
 from: [I0111, F0363]
+keywords: [compact columns, tile layout, physical address]
 
 Within the physical prefix, the row, column and compact tile\ncan all be recovered from the interleaved address.
 -/
@@ -180,6 +191,7 @@ theorem address (t r c : ℕ) (ht : t < 569) (hr : r < 1024) (hc : c < 1024)
 /--
 id: F0367
 from: [I0111, F0288, F0290]
+keywords: [compact columns, tile layout, retained coordinates]
 
 Keep each tail coordinate. Contracting rows then columns gives\nthe same value as contracting inside the A ring first.
 -/
@@ -193,6 +205,7 @@ theorem retained {R C : Type*} [Fintype R] [Fintype C]
 /--
 id: F0368
 from: [I0111, F0292]
+keywords: [compact columns, tile layout, order binding]
 
 A sum of two values alone does not bind their order.
 -/
@@ -203,6 +216,7 @@ theorem ordered (x y : A) (h : x ≠ y) :
 /--
 id: F0369
 from: [I0111, F0293, F0365, F0366]
+keywords: [compact columns, tile layout, catalog counts]
 
 Counts for the chosen catalog, independent of its security validation.
 -/

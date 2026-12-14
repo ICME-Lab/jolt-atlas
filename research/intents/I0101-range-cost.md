@@ -1,29 +1,30 @@
 ---
 id: I0101
 from: [I0068, I0069, I0088, I0095, I0096, I0098, F0166, F0206, F0235, F0241]
+keywords: [range polynomial, ZeroCheck, finite differences, equality weights, sumcheck]
 ---
 
-# 3ビットの値域検査そのものを、乱数を変えずに軽くできるか
+# Can we reduce the cost of the three-bit range check itself without changing challenges?
 
-符号付きの8桁について s=x(x+1)、q=s(s−12) と置く。二つの中間因子の積は q+4s+12。従って検査全体を q(q+4s+12) にまとめられる。8次であることと、出力値を保てることの両方が必要である。
+For the eight signed digit values, set s=x(x+1), q=s(s−12). The product of the middle two factors is q+4s+12. Thus the whole check simplifies to q(q+4s+12). Both degree 8 and preservation of the output value are essential.
 
-現在の座標の等値重みを除いた後の範囲検査だけの和を F(t) とする。F は8次以下。直前のラウンドで得た値は (1−τ)F(0)+τF(1) なので、τ≠0 なら F(0) から F(1) が求まる。τ=0 なら F(1) の側を計算して F(0) はそのまま使える。F(2)…F(8) も計算すれば9階差分が0であることから F(9) を得られる。係数が異なる数値部分には適用しない。通信する混合の次数は9のまま。
+Let F(t) be the sum of range checks alone after removing the equality weight for the current coordinate. F has degree at most 8. The preceding round yielded (1−τ)F(0)+τF(1), so if τ≠0 we can recover F(1) from F(0). If τ=0, compute F(1) and use F(0) directly. Computing F(2)…F(8) also gives F(9) because the ninth finite difference vanishes. This does not apply to the numerical part with different coefficients. The transmitted mixture retains degree 9.
 
-初期値をどこから得るか、乱数への適応を許していないか、途中の表を復元する費用と演算そのものの費用を分けて検討する。
+Consider where the initial value comes from, whether the method permits adaptation to challenges and how the cost of reconstructing intermediate tables differs from the arithmetic itself.
 
-## 条件と結果
+## Conditions and results
 
-[Gruen の ZeroCheck](https://eprint.iacr.org/2024/108)と[Dao らの等値多項式の分割](https://cs.nyu.edu/~zd2131/papers/26-speeding-ccs.pdf#page=9)を参照。[F0267〜F0273](../Akita/RangeCost.lean)で、因数分解、直前の和からの回復、重み付き和に対する9階差分を確認した。等値因子の乗算後に同じ式を適用できない反例も含む。
+See [Gruen’s ZeroCheck](https://eprint.iacr.org/2024/108) and [Dao et al. on splitting equality polynomials](https://cs.nyu.edu/~zd2131/papers/26-speeding-ccs.pdf#page=9). [F0267–F0273](../Akita/RangeCost.lean) check the factorization, recovery from the preceding sum and ninth finite difference of a weighted sum. They also include a counterexample to applying the same formula after multiplying by the equality factor.
 
-D ごとに第2ラウンドの4桁分布を残し、2番目の乱数を受け取ってから2,048種類の値で初期値を求める。以後、分離した F の標本から次の乱数の位置を補間する。D の4表で第3〜10ラウンドに対して追加の8,192評価を支払う。1組1標本を省く効果は16,711,680評価。D の全体で151,013,628から134,310,140評価に減る。これは[第3ラウンドを別の方法で計算する](I0102-moments.md)前の比較で、両者の節約を重ねて数えない。
+For each D, keep the round-two four-digit distribution and compute the initial value from 2,048 patterns after receiving the second challenge. Thereafter interpolate the separated F samples at the next challenge. For rounds 3–10 across four D tables, this costs 8,192 extra evaluations. Saving one sample per group removes 16,711,680 evaluations. Total D evaluations drop from 151,013,628 to 134,310,140. This comparison predates [a different calculation of round three](I0102-moments.md). Avoid counting both savings twice.
 
-[日本語](../../bench/akita-opening-chain/results/qwen3-fold/range-jp.csv)と[英語](../../bench/akita-opening-chain/results/qwen3-fold/range-en.csv)で先頭の D 表を使った Apple M3 Pro の分離試験。第3〜10ラウンドの範囲検査と表の生成に対し、7回の中央値を示す。実際の点を先に与えた。初期値の作成、ホストでの少数の補間、数値制約、乱数を引く待ち時間は含まない。
+Isolated Apple M3 Pro tests used the first D table for [Japanese](../../bench/akita-opening-chain/results/qwen3-fold/range-jp.csv) and [English](../../bench/akita-opening-chain/results/qwen3-fold/range-en.csv). The table gives medians over seven runs of range checks and table generation in rounds 3–10. Actual points were supplied in advance. Measurements exclude initial value generation, a few host interpolations, numerical constraints and waits for challenges.
 
-|各標本の積、各組の新規標本|実体化の深さ|日本語 ms|英語 ms|
+|Products per sample, fresh samples per group|Materialization depth|Japanese ms|English ms|
 |---|---:|---:|---:|
-|4積、9点|2|37.29|36.82|
-|3積、9点|2|32.49|32.58|
-|3積、8点|2|29.76|29.38|
-|3積、8点|7|28.42|28.19|
+|4 products, 9 points|2|37.29|36.82|
+|3 products, 9 points|2|32.49|32.58|
+|3 products, 8 points|2|29.76|29.38|
+|3 products, 8 points|7|28.42|28.19|
 
-[実際の証明器](../../bench/akita-opening-chain/research/qwen-fold/response.rs)では数値制約と組み合わせる。変更前と比較して両依頼の証明は全バイトが一致した。
+The [actual prover](../../bench/akita-opening-chain/research/qwen-fold/response.rs) combines this with numerical constraints. Both requests produced proofs identical byte for byte to those before the change.

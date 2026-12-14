@@ -1,55 +1,56 @@
 ---
 id: I0145
 from: [I0001, I0094, I0109, I0125, I0139, I0141, I0143, I0144, F0328, F0645, F0647, F0648, F0651, F0652, F0653, O0001, O0002]
+keywords: [integer attention, Akita commitments, weighted lookup, LogUp-GKR, rational functions, head verification]
 ---
 
-# 一つのヘッドの整数 Attention を二つの Akita コミットメントで検証する
+# Verifying integer attention for one head with two Akita commitments
 
-[商の実測](I0144-quotient.md)に基づく次の選択。まず 1,024×128 の1ヘッドで、検証者に全ペアを計算させず、確率、スコア、余りを開示しないことを試す。入力は既に正規化・回転した Q,K と V、登録済みの整数表。出力は指定点での丸め済み Attention の多重線形評価。どの値を上位の計算と結ぶ必要があるかを明示する。
+The next choice follows [measured quotients](I0144-quotient.md). First try one 1,024×128 head without making the verifier compute all pairs or disclosing probabilities, scores or remainders. Inputs are already normalized and rotated Q,K, together with V and the registered integer table. The output is the multilinear evaluation of rounded attention at a specified point. Identify which values must connect to the enclosing computation.
 
-## 16ビットの共通表
+## Shared 16-bit table
 
-- [Sable §6.4](https://arxiv.org/pdf/2611.14083#page=19) の仮想的なスコアを使う。各位置で最大を達成するキーの位置と分母 Z を公開し、検証者はそのキーだけと内積を取る。未来の差には固定値 63·2²⁰ を使う。e(63)=0 のため Z と出力に寄与しない。
-- 差 D を 2²⁰ で区切る代わりに U=⌊D/2¹⁶⌋ と置く。重みは e(min(63,⌊U/16⌋))。U と D−65536U の両方を同じ 65,536 行の表で検査する。D が 2³² 以上の場合はこの試作を使えない。
-- H=2N+Z−2ZA を固定し、J=2Z−1−H を計算で得る。H,J を同じ表で検査する。分母の上界だけで16ビットに収まる保証はない。丸め済み出力 A は符号付き16ビットの下位と、疎な公開の上位補正から得る。下位の整数性も同じ表で検査する。
-- 初回のコミットは U の8面、下位の A と H が各1面、全ての範囲検査を合わせた出現回数の表1面。各面は 2¹⁷ 個の符号付き16ビット値。表の上下半分を16ビットずつ重み付けする。範囲は Akita の設定値だけに頼らない。
+- Use virtual scores from [Sable §6.4](https://arxiv.org/pdf/2611.14083#page=19). Publish a maximizing key position and denominator Z at each position. The verifier takes the dot product only with that key. Assign the fixed difference 63·2²⁰ to future positions. Since e(63)=0, they contribute nothing to Z or the output.
+- Set U=⌊D/2¹⁶⌋ instead of splitting difference D at 2²⁰. The weight is e(min(63,⌊U/16⌋)). Check U and D−65536U against the same 65,536-row table. This prototype cannot handle D at or above 2³².
+- Fix H=2N+Z−2ZA and derive J=2Z−1−H computationally. Check H,J against the same table. The denominator upper bound alone cannot guarantee they fit in 16 bits. Obtain rounded output A from a signed 16-bit low part and sparse public high corrections. Check integrality of the low part against the same table too.
+- The first commitment covers eight U planes, one plane each for low A and H and one multiplicity table plane combining all range checks. Each plane holds 2¹⁷ signed 16-bit values. Weight the upper and lower table halves in 16-bit units. Range checks go beyond Akita’s parameter settings alone.
 
-## 次に引く乱数と二度目のコミット
+## Next challenges and second commitment
 
-初回のコミットの後に行と列の点を引く。対応する等値重みを aₜ,b꜀、独立な行の重みを dₜ、結合用の乱数を η とする。下式の左辺は出力側の公開と非公開の表に線形。
+Draw row and column points after the first commitment. Let aₜ,b꜀ be the corresponding equality weights, dₜ independent row weights and η the combining challenge. The left side below is linear in the public and private output tables.
 
     Σₜ aₜ (Σ꜀ b꜀ Hₜ꜀ − Zₜ + 2Zₜ Σ꜀ b꜀ Aₜ꜀) + η Σₜ dₜ Zₜ
       = Σ_{t,s} e(min(63,Uₜₛ div 16)) (2aₜ Σ꜀ b꜀ Vₛ꜀ + ηdₜ)
 
-[Logup*](https://opencryptology.org/2025/946) の重み付き集約を使う。右辺の括弧を wₜₛ として Cᵥ=Σ_{U=v} wₜₛ を二度目の Akita コミットで固定する。拡大体の2係数を各4個の16ビット部分に分け、4面に収める。新しい乱数 μ と z を引く。全ての値の出現回数を mᵥ とすると、有理式の検査は一つにできる。
+Use weighted aggregation from [Logup*](https://opencryptology.org/2025/946). Denote the parenthesized term on the right by wₜₛ and fix Cᵥ=Σ_{U=v} wₜₛ in a second Akita commitment. Split each of the two extension field coefficients into four 16-bit parts and fit them into four planes. Draw fresh challenges μ and z. With mᵥ counting occurrences of every value, one rational function check suffices.
 
-    Σ_{x∈範囲検査} 1/(z−x) + μ Σ_{t,s} wₜₛ/(z−Uₜₛ)
+    Σ_{x∈range checks} 1/(z−x) + μ Σ_{t,s} wₜₛ/(z−Uₜₛ)
       = Σᵥ (mᵥ+μ Cᵥ)/(z−v)
 
-範囲検査の和は U も含む。同じ不正な値が複数あっても、μ の定数項では個数が体の標数より小さく相殺しない。重みの係数が全て0になる場合にも必要な検査である。
+The range check sum includes U. Even repeated invalid values cannot cancel in the constant term in μ because their count is below the field characteristic. This check remains necessary even when all weight coefficients vanish.
 
-## 順序と費用
+## Order and cost
 
-[LogUp-GKR](https://opencryptology.org/2023/1284) の分数加算を用いる。上の等式を左辺にまとめ、根の分子を0、分母を非零に制限する。2子の分数から親への関係を1層ごとに和検査し、子の開示を受けてから独立の係数で1点に戻す。最後の葉は全ての表を共有座標で読む。余りの評価には [F0651](../Akita/Quotient.lean) を使い、キーの重み付き累積和を1本だけ保つ。検証者は全組のスコアを作らない。分子・分母の終端、出力の丸め、分母の和、外部の出力評価を線形形式にまとめ、最後の二次の和検査で全15面を一つの点へ移す。
+Use fraction addition from [LogUp-GKR](https://opencryptology.org/2023/1284). Move the entire equation to the left and require a zero root numerator and nonzero denominator. Run sumcheck layer by layer on the relation from two child fractions to their parent, then reduce to one point with independent coefficients after receiving child openings. The final leaves read all tables at shared coordinates. For remainder evaluation use [F0651](../Akita/Quotient.lean) and keep a single weighted prefix sum of keys. The verifier never constructs scores for every pair. Combine numerator and denominator endpoints, output rounding, the denominator sum and the external output evaluation into linear forms. A final quadratic sumcheck moves all 15 planes to one point.
 
-検査に通った出力評価を、上位の計算が実際に必要とする点と値に結び付ける必要がある。独立したヘッドの証明だけではモデルの推論証明にならない。Q,K,V の生成、マスク付きの秘匿化、非対話化後の全体の安全性は独立の課題。特に二次の検証を省いても証明者が拡大体で生成する分数の木は二次である。
+Bind the verified output evaluation to the point and value actually required by the enclosing computation. A standalone head proof cannot establish model inference. Generating Q,K,V, hiding with masks and overall security after noninteractive conversion remain separate issues. In particular, even after removing quadratic verification work, the fraction tree the prover generates in the extension field is quadratic.
 
-## 確認したこと
+## Checks performed
 
-[Lean F0655–F0668](../Akita/Poles.lean) で整数の分割、出力側の等式、分数木の分子と分母、極での留数と重みの混合を確認した。コミット済みの表と重みを固定し、少なくとも一つの留数が誤っている場合に限り、分母を払った式の次数からこの有理式が誤って通る確率は最大 2,555,904/q。q=(2⁶⁴−59)² で約106.7ビット分に相当する。和検査、複数のヘッド、Fiat–Shamir 変換と PCS を含めた全体の保証には使えない。
+[Lean F0655–F0668](../Akita/Poles.lean) check integer splitting, the output equation, fraction tree numerators and denominators, residues at poles and weight mixing. Only when committed tables and weights are fixed and at least one residue is wrong does the degree after clearing denominators give a false acceptance probability of at most 2,555,904/q for this rational equation. With q=(2⁶⁴−59)² this corresponds to about 106.7 bits. It cannot serve as an overall guarantee covering sumcheck, multiple heads, Fiat–Shamir and PCS.
 
-[独立に再生できる例と手順](../../bench/akita-opening-chain/research/attention/README.md)。p1024、pmax、wiki00 の層0、13、27で各ヘッド0、15を選択した。[18個の証明](../../bench/akita-opening-chain/results/attention/head.csv)を全て別プロセスで検証した。証明生成にだけ渡す参照値と、整数で再構成した出力も一致した。検証時の13件の変更は全て拒否し、9件の不整合な証人からの生成も途中で止まった。後者は不正な証明の受理確率を測ったものではない。
+See the [independently reproducible example and instructions](../../bench/akita-opening-chain/research/attention/README.md). We selected heads 0 and 15 in layers 0, 13 and 27 for p1024, pmax and wiki00. We verified all [18 proofs](../../bench/akita-opening-chain/results/attention/head.csv) in separate processes. Outputs reconstructed in integers matched reference values supplied only for proof generation. Verification rejected all 13 modifications, and generation stopped partway for nine inconsistent witnesses. The latter tests did not measure acceptance probability for dishonest proofs.
 
-|1ヘッド|最小|中央値|最大|
+|One head|Minimum|Median|Maximum|
 |---|---:|---:|---:|
-|証明 B|91,188|91,371.5|91,628|
-|うち位置・分母・上位 B|6,144|6,144|6,174|
-|うち Akita 開示 B|71,196|71,379.5|71,636|
-|生成の実時間 s|0.41|0.42|0.43|
-|検証の実時間 s|0.01|0.01|0.01|
-|生成のピーク B|293,701,440|295,511,776|298,125,440|
-|検証のピーク B|7,210,176|8,398,016|8,963,200|
+|Proof B|91,188|91,371.5|91,628|
+|Of which positions, denominators and high parts B|6,144|6,144|6,174|
+|Of which Akita opening B|71,196|71,379.5|71,636|
+|Generation wall time s|0.41|0.42|0.43|
+|Verification wall time s|0.01|0.01|0.01|
+|Generation peak B|293,701,440|295,511,776|298,125,440|
+|Verification peak B|7,210,176|8,398,016|8,963,200|
 
-Mac での動作と規模の確認。実時間はプロセス単位で0.01秒刻み。表のほか公開入力が1,572,928バイトあり、Akita のカタログは固定。検証者は 524,800 個あった幅128の内積のうち最大用の 1,024 個を直接計算する。別途、キーの累積、Q との内積、V の射影と、表の評価を行う。検証者が得るのは A の1点での評価だけになる。
+These runs checked operation and scale on a Mac. Wall times are per process in 0.01-second increments. Public inputs add 1,572,928 bytes beyond the table and the Akita catalog is fixed. Of 524,800 width-128 dot products, the verifier computes 1,024 directly for the maxima. It also accumulates keys, takes dot products with Q, projects V and evaluates tables. The verifier obtains only one evaluation of A.
 
-現在の全体証明は A を公開していない。これをそのまま448回追加すれば、中央値換算で約40.9 MBの追加であり、公開する射影の量は減らない。同じ換算で分数木の処理だけで約109秒になる。入力を短いコミットから読む方法と、ヘッド間で開示や木を共有する方法、積和検査の最後の係数との整合を検討する必要がある。
+The current full proof leaves A undisclosed. Simply adding this procedure 448 times would add about 40.9 MB at the median without reducing the public projection volume. The same extrapolation gives about 109 seconds for fraction tree processing alone. Investigate how to read inputs from short commitments, share openings and trees across heads and maintain consistency with the final coefficients of the multiply-add check.

@@ -1,8 +1,9 @@
 ---
 id: I0020
 from: [I0003, I0009, I0010]
+keywords: [shortness checks, integer ranges, witness coefficients, response norms]
 ---
 
-# 短さの検査はどの整数範囲を保証するか
+# Which integer ranges does a shortness check guarantee?
 
-検討案6。元の証人の各係数、桁の許容範囲、応答のノルムを分ける。同じ整数に対する二つの検査を一度にできる条件と反例を求める。
+Proposal 6. Distinguish individual coefficients of the original witness, allowed digit ranges, and the response norm. Find conditions for combining two checks on the same integer into one, along with counterexamples.

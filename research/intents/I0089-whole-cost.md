@@ -1,31 +1,32 @@
 ---
 id: I0089
 from: [I0008, I0031, I0038, I0081, I0083, I0084, I0086, I0088, F0187, F0200, F0201, F0210]
+keywords: [batched verification, causal inference, vocabulary projection, communication cost, KV cache]
 ---
 
-# 生成済みの応答を一度に扱うと、何の費用が残るか
+# What costs remain when processing an entire generated response at once?
 
-[実験](../../bench/akita-opening-chain/research/qwen-fold/README.md)の推論行数を T=P+R−1、予測数を R とする。実測は[検証ファイルのサイズ](../../bench/akita-opening-chain/results/qwen3-fold/summary.csv)。積数と長い文脈への換算は[行数からの算定](../../bench/akita-opening-chain/results/qwen3-fold/response.csv)であり実行時間ではない。
+In the [experiment](../../bench/akita-opening-chain/research/qwen-fold/README.md), let T=P+R−1 count inference rows and R count predictions. We measured [verification file sizes](../../bench/akita-opening-chain/results/qwen3-fold/summary.csv). Product counts and long-context projections are [calculations from row counts](../../bench/akita-opening-chain/results/qwen3-fold/response.csv), with no timing measurements.
 
-## 同じ応答の比較
+## Comparing the same response
 
-英語4トークンについて、単独の4証明では直前の出力までを各々の公開プロンプトに含めた。検証者が接頭辞の連結を確認すれば同じ主張になる。全層の計算行は4+5+6+7から7に減る。KV キャッシュを持つ通常の生成はすでに7行である。
+For four English tokens, each of the four separate proofs included all preceding outputs in its public prompt. Checking that the prefixes concatenate correctly gives the verifier the same claim. The number of rows computed across all layers drops from 4+5+6+7 to 7. Ordinary generation with a KV cache already uses seven rows.
 
-|対象|単独4証明の和|一括4位置|最終位置だけ|
+|Quantity|Sum of four separate proofs|Four positions batched|Last position only|
 |---|---:|---:|---:|
-|本体の射影の積|9,688,842,240|3,082,813,440|3,082,813,440|
-|語彙射影の積|622,329,856|622,329,856|155,582,464|
-|桁の有効セル|39,555,072|16,330,752|12,211,200|
-|コミットと帰着と開示のバイト|323,147|80,684|80,879|
-|補助値のバイト|15,239,272|4,848,820|4,848,808|
-|証明バイト合計|15,562,419|4,929,504|4,929,687|
+|Products for model body projections|9,688,842,240|3,082,813,440|3,082,813,440|
+|Products for vocabulary projection|622,329,856|622,329,856|155,582,464|
+|Active digit cells|39,555,072|16,330,752|12,211,200|
+|Commitment, reduction and opening bytes|323,147|80,684|80,879|
+|Auxiliary bytes|15,239,272|4,848,820|4,848,808|
+|Total proof bytes|15,562,419|4,929,504|4,929,687|
 
-4件を一つにしても全語彙の計算は消えない。登録済み重みの束と開示は4回から1回になる。この実装では秘密ハンドルを毎回作り直す。行の縮約と同じ読込みで行うと、38群合計1,275,068,416バイトのファイルの再読込みを1回省ける。Akita 内部の重みの参照、入力 ID を含む語彙群の追加の読込みは残る。
+Batching four cases still requires the full vocabulary computation. Processing the registered weight bundle and opening it drops from four times to once. This implementation recreates private handles each time. Doing so in the same read as row contraction saves one reread of files totaling 1,275,068,416 bytes across 38 groups. Akita’s internal weight accesses and additional reads of vocabulary groups containing input IDs remain.
 
-一括で最後の1位置とほぼ同じ通信量なのは、3個の勝者の12バイトを加えても 2²⁴ の桁の容量に収まり、開示長が偶然195バイト縮んだため。前の3位置の正当性は最後の証明だけからは得られない。一方、同じ中間値を複数の証明が参照できる設計では、補助値の重複分はあらかじめ除ける。
+The batch communicates almost as much as the last position alone because adding 12 bytes for three winners still fits within the 2²⁴ digit capacity and the opening happened to shrink by 195 bytes. The final proof alone cannot establish correctness at the preceding three positions. A design allowing multiple proofs to reference the same intermediates could eliminate duplicate auxiliary values up front.
 
-## 文脈を長くする場合
+## Longer contexts
 
-- 必要な桁数は 1024(1512T+1341R)。各層で 9·4+3·6=54 面、語彙149区画で9面を使う。丸め値を渡す方式では補助値だけで最低 2(28·12288+1024)T+4R バイト。16 bitに収まらない箇所が増えるとさらに伸びる。
-- T=1,024、R=128 では桁が1,761,214,464セル、補助値が少なくとも706,740,736バイト。未実行。現行の検証者は QK に約602億の積を計算し、さらに AV と非線形演算も行う。短い実験で通信の大半を占めた中間値をどう扱うかが重要である。
-- 長さに比例しない検証へ向けて、次層が実際に読む線形形式に対する証明に戻せる値と、正規化・活性化・Softmax の関係自体を検証する必要のある値を切り分ける。中間値を単にコミットすると桁数、開示、後続の読出しに費用が移る。
+- The required digit count is 1024(1512T+1341R). Each layer uses 9·4+3·6=54 planes, and each of 149 vocabulary tiles uses nine planes. Sending rounded values requires at least 2(28·12288+1024)T+4R bytes for auxiliary values alone. This grows further as more values exceed 16 bits.
+- At T=1,024 and R=128, digits occupy 1,761,214,464 cells and auxiliary values require at least 706,740,736 bytes. We have yet to run this case. The current verifier would compute about 60.2 billion QK products plus AV and nonlinear operations. The crucial issue is how to handle intermediates, which dominated communication in the short experiment.
+- To move toward verification that does not scale linearly with length, separate values that can reduce to proofs of linear forms actually read by the next layer from those requiring verification of normalization, activation and Softmax relations themselves. Simply committing intermediates shifts costs to digit counts, openings and subsequent reads.

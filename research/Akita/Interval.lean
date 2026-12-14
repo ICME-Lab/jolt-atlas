@@ -51,6 +51,7 @@ private theorem annihilates (s x : J → ℤ) (rs : List (Step J))
 /--
 id: F0062
 from: [I0059, F0059, F0060]
+keywords: [interval decoding, integer kernel, interval division]
 
 Interval division recovers each integer kernel coefficient from any
 representative of the received image, then moves on to the next step.
@@ -76,6 +77,7 @@ theorem decode_correct {D : Set (J → ℤ)} {rs : List (Step J)} (ok : valid D 
 /--
 id: F0063
 from: [I0059, F0054, F0058, F0062]
+keywords: [interval decoding, integer kernel, difference generators]
 
 An integral generating set of all differences with equal images suffices.
 The images can be tuples of residues, provided wrap has been excluded.
@@ -93,6 +95,7 @@ def ceiling (s l u : J → ℤ) := ∑ j, max (s j * l j) (s j * u j)
 /--
 id: F0064
 from: [I0035, I0059, F0062]
+keywords: [interval decoding, integer kernel, coordinate bounds]
 
 Check each decoder row directly from per-coordinate integer intervals.
 Different channels may have different allowed widths.

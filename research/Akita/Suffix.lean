@@ -20,6 +20,7 @@ def bound (q d : ℕ) (s : Finset A) : Prop :=
 /--
 id: F0534
 from: [I0130, F0311]
+keywords: [interactive soundness, sumcheck, adaptive sections]
 
 Adaptive sections may depend on the first answer. The second cost is charged only outside the initial bad set.
 -/
@@ -56,6 +57,7 @@ noncomputable def roots {n : ℕ} (tree : Play F 9 n) : Finset (V F n) :=
 /--
 id: F0535
 from: [I0130, F0178]
+keywords: [interactive soundness, sumcheck, degree nine]
 
 An adaptive degree-nine difference tree on n coordinates loses at most 9n field units.
 -/
@@ -73,6 +75,7 @@ theorem sums {n : ℕ} (t : Play F 9 n) :
 /--
 id: F0536
 from: [I0130, F0314, F0317]
+keywords: [interactive soundness, sumcheck, down projection]
 
 One fixed nonzero affine residual for all 84 down values costs at most one field unit.
 -/
@@ -96,6 +99,7 @@ theorem affine (c : F) (d : V F 84) (nonzero : d ≠ 0 ∨ c ≠ 0) :
 /--
 id: F0537
 from: [I0130, F0231]
+keywords: [interactive soundness, sumcheck, six-coordinate suffix]
 
 A fixed false component must vanish at the common six-coordinate point to pass its own opening.
 -/
@@ -122,6 +126,7 @@ def Finish (s : Finset (V F 6)) : Prop :=
 /--
 id: F0538
 from: [I0130, F0535, F0537]
+keywords: [interactive soundness, sumcheck, retirement boundary]
 
 At the retirement boundary use the larger of the two conditional costs, irrespective of 114 simultaneous tables.
 -/
@@ -147,6 +152,7 @@ def Guards (s : Finset (Body F)) : Prop :=
 /--
 id: F0539
 from: [I0130, F0534, F0535, F0536, F0538]
+keywords: [interactive soundness, sumcheck, guarded suffix]
 
 The guarded 24-round reduction including the fresh down vector costs at most 217 field units.
 -/
@@ -164,6 +170,7 @@ theorem body (s : Finset (Body F)) (g : Guards s) :
 /--
 id: F0540
 from: [I0130, F0258, F0539]
+keywords: [interactive soundness, sumcheck, entry error]
 
 A 32-unit entry bound and guarded suffix on every other prefix give a 249-unit interactive bound.
 -/
@@ -176,6 +183,7 @@ theorem whole (s : Finset (A × Body F)) (bad : Finset A)
 /--
 id: F0541
 from: [I0130, I0127, F0504]
+keywords: [interactive soundness, sumcheck, challenge count]
 
 Challenge vectors, sampled extension elements and application reduction bytes have different counts.
 -/
@@ -189,6 +197,7 @@ theorem wire :
 /--
 id: F0542
 from: [I0130, F0540, F0541]
+keywords: [interactive soundness, sumcheck, 120-bit budget]
 
 The conditional single-run estimate fits 120 bits. Count full trials separately from individual queries.
 -/

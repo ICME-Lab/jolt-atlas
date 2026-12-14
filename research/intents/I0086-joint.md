@@ -1,12 +1,13 @@
 ---
 id: I0086
 from: [I0029, I0030, I0080, I0081, I0084, I0085, F0168, F0175, F0178]
+keywords: [Qwen3-0.6B, tied embeddings, vocabulary projection, matrix sumcheck, argmax]
 ---
 
-# 応答全体の行列積、入力の埋め込み、出力の語彙表を一つの検査にするには
+# How can one check cover matrix products for the whole response, input embeddings and the output vocabulary table?
 
-Qwen3-0.6B では語彙表を入力と出力で共有する。同じ重み表の行を一方で選び、他方で全行へ掛ける。入力 ID の行は小さいからといって無条件に信用しない。位置を混ぜた埋め込みの列の読出しと、語彙射影を同じ表の二つの線形形式として書く。
+Qwen3-0.6B shares its vocabulary table between input and output. One operation selects rows of the weight table and the other multiplies against every row. The small size of the input ID rows does not justify trusting them unconditionally. Express the embedding column read mixed across positions and the vocabulary projection as two linear forms on the same table.
 
-[実験](../../bench/akita-opening-chain/research/qwen-fold/README.md)では区画内の出力座標と位置座標を共有し、異なる出力区画と各入力行に独立な係数を取る。最初の10ラウンドは全行列の入力次元。選択された ID を含まない重み群は区画番号の4ラウンド後に値を確定する。選択行がある語彙群では列点を受けてから、行と区画の14ラウンドで二つの読出しを一緒に検査する。これには該当群の重みの再読込が必要。
+The [experiment](../../bench/akita-opening-chain/research/qwen-fold/README.md) shares the within-tile output coordinate and the position coordinate, drawing independent coefficients for distinct output tiles and each input row. The first 10 rounds cover the input dimension of every matrix. Weight groups containing no selected ID finalize their values after four rounds for the tile index. Vocabulary groups with selected rows receive the column point, then check both reads together in 14 rounds over rows and tiles. This requires rereading the weights of those groups.
 
-同時に1枚の桁表で全層の丸めと各応答位置の argmax を拘束する。10 bit と16 bitの余りにはそれぞれ4桁と6桁、27 bitの差には9桁。上位1 bitの制約と全体のゼロ余白は非負の一つの和で検査する。検証者は公開した丸め後の中間値から Attention と非線形演算を再計算し、次の行列の入力にする。この公開境界が長い文脈における通信と検証時間の課題になる。
+Simultaneously, a single digit table binds rounding across all layers and the argmax at each response position. Remainders of 10 and 16 bits use four and six digits respectively, and 27-bit gaps use nine digits. A single nonnegative sum checks the one-bit top digit constraints and zero padding throughout. The verifier recomputes attention and nonlinear operations from the public rounded intermediates and feeds the results into the next matrices. This public boundary poses a communication and verification time challenge for long contexts.

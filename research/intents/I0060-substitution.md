@@ -1,14 +1,15 @@
 ---
 id: I0060
 from: [I0007, I0009, I0043, I0052, I0053, I0055, I0058, I0059, F0005, F0057, F0063]
+keywords: [response substitution, linear maps, sparse corrections, Akita Fold, inner commitments]
 ---
 
-# 応答を保存も復元もせず、全ての検査式で短い桁を直接読めるか
+# Can all check equations read short digits directly without storing or reconstructing the response?
 
-求める応答が z = z₀ + T a、後で参照する全ての線形写像をまとめたものが H なら、検査に必要な値は H z₀ + (H ∘ T) a である。a から z への単射性を必要としない。逆方向に z だけから a を求める問題とは条件が異なる。全ての許容 a で z の上限を守り、正直な応答がこの形に入ることを証明する。検証者が H ∘ T の係数を安く評価できるかも調べる。
+If the desired response is z = z₀ + T a and H collects all linear maps used later, the checks need H z₀ + (H ∘ T) a. The map from a to z need not be injective. Recovering a from z alone has different requirements. Prove that every admissible a respects the bound on z and that honest responses have this form. Also investigate whether the verifier can evaluate the coefficients of H ∘ T cheaply.
 
-[Akita の式 (12)〜(15)](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/akita-fold.md)のうち、開示の整合性には桁を重み付きで足した値が、内側のコミットメントの整合性には桁ごとの応答が必要になる。後者を落としてはいけない。外側と開示側の拘束、再帰先のコミットメント、ノルムや範囲の制約も残る。
+Among [Akita equations (12)–(15)](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/akita-fold.md), opening consistency requires the weighted sum of digits, while inner commitment consistency requires responses for individual digits. We must retain the latter. Binding on the outer and opening sides, the commitment at the next recursion level, and norm and range constraints also remain.
 
-[代入の定理](../Akita/Sparse.lean)では符号を b ∈ {−1, 0} で表し、既知の絶対値 m に対して補正を m(1 + 2b) とする。位置ごとの負巡回シフトを T の列とすれば任意の b で絶対値の上限を保証できる。符号を残す方式では位置と m はモデルに結び付いた公開情報であり、値を全て秘匿したい場合には使えない。
+The [substitution theorem](../Akita/Sparse.lean) encodes signs as b ∈ {−1, 0}, giving correction m(1 + 2b) for known magnitude m. Taking the negacyclic shifts for each position as columns of T guarantees the absolute bound for any b. Retaining signs requires positions and m to be public information bound to the model, so it cannot keep all values private.
 
-I0056 の配置で補正側の密な応答は 286,720 × 64 = 18,350,080 係数、非空列だけなら 7,510,976 係数。符号だけなら574,888個で表せる。一方、補正を全て展開するには最大で 574,888 × 41 = 23,570,408 個の非零寄与がある。検証者が毎回これらを走査する方式は簡潔性の点で不利である。従来の Qwen3 用 Akita 設定は重みを16 bit幅の4桁としており、ここでの比較は提案配置の内側に限る。
+In the I0056 layout, the dense response for corrections has 286,720 × 64 = 18,350,080 coefficients, or 7,510,976 for nonempty columns alone. Signs alone require 574,888 values. Fully expanding corrections involves up to 574,888 × 41 = 23,570,408 nonzero contributions. Having the verifier scan them every time hurts succinctness. The previous Akita configuration for Qwen3 used 4 digits of width 16 bits for weights. This comparison is confined to the proposed layout.

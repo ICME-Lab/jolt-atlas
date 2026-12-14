@@ -13,6 +13,7 @@ variable {R X Y W Z : Type*} [Ring R] [AddCommGroup X] [Module R X]
 /--
 id: F0031
 from: [I0047, F0001]
+keywords: [linear recovery, split contributions, invisible directions]
 
 The changes to a left contribution invisible in the total are
 exactly the intersection of the left and right images.
@@ -31,6 +32,7 @@ theorem invisible_split (A : X →ₗ[R] W) (B : Y →ₗ[R] W) :
 /--
 id: F0032
 from: [I0047, F0001, F0031]
+keywords: [linear recovery, split contributions, projected read]
 
 A projected contribution can be reconstructed from the total
 exactly when the projection kills every common image direction.
@@ -43,6 +45,7 @@ theorem split_read_iff (A : X →ₗ[R] W) (B : Y →ₗ[R] W) (L : W →ₗ[R] 
 /--
 id: F0033
 from: [I0047, F0003, F0031]
+keywords: [linear recovery, split contributions, extra state capacity]
 
 The smallest additional alphabet for a fixed projection is given
 by the projected intersection. Use identity for all future reads.

@@ -20,6 +20,7 @@ noncomputable def mixed (d : F) (e : Row n → F) : MvPolynomial (Fin (n+1)) F :
 /--
 id: F0114
 from: [I0069, I0070, F0113]
+keywords: [row check, mixed polynomial, cancellation counterexample]
 
 A constant range violation can cancel a false read for every row point
 if the additional scalar is omitted.
@@ -36,6 +37,7 @@ theorem cancellation (a : F) (r : Fin n → F) :
 /--
 id: F0115
 from: [I0070, F0112]
+keywords: [row check, mixed polynomial, scalar identity]
 
 The mixed polynomial evaluates to the actual scalar identity.
 -/
@@ -46,6 +48,7 @@ theorem evaluate (d : F) (e : Row n → F) (r : Fin (n+1) → F) :
 /--
 id: F0171
 from: [I0070, I0081, F0115]
+keywords: [row check, mixed polynomial, Boolean evaluation]
 
 At a Boolean evaluation point exactly the indicated row remains.
 -/
@@ -63,6 +66,7 @@ theorem corner (i j : Row n) :
 /--
 id: F0116
 from: [I0070, F0114, F0115]
+keywords: [row check, mixed polynomial, nonzero polynomial]
 
 Any wrong row or wrong scalar gives a nonzero polynomial.
 -/
@@ -84,6 +88,7 @@ theorem nonzero (d : F) (e : Row n → F) (bad : d ≠ 0 ∨ ∃ i, e i ≠ 0) :
 /--
 id: F0117
 from: [I0070, F0115]
+keywords: [row check, mixed polynomial, equality selector]
 
 A dimension-n equality selector and one fresh scalar cost degree n+1.
 -/
@@ -109,6 +114,7 @@ theorem degree (d : F) (e : Row n → F) : (mixed d e).totalDegree ≤ n+1 := by
 /--
 id: F0118
 from: [I0070, F0116, F0117]
+keywords: [row check, mixed polynomial, soundness error]
 
 An exact bound on the fraction of mixed scalar tests that miss a fixed error.
 -/

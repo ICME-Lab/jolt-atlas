@@ -1,8 +1,9 @@
 ---
 id: I0030
 from: [I0011, I0014]
+keywords: [joint openings, polynomial commitments, evaluation points, group responses]
 ---
 
-# 異なる多項式の開示のどこを共有できるか
+# Which parts of opening different polynomials can we share?
 
-検討案16。別時点のコミットメントと別の評価点を維持しながら開示の後半を共有できる組合せを調べる。各群の応答を作る費用も数える。
+Proposal 16. Investigate which combinations allow us to share the later stages of opening while keeping distinct commitment times and evaluation points. Include the cost of generating each group's response.

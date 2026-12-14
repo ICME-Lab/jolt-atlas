@@ -12,6 +12,7 @@ variable {I K R X : Type*} [Ring R]
 /--
 id: F0026
 from: [I0044, F0007]
+keywords: [challenge schedule, Fold, local forks]
 
 Distinct slots within a response are necessary and sufficient to
 induce a unit-difference fork at each local block from global forks.
@@ -36,6 +37,7 @@ variable [AddCommGroup X] [Module R X]
 /--
 id: F0027
 from: [I0044, F0009, F0026]
+keywords: [challenge schedule, Fold, repeated slots]
 
 A repeated slot makes two different one-block inputs indistinguishable
 for every draw. With injective slots and global forks every input is separated.
@@ -63,6 +65,7 @@ theorem separates_iff [Fintype I] [Nontrivial R] [Nontrivial X]
 /--
 id: F0028
 from: [I0044, F0010, F0021, F0026]
+keywords: [challenge schedule, Fold, shared challenge]
 
 For a fixed family of residuals, one nonzero block suffices for the
 1/q bound on accepting all checks. The same global slot may occur in several

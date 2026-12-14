@@ -11,6 +11,7 @@ variable {D I J G K : Type*} [Fintype D]
 /--
 id: F0553
 from: [I0132, F0543]
+keywords: [vocabulary projection, norm buckets, diagonal scaling]
 
 Integer scale pairs preserve a dot product up to a common positive factor.
 -/
@@ -25,6 +26,7 @@ theorem scaled (c d w x : D → ℤ) (C : ℤ) (same : ∀ j, c j * d j = C) :
 /--
 id: F0554
 from: [I0132, F0544, F0553]
+keywords: [vocabulary projection, norm buckets, scaled norm bound]
 
 An equivalent diagonal coordinate system can change the norm certificate without changing the inference.
 -/
@@ -43,6 +45,7 @@ def ceilRoot (t : ℕ) : ℕ :=
 /--
 id: F0555
 from: [I0133]
+keywords: [vocabulary projection, norm buckets, integer square root]
 
 The rounded-up integer square root is the smallest sufficient nonnegative budget.
 -/
@@ -70,6 +73,7 @@ theorem rootNat (t b : ℕ) : ceilRoot t ≤ b ↔ t ≤ b^2 := by
 /--
 id: F0556
 from: [I0133, F0546, F0555]
+keywords: [vocabulary projection, norm buckets, signed inequality]
 
 The signed inequality is exactly the positive-budget test including the zero case.
 -/
@@ -88,6 +92,7 @@ def rawLimit (p h t z : ℤ) : ℤ := (p*t - (ceilRoot z.toNat : ℤ)) / h
 /--
 id: F0557
 from: [I0133, F0556]
+keywords: [vocabulary projection, norm buckets, floor division, score threshold]
 
 Integer floor division implements the largest admissible representative score for a positive multiplier.
 -/
@@ -101,6 +106,7 @@ theorem exactThreshold (p h t z u : ℤ) (positive : 0 < h) (pos : 0 ≤ z) :
 /--
 id: F0558
 from: [I0133, F0557]
+keywords: [vocabulary projection, norm buckets, tight threshold]
 
 Increasing the computed threshold by a single unit exceeds the certificate budget.
 -/
@@ -115,6 +121,7 @@ theorem sharp (p h t z : ℤ) (positive : 0 < h) (pos : 0 ≤ z) :
 /--
 id: F0559
 from: [I0133, F0545, F0557]
+keywords: [vocabulary projection, norm buckets, implicit bound]
 
 No empirical upper score is needed if the representative is bounded by the computed threshold.
 -/
@@ -130,6 +137,7 @@ theorem noAdvice (w x a : D → ℤ) (r p h t u : ℤ)
 /--
 id: F0560
 from: [I0133, F0559]
+keywords: [vocabulary projection, norm buckets, minimum threshold]
 
 The minimum used for one bucket enforces precisely the source and every destination bound.
 -/
@@ -144,6 +152,7 @@ theorem minimum [DecidableEq I] (s : Finset I) (u : I → ℤ) (t z : ℤ) :
 /--
 id: F0561
 from: [I0133, F0559, F0560]
+keywords: [vocabulary projection, norm buckets, one-step assignment]
 
 A one-step assignment and verified roots bound all unlisted vocabulary candidates.
 -/
@@ -163,6 +172,7 @@ theorem oneStep (x : I → D → ℤ) (w : D → ℤ) (r p : ℤ) (t u h : I →
 /--
 id: F0562
 from: [I0133, F0561]
+keywords: [vocabulary projection, norm buckets, cycle counterexample]
 
 A cycle with no checked representative would incorrectly certify a false claim on identical inputs.
 -/
@@ -180,6 +190,7 @@ theorem missingRoot :
 /--
 id: F0563
 from: [I0133, F0543]
+keywords: [vocabulary projection, norm buckets, distance computation]
 
 The screening distance obtained from three scalar products is identical to the squared residual.
 -/
@@ -192,6 +203,7 @@ theorem distance (x a : D → ℤ) (p h : ℤ) :
 /--
 id: F0564
 from: [I0133, F0551]
+keywords: [vocabulary projection, norm buckets, representative weights]
 
 Zero the weights of nonrepresentatives while keeping each original global row coordinate.
 -/
@@ -204,6 +216,7 @@ theorem ownerRows [Fintype I] (owner : I → I) [DecidableEq I] [CommRing K]
 /--
 id: F0565
 from: [I0133, F0551, F0564]
+keywords: [vocabulary projection, norm buckets, bucket aggregation]
 
 The right side can pre-sum each vocabulary bucket independently of the representative.
 -/
@@ -218,6 +231,7 @@ theorem regroup [CommRing K] [Fintype G] [DecidableEq G] (s : Finset I)
 /--
 id: F0566
 from: [I0133, F0551]
+keywords: [vocabulary projection, norm buckets, known rows]
 
 Bias cancels when a known product is substituted and its nonnegative gap is encoded as zero.
 -/
@@ -227,6 +241,7 @@ theorem maskedDigits [CommRing K] (w u q d : K) (actual : q = w) (zero : d = 0) 
 /--
 id: F0567
 from: [I0133, F0504, F0541]
+keywords: [vocabulary projection, norm buckets, 714 representatives]
 
 Exactly 714 representatives fit with a multiple of six packed slabs. The transcript still has two groups.
 -/
@@ -242,6 +257,7 @@ theorem shape :
 /--
 id: F0568
 from: [I0133, F0557]
+keywords: [vocabulary projection, norm buckets, integer overflow]
 
 For the registered range of multipliers the integer products fit the threshold arithmetic and a signed residual below the field modulus.
 -/

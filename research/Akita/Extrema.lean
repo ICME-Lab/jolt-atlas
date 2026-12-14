@@ -9,6 +9,7 @@ def mask := (0x249249:ℕ)
 /--
 id: F0583
 from: [I0136]
+keywords: [3-bit packing, exact extrema, zero lane mask]
 
 The low bits of a complemented horizontal OR mark exactly the lanes with digit minus four.
 -/
@@ -31,6 +32,7 @@ theorem zeroLane (x : ℕ) (i : Fin 8) :
 /--
 id: F0584
 from: [I0136]
+keywords: [3-bit packing, exact extrema, top lane mask]
 
 The low bits of a horizontal AND mark exactly the lanes with digit three.
 -/
@@ -54,6 +56,7 @@ def unpack (x : ℕ) : ℤ := (x % 8 : ℕ) - (4 : ℤ)
 /--
 id: F0585
 from: [I0136]
+keywords: [3-bit packing, exact extrema, signed decoding]
 
 Every physical three-bit word decodes within the same interval regardless of its neighbors.
 -/
@@ -66,6 +69,7 @@ theorem short (x : ℕ) :
 /--
 id: F0586
 from: [I0136, F0583, F0584, F0585]
+keywords: [3-bit packing, exact extrema, early termination]
 
 After both extremes are observed a surjective reindexing cannot alter the exact reach.
 -/
@@ -88,6 +92,7 @@ theorem exactReach {I J : Type*} (a : I → ℕ) (π : J → I) (onto : Function
 /--
 id: F0587
 from: [I0136, F0585]
+keywords: [3-bit packing, exact extrema, missing endpoint]
 
 Seeing just the lower endpoint is insufficient to determine the upper reach.
 -/
@@ -99,6 +104,7 @@ theorem noUpper :
 /--
 id: F0588
 from: [I0136]
+keywords: [3-bit packing, exact extrema, gate planes]
 
 The first ordinary low gate digit is offset by three planes and the probe counts are in three-byte words.
 -/

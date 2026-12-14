@@ -13,6 +13,7 @@ variable {A F : Type*} {D n q : ℕ}
 /--
 id: F0307
 from: [I0107, F0043]
+keywords: [adaptive attempts, challenge reuse, first failure]
 
 A replay cannot be the first transition to failure if every
 replayed failure already occurred on an earlier query. The premise
@@ -35,6 +36,7 @@ variable [Field F] [DecidableEq F]
 /--
 id: F0308
 from: [I0107, F0176, F0304]
+keywords: [adaptive attempts, challenge reuse, disjoint errors]
 
 The two clients may have disjoint bad challenges even at degree
 one. Both differences change the Boolean sum.
@@ -51,6 +53,7 @@ theorem distinct :
 /--
 id: F0309
 from: [I0107, F0176, F0308]
+keywords: [adaptive attempts, challenge reuse, shared scalar]
 
 One ideal scalar draw checks both clients' already fixed
 differences. No charge for the number of pairs of continuations.
@@ -68,6 +71,7 @@ variable [Fintype F]
 /--
 id: F0310
 from: [I0107, F0175]
+keywords: [adaptive attempts, challenge reuse, restricted polynomial]
 
 If one fixed continuation has a nonzero restricted polynomial,
 losing every continuation costs at most its degree divided by field
@@ -112,6 +116,7 @@ def hit : {m k : ℕ} → Trials A q m k → (Fin m → A) → ℕ
 /--
 id: F0311
 from: [I0107, F0178, F0307, F0309, F0310]
+keywords: [adaptive attempts, challenge reuse, query bound]
 
 Count adaptive attempts at arbitrary previously seen nodes.
 A per-query bound d/q gives a total budget of at most t*d/q for
@@ -144,6 +149,7 @@ theorem adaptive (tree : Trials A q n D) :
 /--
 id: F0312
 from: [I0107, F0305, F0311]
+keywords: [adaptive attempts, challenge reuse, retry budget]
 
 Counting logical field-vector draws, allowing a distinct retry
 budget. The numerical cutoffs concern the arithmetic term alone and

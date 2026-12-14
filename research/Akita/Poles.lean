@@ -10,6 +10,7 @@ open Finset Polynomial Suffix RowCheck
 /--
 id: F0655
 from: [I0145, F0646]
+keywords: [single-head attention, range check, 16-bit limbs]
 
 One range for the high and low sixteen-bit limbs gives the registered twenty-bit quotient exactly.
 -/
@@ -23,6 +24,7 @@ theorem split (d u r : ℤ) (hd : |d| ≤ 2^54) (hu : 0 ≤ u ∧ u < 65536)
 /--
 id: F0656
 from: [I0145, F0475, F0655]
+keywords: [single-head attention, range check, clamped lookup]
 
 The table address after dropping four more bits reproduces the clipped original lookup, including its zero tail.
 -/
@@ -37,6 +39,7 @@ theorem lookup (e : ℕ → ℤ) (zero : ∀ i < 4096, 63 ≤ i → e i = 0)
 /--
 id: F0657
 from: [I0145, F0656]
+keywords: [single-head attention, range check, causal padding]
 
 A synthetic future pair contributes zero weight and has admissible limbs.
 -/
@@ -48,6 +51,7 @@ theorem pad (e : ℕ → ℤ) (zero : e 63 = 0) :
 /--
 id: F0658
 from: [I0145]
+keywords: [single-head attention, range check, signed correction]
 
 A public signed correction and checked low code imply the required signed magnitude bound.
 -/
@@ -60,6 +64,7 @@ theorem correction (x : ℤ) (hi : -127 ≤ x ∧ x ≤ 127)
 /--
 id: F0659
 from: [I0145, F0649, F0658]
+keywords: [single-head attention, range check, rounding slack]
 
 The restricted common range gives correct signed rounding for an output with a bounded correction.
 -/
@@ -77,6 +82,7 @@ variable {F T S D : Type*} [Field F]
 /--
 id: F0660
 from: [I0145, F0652]
+keywords: [single-head attention, range check, projected numerator]
 
 Given the true denominator, the projected centered numerator identity reduces to a weighted sum of probabilities.
 -/
@@ -109,6 +115,7 @@ theorem numerator [Fintype T] [Fintype S] [Fintype D]
 /--
 id: F0661
 from: [I0145]
+keywords: [single-head attention, rational lookup, fraction addition]
 
 Fraction addition preserves the nonzero-denominator condition and the ratio.
 -/
@@ -120,6 +127,7 @@ theorem tree (a b c d : F) (hb : b ≠ 0) (hd : d ≠ 0) :
 /--
 id: F0662
 from: [I0145]
+keywords: [single-head attention, rational lookup, multilinearization]
 
 A binary scale must be multilinearized with its equality weight. Multiplying both extensions at a non-Boolean point gives the displayed error.
 -/
@@ -138,6 +146,7 @@ noncomputable def clear (s : Finset F) (w : F → F) : F[X] :=
 /--
 id: F0663
 from: [I0145]
+keywords: [single-head attention, rational lookup, degree bound]
 
 After grouping equal poles, clearing denominators costs at most the number of distinct poles minus one in degree.
 -/
@@ -151,6 +160,7 @@ theorem degree (s : Finset F) (w : F → F) : (clear s w).natDegree ≤ s.card -
 /--
 id: F0664
 from: [I0145]
+keywords: [single-head attention, rational lookup, nonzero residue]
 
 An incorrect residue at a single pole gives a nonzero polynomial.
 -/
@@ -170,6 +180,7 @@ theorem pole (s : Finset F) (w : F → F) (i : F) (hi : i ∈ s) (hne : w i ≠ 
 /--
 id: F0665
 from: [I0145]
+keywords: [single-head attention, rational lookup, pole exclusion]
 
 Off the pole set the cleared evaluation is the partial fraction sum times a common denominator.
 -/
@@ -187,6 +198,7 @@ omit [DecidableEq F] in
 /--
 id: F0666
 from: [I0145]
+keywords: [single-head attention, rational lookup, missing value]
 
 Counting an unlisted value with positive multiplicity smaller than the characteristic gives a nonzero coefficient.
 -/
@@ -199,6 +211,7 @@ variable [Fintype F]
 /--
 id: F0667
 from: [I0145, F0534, F0617, F0663, F0664, F0665]
+keywords: [single-head attention, rational lookup, soundness error]
 
 For fixed residuals, at most one field unit per distinct pole suffices for the two-challenge rational check.
 -/
@@ -236,6 +249,7 @@ end Roots
 /--
 id: F0668
 from: [I0145, F0667]
+keywords: [single-head attention, rational lookup, pole count]
 
 The conservative pole count for this head gives between 106 and 107 bits for the rational component alone.
 -/

@@ -11,6 +11,7 @@ def value (l h : ℤ) := l - 32768 + 65536*h
 /--
 id: F0669
 from: [I0147, F0658, O0005]
+keywords: [residual stream, high correction, signed offset]
 
 The checked offset code and the high correction certify a signed 24-bit state.
 -/
@@ -23,6 +24,7 @@ theorem signed (l h : ℤ) (low : 0 ≤ l ∧ l < 65536) (high : |h| ≤ 127) :
 /--
 id: F0670
 from: [I0147, O0005, F0669]
+keywords: [residual stream, high correction, adjacent states]
 
 Bounding the change of the public high part suffices even when the low parts change sign.
 -/
@@ -36,6 +38,7 @@ theorem delta (a b h k : ℤ) (ha : 0 ≤ a ∧ a < 65536) (hb : 0 ≤ b ∧ b <
 /--
 id: F0671
 from: [I0147, F0670]
+keywords: [residual stream, high correction, 128 counterexample]
 
 A difference of 128 is unsafe for independent lows even with small absolute high parts.
 -/
@@ -49,6 +52,7 @@ def energy (x : Fin 1024 → ℤ) : ℤ := ∑ i, (x i)^2
 /--
 id: F0672
 from: [I0146, I0147, F0669]
+keywords: [residual stream, RMSNorm, sum of squares, coordinate bound]
 
 One squared coordinate is no larger than the row energy, which fits in the base field.
 -/
@@ -68,6 +72,7 @@ theorem energyBound (x : Fin 1024 → ℤ) (cap : ∀ i, |x i| ≤ 2^23) (i : Fi
 /--
 id: F0673
 from: [I0146, F0058, F0672]
+keywords: [residual stream, RMSNorm, sum of squares, modular wraparound]
 
 A correctly bounded row energy checked modulo the prime is the true integer energy.
 -/
@@ -82,6 +87,7 @@ theorem liftS (x : Fin 1024 → ℤ) (cap : ∀ i, |x i| ≤ 2^23)
 /--
 id: F0674
 from: [I0146, F0672]
+keywords: [residual stream, RMSNorm, sum of squares, integer square root, magnitude bound]
 
 The integer root dominates twice each coordinate, limiting the scaled coordinate independently of the row.
 -/
@@ -110,6 +116,7 @@ def virtualByte (x g q y a : ℤ) := 256 * (raw x g q - 2^24*y - 256*a)
 /--
 id: F0675
 from: [I0146, F0674]
+keywords: [residual stream, RMSNorm, sum of squares, scaled remainder]
 
 The scaled low remainder cannot wrap at the registered gain bound.
 -/
@@ -126,6 +133,7 @@ theorem byteBound (x g q y a : ℤ) (scaled : |x*q| ≤ 2^30) (gain : |g| ≤ 2^
 /--
 id: F0676
 from: [I0146, F0058, F0675]
+keywords: [residual stream, RMSNorm, sum of squares, virtual byte lookup]
 
 The single table check on the scaled virtual low byte recovers both the exact rounding and the two remainder parts.
 -/
@@ -141,6 +149,7 @@ theorem round (x g q y a v : ℤ) (scaled : |x*q| ≤ 2^30) (gain : |g| ≤ 2^18
 /--
 id: F0677
 from: [I0146, F0676]
+keywords: [residual stream, RMSNorm, sum of squares, Euclidean division]
 
 Honest Euclidean division produces two table entries, including for negative inputs.
 -/
@@ -155,6 +164,7 @@ theorem honest (x g q : ℤ) :
 /--
 id: F0678
 from: [I0147, F0672, F0673, F0674, F0676]
+keywords: [residual stream, RMSNorm, sum of squares, signed rounding]
 
 Row energy and checked virtual residues imply the original signed normalization at any coordinate.
 -/
@@ -178,6 +188,7 @@ noncomputable def prodX (a : J → K) := ∏ j, (X - C (a j))
 /--
 id: F0679
 from: [I0147]
+keywords: [residual stream, product fingerprint, shifted product]
 
 The fingerprint evaluates to the product of the shifted entries.
 -/
@@ -187,6 +198,7 @@ theorem prodEval (a : J → K) (z : K) :
 /--
 id: F0680
 from: [I0147]
+keywords: [residual stream, product fingerprint, degree bound]
 
 The number of lookup slots bounds the degree, also for repeated values.
 -/
@@ -198,6 +210,7 @@ theorem prodDegree (a : J → K) : (prodX a).natDegree ≤ Fintype.card J := by
 /--
 id: F0681
 from: [I0147, F0679]
+keywords: [residual stream, product fingerprint, out-of-table value]
 
 An out-of-table entry separates two fixed product polynomials by evaluation at that entry.
 -/
@@ -212,6 +225,7 @@ theorem outsider (a b : J → K) (i : J) (outside : ∀ j, a i ≠ b j) :
 /--
 id: F0682
 from: [I0147, F0680, F0681]
+keywords: [residual stream, product fingerprint, soundness error]
 
 A fixed table list admits at most as many bad product challenges as lookup slots.
 -/
@@ -231,6 +245,7 @@ theorem roots [DecidableEq K] (a b : J → K) (i : J) (outside : ∀ j, a i ≠ 
 /--
 id: F0683
 from: [I0146, I0147]
+keywords: [residual stream, joint opening, linear projection]
 
 A common linear projection reads both residual updates from differences of consecutive states.
 -/
@@ -241,6 +256,7 @@ theorem project (a : J → K) (x y : J → K) :
 /--
 id: F0684
 from: [I0147]
+keywords: [residual stream, joint opening, interpolation error]
 
 The interpolation error of two reported children is a line whose coefficients determine both errors.
 -/
@@ -251,6 +267,7 @@ theorem pairClaim (left right p q z : K) :
 /--
 id: F0685
 from: [I0147]
+keywords: [residual stream, joint opening, RMSNorm, gain separation]
 
 The gain and row scale remain separated in a linear read of the virtual byte.
 -/
@@ -269,6 +286,7 @@ end Polys
 /--
 id: F0686
 from: [I0147, F0682]
+keywords: [residual stream, joint opening, error budget]
 
 The longest supported shape gives just over one hundred bits for the product collision term alone.
 -/

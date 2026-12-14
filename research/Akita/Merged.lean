@@ -52,6 +52,7 @@ private theorem size (c : Code) (u : Rank) : (support c u).card = 31 := by
 /--
 id: F0091
 from: [I0066, F0072]
+keywords: [truncated colex, signed response, support cover]
 
 A two-part cover of the truncated colex family.
 -/
@@ -102,6 +103,7 @@ private theorem restricted (S : Finset Rank) (f : Rank → Finset Pos)
 /--
 id: F0092
 from: [I0066, F0091]
+keywords: [truncated colex, signed response, marginal probability]
 
 Every position occurs in at most a quarter of all ranks, even though
 the ranks are only a prefix of the 31-subsets.
@@ -152,6 +154,7 @@ theorem marginal (c : Code) (hc : Ranked c) (x : Pos) :
 /--
 id: F0093
 from: [I0066, F0087, F0088, F0089, F0092]
+keywords: [truncated colex, signed response, block moment]
 
 The one-block moment bound for all signed tables with sixteen active positions.
 -/
@@ -185,6 +188,7 @@ variable {B J : Type} [Fintype B] [DecidableEq B] [Fintype J]
 /--
 id: F0094
 from: [I0066, F0090, F0093]
+keywords: [truncated colex, signed response, overflow probability]
 
 Simultaneous honest overflow probabilities for nine 29-variable tables.
 The second option uses a public shift by 36 in all linear checks.
@@ -215,6 +219,7 @@ theorem tail (c : Code) (hc : Ranked c)
 /--
 id: F0095
 from: [I0064, I0066, F0080]
+keywords: [truncated colex, signed response, centering offset]
 
 The same additive offset is used in every coordinate of the response.
 -/

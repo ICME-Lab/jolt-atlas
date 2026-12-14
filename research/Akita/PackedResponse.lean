@@ -13,6 +13,7 @@ def target (S H i x : ℕ) := ((x/H)*S+i)*H + x%H
 /--
 id: F0381
 from: [I0114, F0366]
+keywords: [packed response, negacyclic convolution, mixed radix]
 
 Reading the physical mixed-radix address recovers all four indices.
 -/
@@ -32,6 +33,7 @@ theorem packed (S H P b r i k : ℕ) (hi : i < S) (hk : k < H) (hr : r < P) :
 /--
 id: F0382
 from: [I0114, F0381]
+keywords: [packed response, negacyclic convolution, natural address]
 
 One preserved coordinate gives both the natural input address and canonical output address.
 -/
@@ -47,6 +49,7 @@ theorem placement (S H P b r i k : ℕ) (hk : k < H) :
 /--
 id: F0383
 from: [I0114, F0382]
+keywords: [packed response, negacyclic convolution, exclusive writes]
 
 Different lane and position pairs never write the same output.
 -/
@@ -76,6 +79,7 @@ def index (S i j : ℕ) (neg : Bool) := (i+((if neg then S else 2*S)-j))%(2*S)
 /--
 id: F0384
 from: [I0114, F0371]
+keywords: [packed response, negacyclic convolution, subring displacement]
 
 In the two deployed subrings a signed displacement fits in two windows and selects the right half.
 -/
@@ -94,6 +98,7 @@ def shifted (S : ℕ) (w : ℕ → ℤ) (i j : ℕ) (neg : Bool) :=
 /--
 id: F0385
 from: [I0114, F0384]
+keywords: [packed response, negacyclic convolution, signed carry]
 
 A signed read includes the exact negacyclic carry.
 -/
@@ -108,6 +113,7 @@ theorem read (S i j : ℕ) (neg : Bool) (w : ℕ → ℤ)
 /--
 id: F0386
 from: [I0114, F0382, F0385]
+keywords: [packed response, negacyclic convolution, fused read]
 
 Reading directly in natural order preserves the sparse sum, including nonunit magnitudes.
 -/
@@ -124,6 +130,7 @@ theorem fused (S H P b r i k : ℕ) (w : ℕ → ℤ)
 /--
 id: F0387
 from: [I0114, F0127]
+keywords: [packed response, negacyclic convolution, challenge mass]
 
 The absolute mass of each challenge bounds its action on any ordered octal digit vector.
 -/
@@ -142,6 +149,7 @@ theorem perBlock {T : Type*} (s : Finset T) (x c : T → ℤ)
 /--
 id: F0388
 from: [I0114, F0387]
+keywords: [packed response, negacyclic convolution, column bound]
 
 All seven columns, including both signs of doubled coefficients, fit within a short accumulator.
 -/
@@ -155,6 +163,7 @@ theorem allColumns {B : Type*} (s : Finset B) (xs : B → ℤ) (hcard : s.card �
 /--
 id: F0389
 from: [I0114, F0388]
+keywords: [packed response, negacyclic convolution, layout extent]
 
 Three code paths have the same input extent and a 64-coordinate tile needs at most 16 KiB of signed bytes.
 -/
@@ -170,6 +179,7 @@ def first (z : ℤ) := z - 65536*second z
 /--
 id: F0390
 from: [I0114, F0126, F0388]
+keywords: [packed response, negacyclic convolution, base 65536]
 
 Base 65536 recovers both centered coordinates and every partial sum has headroom in signed 32 bits.
 -/
@@ -183,6 +193,7 @@ theorem lanes (x y : ℤ) (a : |x| ≤ 23744) (b : |y| ≤ 23744) :
 /--
 id: F0391
 from: [I0114, F0388, F0390]
+keywords: [packed response, negacyclic convolution, octal pair sum]
 
 A single signed addition handles two octal responses across all 112 blocks.
 -/
@@ -197,6 +208,7 @@ theorem pairSum {B : Type*} (T : Finset B) (cap : T.card ≤ 112)
 /--
 id: F0392
 from: [I0114, F0370]
+keywords: [packed response, negacyclic convolution, adjacent words]
 
 For all three strides a pair of consecutive words moves and wraps together.
 -/
@@ -209,6 +221,7 @@ theorem sameSign (H S i k j : ℕ) (h : H=2 ∨ H=8 ∨ H=16)
 /--
 id: F0393
 from: [I0114, F0392]
+keywords: [packed response, negacyclic convolution, signed multiplication]
 
 The sign or doubling factor acts on a packed pair by integer multiplication.
 -/

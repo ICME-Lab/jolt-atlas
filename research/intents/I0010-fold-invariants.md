@@ -1,10 +1,11 @@
 ---
 id: I0010
 from: [I0002]
+keywords: [Akita Fold, commuting linear maps, inner products, sparsity, extraction]
 ---
 
-# Foldが保存する数学的な性質は何か
+# Which mathematical properties does Fold preserve?
 
-検討案29。[Akitaの非終端Fold](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/akita-fold.md)の応答を z = Σ cᵢ xᵢ と置く。共通の作用と可換な線形写像を出発点に、内積、整数範囲、疎性などがどこで失われるかを調べる。
+Proposal 29. Write the response of [Akita's nonterminal Fold](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/akita-fold.md) as z = Σ cᵢ xᵢ. Starting with linear maps that commute with the common action, investigate where inner products, integer ranges, sparsity, and similar properties are lost.
 
-一つの正しい応答が満たす式と、複数の応答から元の各ブロックへ戻せる式を区別する。
+Distinguish equations that one correct response satisfies from equations that multiple responses let us recover for each original block.

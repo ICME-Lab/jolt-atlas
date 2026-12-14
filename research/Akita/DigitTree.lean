@@ -21,6 +21,7 @@ def key (i : Fin n) (b : Bool) : Fin (2*n) :=
 /--
 id: F0101
 from: [I0065, I0068, F0081]
+keywords: [digit tree, lookup, unsigned digit]
 
 The unsigned digit for a public alphabet of size 2n, including partial high digits.
 -/
@@ -39,6 +40,7 @@ theorem digits (n : ℕ) : Function.Bijective
 /--
 id: F0102
 from: [I0068, F0082, F0101]
+keywords: [digit tree, lookup, affine reconstruction]
 
 Numeric reconstruction stays affine for all public widths.
 -/
@@ -87,6 +89,7 @@ noncomputable def query (w x : F) (f : Table n F) : F[X] :=
 /--
 id: F0103
 from: [I0020, I0068]
+keywords: [digit tree, lookup, range membership]
 
 No lookup assumption is needed for the constant term, even on invalid input.
 -/
@@ -99,6 +102,7 @@ theorem membership (w x : F) (hw : w ≠ 0) (f : Table n F) :
 /--
 id: F0104
 from: [I0068, F0103]
+keywords: [digit tree, lookup, perturbation degree]
 
 The random perturbation has degree at most n, not the size of the full alphabet.
 -/
@@ -126,6 +130,7 @@ private theorem nonzero (hp : 2*n ≤ p) (i j : Fin n) : (i.val:F) + j.val + 1 �
 /--
 id: F0105
 from: [I0068, F0103]
+keywords: [digit tree, lookup, Lagrange interpolation]
 
 Distinct pairs have distinct images, so the Lagrange denominator is invertible.
 -/
@@ -145,6 +150,7 @@ theorem distinct (hp : 2*n ≤ p) (j : Fin n) : (delta j : F) ≠ 0 := by
 /--
 id: F0106
 from: [I0068, F0083, F0105]
+keywords: [digit tree, lookup, linear coefficient, LUT]
 
 The linear coefficient yields an arbitrary table value, also for the
 negative representative. It carries no spurious factor of the row weight.
@@ -178,6 +184,7 @@ noncomputable def mix (P : I → F[X]) (a : I → F) : F[X] :=
 /--
 id: F0107
 from: [I0068, F0102, F0104, F0106]
+keywords: [digit tree, lookup, numeric read]
 
 Ordinary numeric reads can bypass the perturbed leaves and join in the final sum.
 -/
@@ -196,6 +203,7 @@ theorem combine (P : I → F[X]) (a : I → F) (d : ℕ) (hd : 1 ≤ d)
 /--
 id: F0108
 from: [I0068, F0099, F0107]
+keywords: [digit tree, lookup, soundness error]
 
 A wrong range aggregate or lookup coefficient can match at most d
 distinct choices after the higher coefficients have been fixed.

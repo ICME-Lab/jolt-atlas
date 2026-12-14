@@ -11,6 +11,7 @@ variable {X Y R P S : Type*}
 /--
 id: F0598
 from: [I0138, F0212]
+keywords: [independent requests, causal inference, next token]
 
 A single step uses all 1024 prompt positions and leaves the token after the prompt unconstrained in the initial array.
 -/
@@ -30,6 +31,7 @@ theorem nextClaim (step : ℕ → Layer X) (embed : Y → X) (pick : X → Y)
 /--
 id: F0599
 from: [I0138, F0499]
+keywords: [independent requests, causal inference, last prediction]
 
 A verified causal sequence of 1001 predictions forces the last prediction when the previous predictions become part of the prompt.
 -/
@@ -42,6 +44,7 @@ theorem restrictLast (step : ℕ → Layer X) (embed : Y → X) (pick : X → Y)
 /--
 id: F0600
 from: [I0138, F0188, F0499, F0598]
+keywords: [independent requests, causal inference, prompt boundary]
 
 A 1024-token prompt may already contain an incorrect earlier reply token even if the next prediction is correct.
 -/
@@ -67,6 +70,7 @@ def session (prove : S → R → S × P) (s : S) : List R → S × List P
 /--
 id: F0601
 from: [I0138]
+keywords: [independent requests, causal inference, resident state]
 
 A fixed-state invariant and fresh per-request equivalence imply independence of all outputs from the surrounding jobs.
 -/
@@ -85,6 +89,7 @@ theorem reusable (ok : S → Prop) (prove : S → R → S × P) (cold : R → P)
 /--
 id: F0602
 from: [I0138]
+keywords: [independent requests, causal inference, setup cost]
 
 For an additive cost charged only once per service, omitting repeated setup saves exactly one charge per subsequent request.
 -/
@@ -107,6 +112,7 @@ def slabs (r : ℕ) := (planes r+16383)/16384
 /--
 id: F0603
 from: [I0138]
+keywords: [independent requests, causal inference, head length]
 
 The change in head length removes exactly 82 packed slabs and a thousand vocabulary projections at this shape.
 -/

@@ -1,34 +1,35 @@
 ---
 id: I0146
 from: [I0001, I0081, I0109, I0110, I0138, I0141, I0143, I0144, I0145, F0337, F0645, F0655, F0658, F0667, O0002, O0004]
+keywords: [residual differences, normalization, integer rounding, sum of squares, field wraparound, LogUp-GKR, RMSNorm, sparse correction]
 ---
 
-# 残差の差分を使い全層の正規化と二本の公開射影を同時に消せるか
+# Can residual differences eliminate both verifier normalization across all layers and two public projections?
 
-[既存の費用](I0143-traffic.md)では1,024位置で O と down が約118 MB。この2本はそれぞれ、足した直後の次の正規化にだけ渡る。そこで一つ前の隠れ状態との差として検査する。検証者が正規化を全て計算することも避けたい。
+Under the [existing costs](I0143-traffic.md), O and down take about 118 MB at 1,024 positions. Each passes only to the next normalization immediately after addition. Check each as a difference from the preceding hidden state. We also want to avoid having the verifier compute every normalization.
 
-[Sable §5.2](https://arxiv.org/pdf/2611.14083#page=13) は指数と仮数を選んだ上で逆平方根を表引きし、利得を隣の重みに折り込む。[Bits Under ZK-LLM §4](https://arxiv.org/pdf/2609.36437#page=7) には逆平方根の表の精度の影響がある。今回は [元の整数関数](../../bench/akita-opening-chain/research/qwen-fold/block.rs)の平方根、利得を掛ける順と丸めを変えない。[LogUp-GKR](https://opencryptology.org/2023/1284) で値域を調べる。検証者に各行一つの値を与えてもよければ逆平方根の証明は不要になる。
+[Sable §5.2](https://arxiv.org/pdf/2611.14083#page=13) selects an exponent and mantissa, looks up the reciprocal square root and folds gain into adjacent weights. [Bits Under ZK-LLM §4](https://arxiv.org/pdf/2609.36437#page=7) discusses the effect of reciprocal square root table precision. Here we preserve the square root, order of multiplication by gain and rounding of the [original integer function](../../bench/akita-opening-chain/research/qwen-fold/block.rs). Check ranges with [LogUp-GKR](https://opencryptology.org/2023/1284). If the verifier may receive one value per row, a reciprocal square root proof becomes unnecessary.
 
-## 行の値と体での検査
+## Row values and field checks
 
-状態を X₀,…,X₅₆ とする。X₀ は語の埋め込み。X₂ₗ₊₁−X₂ₗ が O、X₂ₗ₊₂−X₂ₗ₊₁ が down。j=0,…,55 で Yⱼ は Xⱼ に登録済みの利得 gⱼ を使った正規化の出力。最後の X₅₆ のうち語彙の計算に使う行は別に検証する。各 j,t の二乗和 Sⱼₜ は公開し、検証者は既存の二つの整数の割り算を1回ずつ行う。
+Denote the states by X₀,…,X₅₆. X₀ is the token embedding. X₂ₗ₊₁−X₂ₗ is O and X₂ₗ₊₂−X₂ₗ₊₁ is down. For j=0,…,55, Yⱼ is the normalization output for Xⱼ with registered gain gⱼ. Separately verify the rows of final X₅₆ used for vocabulary computation. Publish each sum of squares Sⱼₜ for j,t and have the verifier perform each of the two existing integer divisions once.
 
     h = ⌊√(4S+4295)⌋
     σ = ⌊(2³¹+h)/(2h)⌋
     R = X·g·σ + 2²³ − 2²⁴Y
 
-X,Y は下位16ビットの符号付き整数と疎な上位補正。A は R を 256 で割った商に当たる16ビットの無符号整数。以下の四つを同じ表に照合する。
+X,Y consist of signed 16-bit low parts and sparse high corrections. A is the unsigned 16-bit quotient of R divided by 256. Check the following four values against the same table.
 
     X_low+32768, Y_low+32768, A, 256(R−256A)
 
-最後の項をそのまま体の剰余で比較すると、256倍による折り返しがあり得る。S が真の二乗和なら |X|≤√S という自己制約があり、σ と |X| が同時に大きくなることはない。この上限と登録された利得で全体の折り返しを排除できるかが肝になる。A を8ビットの下位にして、上位を仮想的に 256⁻¹ で割る代案も、A 自体の整数性が必要である。
+Comparing the last term directly as a field residue risks wraparound from multiplication by 256. If S is the true sum of squares, the inherent bound |X|≤√S prevents σ and |X| from both being large. The key question is whether this bound and the registered gain exclude all wraparound. An alternative taking A as the low eight bits and virtually dividing out 256 via 256⁻¹ for the high part still requires integrality of A itself.
 
-検証の順序は、X,Y の下位と A の範囲、X の範囲から二乗和の正しさ、そこから整数の余りの範囲を導く。上位補正に課す範囲から連続した X の差が元の24ビット範囲に入るかも調べる。X₀ は埋め込みに、X₅₆ は最後に語彙で使う行に接続する。重みの最初の検査には X の差分を行と時刻の乱数で縮約した値、内積用の列の和検査を終える時には Y を時刻と列で縮約した値が必要。列の抽選前に X,Y のコミットを固定する。
+First check the low parts of X,Y and the range of A, then use the range of X to establish correctness of the sum of squares and derive the integer remainder range from it. Also check whether the bounds on high corrections put consecutive X differences in the original 24-bit range. Connect X₀ to embeddings and X₅₆ to rows used by the final vocabulary computation. The initial weight check needs differences of X contracted with row and time challenges. At the end of the column sumcheck for dot products, it needs Y contracted over time and columns. Fix X,Y commitments before drawing column challenges.
 
-## 整数への復元
+## Recovering integers
 
-[O0005](../observations/O0005-high.md) と [O0007](../observations/O0007-high-difference.md) から各上位と上位の差それぞれに127という検査を置いた。[F0669〜F0671](../Akita/Residue.lean) の仮定の下で、残差は符号付き24ビットに入る。上位の差を128に緩めると、二つの下位の差によりこの結論は崩れる。
+Based on [O0005](../observations/O0005-high.md) and [O0007](../observations/O0007-high-difference.md), we imposed a bound of 127 on each high part and each difference of high parts. Under the assumptions of [F0669–F0671](../Akita/Residue.lean), residuals fit in signed 24 bits. Relaxing the high difference to 128 breaks the conclusion because of the difference of the two low parts.
 
-[F0672〜F0678](../Akita/Residue.lean) では二乗和が 2⁵⁶ 以下なので、体での和の検査から整数の等式に戻る。h は 2|X| 以上、かつ S の上限により 2³¹ より小さい。スケールを丸めても |Xσ|≤2³⁰。|g|≤2¹⁸ の条件を加えれば、256倍した余りが表の範囲に一致することから、符号も含めて元の整数の丸めが復元できる。二乗和を先に拘束することが必要。
+In [F0672–F0678](../Akita/Residue.lean), a sum of squares at most 2⁵⁶ lets us recover an integer equality from the field sum check. We have h at least 2|X| and below 2³¹ by the upper bound on S. Even after rounding the scale, |Xσ|≤2³⁰. Adding the condition |g|≤2¹⁸ lets us recover the original integer rounding including sign from membership of the remainder multiplied by 256 in the table range. Binding the sum of squares first is necessary.
 
-[I0147](I0147-residual-product.md) では Y₅₆ も含めた。1,024位置で検証者は 57×1,024 個の平方根と除算から倍率を得る。57×1,024×1,024 個の成分を検証者が二乗して再び利得と倍率を掛ける必要はない。出現回数、上位、最初の埋め込み、語彙の代表を使う場合は最後の Y とその代表の検査は別に残る。
+[I0147](I0147-residual-product.md) includes Y₅₆ too. For 1,024 positions the verifier derives scales from 57×1,024 square roots and divisions. The verifier need not square 57×1,024×1,024 components and then multiply by gain and scale again. Separate checks remain for multiplicities, high parts, the initial embedding and, when using vocabulary representatives, the final Y and those representatives.

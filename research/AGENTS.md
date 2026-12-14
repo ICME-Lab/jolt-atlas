@@ -1,59 +1,64 @@
-# Intent、Fact、Observation の記述規則
+# Writing Intents, Facts and Observations
 
-研究の着想をたどるため、問いを Intent、証明した命題を Fact、条件付きの観察を Observation として記録する。検索や集計は目的に応じてその場で行う。永続化するのは Git 管理の原文と関係だけ。以下の ID は書式例であり、登録や予約を意味しない。
+Record a research question as an Intent, a proved proposition as a Fact and a result observed under specific conditions as an Observation. Keep the original nodes and their relationships in Git. Search and aggregate them as needed. The IDs below illustrate the format and reserve no numbers.
 
-## ID と着想の関係
+## Choosing a direction
 
-- メタデータは `id` と `from` のみ。Intent は `I0001`、Fact は `F0001`、Observation は `O0001` から種類ごとの連番。ファイル名や定理名を変えても ID は維持し、再利用しない。
-- 数字は正の十進整数を最低4桁にゼロ埋めする。ファイル名、本文、リンク、検査時の表示も同じ。9,999の次は `I10000` のように桁を増やす。解析は種類と数字列全体を取り出し、整数に変換してから比較、整列、採番する。固定長の切り出しやファイル名の辞書順に依存しない。
-- `from` は着想の元になった既存の ID のリスト。3種類のいずれも参照できる。親なしは `[]`、1件なら `[I0001]`、複数なら `[I0001, F0002, O0001]` とする。同じ ID を重ねず、自己参照や循環を作らない。子の一覧は書かない。
-- 測定から別の問いが生まれたら、観察の `from` に着想の元の問いを、次の問いの `from` にその観察を含める。証明で実際に使用した補題は Lean の証明項から調べる。観測された条件を証明済みの性質として扱わない。
+Actively investigate existing discoveries, inventions and methods to avoid reinventing the wheel. Search the graph by keyword and text, follow relevant `from` links in both directions and check the [decision log](../decision-log/LOG.md) for earlier work, including work predating the graph. Check which assumptions carry over. An existing result may still need a Lean proof or a test in this setting.
+
+## Language and metadata
+
+- Write titles, descriptions and other research prose in English. Preserve technical identifiers, equations, source links and literal data.
+- Use only `id`, `from` and `keywords` in that order. Give each node a nonempty, single-line list of English search terms separated by a comma and a space. Keep commas and brackets out of individual terms. Choose specific operations, methods, mathematical properties or alternative names a researcher would search for. Reuse established spellings where applicable. Keywords have no effect on graph edges.
+- Assign consecutive IDs separately from `I0001`, `F0001` and `O0001`. Keep IDs when renaming files or theorems. Never reuse an ID.
+- Pad each positive decimal number to at least four digits in filenames, text, links and check output. After 9,999, expand the number as in `I10000`. Parse the type and the entire digit string, then compare, sort and allocate IDs by integer value. Avoid fixed-width slicing and lexicographic filename order.
+- In `from` list the existing IDs that inspired this node. Any of the three types can be a parent. Use `[]`, `[I0001]` or, for example, `[I0001, F0002, O0001]`. Avoid duplicates, self-references and cycles. Derive children by searching `from`.
+- When a measurement inspires a new question, link the Observation to the original Intent and the new Intent to that Observation. Inspect Lean proof terms for actual lemma dependencies. Keep empirical conditions distinct from proved properties.
 
 ## Intent
 
-探索の方向を考える際には、世界で既に発見・発明されている知見や手法を積極的に調査し、車輪の再発明にならないように気をつける。
-
-`intents/I0001-short-name.md` のように1件1ファイル。先頭に YAML を置き、以降は自由に書く。仮説や反例候補、行き詰まった経緯も残す。
+Use one Markdown file per question, such as `intents/I0001-short-name.md`. Start with YAML front matter. The body is free-form and may include hypotheses, possible counterexamples and explanations of dead ends.
 
 ```markdown
 ---
 id: I0001
 from: []
+keywords: [LLM inference, proof generation, Akita]
 ---
 
-# 調べたいこと
+# Research question
 
-着想や動機
+Explain the idea and its motivation.
 ```
 
 ## Fact
 
-`Akita/` 以下の Lean ファイルで、定理の直前のドキュメントコメントに記載する。成立条件は命題に含める。
+Place the metadata and description in a documentation comment immediately before the theorem in a Lean file under `Akita/`. Include the assumptions in the proposition.
 
 ```lean
 /--
 id: F0001
 from: [I0001]
+keywords: [linear recovery, summary kernel, vanishing read]
 
-定理の説明
+Describe the theorem here.
 -/
 ```
 
-登録前に `lake build` と `#print axioms 定理の完全修飾名` を確認する。直接・間接に `sorry`、`admit`、独自の未証明公理に依存するものは Fact にしない。検討中の主張は Intent に置く。
+Before registering a Fact, check `lake build` and `#print axioms Fully.Qualified.TheoremName`. Exclude direct or indirect dependence on `sorry`, `admit` or custom unproved axioms. Keep conjectures in Intents.
 
 ## Observation
 
-探索の過程で観察された、他の着想の根拠となり得る事象を、その観察条件とともに記録する。
-
-`observations/O0001-short-name.md` のように1件1ファイル。Intent と同じく先頭に YAML を置く。何を対象に、どの条件で、何が起きたかを本文で特定する。測定データや出典がある場合はリンクする。別の条件での予想や解釈と、実際に観察した範囲を区別する。個々の実験を網羅する必要はない。
+Record an observation that could inform another idea, together with the conditions under which it was made. Use one Markdown file per observation, such as `observations/O0001-short-name.md`, with the same YAML front matter as an Intent. Identify the subject, conditions, result and limits. Link measurements and sources where available. Separate the observed scope from interpretations or predictions under different conditions. Individual experiments need no exhaustive catalog.
 
 ```markdown
 ---
 id: O0001
 from: [I0001]
+keywords: [causal attention, score gap, rounding remainder]
 ---
 
-# 観察した事象
+# Observed result
 
-対象、条件、結果とその範囲。対応する測定データや出典へのリンク。
+Describe the subject, conditions, result and scope. Link the data or sources.
 ```

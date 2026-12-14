@@ -1,30 +1,31 @@
 ---
 id: I0058
 from: [I0007, I0008, I0017, I0024, I0028, I0032, I0052, I0053, F0005, F0053]
+keywords: [Qwen3, token deduplication, QKV projections, RoPE, Fold coefficients, integer inference]
 ---
 
-# 同じトークンから生じる計算をどの時点まで共有できるか
+# How far can we share computations arising from the same token?
 
-[Qwen3 の整数計算](../../cuda/qwen/forward.cu)では、埋め込み、最初の正規化、Q/K/V 射影、Q/K のヘッドごとの正規化はトークン ID だけで決まる。同じモデルで同じ ID に由来する行は、丸め残差や平方根の証人も含め一度だけ証明してよいはずである。これらの値を必要な位置に戻す最初の処理は RoPE と文脈依存の Attention である。
+In [Qwen3 integer computation](../../cuda/qwen/forward.cu), the token ID alone determines the embedding, initial normalization, Q/K/V projections, and per-head normalization of Q/K. For the same model, it should suffice to prove rows derived from the same ID once, including rounding residuals and square root witnesses. RoPE and context-dependent attention are the first operations that need these values restored to their respective positions.
 
-t 番目の ID を a(t)、ある段階の結果を f とする。必要なものが Σ_t c_t f(a(t)) なら、各 ID について c_t を先に足せる。負巡回 Fold の場合の c_t は係数多項式をその行だけずらしたもの。入力と対応表が公開なら検証者も同じ和を計算できる。秘密の対応表なら、元の ID、埋め込み、出現位置の拘束を別途証明する。既存の hidden state だけを入力とする証明に ID の一致を仮定してはいけない。異なる ID が同じ値を持つ必要もない。
+Let a(t) be the ID at position t and f the result at a given stage. If we need Σ_t c_t f(a(t)), we can sum c_t for each ID first. In negacyclic Fold, c_t is the coefficient polynomial shifted by that row index. If the input and mapping are public, the verifier can compute the same sums. For a private mapping, separately prove the binding of original IDs, embeddings, and occurrence positions. A proof taking only an existing hidden state as input must not assume ID equality. Different IDs need not have equal values.
 
-## 実際の局所計算
+## Local computation in practice
 
-[I0053 のモデル](I0053-weight-digits.md)に [Q14 設定](../../bench/qwen3_segment_input.py)を用いた。[元の入力](../../bench/akita-opening-chain/results/qwen3-v15-cpu-chain.tokens)、[README](../../README.md) の最初の1,024トークン、ID 0〜1,023 の3通りを比較した。README の Git blob は 76f8b78661dedc1a490ca327859977f080dcffa0、同じチェックポイントの tokenizer.json を特殊トークン追加なしで使った。
+We used the [model from I0053](I0053-weight-digits.md) with the [Q14 settings](../../bench/qwen3_segment_input.py). We compared 3 inputs, the [original input](../../bench/akita-opening-chain/results/qwen3-v15-cpu-chain.tokens), the first 1,024 tokens of the [README](../../README.md), and IDs 0–1,023. The README Git blob was 76f8b78661dedc1a490ca327859977f080dcffa0. We used tokenizer.json from the same checkpoint without adding special tokens.
 
-| 1,024行の入力 | 異なるID数 | Q/K/Vの密な積数 | 上位の疎な補正を別に加える場合の追加積数 | グループ化後のFold係数の非零数 |
+| Input of 1,024 rows | Distinct IDs | Dense Q/K/V products | Extra products for separate sparse high corrections | Nonzero Fold coefficients after grouping |
 |---|---:|---:|---:|---:|
-| 既存例 | 98 | 411,041,792 | 770,966 | 5,525 |
+| Existing example | 98 | 411,041,792 | 770,966 | 5,525 |
 | README | 402 | 1,686,110,208 | 3,162,534 | 18,136 |
-| 全て異なる | 1,024 | 4,294,967,296 | 8,055,808 | 41,984 |
+| All distinct | 1,024 | 4,294,967,296 | 8,055,808 | 41,984 |
 
-[検査結果](../../bench/akita-opening-chain/results/qwen3-token-fold.csv)は全行で計算した整数内積と、異なる ID のみで計算した下位1バイトの内積に疎な上位桁の寄与を加えた結果を比較した。丸め前に全て一致した。補正を捨てた場合は丸め後でも各例で少なくとも715,595要素が変わった。位置回転直前の Q, K と V を横に並べた 1,024 × 4,096 要素と、[第1回の乱数](I0057-parity.md)で行を64に縮約した結果も一致した。表中のハッシュは行優先 little-endian int32 の SHA-256。これは計算の一致だけを検査したもの。
+The [checks](../../bench/akita-opening-chain/results/qwen3-token-fold.csv) compared integer inner products computed for all rows with inner products of the low 1-byte digits computed only for distinct IDs plus sparse high-digit contributions. All agreed before rounding. Dropping corrections changed at least 715,595 elements in each example even after rounding. Both the 1,024 × 4,096 elements obtained by placing Q, K immediately before positional rotation alongside V and the results of contracting the rows to 64 using the [first set of challenges](I0057-parity.md) agreed. Hashes in the table are SHA-256 of row-major little-endian int32. This checked only computational agreement.
 
-全151,936個の埋め込みについて最初の正規化まで調べた。出力は −8,902 から 7,555。チャネルごとに最小値を引くと、最大値との差を表すには969チャネルで11 bit、38で12 bit、13で13 bit、4で14 bitが必要だった。全成分が符号付き1バイトのトークンはなかった。
+We examined all 151,936 embeddings through the first normalization. Outputs ranged from −8,902 to 7,555. After subtracting each channel's minimum, representing the difference up to its maximum required 11 bits for 969 channels, 12 bits for 38, 13 bits for 13, and 14 bits for 4. No token had all components within a signed byte.
 
-## 適用の限界
+## Limits of applicability
 
-- 既存例で出現位置をまたいで同じ値をまとめても、後続処理で全位置が必要になる。全28層の七つの射影の密な積数を基準にすると、最初の Q/K/V だけを共有する効果は1%未満。ID が全て異なると索引作成の負担だけが増える。
-- モデル登録時に語彙全体の結果を求めて拘束しておく場合、表は 151,936 × 4,096 要素となる。投影重みの 1,024 × 4,096 要素と比べて大きい。要求された ID だけをその場で証明する方式、検証済み ID のみを再利用する方式と比べる。
-- 同一 ID の係数を足した結果は元のチャレンジ分布と異なる。元の Fold と同じ値を作れることから、新しい独立な抽出用乱数とみなせることは導けない。
+- Even after grouping equal values across occurrence positions in the existing example, later steps need all positions. Relative to the dense product count of the seven projections across all 28 layers, sharing just the first Q/K/V saves less than 1%. When all IDs differ, indexing only adds overhead.
+- Computing and binding results for the entire vocabulary at model registration requires a table of 151,936 × 4,096 elements, large compared with the 1,024 × 4,096 projection weights. Compare with proving only requested IDs on demand and reusing only verified IDs.
+- Summing coefficients for identical IDs changes the original challenge distribution. Reproducing the original Fold value does not justify treating those sums as fresh independent randomness for extraction.

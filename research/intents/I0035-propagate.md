@@ -1,8 +1,9 @@
 ---
 id: I0035
 from: [I0003, I0020, I0034]
+keywords: [range propagation, inference graph, modular wraparound, signed integers, rounding remainders]
 ---
 
-# 推論グラフ上で整数範囲の保証を伝播できるか
+# Can we propagate integer range guarantees through the inference graph?
 
-検討案21。保証済み入力と検証済みの演算から出力区間を導く。法による折り返し、符号、丸めの余りで追加の範囲検査が必要になる境界を求める。
+Proposal 21. Derive output intervals from inputs with guaranteed bounds and verified operations. Find the boundaries at which modular wraparound, signs, or rounding remainders require additional range checks.

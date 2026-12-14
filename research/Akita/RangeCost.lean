@@ -10,6 +10,7 @@ variable {A : Type*} [Field A]
 /--
 id: F0267
 from: [I0101, F0166]
+keywords: [range polynomial, sumcheck, factor reuse]
 
 Reuse the first and last factors to obtain the middle two with
 additions only. This is a polynomial identity off the Boolean domain.
@@ -25,6 +26,7 @@ theorem three (x : A) :
 /--
 id: F0268
 from: [I0101, F0207]
+keywords: [range polynomial, sumcheck, zero selector]
 
 No inverse is required for the zero selector.
 -/
@@ -38,6 +40,7 @@ theorem prior [DecidableEq A] (τ u v : A) :
 /--
 id: F0269
 from: [I0101, F0207, F0268]
+keywords: [range polynomial, sumcheck, prior evaluation]
 
 The next prior is the previous polynomial at the sampled point.
 This holds before multiplying by the current equality factor.
@@ -55,6 +58,7 @@ set_option maxHeartbeats 2500000 in
 /--
 id: F0270
 from: [I0101, F0267]
+keywords: [range polynomial, sumcheck, missing ninth sample]
 
 The ninth sample of the unweighted range polynomial follows
 from the vanishing ninth difference.
@@ -69,6 +73,7 @@ theorem last (x d : A) :
 /--
 id: F0271
 from: [I0101, F0270]
+keywords: [range polynomial, sumcheck, weighted aggregation]
 
 The same recovery works for all pairs in a message with
 arbitrary weights fixed across its nine samples.
@@ -87,6 +92,7 @@ theorem aggregate {I : Type*} [Fintype I] (x d w : I → A) :
 /--
 id: F0272
 from: [I0101, F0271]
+keywords: [range polynomial, sumcheck, equality factor]
 
 The original range test is degree eight. The current equality
 factor can raise this to nine and invalidate the same recovery rule.
@@ -100,6 +106,7 @@ theorem wrong_stage :
 /--
 id: F0273
 from: [I0101, F0216, F0271]
+keywords: [range polynomial, sumcheck, histogram cost]
 
 Reconstruct the prior once per slab from its small histogram.
 Count polynomial evaluations in the application only.

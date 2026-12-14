@@ -1,52 +1,53 @@
 ---
 id: I0137
 from: [I0001, I0088, I0094, I0095, I0096, I0101, I0102, I0104, I0115, I0117, I0118, I0126, I0128, I0135, F0274, F0280]
+keywords: [rational interpolation, Toom–Cook, sumcheck, range polynomial, lookup table, third round, Metal, LUT]
 ---
 
-# 3ラウンド目でも低ビットのまま全ての範囲多項式の値を読めるか
+# Can we still look up every range polynomial value using low-bit indices in the third round?
 
-[Toom–Cook 法の小さい評価点](https://flintlib.org/doc/algorithms/integers/multiplication.html)と[Dao らの sumcheck の格子](https://cs.nyu.edu/~zd2131/papers/26-speeding-ccs.pdf)を組み合わせて考える。[I0126](I0126-square-charts.md)の4桁の表をそのまま8桁へ伸ばすと、1種類の評価点に対して8⁸通りのアドレスになる。ここで必要なのは公開された9点での値であり、その点で直接計算する必要はない。
+Combine [small evaluation points from Toom–Cook](https://flintlib.org/doc/algorithms/integers/multiplication.html) with [the sumcheck grid of Dao et al.](https://cs.nyu.edu/~zd2131/papers/26-speeding-ccs.pdf). Directly extending the 4-digit table in [I0126](I0126-square-charts.md) to 8 digits would need 8⁸ addresses per evaluation point type. We need values at 9 public points and can compute them indirectly.
 
-## 2個の既知の乱数と、今回だけ使う内部の点
+## Two known challenges and internal points for this round
 
-2個の既知の乱数に対する4個の係数を λᵢ とする。Σλᵢ=1。隣接する2組の元の数字を xᵢ,yᵢ ∈ [0,C] と書く。C は1,3,4,7のいずれか。整数 a,b を選んで d=a+b>0、t=b/d とする。数字ごとに
+Let λᵢ be the 4 coefficients for the two known challenges, with Σλᵢ=1. Write the two adjacent groups of original digits as xᵢ,yᵢ ∈ [0,C], where C is one of 1,3,4,7. Choose integers a,b with d=a+b>0 and t=b/d. For each digit form
 
     eᵢ = a xᵢ + b yᵢ + C (max(0,−a) + max(0,−b))
 
-を作れば、0≤eᵢ≤C(|a|+|b|)。同じシフトを引いて d で割れば、Σλᵢ eᵢ から今回の点での体の値が得られる。ここでの除算は体の演算。eᵢ を4桁の混合のアドレスにして、対応する値とその範囲多項式の値を格納する。この共通の表から値を引いた後に、各層の係数とタグを適用する。H と D の各部分でそれらが異なるためである。
+Then 0≤eᵢ≤C(|a|+|b|). Subtract the same shift from Σλᵢ eᵢ and divide by d in the field to recover the field value at this point. Use the eᵢ as the address of a 4-digit mixture and store the corresponding value and its range polynomial evaluation. Apply layer coefficients and tags after the shared lookup because they differ across parts of H and D.
 
-| (a,b) | t | C=7 の基数 | 同じ表を引く点数 |
+| (a,b) | t | Radix for C=7 | Points sharing a table |
 |---|---|---:|---:|
-| (1,0) と (0,1) | 0,1 | 8 | 2 |
+| (1,0) and (0,1) | 0,1 | 8 | 2 |
 | (1,1) | 1/2 | 15 | 1 |
-| (2,1) と (1,2) | 1/3,2/3 | 22 | 2 |
-| (2,−1) と (−1,2) | −1,2 | 22 | 2 |
-| (3,1) と (1,3) | 1/4,3/4 | 29 | 2 |
+| (2,1) and (1,2) | 1/3,2/3 | 22 | 2 |
+| (2,−1) and (−1,2) | −1,2 | 22 | 2 |
+| (3,1) and (1,3) | 1/4,3/4 | 29 | 2 |
 | (3,−1) | −1/2 | 29 | 1 |
 
-最後の2行で同じ基数でも表を区別する。分母とシフトが異なる。|a|+|b|≤3 の有限な点は最初の7点に限られる。今回の整数係数の大きさで評価する限り、一般の9次式を10個の有限な点で特定するには4が必要であり、上の選択で足りる。これは他の表現や、既にある和、最高次係数などを使う方法への下界を主張しない。
+The last two rows need distinct tables despite the equal radix because their denominators and shifts differ. Only the first 7 finite points have |a|+|b|≤3. With this measure of integer coefficient size, identifying a general degree-9 polynomial at 10 finite points requires 4, which the choices above achieve. This gives no lower bound for other representations or methods using a known sum or leading coefficient.
 
-## 実行する比較
+## Planned comparison
 
-H はゲート検査全体を10点で評価し、各点について全ての行を足した後、元の9点 0,2,…,9 に補間し直す。D は等値因子を掛ける前の範囲検査だけが8次以下なので上の9点を使い、[I0101](I0101-range-cost.md)に必要な値を返す。数値項はそのまま。H の表は4種類の値域で計2,250,783個、値と検査の組で72,025,056 B。D は1,230,514個の検査値だけで19,688,224 B。いずれも第2乱数を得た後の計算であり、作成費用と、元の小さいアドレス表以上のメモリ転送を含める。
+For H evaluate the whole gate check at 10 points, sum all rows at each point and interpolate back to the original 9 points 0,2,…,9. For D only the range check before multiplication by the equality factor has degree at most 8. Use the 9 points above to recover the values needed by [I0101](I0101-range-cost.md). Leave numerical terms unchanged. Across 4 ranges the H tables hold 2,250,783 pairs of values and checks in 72,025,056 B. D holds only 1,230,514 check values in 19,688,224 B. Both computations follow the second challenge. Include construction cost and extra memory traffic relative to the original small address tables.
 
-比較相手は H の平方と第2ラウンドの表、D の25個のモーメント。証明中に使う乱数、メッセージ、検証器を変えない。実際に減るのは既存の処理より速い部分だけである。
+Compare against squaring and second-round tables for H and 25 moments for D. Keep the challenges, proof messages and verifier fixed. Count savings only where the new method beats the existing computation.
 
-## 全ての計算を入れ替えた比較
+## Comparison after replacing the full computations
 
-[Lean で扱った条件](../Akita/RationalGrid.lean)は係数の正負とシフト、整数の範囲、分数の区別と補間、格納量。[GPU 実装](../../bench/akita-opening-chain/research/qwen-fold/rational.metal)と[元の標本への変換](../../bench/akita-opening-chain/research/qwen-fold/rational.rs)は、1,024位置の3構成の計372枚の D、114パネルの H について実際に両方を計算し、[元の全ての標本と照合した](../../bench/akita-opening-chain/results/qwen3-fold/inner-checks.log)。
+The [conditions covered in Lean](../Akita/RationalGrid.lean) include signs and shifts of coefficients, integer ranges, distinct fractions, interpolation and storage. The [GPU implementation](../../bench/akita-opening-chain/research/qwen-fold/rational.metal) and [conversion back to the original samples](../../bench/akita-opening-chain/research/qwen-fold/rational.rs) ran both computations for a total of 372 D tables and 114 H panels across three 1,024-position configurations. The results [matched every original sample](../../bench/akita-opening-chain/results/qwen3-fold/inner-checks.log).
 
-[別々に計算した36件](../../bench/akita-opening-chain/results/qwen3-fold/grid-times.csv)。M3 Pro、ホスト4スレッド、1,024位置、1,001予測。語彙には [I0134](I0134-decode-max.md) の生成済みの記録を使った。各回は別プロセスで依頼と記録から推論、証明ファイルの出力まで。表は各経路6回の中央値。各経路が各順番に1回、連続する2方式の順序対も各1回現れる。乱数が確定した後の表の作成費用を含む。D3 と H3 は3回目の数値桁とゲートの処理で、全体はこれらと桁のコミットを含む。検証は各回、公開ファイルだけの別プロセス。ピークは最大フットプリントの中央値と6回中の最大値を分けた。
+The [36 separate runs](../../bench/akita-opening-chain/results/qwen3-fold/grid-times.csv) used an M3 Pro, 4 host threads, 1,024 positions and 1,001 predictions. Vocabulary processing used the pregenerated record from [I0134](I0134-decode-max.md). Each fresh process started with the request and record, ran inference and wrote the proof files. The table gives medians over 6 runs per path. Each path occupied each order position once, and each ordered pair of adjacent methods appeared once. Timings include building tables after the challenges became known. D3 and H3 are third-round numerical digit and gate processing. Overall proving time includes both and the digit commitment. A separate process verified only the public files on each run. Peak footprint is reported as both the median and maximum across the 6 runs.
 
-| 内部コミット | 分数の表 | 桁のコミット s | D3 s | H3 s | 作成 s | ピーク GB | 最大 GB | 検証 s |
+| Inner commitment | Fraction tables | Digit commitment s | D3 s | H3 s | Proving s | Peak GB | Max GB | Verification s |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
-| 従来 | なし | 5.054 | 0.895 | 2.604 | 33.215 | 3.871 | 3.990 | 3.015 |
-| metal | なし | 1.811 | 0.897 | 2.631 | 29.835 | 3.876 | 3.916 | 3.000 |
-| probe | なし | 1.074 | 0.896 | 2.639 | 29.275 | 3.852 | 3.919 | 3.025 |
+| Original | None | 5.054 | 0.895 | 2.604 | 33.215 | 3.871 | 3.990 | 3.015 |
+| metal | None | 1.811 | 0.897 | 2.631 | 29.835 | 3.876 | 3.916 | 3.000 |
+| probe | None | 1.074 | 0.896 | 2.639 | 29.275 | 3.852 | 3.919 | 3.025 |
 | probe | D | 1.044 | 0.754 | 2.660 | 29.155 | 3.888 | 3.940 | 3.015 |
 | probe | H | 1.052 | 0.897 | 1.690 | 28.200 | 3.883 | 3.901 | 3.020 |
-| probe | D と H | 1.072 | 0.758 | 1.694 | 28.365 | 3.853 | 3.922 | 3.000 |
+| probe | D and H | 1.072 | 0.758 | 1.694 | 28.365 | 3.853 | 3.922 | 3.000 |
 
-I0135 の計算だけを GPU に移した metal と、I0136 の極値の早期確定を足した probe を分けた。残り3方式は全て probe と併用した。境界での比較専用の再実行はこの計測には入れていない。3ビット表も語彙の検査も出力する全バイトも同一で、同じ登録に基づく元の証明を対照とした。
+The metal path moves only the I0135 computation to the GPU. The probe path adds early determination of extrema from I0136. All three remaining methods use probe. These timings exclude reruns dedicated to boundary comparisons. The control used the original proof with the same registration. The 3-bit tables, vocabulary checks and every output byte were identical.
 
-H を足したときは6組全てで probe より速く、対応を取った差の中央値は 1.20 秒。D は3回目の局所時間をさらに約 0.14 秒削るが、H から両方への変更で全体が短くなったのは4組。組内差の中央値は 0.04 秒で、うち1組では逆に 2.15 秒長かった。D の全体への効果とメモリの差の符号は確定しない。各方式には I0134 の記録を作る通常生成側での追加計測 57.273 ms が別途ある。FlashProve との機種・モデル・主張の対応は [I0127](I0127-long-reply.md) を参照。
+Adding H beat probe in all 6 pairs, with a median paired saving of 1.20 seconds. D cut local third-round time by another 0.14 seconds or so, but adding D to H shortened total time in only 4 pairs. The median paired saving was 0.04 seconds, and one pair took 2.15 seconds longer. The directions of the overall D effect and the memory difference remain uncertain. Each method also incurred a separately measured 57.273 ms during ordinary generation to build the I0134 record. See [I0127](I0127-long-reply.md) for how hardware, models and claims compare with FlashProve.

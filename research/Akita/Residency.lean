@@ -11,6 +11,7 @@ variable {A I K : Type*} [Field A] [Fintype I]
 /--
 id: F0240
 from: [I0096, F0238]
+keywords: [digit table, materialization, 24-bit packing]
 
 Each 24-bit block holds two little-endian octal words.
 -/
@@ -25,6 +26,7 @@ theorem pack (x y : ℕ) (hx : x < 4096) (hy : y < 4096) :
 /--
 id: F0241
 from: [I0096, F0238]
+keywords: [digit table, materialization, challenge extension]
 
 A round with an arbitrary new challenge doubles the table of
 position contributions. Only one new product is needed for each old
@@ -41,6 +43,7 @@ theorem extend (r : A) (table : I → K → A) (l h : I → K) :
 /--
 id: F0242
 from: [I0096, F0241]
+keywords: [digit table, materialization, endpoint reconstruction]
 
 Equality of each reconstructed endpoint suffices for the message
 at every interpolation point, including nonlinear range terms.
@@ -53,6 +56,7 @@ theorem read (r : A) (f : I → A → A) (x y u v : I → A)
 /--
 id: F0243
 from: [I0096, F0234]
+keywords: [digit table, materialization, gate translation]
 
 An affine translation to the gate alphabet needs one addition at
 the reconstructed endpoint even when all earlier rounds were signed.
@@ -65,6 +69,7 @@ theorem translate (r x y c : A) :
 /--
 id: F0244
 from: [I0096, F0239]
+keywords: [digit table, materialization, memory traffic]
 
 Compare consecutive materialization depths by counting one write
 and two reads of V bytes versus one extra scan. Other costs must
@@ -76,6 +81,7 @@ theorem later (other source misses v : ℕ) :
 /--
 id: F0245
 from: [I0096, F0244]
+keywords: [digit table, materialization, break-even threshold]
 
 The threshold is expressed per original cell. Scale byte counts
 by eight. Each extra scan reads three source bits and 32 lookup bits
@@ -90,6 +96,7 @@ theorem threshold (u n d m : ℕ) (hn : 0 < n) :
 /--
 id: F0246
 from: [I0096, F0239, F0245]
+keywords: [digit table, materialization, element capacity]
 
 Model thresholds, and actual element capacities before and after
 delaying the expansion, including the table needed at depth six.

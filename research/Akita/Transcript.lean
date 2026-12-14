@@ -18,6 +18,7 @@ def Good (F : Type*) [Field F] (k : ℕ) : Prop :=
 /--
 id: F0604
 from: [I0139]
+keywords: [sumcheck transcript, interactive soundness, grid points]
 
 The protocol grid up to degree k+1 consists of distinct field elements under the stated characteristic bound.
 -/
@@ -35,6 +36,7 @@ def roundPoly (z : F) (m : V F (k+1)) : F[X] :=
 /--
 id: F0605
 from: [I0139]
+keywords: [sumcheck transcript, interactive soundness, interpolation difference]
 
 Subtracting the correct interpolant commutes with reconstructing the omitted sample.
 -/
@@ -50,6 +52,7 @@ theorem difference (a b : F) (sent honest : V F (k+1)) :
 /--
 id: F0606
 from: [I0139]
+keywords: [sumcheck transcript, interactive soundness, omitted sample]
 
 Recovering the omitted sample does not raise the degree budget.
 -/
@@ -62,6 +65,7 @@ theorem degree (h : Good F k) (z : F) (m : V F (k+1)) :
 /--
 id: F0607
 from: [I0139]
+keywords: [sumcheck transcript, interactive soundness, Boolean sum]
 
 The discrepancy at zero plus the reconstructed discrepancy at one is exactly the incoming error.
 -/
@@ -78,6 +82,7 @@ theorem booleanSum (h : Good F k) (z : F) (m : V F (k+1)) :
 /--
 id: F0608
 from: [I0139, F0607]
+keywords: [sumcheck transcript, interactive soundness, nonzero polynomial]
 
 Arbitrary transmitted samples cannot make the discrepancy polynomial identically zero for a false incoming sum.
 -/
@@ -109,6 +114,7 @@ variable [DecidableEq F]
 /--
 id: F0609
 from: [I0139, F0606, F0608]
+keywords: [sumcheck transcript, interactive soundness, adaptive challenges]
 
 Any adaptive difference transcript that erases an error must encounter a root in its derived tree.
 -/
@@ -161,6 +167,7 @@ def terminal (z : F) (p : Body F) : Prop :=
 /--
 id: F0610
 from: [I0139, F0536]
+keywords: [sumcheck transcript, interactive soundness, down vector]
 
 A changed down vector has a nonzero fresh coefficient. An unchanged vector preserves the preexisting error.
 -/
@@ -175,6 +182,7 @@ omit [DecidableEq F] in
 /--
 id: F0611
 from: [I0139, F0177]
+keywords: [sumcheck transcript, interactive soundness, plane claims]
 
 Exact plane claims preserve all previous error even for nonlinear retirement formulas.
 -/
@@ -190,6 +198,7 @@ variable [Fintype F]
 /--
 id: F0612
 from: [I0139, F0538, F0609, F0610, F0611]
+keywords: [sumcheck transcript, interactive soundness, terminal equations]
 
 The two terminal equations imply the suffix guards for every choice of the adaptive sample and claim functions.
 -/
@@ -219,6 +228,7 @@ theorem guarded (h : Good F 8) (z : F) (hz : z ≠ 0) (s : Finset (Body F))
 /--
 id: F0613
 from: [I0139, F0539, F0612]
+keywords: [sumcheck transcript, interactive soundness, acceptance bound]
 
 With correct terminal reads and an initially false body sum, accepting at most 217 field units follows directly from the message model.
 -/

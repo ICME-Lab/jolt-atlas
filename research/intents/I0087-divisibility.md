@@ -1,12 +1,13 @@
 ---
 id: I0087
 from: [I0010, I0012, I0021, I0028, I0080, I0083, I0084, F0058, F0069]
+keywords: [V projection, divisibility, random bit polynomials, 2-adic valuation, weighted sums]
 ---
 
-# 重み付き和だけが要るとき、Vの商を表から取り去れるか
+# Can we remove V quotients from the table when we need only weighted sums?
 
-V の入力積 a と対応する余り z から U=a+512−z を作る。U を指数で重み付けし 1,024 倍した分子に結び付けるだけでは不十分。全ての U が 1,024 で割り切れる保証が必要である。例えば二つの等しい指数があれば z を +1 と −1 だけ動かして重み付き和を保てる。
+Form U=a+512−z from the input product a for V and its corresponding remainder z. Weighting U by exponential weights and linking the result to the numerator scaled by 1,024 is insufficient. Every U must be divisible by 1,024. For example, two equal exponential weights allow changes of +1 and −1 to the corresponding z values while preserving the weighted sum.
 
-低い桁を固定してから、行と列ごとに b 個のランダムなビットを係数とする整数多項式 fᵢ, gⱼ を選ぶ。Σᵢⱼ fᵢ gⱼ Uᵢⱼ の各係数が 1,024 倍であることを、2b−1 個の短い整数の商で示せるか。違反があれば全成分の最小の2進付値で割り、係数を mod 2 に移す。非零行列と F₂[X] に零因子がないことを使って二段階で検出する。表の上下限に依存する情報保持の問題である。
+After fixing the low digits, choose integer polynomials fᵢ, gⱼ for each row and column with b random bits as coefficients. Can 2b−1 short integer quotients show that every coefficient of Σᵢⱼ fᵢ gⱼ Uᵢⱼ is a multiple of 1,024? If there is a violation, divide out the power of two corresponding to the minimum 2-adic valuation across entries and reduce coefficients mod 2. Detect the violation in two stages using the nonzero matrix and the absence of zero divisors in F₂[X]. How much information must be retained depends on the table’s upper and lower bounds.
 
-加算、畳み込み、重みの追加読出し、拡大体での検査次数を差し引く。一度の最終位置では重み付き和が少なくても、生成済みの応答では複数の位置に同じ V が参照される。検証者に V の商が既に届く構成ではこの方式で消える上位桁はない。
+Deduct the costs of additions, convolutions, extra weight reads and verification degree over the extension field. A single final position may require few weighted sums, but multiple positions in a generated response reference the same V. If the verifier already receives the V quotients, this method eliminates no high digits.

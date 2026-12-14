@@ -122,3 +122,5 @@ import Akita.CutFractions
 import Akita.SlotAxes
 import Akita.SlotWindows
 import Akita.GateProjection
+import Akita.StageProduct
+import Akita.BlockScores

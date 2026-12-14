@@ -164,6 +164,8 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [Time windows](../research/intents/I0189-slot-windows.md) should preserve residual differences, scale reads and physical order. Include the public masks, compressed bytes and additional slot coefficients.
 - [ ] [Quarter slots](../research/intents/I0190-quarter-proof.md) should use the smaller pinned layouts, check exceptional carries and independent verification, and separate directory encoding from prover work.
 - [ ] [Gate projection](../research/intents/I0191-gate-projection.md) should reduce the gate totals at the existing low point, preserve all signed openings and independent replay, and test both interpolation and the degree bound.
+- [ ] [One residual product](../research/intents/I0192-stage-product.md) should preserve the genuine count, authenticate the zero stages, reconstruct the same proof from short words and check space, communication and verifier cost.
+- [ ] [Score batches](../research/intents/I0193-block-scores.md) should preserve original call weights and selected keys while ending each tree's score checks at two values. Test partial batches, invalid endpoints, time and peak storage.
 
 ### Testing Strategy
 

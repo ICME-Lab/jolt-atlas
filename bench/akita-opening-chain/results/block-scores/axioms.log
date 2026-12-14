@@ -1,0 +1,12 @@
+'Akita.BlockScores.position' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockScores.combine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockScores.marked' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockScores.delay' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockScores.projection' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockScores.cross' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockScores.degree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockScores.round' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockScores.selected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockScores.lostScore' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockScores.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockScores.wire' does not depend on any axioms

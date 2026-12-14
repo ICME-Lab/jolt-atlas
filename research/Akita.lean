@@ -11,3 +11,4 @@ import Akita.Carrier
 import Akita.Restricted
 import Akita.Parity
 import Akita.Interval
+import Akita.Sparse

@@ -11,6 +11,24 @@ fn channel_product(msg: &mut [E; 3], a: &[E], b: &[E]) {
 }
 
 impl Book {
+    fn project_energy(&mut self, l: &Layer, t: usize) -> std::result::Result<(), &'static str> {
+        let mut gram = EnergyWindow::new();
+        for j in 0..Y {
+            let f = &self.forms[j];
+            if f.square.len() != t || f.rot != E::zero() || f.lin.iter().any(|a| a.col.len() != D || a.time.len() != t)
+            {
+                return Err("unexpected raw energy reader");
+            }
+            let x = l.full(t, j);
+            gram.square::<D>(&x, f.square.iter().copied());
+            for a in &f.lin {
+                gram.linear::<D>(&x, a.time.iter().copied(), |k| a.col[k]);
+            }
+        }
+        self.window = Some(gram);
+        Ok(())
+    }
+
     fn project_channels(&mut self, l: &Layer, t: usize) -> std::result::Result<(), &'static str> {
         // A full signed word, including its correction, has magnitude
         // below 2^23. F0797–F0799 apply at all three contraction lengths.
@@ -121,6 +139,7 @@ mod channel_tests {
         original.project_planes(&l, t)?;
         cut.project_planes(&l, t)?;
         cut.project_channels(&l, t)?;
+        cut.project_energy(&l, t)?;
         let mut pt = vec![];
         let mut eq = vec![E::one()];
         for k in 0..bits(n) {
@@ -139,6 +158,11 @@ mod channel_tests {
             if k == 6 {
                 let w = sc::equality(&pt).into_iter().map(coordinates).collect::<Vec<_>>();
                 cut.time_rows(&l, t, &w);
+            }
+            if k >= 2 {
+                for j in 0..Y {
+                    assert_eq!(original.forms[j].folded, cut.forms[j].folded);
+                }
             }
             if k >= 6 {
                 for j in Y..U {

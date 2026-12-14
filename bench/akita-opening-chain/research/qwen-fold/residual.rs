@@ -68,6 +68,7 @@ pub(super) fn plans(attention: bool) -> Result<()> {
 // Low signed columns at the same point. The high part is public only at
 // exceptions, indexed in time-major order. A = (raw mod 2^24)/256 - 32768.
 type Wires = [E; 3];
+include!("energy.inc");
 
 fn el(i: i64) -> E {
     ext(scalar(i))
@@ -952,6 +953,9 @@ impl Forms {
             }
             self.wires.truncate(n);
         }
+        self.bind_coefficients(p);
+    }
+    fn bind_coefficients(&mut self, p: E) {
         fn contract<const M: usize>(axis: &mut Vec<[E; M]>, p: E) {
             let n = axis.len() / 2;
             for j in 0..n {
@@ -1013,8 +1017,17 @@ impl State {
         }
         let prover = self.private.is_some();
         let mut u = vec![];
+        let start_window = Instant::now();
+        let mut windows: Vec<_> = if prover && self.grouped {
+            forms.par_iter().zip(&self.layers).map(|(a, s)| a.window(s)).collect()
+        } else {
+            vec![]
+        };
+        let project_ns = start_window.elapsed().as_nanos();
         for k in 0..self.bits {
-            let mut msgs = if prover {
+            let mut msgs = if !windows.is_empty() {
+                windows.iter().map(EnergyWindow::message).fold([E::zero(); 3], plus)
+            } else if prover {
                 forms
                     .par_iter()
                     .zip(self.layers.par_iter())
@@ -1026,10 +1039,31 @@ impl State {
             let n = if k < 10 { 2 } else { 3 };
             let p = sc::round(ch, base + 1, k, &mut msgs[..n], &mut goal)?;
             u.push(p);
-            forms
-                .par_iter_mut()
-                .zip(self.layers.par_iter())
-                .for_each(|(a, s)| a.advance(s, p));
+            if windows.is_empty() {
+                forms
+                    .par_iter_mut()
+                    .zip(&self.layers)
+                    .for_each(|(a, s)| a.advance(s, p));
+            } else {
+                forms.par_iter_mut().for_each(|a| a.bind_coefficients(p));
+                if k == 2 {
+                    let reload = Instant::now();
+                    let eq = sc::equality(&u).into_iter().map(coordinates).collect::<Vec<_>>();
+                    forms
+                        .par_iter_mut()
+                        .zip(&self.layers)
+                        .for_each(|(a, s)| a.restore(s, &eq));
+                    windows.clear();
+                    if std::env::var_os("AKITA_PHASES").is_some() {
+                        eprintln!("state window {} reload {}", project_ns, reload.elapsed().as_nanos());
+                        columns::footprint("state_restore", k);
+                    }
+                } else {
+                    for a in &mut windows {
+                        a.bind(p);
+                    }
+                }
+            }
         }
         let c = sc::equality(&u[..10]);
         let time = sc::equality(&u[10..]);
@@ -1220,6 +1254,31 @@ fn residual_views() -> Result<()> {
     direct.advance(&a, r);
     from_words.advance(&a, r);
     assert_eq!(direct.wires, from_words.wires);
+    let e = |i: usize| E::new(scalar(i as i64 * 19 - 37), scalar(29 - i as i64 * 47));
+    let mut control = Forms {
+        c: (0..K).map(|j| std::array::from_fn(|k| e(j * 7 + k))).collect(),
+        t: (0..3).map(|j| std::array::from_fn(|k| e(971 + j * 6 + k))).collect(),
+        wires: vec![],
+    };
+    let mut early = Forms {
+        c: control.c.clone(),
+        t: control.t.clone(),
+        wires: vec![],
+    };
+    let mut window = early.window(&a);
+    let pt = [E::one(), E::zero(), r];
+    for (k, &p) in pt.iter().enumerate() {
+        assert_eq!(window.message(), control.message(&a));
+        control.advance(&a, p);
+        early.bind_coefficients(p);
+        if k < 2 {
+            window.bind(p)
+        }
+    }
+    let w = sc::equality(&pt).into_iter().map(coordinates).collect::<Vec<_>>();
+    early.restore(&a, &w);
+    assert_eq!(early.wires, control.wires);
+    assert_eq!(early.message(&a), control.message(&a));
     Ok(())
 }
 

@@ -136,7 +136,8 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [Quotient reads](../research/intents/I0159-quotient-reads.md) should use both early linear projections during sumcheck, return to all ordered Akita evaluations at the final point and count both complete passes.
 - [x] [Early channel reduction](../research/intents/I0160-channel-cut.md) should keep energy squares separate, contract linear terms over time and rotary terms over heads, and restore every individual time vector at the same channel point.
 - [x] [Residual storage](../research/intents/I0161-state-words.md) should share all signed planes with Akita, preserve the corrected nonlinear reads and compare peak intervals and public files.
-- [ ] [Quadratic channel window](../research/intents/I0162-energy-window.md) should reproduce the first three messages and the return to individual rows, include the signed bounds and charge the additional products and reads.
+- [x] [Quadratic channel window](../research/intents/I0162-energy-window.md) should reproduce the first three messages and the return to individual rows, include the signed bounds and charge the additional products and reads.
+- [ ] [Attention during prefill](../research/intents/I0163-prefill-witness.md) should preserve the same gap and slack checks, handle ties and padding, include tracing and peak memory, and match the existing verifier.
 
 ### Testing Strategy
 

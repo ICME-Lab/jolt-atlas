@@ -311,6 +311,7 @@ pub(super) struct Book {
     packed: Vec<Packed>,
     projected: bool,
     head_mix: Vec<E>,
+    window: Option<EnergyWindow>,
 }
 impl Book {
     pub(super) fn new(t: usize) -> Self {
@@ -321,6 +322,7 @@ impl Book {
             packed: vec![],
             projected: false,
             head_mix: vec![],
+            window: None,
         }
     }
     fn add(&mut self, j: usize, k: E, time: &[E], col: &[E]) {
@@ -446,11 +448,14 @@ impl Book {
     // energy term on raw projections. Keep the first two rounds short.
     fn message(&self, l: &Layer, t: usize, k: usize, eq: &[E]) -> [E; 3] {
         let cols = (D >> k).max(1);
-        let mut msg = [E::zero(); 3];
+        let mut msg = self.window.as_ref().map_or([E::zero(); 3], EnergyWindow::message);
         if !self.head_mix.is_empty() {
             channel_product(&mut msg, &self.head_mix, &self.trig);
         }
         for (j, f) in self.forms[..self.active_planes()].iter().enumerate() {
+            if self.window.is_some() && j < Y {
+                continue;
+            }
             if !self.head_mix.is_empty() && (Y..U).contains(&j) {
                 debug_assert_eq!(f.folded.len(), cols * f.lin.len());
                 for (x, w) in f.folded.chunks_exact(cols).zip(&f.lin) {
@@ -518,8 +523,17 @@ impl Book {
     }
     fn advance(&mut self, l: &Layer, t: usize, k: usize, eq: &[E], p: E) {
         let active = self.active_planes();
+        let restore = if k == 2 && self.window.is_some() {
+            eq.iter().copied().map(coordinates).collect::<Vec<_>>()
+        } else {
+            vec![]
+        };
         for (j, f) in self.forms[..active].iter_mut().enumerate() {
-            if !f.folded.is_empty() {
+            if self.window.is_some() && j < Y {
+                if k == 2 {
+                    f.folded = restore_eight(&l.full(t, j), &restore);
+                }
+            } else if !f.folded.is_empty() {
                 fold(&mut f.folded, p);
             } else if !l.words.is_empty() && k == if t >= 1024 { 2 } else { 0 } {
                 f.folded = l
@@ -534,6 +548,11 @@ impl Book {
             if k >= 7 && !f.square.is_empty() {
                 fold(&mut f.square, p)
             }
+        }
+        if k == 2 {
+            self.window = None;
+        } else if let Some(window) = &mut self.window {
+            window.bind(p);
         }
         for f in &mut self.packed {
             f.base.advance(p)
@@ -594,6 +613,16 @@ pub(super) fn finish(ch: &mut impl ProofChannel, q: &Context, mut books: Vec<Boo
             .try_for_each(|(b, l)| b.project_channels(l, t))?;
     }
     let channel_ns = channels.elapsed().as_nanos();
+    if prover && q.d.grouped {
+        let start = Instant::now();
+        books
+            .par_iter_mut()
+            .zip(&q.layers)
+            .try_for_each(|(b, l)| b.project_energy(l, t))?;
+        if std::env::var_os("AKITA_PHASES").is_some() {
+            eprintln!("qa window {}", start.elapsed().as_nanos());
+        }
+    }
     if prover && q.d.grouped && std::env::var_os("AKITA_PHASES").is_some() {
         let terms: usize = books.iter().flat_map(|b| &b.forms[Y..U]).map(|f| f.lin.len()).sum();
         eprintln!("qa terms {terms}");
@@ -622,10 +651,14 @@ pub(super) fn finish(ch: &mut impl ProofChannel, q: &Context, mut books: Vec<Boo
         if k <= 2 {
             eq = sc::equality(&pt)
         }
+        let bind = Instant::now();
         books
             .par_iter_mut()
             .zip(&q.layers)
             .for_each(|(b, l)| b.advance(l, t, k, &eq, p));
+        if prover && q.d.grouped && k == 2 && std::env::var_os("AKITA_PHASES").is_some() {
+            eprintln!("qa third {}", bind.elapsed().as_nanos());
+        }
         if prover && k < 8 {
             columns::footprint("qa_round", k);
         }

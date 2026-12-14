@@ -26,30 +26,6 @@ impl KeyRow {
     }
 }
 
-type WidePair = [i128; 2];
-
-fn accumulate(s: &mut WidePair, x: [u64; 2], d: i64) {
-    s[0] += i128::from(x[0]) * i128::from(d);
-    s[1] += i128::from(x[1]) * i128::from(d);
-}
-
-// F0781–F0783 and F0789–F0790. The key pairs stay below 2^105
-// and longer dots with 16-bit words stay below 2^96.
-// The first reduction puts the magnitude inside the low-digit bound.
-fn finish_wide(v: WidePair) -> E {
-    let [a, b] = v.map(|x| {
-        let n = x.unsigned_abs();
-        debug_assert!(n < 1u128 << 105);
-        let y = low::reduce(u128::from(n as u64) + 59 * (n >> 64));
-        if x < 0 {
-            -y
-        } else {
-            y
-        }
-    });
-    E::new(a, b)
-}
-
 impl<'a> KeyPair<'a> {
     pub(super) fn new(t: usize, z: E, layers: &'a [Layer], w: &'a [Weighted]) -> Self {
         Self { t, z, layers, w }
@@ -185,7 +161,7 @@ mod key_tests {
     fn signed_limit() {
         let p = (1i128 << 64) - 59;
         let n = 1i128 << 105;
-        for i in [0, 1, p - 1, p, p + 1, 1 << 80, n - 1] {
+        for i in [0, 1, p - 1, p, p + 1, 1 << 80, n - 1, 1 << 125, i128::MAX] {
             let x = F::from_u64((i % p) as u64);
             assert_eq!(finish_wide([i, -i]), E::new(x, -x));
         }

@@ -1,10 +1,6 @@
 // I0159. Each quotient plane has exactly two linear coefficients.
 // Only the first two quotient slots carry tables during the rounds.
 // Restore the individual values, in order, before sending any of them.
-fn coordinates(x: E) -> [u64; 2] {
-    x.coeffs.map(|v| v.to_canonical_u64())
-}
-
 impl Book {
     fn active_planes(&self) -> usize {
         if self.projected {

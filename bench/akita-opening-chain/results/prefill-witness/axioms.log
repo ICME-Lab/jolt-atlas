@@ -1,0 +1,8 @@
+'Akita.PrefillWitness.unique' depends on axioms: [propext, Quot.sound]
+'Akita.PrefillWitness.active' depends on axioms: [propext, Quot.sound]
+'Akita.PrefillWitness.strict' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrefillWitness.first' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrefillWitness.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrefillWitness.slacks' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrefillWitness.pair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrefillWitness.costs' does not depend on any axioms

@@ -305,3 +305,15 @@ python3 "$here/state-words.py" "$work/before" "$work/after" "$work/after-data"
 [The comparison](../../results/state-words/storage.csv) counts 57·3·1,024·T coefficients. Before this change each cost six bytes across both allocations, then two bytes. Both versions also have high corrections, gains, scales, folded tables, setup and other live data. The state preparation sample follows generation of all stages. The inputs sample follows construction of the ordered sources, immediately before commitment. The opening sample follows the first joint opening for weights and digits. The forms sample follows the state reduction. The first two columns after the logical storage identify the intervals of the last increases, as in the channel experiment. All the per-phase footprint fields are live bytes at the recorded boundary. The process peak may be larger.
 
 [Replay](../../results/state-words/replay.log) uses the prior standalone verifier without Metal or weights. [The phase comparison](../../results/state-words/paired.csv) also checks every public artifact against the earlier run and the grouped archive hashes.
+
+## Repeat the three-round energy window
+
+[The first three quadratic messages](../../../../research/intents/I0162-energy-window.md) now use 8 by 8 matrices over the same field and restore the ordinary per-row tables after those challenges. [The Lean results](../../../../research/Akita/EnergyWindow.lean) include signed accumulator limits. The [tests](../../results/energy-window/tests.log) exercise the signed extrema together with the previous dense equations.
+
+Use the [two-build procedure](#repeat-the-projected-key-fold) with revision `311f055c0` as the reference, the three-round implementation for the new build and `AKITA_HOLD=full` on both.
+
+```sh
+python3 "$here/windows.py" "$work/after" "$work/after-data"
+```
+
+[The table](../../results/energy-window/windows.csv) counts the 36 unique scalar products per block of eight and two weighted coordinates per coefficient, row and energy plane. This excludes the separate linear terms, contractions of the small matrices, restoration and later rounds. The logical byte counts cover the first live table of quadratic planes, excluding capacity, original inputs and linear terms outside the residual triple. At T=1,024 the old Q/K implementation already used three raw rounds. At T=64 and 256 it stored the result of one. `state_window_ns` and `state_reload_ns` are inside `new_forms_ns`. `qa_window_ns` and `qa_third_ns` are inside `new_reads_ns`. The third-round time includes other bindings in the same loop. Never add these subclocks to the inclusive clocks. The [phase comparison](../../results/energy-window/paired.csv) checks identical public files. [Independent replay](../../results/energy-window/replay.log) uses the earlier standalone verifier without model weights or Metal.

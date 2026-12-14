@@ -87,3 +87,4 @@ import Akita.Winner
 import Akita.RootInterval
 import Akita.TreeEndpoints
 import Akita.WeightedRound
+import Akita.EmbeddingLink

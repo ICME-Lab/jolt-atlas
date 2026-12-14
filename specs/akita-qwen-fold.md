@@ -129,6 +129,7 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [Tree endpoint reuse](../research/intents/I0152-tree-endpoints.md) should preserve every challenge, message and opening in both trees, cover zero equality coordinates and measure prover work with identical inputs.
 - [x] [Shared attention storage](../research/intents/I0153-shared-words.md) should retain the same low words for the application and Akita, cover centered reach and lifetime, and distinguish copy counts from measured process peaks.
 - [ ] [Weighted tree rounds](../research/intents/I0154-weighted-rounds.md) should bind both transcripts independently, agree with the reference equality functional at every coordinate and count the unmasked endpoint savings separately.
+- [ ] [Shared embedding projection](../research/intents/I0155-embedding-link.md) should replace the public input rows with one value attached to both the existing row-first and residual checks, cover padding and repeat verification without the model matrices.
 
 ### Testing Strategy
 

@@ -73,6 +73,7 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0152](intents/I0152-tree-endpoints.md) checks which endpoint sums can be carried across scalar and fraction tree layers.
 - [I0153](intents/I0153-shared-words.md) compares the signed source for Akita with the words needed by the attention reduction and retained model projections.
 - [I0154](intents/I0154-weighted-rounds.md) uses FlashProve’s equality rounds and the preceding unmasked pair to reduce tree communication.
+- [I0155](intents/I0155-embedding-link.md) binds the first residual and the tied vocabulary to a single evaluation with tags for every padded position.
 
 ## Following an idea
 

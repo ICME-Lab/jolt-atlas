@@ -1,6 +1,6 @@
 # Akita 研究環境
 
-[記述規則](AGENTS.md)に従い、研究の着想は [intents/](intents/) に、Lean で証明した定理は [Akita/](Akita/) に置く。[以前の24案](../bench/akita-opening-chain/akita-ideas.md)は検討用のメモで、ID は割り当てていない。
+[記述規則](AGENTS.md)に従い、研究の着想は [intents/](intents/) に、Lean で証明した定理は [Akita/](Akita/) に置く。[研究の起点](intents/I001-goal.md)から、Akita、推論、両者の統合、全体評価の問いに分ける。本文の「検討案」は[以前の24案](../bench/akita-opening-chain/akita-ideas.md)と追加の9案を指す。番号は Intent ID とは独立しており、採用の決定は含まない。
 
 ## 使い始める
 

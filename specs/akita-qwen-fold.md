@@ -73,7 +73,11 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [位置の重みとゲートの分割](../research/intents/I123-panels.md)が全体の等式を保つ条件、境界をまたぐ相殺の反例と表の必要数を示す。
 - [x] [長い因果列](../research/intents/I124-prefill.md)で位置と重みの共有を保ち、実モデルの全層と複数出力を独立に検証する。実測とサイズからの推定を分ける。
 
-- [ ] [整数 Attention](../research/intents/I125-exact-attention.md)で、丸めを変えずに省ける項と GPU 上での費用、独立した検証器での費用を調べる。
+- [x] [整数 Attention](../research/intents/I125-exact-attention.md)で、丸めを変えずに省ける項と GPU 上での費用、独立した検証器での費用を調べる。
+
+- [ ] [2次拡大体で平方を使う範囲検査と4桁のゲート表](../research/intents/I126-square-charts.md)を同一証明上で比較し、時間と追加領域の両方を測る。
+
+- [ ] [1,001個の連続予測](../research/intents/I127-long-reply.md)を全語彙で検証する。固定長の主張と終了を含む主張を分けて拘束し、実際の表、計算量とメモリを照合する。
 
 ### Testing Strategy
 

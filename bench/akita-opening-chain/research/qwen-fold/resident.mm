@@ -467,3 +467,52 @@ extern "C" int gate_grid(const uint8_t *source, size_t len, const uint8_t *const
         }
     }
 }
+
+extern "C" int integer_attention(const uint8_t *src, size_t len, const int32_t *q,
+                                 const int32_t *k, const int32_t *v, const int32_t *exp,
+                                 const int32_t *small, const int32_t *vmax, int32_t *out,
+                                 uint32_t rows, uint32_t wide) {
+    static mutex serial;
+    lock_guard<mutex> hold(serial);
+    static id<MTLCommandQueue> queue;
+    static Pipeline att;
+    @autoreleasepool {
+        try {
+            if (!rows || rows>1024) throw runtime_error("integer attention length");
+            if (!queue) {
+                if (!dev) dev=MTLCreateSystemDefaultDevice();
+                if (!dev || !dev.hasUnifiedMemory) throw runtime_error("unified Metal device required");
+                auto text = [[NSString alloc] initWithBytes:src length:len encoding:NSUTF8StringEncoding];
+                NSError *err=nil;
+                auto lib = [dev newLibraryWithSource:text options:nil error:&err];
+                if (!lib) throw runtime_error(err.localizedDescription.UTF8String);
+                att = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"integer_prefix"]
+                                                        error:&err];
+                if (!att) throw runtime_error(err.localizedDescription.UTF8String);
+                if (att.threadExecutionWidth!=32 || att.maxTotalThreadsPerThreadgroup<128)
+                    throw runtime_error("attention pipeline width");
+                queue=[dev newCommandQueue];
+                if (!queue) throw runtime_error("attention queue");
+            }
+            auto copy = [](const int32_t *data, uint count) {
+                auto b=buffer(count*sizeof(int32_t));
+                memcpy(b.contents,data,b.length);
+                return b;
+            };
+            auto result=buffer(rows*2048*sizeof(int32_t));
+            auto cmd=[queue commandBuffer];
+            if (!cmd) throw runtime_error("attention command");
+            launch(cmd,att,@[copy(q,rows*2048),copy(k,rows*1024),copy(v,rows*1024),copy(exp,4096),
+                   copy(small,rows*16),copy(vmax,8),result],rows*2048,{wide,rows,0,0});
+            [cmd commit];
+            [cmd waitUntilCompleted];
+            if (cmd.status!=MTLCommandBufferStatusCompleted)
+                throw runtime_error("integer attention dispatch failed");
+            memcpy(out,result.contents,result.length);
+            return 0;
+        } catch(const exception &error) {
+            fprintf(stderr,"integer attention: %s\n",error.what());
+            return -1;
+        }
+    }
+}

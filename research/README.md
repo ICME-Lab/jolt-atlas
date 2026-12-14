@@ -44,3 +44,5 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [行を固定した後に同じ入力を共有する重みの検査](intents/I119-weight-basis.md)の限界から [Akita 開示内部の費用](intents/I120-opening.md)を調べた。[入力と開示で異なる桁幅を使う条件](intents/I121-opening-basis.md)と[登録を変えて比較する方法](intents/I122-new-registration.md)を分けた。
 - [1件の長い因果列に対するゲートの分割](intents/I123-panels.md)で、[重みの検査を一定回数に保つ証明](intents/I124-prefill.md)を調べる。
 - [整数の指数表が0になる位置と正確な Attention](intents/I125-exact-attention.md)を、同じ入力の証明側と検証側で比較する。
+- [桁の範囲検査を平方に変える条件と、最初の乱数に依存するゲート表の共有](intents/I126-square-charts.md)を24ラウンドの証明を保って試す。
+- [長い出力を全語彙で逐次照合する費用](intents/I127-long-reply.md)を処理位置数が同じ短い出力と比較する。

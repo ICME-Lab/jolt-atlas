@@ -2,6 +2,8 @@
 //! The verifier selects the public request and a model registration.
 #[path = "aligned.rs"]
 mod aligned;
+#[path = "attention.rs"]
+mod attention;
 #[path = "basis.rs"]
 mod basis;
 #[path = "columns.rs"]
@@ -661,7 +663,11 @@ fn inputs<const L: usize, const C: usize>(
         }
         let x = weighted(&norm(&hidden, &gi)?, &b, K);
         selector.input(&mut xp, l * TILES, &x, &tags[l * 12..l * 12 + 4]);
-        let att = weighted(&attention(&y, &gq, &gk, &trig, &exp)?, &b, 2 * K);
+        let mut timer = columns::Clock::start();
+        let data = attention::replay(&y, &gq, &gk, &trig, &exp)?;
+        timer.step("attention", l);
+        let att = weighted(&data, &b, 2 * K);
+        drop(data);
         for t in 0..2 {
             selector.input(
                 &mut xp,

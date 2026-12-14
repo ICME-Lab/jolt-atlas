@@ -442,3 +442,4 @@ Independent portable replay verified all 3, including 24 file digests, with two 
 54-position schedule accepted both original shorter cases with byte-identical hints and weight anchor, including unused panels.
 54-position verifier rejected 194 mutations. The fresh control matched, then the prover rejected changes to two low digits, a sign, a top pair and both kinds of unused space.
 I125 attention counts instrumentation preserved all three packed inputs and hints byte for byte.
+I125 all 27 stock, host and Metal attention proofs matched all four original packet files. All 27 public-only verification processes passed. Forced 64-bit and dynamic checks matched all 28 layers. Linked device and host tests passed for extreme and tied values.

@@ -499,3 +499,15 @@ python3 "$here/panel-changes.py" "$gpu" "$tmp/p54"
 ```
 
 AKITA_PANELS は計画の最大位置数。省略時は従来の27位置。許される応答長はそれぞれ24、96、128で、勝者の差の桁数など別の範囲条件も残る。各パネルの上限に合わせて領域を取る。登録済みの各計画とモデルは指紋を固定しており、同じ重みでも別の計画と混ぜられない。
+
+## 整数 Attention
+
+[I125](../../../../research/intents/I125-exact-attention.md) は証明の内容を変えずに、公開された値から整数 Attention を計算する。AKITA_ATTN は省略時 stock。host は可変幅の並列 CPU、metal は Metal、host-wide と wide はそれぞれ強制64ビット。check は元の計算と新しい計算を比較する。検証器は証明者とは別の方法を選べる。メモリの小さい検証器は portable ビルドで host を使える。
+
+```sh
+(cd "$tmp/p1024" && AKITA_PANELS=1024 AKITA_ATTN=check "$gpu" verify six request)
+(cd "$tmp/p1024" && AKITA_PANELS=1024 AKITA_ATTN=host "$exe" verify six request)
+python3 "$here/attention-cost.py" "$gpu" "$exe" "$tmp/keys" "$tmp" "$tmp/attention-times.csv" 1024 216 54
+```
+
+各 p ディレクトリには先の入力ファイルと証明の基準値が必要。各実行で証明を作り直す。基準の公開ファイルを一時ディレクトリに複写し、再計算した証明のバイト列を照合する。検証はそのディレクトリで別プロセスとして行う。Attention は inputs の内数。inputs、2個の prefix、digits、gate、advance は application の内数。CPU の準備、検証専用処理など全てを区間に分けた表ではない。各層の整数上限を調べるには trace.py の引数に --attention-counts を加え、標準エラーの attention 行を用いる。

@@ -28,3 +28,7 @@ These equations require no division by a coordinate or by a prefix weight. When 
 ## Scope
 
 Each mixed difference has magnitude at most 131070. Use signed products and reduce only after the weighted sums. Check the signed accumulation bound, the shifted second-round difference, the mixed leading term, both restored columns and equality at 0 and 1. Measure the full roots-to-leaves tree including the restoration. Preserve both the unweighted reference and the weighted verifier. The LogUp fractions carry a different numerator and are out of scope here.
+
+## Result
+
+[F0829 through F0840](../Akita/ProductLeaves.lean) give the identities and bounds. The [eight paired requests](../observations/O0028-product-leaves.md) retain the original verifier and saved examples. These reductions improve host time in the long cases. The change does not address the size of the normalization labels or reduce the full-process peak reliably.

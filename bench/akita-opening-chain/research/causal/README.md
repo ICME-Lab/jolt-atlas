@@ -348,3 +348,15 @@ print(xs[0])') &&
 ```
 
 The active GPU tests check real and padded rows, mirrored writes, the exact maximum representable gap, rejection beyond the gap and slack bounds, tied maxima and the wide integer fallback. [PrefillWitness](../../../../research/Akita/PrefillWitness.lean) covers the corresponding algebra. It does not formalize the Metal execution model.
+
+## Repeat the delayed range shifts
+
+Follow the [projected key fold comparison](#repeat-the-projected-key-fold) with revision `b92c1f8dc` as the reference, `grouped` and `AKITA_HOLD=full` in both builds. Keep all eight cases. After `repeat.py`, run
+
+```sh
+python3 "$here/leaves.py" "$work/after" "$work/after-data"
+```
+
+[The leaf totals](../../results/product-leaves/leaves.csv) count one tree per logged bottom reduction, including the two virtual interval distances. Each block of eight consecutive unsigned words contributes nine signed statistics to the suffix reduction. The first two messages use these statistics and the endpoints inherited from the previous layer. A second pass computes the quarter-size extension table from both challenges. [ProductLeaves](../../../../research/Akita/ProductLeaves.lean) gives the identities. The grid and restore clocks are contained in the combined state-tree and attention-range clocks. Internal layers of the product trees and the separate fraction proofs still run. The avoided writes column counts the extension entries of a first fold over all trees. It excludes reads, temporary sums, allocator behavior and physical traffic.
+
+[The paired comparison](../../results/product-leaves/paired.csv) checks all 16 files. The [plain verifier replay](../../results/product-leaves/replay.log) uses the same packet archive as the grouped reference. The [ordinary tests](../../results/product-leaves/tests.log) compare the restored table and transcript to a direct calculation.

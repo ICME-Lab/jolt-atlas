@@ -83,6 +83,7 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0162](intents/I0162-energy-window.md) uses a weighted matrix of products to delay binding both Q/K and residual channel variables.
 - [I0163](intents/I0163-prefill-witness.md) checks whether the causal prefill itself can supply the exact shared attention witness.
 - [I0164](intents/I0164-product-leaves.md) delays the shift of the 16-bit leaves through two weighted product rounds.
+- [I0165](intents/I0165-norm-rows.md) asks whether committed state rows can replace the public query and key normalization labels.
 
 ## Following an idea
 

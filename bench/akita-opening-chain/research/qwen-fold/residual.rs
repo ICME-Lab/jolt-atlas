@@ -700,6 +700,7 @@ fn plus<const M: usize>(a: [E; M], b: [E; M]) -> [E; M] {
     std::array::from_fn(|k| a[k] + b[k])
 }
 include!("endpoints.inc");
+include!("leaves.inc");
 
 struct End {
     claim: E,
@@ -747,7 +748,21 @@ fn product_tree(
         let mut v = layers.pop().unwrap_or_default();
         let mut y = vec![];
         let mut prefix = E::one();
-        for k in 0..depth {
+        if weighted && depth + 1 == n && depth >= 2 {
+            if let Some(words) = leaves {
+                let begin = Instant::now();
+                let grid = LeafGrid::new(words, &x[2..], z);
+                let r = grid.first(last, x[1]).round(ch, stage, 0, true, x[0], Some(last), &mut parent)?;
+                let t = grid.second(r).round(ch, stage, 1, true, x[1], None, &mut parent)?;
+                let ready = begin.elapsed().as_nanos();
+                v = restore_pairs(words, r, t, z);
+                if std::env::var_os("AKITA_PHASES").is_some() {
+                    eprintln!("range leaves {} grid {} restore {}", words.len(), ready, begin.elapsed().as_nanos() - ready);
+                }
+                y.extend([r, t]);
+            }
+        }
+        for k in y.len()..depth {
             let raw = (k == 0 && depth + 1 == n).then_some(leaves).flatten();
             let prior = (k == 0).then_some(last);
             let msg = if let Some(words) = raw {

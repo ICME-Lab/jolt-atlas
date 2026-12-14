@@ -22,7 +22,7 @@ def inspect(root, out, names):
     with (out / "residual.csv").open("w") as f:
         wr = csv.writer(f, lineterminator="\n")
         wr.writerow(
-            "case,T,R,step,bytes,Xmax,Xhigh,Xhmax,Ymax,Yhigh,Yhmax,Gmax,Smax,Hmin,Hmax,Qmax,XQmax,XGQmax,slackmax,ties".split(
+            "case,T,R,step,bytes,Xmax,Xhigh,Xhmax,Ymax,Yhigh,Yhmax,Gmax,Smax,Hmin,Hmax,Qmax,XQmax,XGQmax,slackmax,ties,maxHdiff,over127".split(
                 ","
             )
         )
@@ -37,6 +37,7 @@ def inspect(root, out, names):
             data = np.memmap(src / "hints", mode="r", dtype="<i2")
             x = data[: t * 1024].astype(np.int64).reshape(t, 1024)
             data = data[t * 1024 :]
+            prev = np.zeros_like(x)
             for step in range(57):
                 if step < 56:
                     if step % 2 == 0:
@@ -66,6 +67,9 @@ def inspect(root, out, names):
                     and a.max() < 65536
                 )
                 assert max(abs(x).max(), abs(y).max()) < (1 << 23)
+                high = (x - x.astype(np.int16)) >> 16
+                gap = abs(high - prev)
+                prev = high
                 wr.writerow(
                     [
                         name,
@@ -86,6 +90,8 @@ def inspect(root, out, names):
                         abs(mult).max(),
                         slack.max(),
                         (rem == 0).sum(),
+                        gap.max(),
+                        (gap > 127).sum(),
                     ]
                 )
                 if step < 56:

@@ -65,6 +65,7 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [最大値との差の商と仮想的な余り](intents/I0144-quotient.md)で検証者から二次の負担を取り除く条件を調べる。
 - [全スコアを検証者が作らない1ヘッドの証明](intents/I0145-head-check.md)を、実際の整数入力と丸めを含めて調べる。
 - [I0146](intents/I0146-residual.md) は残差更新の差と正規化を同じ短い状態から検証する。
+- [I0147](intents/I0147-residual-product.md) は57段の上位補正と分離した係数から残差を1開示にまとめる。
 
 ## 着想をたどる
 

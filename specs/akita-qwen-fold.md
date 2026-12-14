@@ -117,7 +117,9 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 
 - [x] For [the H100 comparison](../research/intents/I0142-roomy.md), pair eight batches of two exact 49-response statements on the public model, cross-check the GPU output and independently verify both sides. Count all per-request files and separate cold start from throughput.
 
-- [ ] [残差更新と正規化](../research/intents/I0146-residual.md)の整数への復元条件を証明し、公開値と追加の証人、検証の演算数を既存モデルで調べる。
+- [x] [残差更新と正規化](../research/intents/I0146-residual.md)の整数への復元条件を証明し、公開値と追加の証人、検証の演算数を既存モデルで調べる。
+
+- [ ] [57段の残差の照合](../research/intents/I0147-residual-product.md)で上位差の分布を測り、範囲の積と正規化を一つの Akita 開示へ帰着し、全推論の独立検証で計算・送受信の増減を比較する。
 
 ### Testing Strategy
 

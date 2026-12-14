@@ -1,0 +1,11 @@
+release 9e2bdd8ff5bf9c62f18263d7dac189b0400b260c
+resolved link=0 forms=17 shared=0
+source reader=1 owner=0 message=1 array=M6 oracle=8
+resolved link=1 forms=13 shared=1
+source reader=2 owner=0 message=2 array=M7 oracle=15
+resolved link=2 forms=17 shared=1
+source reader=3 owner=2 message=1 array=M6 oracle=23
+resolved link=3 forms=13 shared=1
+source reader=4 owner=2 message=2 array=M7 oracle=30
+resolved link=4 forms=13 shared=1
+YES

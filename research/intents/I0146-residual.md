@@ -6,6 +6,8 @@ keywords: [residual differences, normalization, integer rounding, sum of squares
 
 # Can residual differences eliminate both verifier normalization across all layers and two public projections?
 
+Both residual differences are explicit in the O and D keys of [FlashProve §11.2](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L599-L618). For k≤16 the [h=0 rounding form](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L379-L385) needs no stored remainder. The specific question here concerns exact Q10 normalization, sparse high parts and the cost of replacing public values in the Akita proof.
+
 Under the [existing costs](I0143-traffic.md), O and down take about 118 MB at 1,024 positions. Each passes only to the next normalization immediately after addition. Check each as a difference from the preceding hidden state. We also want to avoid having the verifier compute every normalization.
 
 [Sable §5.2](https://arxiv.org/pdf/2611.14083#page=13) selects an exponent and mantissa, looks up the reciprocal square root and folds gain into adjacent weights. [Bits Under ZK-LLM §4](https://arxiv.org/pdf/2609.36437#page=7) discusses the effect of reciprocal square root table precision. Here we preserve the square root, order of multiplication by gain and rounding of the [original integer function](../../bench/akita-opening-chain/research/qwen-fold/block.rs). Check ranges with [LogUp-GKR](https://opencryptology.org/2023/1284). If the verifier may receive one value per row, a reciprocal square root proof becomes unnecessary.

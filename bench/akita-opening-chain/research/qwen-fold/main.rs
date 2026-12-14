@@ -72,6 +72,8 @@ impl<const B: u32> CommitmentConfig for Signed<B> {
             "atlas_qkv_b1"
         } else if B == 3 {
             "atlas_qkv_d3"
+        } else if B == 16 {
+            "atlas_state_s16"
         } else {
             "atlas_qkv_w12"
         }

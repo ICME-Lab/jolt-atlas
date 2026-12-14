@@ -119,7 +119,11 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 
 - [x] [残差更新と正規化](../research/intents/I0146-residual.md)の整数への復元条件を証明し、公開値と追加の証人、検証の演算数を既存モデルで調べる。
 
-- [ ] [57段の残差の照合](../research/intents/I0147-residual-product.md)で上位差の分布を測り、範囲の積と正規化を一つの Akita 開示へ帰着し、全推論の独立検証で計算・送受信の増減を比較する。
+- [x] [57段の残差の照合](../research/intents/I0147-residual-product.md)で上位差の分布を測り、範囲の積と正規化を一つの Akita 開示へ帰着し、全推論の独立検証で計算・送受信の増減を比較する。
+
+- [x] [FlashProve の共有表](../research/intents/I0148-existing-qa.md)に関する既存の式、Lean の前提、実証明の二つの読み手の係数を照合し、Akita 向けに残る検査を区別する。
+
+- [ ] [Shared causal reads](../research/intents/I0149-causal-reads.md) should match the original Q10 tensors, cover every valid pair once, recover the original key and value reads and count prover storage and verifier work.
 
 ### Testing Strategy
 

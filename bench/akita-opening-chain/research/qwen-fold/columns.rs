@@ -607,6 +607,9 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
     let width = kind.width();
     let total = NW + width;
     let action = std::env::args().nth(1).ok_or("missing action")?;
+    if action == "states" {
+        return residual::plans();
+    }
     if action == "panels" {
         return panels();
     }
@@ -642,19 +645,25 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
     if action == "verify" {
         let req = fs::read(std::env::args().nth(3).ok_or("public request")?)?;
         let bits = fs::read("bits")?;
-        let hints = fs::read("hints")?;
+        let mut hints = fs::read("hints")?;
+        let dir = std::path::Path::new(".");
+        let mut state = residual::State::begin(kind, &model, &req, &mut hints, dir, false)?;
         let red = fs::read("reduction")?;
         let proof = fs::read("opening")?;
         let wg = parse(*mp, &anchor)?;
         let dg = parse(*dp, &bits)?;
-        let bind = digest(&[tag, &cat, &model, &anchor, &req, &hints, &bits]);
+        let bind = residual::bind(digest(&[tag, &cat, &model, &anchor, &req, &hints, &bits]), &state);
         #[cfg(feature = "audit")]
         akita_transcript::clear_thread_events();
         let mut ch = new_verifier_channel(tag, &red);
-        let ends = reduce_all(&mut ch, &bind, &model, &req, &hints, kind, None)?;
+        let ends = if let Some(s) = state.as_mut() {
+            reduce_layout::<21, 8>(&mut ch, &bind, &model, &req, &hints, kind, None, Some(s))?
+        } else {
+            reduce_all(&mut ch, &bind, &model, &req, &hints, kind, None)?
+        };
         ch.check_eof()?;
         #[cfg(feature = "audit")]
-        if prefix() {
+        if prefix() && state.is_none() {
             audit_prefix(red.len())?;
         }
         let domain = digest(&[tag, &bind, &red]);
@@ -671,6 +680,9 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             Ok(())
         };
         verify(&ends)?;
+        if let Some(s) = &state {
+            s.verify(dir, &domain)?
+        }
         if std::env::var_os("AKITA_CHECK_ORDER").is_some() {
             for i in [0, NW] {
                 let mut bad = ends.clone();
@@ -695,7 +707,12 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         } else {
             println!("verified first generated stop 151645");
         }
-        println!("accepted {} greedy prediction(s), {BODY} layers, {VOCAB} candidates each, {total} evaluations in two Akita groups",u32::from_le_bytes(req[4..8].try_into()?));
+        let extra = if state.is_some() {
+            " plus one residual group"
+        } else {
+            ""
+        };
+        println!("accepted {} greedy prediction(s), {BODY} layers, {VOCAB} candidates each, {total} evaluations in two Akita groups{extra}",u32::from_le_bytes(req[4..8].try_into()?));
         return Ok(());
     }
     let infer = action == "infer";
@@ -757,7 +774,7 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
     for (job, (dir, path)) in first.chain(rest).enumerate() {
         let req = fs::read(path)?;
         clock.step("request", job);
-        let (cells, hints, retained) = if infer {
+        let (cells, mut hints, retained) = if infer {
             #[cfg(feature = "metal")]
             {
                 let store = cache
@@ -814,26 +831,27 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             eprintln!("packed inner stock comparison true");
             clock.step("inner_control", job);
         }
-        let bind = digest(&[tag, &cat, &model, &anchor, &req, &hints, &bits]);
+        if !(infer || stream) && std::env::var("AKITA_STATE").as_deref() == Ok("1") {
+            return Err("residual prover needs fresh infer or stream".into());
+        }
+        let mut state = residual::State::begin(kind, &model, &req, &mut hints, &dir, true)?;
+        let bind = residual::bind(digest(&[tag, &cat, &model, &anchor, &req, &hints, &bits]), &state);
         let mut ch = new_prover_channel(tag);
         clock.step("bind", job);
-        let ends = reduce_all(
-            &mut ch,
-            &bind,
-            &model,
-            &req,
-            &hints,
-            kind,
-            Some(Raw {
-                retained,
-                ready: true,
-                cells: &cells,
-                cache: cache.as_deref(),
-                shared: None,
-                offset: 0,
-                retain: &mut |_, _| Err("unexpected repeated load".into()),
-            }),
-        )?;
+        let raw = Some(Raw {
+            retained,
+            ready: true,
+            cells: &cells,
+            cache: cache.as_deref(),
+            shared: None,
+            offset: 0,
+            retain: &mut |_, _| Err("unexpected repeated load".into()),
+        });
+        let ends = if let Some(s) = state.as_mut() {
+            reduce_layout::<21, 8>(&mut ch, &bind, &model, &req, &hints, kind, raw, Some(s))?
+        } else {
+            reduce_all(&mut ch, &bind, &model, &req, &hints, kind, raw)?
+        };
         clock.step("application", job);
         let red = ch.narg_string().to_vec();
         let domain = digest(&[tag, &bind, &red]);
@@ -854,13 +872,19 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             c.finish()?;
         }
         clock.step("opening", job);
+        drop(cells);
+        let extra = if let Some(s) = state.as_mut() {
+            s.prove(&dir, &domain)?
+        } else {
+            0
+        };
         if stream || infer {
             fs::write(dir.join("hints"), &hints)?;
         }
         fs::write(dir.join("bits"), &bits)?;
         fs::write(dir.join("reduction"), &red)?;
         fs::write(dir.join("opening"), &pcs)?;
-        let body = bits.len() + red.len() + pcs.len();
+        let body = bits.len() + red.len() + pcs.len() + extra;
         println!(
             "commitment {} reduction {} opening {} core {body} bridges {} proof bytes {}",
             bits.len(),
@@ -869,7 +893,6 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             hints.len(),
             body + hints.len()
         );
-        drop(cells);
         drop(hints);
         clock.step("write", job);
     }

@@ -1,0 +1,56 @@
+name,case,result,reason
+original,control,accepted,
+encoding,old-mode,rejected,"""truncated bridge"""
+state,flip_0,rejected,"""histogram total"""
+state,flip_179050,rejected,"""histogram total"""
+state,flip_358099,rejected,"""terminal identity"""
+state,short,rejected,"""commit length"""
+state,long,rejected,"""commit length"""
+state,swap,rejected,"""terminal identity"""
+state,absent,rejected,"Os { code: 2, kind: NotFound, message: ""No such file or directory"" }"
+products,flip_0,rejected,"""incorrect product reduction"""
+products,flip_227848,rejected,"""incorrect product reduction"""
+products,flip_455695,rejected,"""residual terminal equation"""
+products,short,rejected,InvalidProof
+products,long,rejected,VerificationError
+products,swap,rejected,"""incorrect product reduction"""
+products,absent,rejected,"Os { code: 2, kind: NotFound, message: ""No such file or directory"" }"
+state-opening,flip_0,rejected,InvalidProof
+state-opening,flip_37297,rejected,InvalidProof
+state-opening,flip_74593,rejected,InvalidProof
+state-opening,short,rejected,InvalidProof
+state-opening,long,rejected,InvalidProof
+state-opening,swap,rejected,InvalidProof
+state-opening,absent,rejected,"Os { code: 2, kind: NotFound, message: ""No such file or directory"" }"
+reduction,flip_0,rejected,"""terminal identity"""
+reduction,flip_6384,rejected,"""terminal identity"""
+reduction,flip_12767,rejected,"""terminal identity"""
+reduction,short,rejected,InvalidProof
+reduction,long,rejected,VerificationError
+reduction,swap,rejected,"""terminal identity"""
+reduction,absent,rejected,"Os { code: 2, kind: NotFound, message: ""No such file or directory"" }"
+opening,flip_0,rejected,InvalidProof
+opening,flip_37554,rejected,InvalidProof
+opening,flip_75108,rejected,InvalidProof
+opening,short,rejected,InvalidProof
+opening,long,rejected,InvalidProof
+opening,swap,rejected,InvalidProof
+opening,absent,rejected,"Os { code: 2, kind: NotFound, message: ""No such file or directory"" }"
+registered,flip,rejected,"""wrong model registration"""
+model,flip,rejected,"""wrong model registration"""
+request,flip,rejected,"""prompt boundary or ID"""
+hints,flip,rejected,"""terminal identity"""
+bits,flip,rejected,"""terminal identity"""
+joint.akita,flip,rejected,"""wrong model registration"""
+state-16.akita,flip,rejected,"""residual catalog pin"""
+state,preserve-count,rejected,"""terminal identity"""
+state,square,rejected,"""terminal identity"""
+state,square-cap,rejected,"""bad energy"""
+state,zero,rejected,"""noncanonical high entry"""
+state,large,rejected,"""noncanonical high entry"""
+state,duplicate,rejected,"""noncanonical high entry"""
+state,outside,rejected,"""noncanonical high entry"""
+state,commit,rejected,"""terminal identity"""
+products,terminal,rejected,"""residual input not tied to embedding"""
+products,tree-leaf,rejected,"""incorrect product reduction"""
+restored,control,accepted,

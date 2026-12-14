@@ -1,0 +1,904 @@
+use super::*;
+use rayon::prelude::*;
+use std::path::Path;
+use std::time::Instant;
+
+const STAGES: usize = 2 * BODY + 1;
+const GROUP: usize = 3 * STAGES;
+const H: i64 = 32768;
+const B: usize = 65536;
+const TAG: &[u8] = b"atlas/qwen3-q10/57-norm-product-residual/s16/v1";
+type Coef = Signed<16>;
+
+fn catalog_pin(cat: &[u8]) -> String {
+    digest(&[TAG, cat]).iter().map(|b| format!("{b:02x}")).collect()
+}
+pub(super) fn plans() -> Result<()> {
+    for n in [16, 18, 20] {
+        let request = GroupedGenerationRequest::new(PolynomialGroupLayout::new(n, GROUP), vec![]);
+        let key = request.key();
+        let def = policy_of::<Coef>(CHUNKS);
+        let mut policy = def;
+        policy.opening_basis_range = (3, 3);
+        let p = akita_planner::find_schedule(
+            &key,
+            Coef::committed_source_contract()?,
+            &request.source_contracts(),
+            &policy,
+            Coef::ring_challenge_config,
+        )?;
+        let profile = GroupCommitPhaseParams::try_from_params(key.final_group, &p.schedule.root.params)?;
+        let all = CommittedGroupBatchProfile {
+            final_group: profile,
+            precommitteds: key.precommitteds,
+        };
+        let cat = ValidatedScheduleCatalog::try_new(
+            Coef::schedule_family_name(),
+            [(all, p.schedule)],
+            &def,
+            Coef::ring_challenge_config,
+        )?;
+        let bytes = TrustedScheduleCatalog::<Coef>::new(cat, CHUNKS)?.to_artifact_bytes()?;
+        fs::write(format!("state-{n}.akita"), &bytes)?;
+        println!("{} {} {} {:?}", n, catalog_pin(&bytes), bytes.len(), profile.blocks());
+    }
+    Ok(())
+}
+
+// Low signed columns at the same point. The high part is public only at
+// exceptions, indexed in time-major order. A = (raw mod 2^24)/256 - 32768.
+type Row = [i32; 3];
+type Wires = [E; 3];
+
+fn el(i: i64) -> E {
+    ext(scalar(i))
+}
+fn signed(x: i32) -> i64 {
+    i64::from(x as i16)
+}
+fn word(x: i32) -> usize {
+    (signed(x) + H) as usize
+}
+fn hi(x: i32) -> i64 {
+    (i64::from(x) - signed(x)) >> 16
+}
+fn low_byte(x: i32, q: i64, g: i64) -> usize {
+    usize::from((x as u8).wrapping_mul(q as u8).wrapping_mul(g as u8)) << 8
+}
+fn val(c: u32) -> i64 {
+    i64::from(c as u8) - 128
+}
+fn idx(c: u32) -> usize {
+    (c >> 8) as usize
+}
+fn pop<const N: usize>(s: &mut &[u8]) -> Result<[u8; N]> {
+    let (b, t) = s.split_at_checked(N).ok_or("short residual data")?;
+    *s = t;
+    Ok(b.try_into()?)
+}
+fn bounded(path: &Path, max: u64) -> Result<Vec<u8>> {
+    if fs::metadata(path)?.len() > max {
+        return Err("residual file too large".into());
+    }
+    Ok(fs::read(path)?)
+}
+
+struct Step {
+    g: Vec<i64>,
+    s: Vec<i64>,
+    q: Vec<i64>,
+    high: [Vec<u32>; 2],
+    rows: Vec<Row>,
+}
+impl Step {
+    fn corrections(&self, axis: usize, c: &[E], t: &[E]) -> E {
+        self.high[axis].iter().fold(E::zero(), |a, &e| {
+            let j = idx(e);
+            a + el(val(e) << 16) * t[j / K] * c[j % K]
+        })
+    }
+    fn check_change(&self, prev: Option<&Step>) -> Result<()> {
+        if let Some(p) = prev {
+            let mut h = p.high[0].iter().copied().peekable();
+            for &j in &self.high[0] {
+                while h.peek().is_some_and(|&x| idx(x) < idx(j)) {
+                    h.next();
+                }
+                if let Some(i) = h.next_if(|&x| idx(x) == idx(j)) {
+                    if (val(i) - val(j)).unsigned_abs() > 127 {
+                        return Err("residual update bound".into());
+                    }
+                }
+            }
+        } else if !self.high[0].is_empty() {
+            return Err("high embedding".into());
+        }
+        Ok(())
+    }
+    fn scale(s: i64) -> Result<i64> {
+        if !(0..=1i64 << 56).contains(&s) {
+            return Err("bad energy".into());
+        }
+        let h = (4 * s + 4295).isqrt();
+        Ok(((1 << 31) + h) / (2 * h))
+    }
+    fn new(model: &[u8], j: usize) -> Result<Self> {
+        let pos = (j / 2) * 2304 + (j % 2) * 1280;
+        let g = take(&mut &model[pos * 4..], 4, K);
+        if g.iter().any(|x| x.unsigned_abs() > 1 << 18) {
+            return Err("gain interval".into());
+        }
+        Ok(Self {
+            g,
+            s: vec![],
+            q: vec![],
+            high: Default::default(),
+            rows: vec![],
+        })
+    }
+    fn generate(&mut self, x: &[i64], m: &mut [u32], wire: &mut Vec<u8>) -> Result<()> {
+        self.rows.reserve_exact(x.len());
+        for line in x.chunks_exact(K) {
+            let s = line.iter().map(|v| v * v).sum();
+            let q = Self::scale(s)?;
+            self.s.push(s);
+            self.q.push(q);
+            wire.extend_from_slice(&s.to_le_bytes());
+            for (&v, &g) in line.iter().zip(&self.g) {
+                let raw = v * q * g + (1 << 23);
+                let y = checked(raw >> 24, 24)?;
+                let a = ((raw >> 8) & 65535) - H;
+                let triple = [v as i32, y as i32, a as i32];
+                for (k, &val) in triple.iter().enumerate() {
+                    if !(-127..=127).contains(&hi(val)) {
+                        return Err("high state outside interval".into());
+                    }
+                    if hi(val) != 0 {
+                        self.high[k].push(((self.rows.len() as u32) << 8) | (hi(val) + 128) as u32)
+                    }
+                    m[word(val)] += 1;
+                }
+                m[((raw & 255) << 8) as usize] += 1;
+                self.rows.push(triple);
+            }
+        }
+        for h in &self.high {
+            wire.extend_from_slice(&(h.len() as u32).to_le_bytes());
+            for p in h {
+                wire.extend_from_slice(&p.to_le_bytes())
+            }
+        }
+        Ok(())
+    }
+    fn read(&mut self, v: &mut &[u8], height: usize) -> Result<()> {
+        for _ in 0..height {
+            let s = i64::from_le_bytes(pop(v)?);
+            self.q.push(Self::scale(s)?);
+            self.s.push(s)
+        }
+        for h in &mut self.high {
+            let n = u32::from_le_bytes(pop(v)?) as usize;
+            if n > height * K {
+                return Err("bad high count".into());
+            }
+            for _ in 0..n {
+                let z = u32::from_le_bytes(pop(v)?);
+                if val(z) == 0
+                    || val(z).unsigned_abs() > 127
+                    || idx(z) >= height * K
+                    || h.last().is_some_and(|&a| idx(a) >= idx(z))
+                {
+                    return Err("noncanonical high entry".into());
+                }
+                h.push(z)
+            }
+        }
+        Ok(())
+    }
+    fn projection(&self, axis: usize, b: &[E]) -> Vec<E> {
+        let mut r = vec![E::zero(); K];
+        for (line, &w) in self.rows.chunks_exact(K).zip(b) {
+            if w == E::zero() {
+                continue;
+            }
+            for (z, a) in r.iter_mut().zip(line) {
+                *z += el(i64::from(a[axis])) * w
+            }
+        }
+        r
+    }
+}
+
+struct Secret {
+    backend: CpuBackend<F, E>,
+    group: akita_cpu_backend::CommitOutput<F, E>,
+}
+pub(super) struct State {
+    bits: usize,
+    rows: usize,
+    start: usize,
+    embed: Vec<i16>,
+    layers: Vec<Step>,
+    hist: Vec<u32>,
+    side: Vec<u8>,
+    head: Vec<i64>,
+    weights: Vec<E>,
+    channel: Vec<E>,
+    time: Vec<E>,
+    column: Vec<E>,
+    delta: Vec<E>,
+    stamp: E,
+    ys: Vec<E>,
+    judge: AkitaCommitmentScheme<Coef>,
+    setup: akita_cpu_backend::AkitaProverSetup<F>,
+    com: Vec<u8>,
+    private: Option<Secret>,
+}
+
+fn schedule(n: usize) -> Result<AkitaCommitmentScheme<Coef>> {
+    let pin = match n {
+        16 => "0d8a5389b627ec057a377143e3680d641ce32b40eddbc18fc46df5dbc2329f8b",
+        18 => "4d70b06d6577440309a7f0b1e60eb930822daa865f4af2280122ab2583f5d32f",
+        20 => "4fa807c494577d6f92fbc1e018385271699105c9a816a970218b294e98ee7cf9",
+        _ => return Err("unsupported residual height".into()),
+    };
+    let bytes = bounded(Path::new(&format!("state-{n}.akita")), 1 << 18)?;
+    if catalog_pin(&bytes) != pin {
+        return Err("residual catalog pin".into());
+    }
+    Ok(AkitaCommitmentScheme::<Coef>::new(
+        TrustedScheduleCatalog::<Coef>::from_artifact_bytes(&bytes, CHUNKS)?,
+    ))
+}
+pub(super) fn bind(orig: [u8; 32], s: &Option<State>) -> [u8; 32] {
+    match s {
+        None => orig,
+        Some(p) => digest(&[TAG, &orig, &p.side]),
+    }
+}
+
+impl State {
+    // The public state file ends at the outer commitment. It precedes
+    // even the first embedding challenge of the weight proof.
+    pub(super) fn begin(
+        kind: Mode,
+        model: &[u8],
+        req: &[u8],
+        hints: &mut Vec<u8>,
+        dir: &Path,
+        prove: bool,
+    ) -> Result<Option<Self>> {
+        match std::env::var("AKITA_STATE").as_deref() {
+            Ok("1") => (),
+            Ok("0") | Err(std::env::VarError::NotPresent) => return Ok(None),
+            _ => return Err("AKITA_STATE must be 0 or 1".into()),
+        }
+        if kind != Mode::Six || !columns::long() {
+            return Err("use six with a panel family".into());
+        }
+        let height = columns::layout().positions.next_power_of_two();
+        let ids = statement(model, req, height, true)?;
+        let rows = ids[0] + ids[1] - 1;
+        if rows > height || hints.len() < 2 * rows * K {
+            return Err("residual size".into());
+        }
+        let start = ids[0] - 1;
+        let bits = (height * K).ilog2() as usize;
+        let timer = Instant::now();
+        let judge = schedule(bits)?;
+        let setup = judge.setup_prover(bits, GROUP)?;
+        let mp = judge
+            .schedules()
+            .rows()
+            .next()
+            .ok_or("state plan")?
+            .profiles()
+            .final_group;
+        let embed = hints[..2 * rows * K]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&b| i16::from_le_bytes(b))
+            .collect::<Vec<_>>();
+        let mut side = if prove {
+            vec![0u8; 4 * B]
+        } else {
+            bounded(&dir.join("state"), 1 << 25)?
+        };
+        let mut layers = Vec::with_capacity(STAGES);
+        let mut hist = vec![0u32; B];
+        let mut head = Vec::new();
+        let (com, private) = if prove {
+            let mut x = embed.iter().map(|&i| i64::from(i)).collect::<Vec<_>>();
+            x.resize(height * K, 0);
+            let mut public = hints[..2 * rows * K].to_vec();
+            let mut src = &hints[2 * rows * K..];
+            for j in 0..STAGES {
+                let mut s = Step::new(model, j)?;
+                s.generate(&x, &mut hist, &mut side)?;
+                s.check_change(layers.last())?;
+                if j + 1 < STAGES {
+                    if j % 2 == 0 {
+                        let before = src;
+                        for _ in 0..4 {
+                            bridge(&mut src, 24, rows)?;
+                        }
+                        public.extend_from_slice(&before[..before.len() - src.len()]);
+                    }
+                    let d = bridge(&mut src, 24, rows)?;
+                    for (a, v) in x.iter_mut().zip(d) {
+                        *a = checked(*a + v, 24)?
+                    }
+                } else if columns::certified() {
+                    for v in &s.rows {
+                        head.push(i64::from(v[1]));
+                        side.extend_from_slice(&v[1].to_le_bytes())
+                    }
+                }
+                layers.push(s);
+            }
+            public.extend_from_slice(src);
+            *hints = public;
+            for (v, w) in side.as_chunks_mut::<4>().0.iter_mut().zip(&hist) {
+                *v = w.to_le_bytes()
+            }
+            let elapsed = timer.elapsed().as_nanos();
+            let backend = CpuBackend::new(setup.expanded.clone())?;
+            let mut polys = Vec::with_capacity(GROUP);
+            for s in &layers {
+                for j in 0..3 {
+                    polys.push(SignedBlockPoly::i16(
+                        s.rows.iter().map(|v| v[j] as i16).collect(),
+                        bits,
+                    )?)
+                }
+            }
+            let group = backend.commit(
+                judge.schedules(),
+                &backend.import_source(polys)?,
+                GroupContext::explicit(&mp),
+            )?;
+            let bytes = coeff(&group.committed_group);
+            side.extend_from_slice(&bytes);
+            if side.len() > 1 << 25 {
+                return Err("residual side too long".into());
+            }
+            eprintln!(
+                "state prepare {} commit {} side {} reduced {}",
+                elapsed,
+                timer.elapsed().as_nanos() - elapsed,
+                side.len(),
+                hints.len()
+            );
+            (bytes, Some(Secret { backend, group }))
+        } else {
+            let mut src = &side[..];
+            for z in &mut hist {
+                *z = u32::from_le_bytes(pop(&mut src)?)
+            }
+            if hist.iter().map(|&x| u64::from(x)).sum::<u64>() != (4 * STAGES * height * K) as u64 {
+                return Err("histogram total".into());
+            }
+            for j in 0..STAGES {
+                let mut s = Step::new(model, j)?;
+                s.read(&mut src, height)?;
+                s.check_change(layers.last())?;
+                layers.push(s);
+            }
+            if columns::certified() {
+                for _ in 0..height * K {
+                    let val = i64::from(i32::from_le_bytes(pop(&mut src)?));
+                    head.push(checked(val, 24)?);
+                }
+            }
+            parse(mp, src)?;
+            (src.to_vec(), None)
+        };
+        Ok(Some(Self {
+            bits,
+            rows,
+            start,
+            embed,
+            layers,
+            hist,
+            side,
+            head,
+            weights: vec![],
+            channel: vec![],
+            time: vec![],
+            column: vec![],
+            delta: vec![],
+            stamp: E::zero(),
+            ys: vec![],
+            judge,
+            setup,
+            com,
+            private,
+        }))
+    }
+    pub(super) fn initial(&mut self, ch: &mut impl ProofChannel, a: &[E], b: &[E], tags: &[E]) -> Result<E> {
+        self.weights = tags[..N_OPS].to_vec();
+        self.channel = a.to_vec();
+        self.time = b.to_vec();
+        self.time[self.rows..].fill(E::zero());
+        self.delta = vec![E::zero(); STAGES];
+        for j in 0..STAGES - 1 {
+            let w = tags[(j / 2) * 12 + if j % 2 == 0 { 4 } else { 11 }];
+            self.delta[j] -= w;
+            self.delta[j + 1] += w
+        }
+        let mut v = [E::zero()];
+        if self.private.is_some() {
+            v[0] = self
+                .layers
+                .par_iter()
+                .zip(&self.delta)
+                .map(|(s, w)| dot(&s.projection(0, &self.time), a) * *w)
+                .reduce(E::zero, |z, t| z + t)
+        }
+        exchange_extension_group::<F, E, _>(ch, site(80, 0), &mut v)?;
+        self.stamp = v[0];
+        Ok(v[0])
+    }
+    pub(super) fn final_rows(&self) -> &[i64] {
+        &self.head[(self.start * K)..(self.rows * K)]
+    }
+    pub(super) fn projected(&mut self, j: usize, retained: &mut hold::Retained) -> Result<Vec<E>> {
+        let v = if self.private.is_none() {
+            vec![E::zero(); K]
+        } else if j + 1 == STAGES {
+            let mut mask = self.time.clone();
+            mask[..self.start].fill(E::zero());
+            self.layers[j].projection(1, &mask)
+        } else {
+            retained.project(&self.time, self.rows, K, || {
+                Ok(self.layers[j].rows[..self.rows * K]
+                    .iter()
+                    .map(|v| i64::from(v[1]))
+                    .collect())
+            })?
+        };
+        if self.private.is_some() {
+            self.ys.extend_from_slice(&v)
+        }
+        Ok(v)
+    }
+    pub(super) fn lift(&mut self, ch: &mut impl ProofChannel, u: &[E], xp: &mut [E]) -> Result<()> {
+        if u.len() != 10 {
+            return Err("state column".into());
+        }
+        self.column = sc::equality(u);
+        let count = STAGES - usize::from(!self.head.is_empty());
+        let mut given = if self.private.is_some() {
+            self.ys.chunks_exact(K).map(|x| dot(x, &self.column)).collect()
+        } else {
+            vec![E::zero(); count]
+        };
+        if given.len() != count {
+            return Err("incomplete residual projections".into());
+        }
+        exchange_extension_group::<F, E, _>(ch, site(80, 1), &mut given)?;
+        if self.private.is_none() {
+            for (j, &q) in given.iter().enumerate() {
+                let (slot, from, n) = if j + 1 == STAGES {
+                    (BODY * TILES, N_BODY, HEAD_TILES)
+                } else if j % 2 == 0 {
+                    ((j / 2) * TILES, (j / 2) * 12, 4)
+                } else {
+                    ((j / 2) * TILES + 6, (j / 2) * 12 + 5, 6)
+                };
+                for i in 0..n {
+                    xp[slot + i] += self.weights[from + i] * q
+                }
+            }
+        }
+        self.ys = given;
+        self.ys.resize(STAGES, E::zero());
+        Ok(())
+    }
+}
+
+// Work on a single 4 x height x width extent. The product tree holds
+// only denominators. The verifier never allocates its rows or leaves.
+fn leaf(step: &Step, z: E) -> Vec<E> {
+    let mut out = vec![E::zero(); 4 * step.rows.len()];
+    out.par_chunks_exact_mut(4 * K).enumerate().for_each(|(t, dst)| {
+        for (c, a) in dst.chunks_exact_mut(4).enumerate() {
+            let v = step.rows[t * K + c];
+            for j in 0..3 {
+                a[j] = z - el(word(v[j]) as i64)
+            }
+            a[3] = z - el(low_byte(v[0], step.q[t], step.g[c]) as i64);
+        }
+    });
+    out
+}
+fn tree(step: &Step, z: E) -> (Vec<Vec<E>>, E) {
+    let mut a = leaf(step, z);
+    let mut layers = vec![];
+    while a.len() > 1 {
+        let next = if a.len() >= 16384 {
+            a.par_chunks_exact(2).with_min_len(1024).map(|v| v[0] * v[1]).collect()
+        } else {
+            a.chunks_exact(2).map(|v| v[0] * v[1]).collect()
+        };
+        layers.push(a);
+        a = next;
+    }
+    (layers, a[0])
+}
+fn eval_hist(hist: &[u32], z: E) -> E {
+    hist.iter().enumerate().fold(E::one(), |p, (i, &m)| {
+        let mut k = m;
+        let mut base = z - el(i as i64);
+        let mut v = p;
+        while k != 0 {
+            if k & 1 != 0 {
+                v *= base
+            }
+            k >>= 1;
+            base *= base
+        }
+        v
+    })
+}
+fn plus<const M: usize>(a: [E; M], b: [E; M]) -> [E; M] {
+    std::array::from_fn(|k| a[k] + b[k])
+}
+fn gkr_message(v: &[E], x: &[E], prefix: E) -> [E; 3] {
+    let eq = sc::equality(&x[1..]);
+    let [a, b, c] = v
+        .par_chunks_exact(4)
+        .with_min_len(1536)
+        .zip(eq.par_iter())
+        .fold(
+            || [E::zero(); 3],
+            |mut s, (d, &w)| {
+                s[0] += w * (d[0] * d[1]);
+                s[1] += w * (d[2] * d[3]);
+                s[2] += w * ((d[2] - d[0]) * (d[3] - d[1]));
+                s
+            },
+        )
+        .reduce(|| [E::zero(); 3], plus);
+    let e0 = E::one() - x[0];
+    let slope = x[0] - e0;
+    let d = b - a;
+    let c2 = c + c;
+    [
+        prefix * e0 * a,
+        prefix * (x[0] + slope) * (b + d + c2),
+        prefix * (x[0] + slope + slope) * (b + d + d + c2 + c2 + c2),
+    ]
+}
+fn next_pairs(v: &mut Vec<E>, p: E) {
+    let l = v.len() / 2;
+    if l >= 16384 {
+        let out: Vec<E> = v
+            .par_chunks_exact(4)
+            .with_min_len(1024)
+            .map(|x| [x[0] + p * (x[2] - x[0]), x[1] + p * (x[3] - x[1])])
+            .collect::<Vec<_>>()
+            .into_flattened();
+        *v = out
+    } else {
+        for i in 0..l / 2 {
+            v[2 * i] = v[4 * i] + p * (v[4 * i + 2] - v[4 * i]);
+            v[2 * i + 1] = v[4 * i + 1] + p * (v[4 * i + 3] - v[4 * i + 1])
+        }
+        v.truncate(l)
+    }
+}
+
+struct End {
+    claim: E,
+    plane: [E; 4],
+    col: Vec<E>,
+    time: Vec<E>,
+}
+fn product(ch: &mut impl ProofChannel, j: usize, n: usize, step: &Step, z: E) -> Result<(End, E)> {
+    let prover = !step.rows.is_empty();
+    let (mut layers, root) = if prover { tree(step, z) } else { (vec![], E::zero()) };
+    let first = 100 + (j as u32) * 32;
+    let mut r = [root];
+    exchange_extension_group::<F, E, _>(ch, site(first, 0), &mut r)?;
+    let mut claim = r[0];
+    let mut x: Vec<E> = vec![];
+    for depth in 0..n + 2 {
+        let stage = first + 1 + depth as u32;
+        let mut parent = claim;
+        let mut v = layers.pop().unwrap_or_default();
+        let mut y = vec![];
+        let mut prefix = E::one();
+        for k in 0..depth {
+            let mut msg = if prover {
+                gkr_message(&v, &x[k..], prefix)
+            } else {
+                [E::zero(); 3]
+            };
+            let p = sc::round(ch, stage, k, &mut msg, &mut parent)?;
+            if prover {
+                next_pairs(&mut v, p)
+            }
+            prefix *= p * x[k] + (E::one() - p) * (E::one() - x[k]);
+            y.push(p);
+        }
+        let mut pair = if prover { [v[0], v[1]] } else { [E::zero(); 2] };
+        exchange_extension_group::<F, E, _>(ch, site(stage, depth), &mut pair)?;
+        if prefix * pair[0] * pair[1] != parent {
+            return Err("incorrect product reduction".into());
+        }
+        let u = ext_challenge(ch, site(stage, depth + 1))?;
+        claim = pair[0] + u * (pair[1] - pair[0]);
+        y.insert(0, u);
+        x = y;
+    }
+    Ok((
+        End {
+            claim,
+            plane: sc::equality(&x[..2]).try_into().unwrap(),
+            col: sc::equality(&x[2..12]),
+            time: sc::equality(&x[12..]),
+        },
+        r[0],
+    ))
+}
+
+// Five linear terms, one scaled input and one squared input. Each
+// coefficient separates into a function on time and one on channels.
+type Axis = [E; 7];
+fn line<const M: usize>(a: [E; M], b: [E; M], x: E) -> [E; M] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * x)
+}
+fn sample<const M: usize>(a: [E; M], b: [E; M]) -> [E; M] {
+    std::array::from_fn(|i| b[i] + b[i] - a[i])
+}
+fn instance(x: Wires, c: &Axis, r: &Axis) -> E {
+    let f = |k: usize| c[k] * r[k];
+    x[0] * (f(0) + f(2) + f(5) + r[6] * x[0]) + x[1] * (f(1) + f(3)) + x[2] * f(4)
+}
+
+struct Forms {
+    c: Vec<Axis>,
+    t: Vec<Axis>,
+    wires: Vec<Wires>,
+}
+impl Forms {
+    fn from(s: &State, j: usize, end: End, z: E, coins: &[E]) -> (Self, E) {
+        let a = &s.layers[j];
+        let [x, y, h, r] = end.plane;
+        let [mix, output, omega] = [coins[0], coins[1], coins[2]];
+        let base = end.claim;
+        let public =
+            el(H) * (x + y + h) - x * a.corrections(0, &end.col, &end.time) - y * a.corrections(1, &end.col, &end.time);
+        let mut target = mix * (z - base - public) + output * s.ys[j];
+        let d = s.delta[j] * coins[3];
+        let c = (0..K)
+            .map(|k| {
+                let b = end.col[k];
+                [s.channel[k], s.column[k], b, b, b, b * el(a.g[k]), E::one()]
+            })
+            .collect();
+        let mut t = Vec::with_capacity(s.time.len());
+        for (i, &b) in s.time.iter().enumerate() {
+            let w = mix * end.time[i];
+            let proj = if j + 1 == STAGES && (i < s.start || !s.head.is_empty()) {
+                E::zero()
+            } else {
+                b
+            };
+            let k = omega * coins[4 + i];
+            target += k * el(a.s[i]);
+            // The bias 2^23 cancels 256*32768 from the signed A code.
+            t.push([
+                d * b,
+                output * proj,
+                w * x,
+                w * (y - el(1 << 32) * r),
+                w * (h - el(1 << 16) * r),
+                w * r * el(a.q[i] << 8),
+                k,
+            ]);
+        }
+        (Self { c, t, wires: vec![] }, target)
+    }
+    fn at(&self, a: &Step, i: usize) -> Wires {
+        if self.wires.is_empty() {
+            a.rows[i].map(|v| el(i64::from(v)))
+        } else {
+            self.wires[i]
+        }
+    }
+    fn message(&self, a: &Step) -> [E; 3] {
+        let mut out = [E::zero(); 3];
+        if self.c.len() > 1 {
+            for (k, t) in self.t.iter().enumerate() {
+                for (i, c) in self.c.chunks_exact(2).enumerate() {
+                    let third = sample(c[0], c[1]);
+                    let off = k * self.c.len() + 2 * i;
+                    let p = self.at(a, off);
+                    let q = self.at(a, off + 1);
+                    out[0] += instance(p, &c[0], t);
+                    out[1] += instance(sample(p, q), &third, t);
+                }
+            }
+        } else {
+            for (w, t) in self.wires.chunks_exact(2).zip(self.t.chunks_exact(2)) {
+                let x = sample(w[0], w[1]);
+                let y = sample(t[0], t[1]);
+                out[0] += instance(w[0], &self.c[0], &t[0]);
+                out[1] += instance(x, &self.c[0], &y);
+                out[2] += instance(sample(w[1], x), &self.c[0], &sample(t[1], y));
+            }
+        }
+        out
+    }
+    fn advance(&mut self, a: &Step, p: E) {
+        if self.wires.is_empty() {
+            if !a.rows.is_empty() {
+                self.wires = a
+                    .rows
+                    .chunks_exact(2)
+                    .map(|w| line(w[0].map(|x| el(i64::from(x))), w[1].map(|x| el(i64::from(x))), p))
+                    .collect();
+            }
+        } else {
+            let n = self.wires.len() / 2;
+            for j in 0..n {
+                self.wires[j] = line(self.wires[2 * j], self.wires[2 * j + 1], p)
+            }
+            self.wires.truncate(n);
+        }
+        let axis = if self.c.len() > 1 { &mut self.c } else { &mut self.t };
+        let n = axis.len() / 2;
+        for j in 0..n {
+            axis[j] = line(axis[2 * j], axis[2 * j + 1], p)
+        }
+        axis.truncate(n);
+    }
+}
+
+fn read_at<T: Copy + Into<i64>>(table: &[T], c: &[E], t: &[E]) -> E {
+    table.chunks_exact(K).zip(t).fold(E::zero(), |v, (row, &w)| {
+        v + w * row.iter().zip(c).fold(E::zero(), |a, (&x, &p)| a + el(x.into()) * p)
+    })
+}
+impl State {
+    fn check(&self, ch: &mut impl ProofChannel, anchor: &[u8]) -> Result<(Vec<E>, Vec<E>)> {
+        let start = Instant::now();
+        public_bytes(ch, site(0, 0), anchor)?;
+        let z = ext_challenge(ch, site(0, 1))?;
+        let mut acc = E::one();
+        let mut ends = vec![];
+        for (j, s) in self.layers.iter().enumerate() {
+            let (e, x) = product(ch, j, self.bits, s, z)?;
+            acc *= x;
+            ends.push(e);
+        }
+        if acc != eval_hist(&self.hist, z) {
+            return Err("range histogram mismatch".into());
+        }
+        let tree_ns = start.elapsed().as_nanos();
+        let base = 3000;
+        let weight = ext_challenge(ch, site(base, 0))?;
+        let mut goal = weight * self.stamp;
+        let mut forms = Vec::with_capacity(STAGES);
+        for (j, e) in ends.into_iter().enumerate() {
+            let mut coins = ext_challenges::<E, _>(ch, site(base, j + 1), 4 + self.bits - 10)?;
+            coins[3] = weight;
+            let eq = sc::equality(&coins[4..]);
+            coins.truncate(4);
+            coins.extend(eq);
+            let (a, s) = Forms::from(self, j, e, z, &coins);
+            goal += s;
+            forms.push(a)
+        }
+        let prover = self.private.is_some();
+        let mut u = vec![];
+        for k in 0..self.bits {
+            let mut msgs = if prover {
+                forms
+                    .par_iter()
+                    .zip(self.layers.par_iter())
+                    .map(|(a, s)| a.message(s))
+                    .reduce(|| [E::zero(); 3], plus)
+            } else {
+                [E::zero(); 3]
+            };
+            let n = if k < 10 { 2 } else { 3 };
+            let p = sc::round(ch, base + 1, k, &mut msgs[..n], &mut goal)?;
+            u.push(p);
+            forms
+                .par_iter_mut()
+                .zip(self.layers.par_iter())
+                .for_each(|(a, s)| a.advance(s, p));
+        }
+        let c = sc::equality(&u[..10]);
+        let time = sc::equality(&u[10..]);
+        let mut value = vec![E::zero(); GROUP];
+        let corrections = self
+            .layers
+            .iter()
+            .map(|s| [s.corrections(0, &c, &time), s.corrections(1, &c, &time), E::zero()])
+            .collect::<Vec<_>>();
+        if prover {
+            for ((v, f), corr) in value.chunks_exact_mut(3).zip(&forms).zip(&corrections) {
+                for i in 0..3 {
+                    v[i] = f.wires[0][i] - corr[i]
+                }
+            }
+        }
+        exchange_extension_group::<F, E, _>(ch, site(base + 2, 0), &mut value)?;
+        if value[0] != read_at(&self.embed, &c, &time) {
+            return Err("residual input not tied to embedding".into());
+        }
+        if !self.head.is_empty() && value[GROUP - 2] + corrections[STAGES - 1][1] != read_at(&self.head, &c, &time) {
+            return Err("residual output not tied to cover".into());
+        }
+        for ((v, f), corr) in value.chunks_exact(3).zip(&forms).zip(&corrections) {
+            let x = std::array::from_fn(|i| v[i] + corr[i]);
+            goal -= instance(x, &f.c[0], &f.t[0]);
+        }
+        if goal != E::zero() {
+            return Err("residual terminal equation".into());
+        }
+        eprintln!(
+            "state trees {} sumcheck {}",
+            tree_ns,
+            start.elapsed().as_nanos() - tree_ns
+        );
+        Ok((u, value))
+    }
+    pub(super) fn prove(&mut self, dir: &Path, anchor: &[u8]) -> Result<usize> {
+        let mut ch = new_prover_channel(TAG);
+        let (u, values) = self.check(&mut ch, anchor)?;
+        let time = Instant::now();
+        let Secret { backend, group } = self.private.take().ok_or("missing state witness")?;
+        let red = ch.narg_string().to_vec();
+        let st = PolynomialGroupClaims::new(u, values, group.committed_group)?;
+        let selected = SelectedProverOpeningData::from_committed_claims::<Coef>(
+            OpeningClaims::from_groups(vec![st])?,
+            vec![group.private_handle],
+            self.judge.schedules(),
+        )?;
+        let proof = self.judge.batched_prove(
+            &self.setup,
+            selected,
+            &backend,
+            &digest(&[TAG, anchor, &red]),
+            BasisMode::Lagrange,
+        )?;
+        fs::write(dir.join("state"), &self.side)?;
+        fs::write(dir.join("products"), &red)?;
+        fs::write(dir.join("state-opening"), &proof)?;
+        eprintln!(
+            "state opening {} wire {} {} {}",
+            time.elapsed().as_nanos(),
+            self.side.len(),
+            red.len(),
+            proof.len()
+        );
+        Ok(self.side.len() + red.len() + proof.len())
+    }
+    pub(super) fn verify(&self, dir: &Path, anchor: &[u8]) -> Result<()> {
+        let red = bounded(&dir.join("products"), 1 << 22)?;
+        let proof = bounded(&dir.join("state-opening"), 1 << 22)?;
+        let mut ch = new_verifier_channel(TAG, &red);
+        let (u, values) = self.check(&mut ch, anchor)?;
+        ch.check_eof()?;
+        let row = self.judge.schedules().rows().next().ok_or("state plan")?;
+        let group = parse(row.profiles().final_group, &self.com)?;
+        let st = PolynomialGroupClaims::new(u, values, &group)?;
+        let statement = GroupBatchStatement::new(row.selection(), OpeningClaims::from_groups(vec![st])?)?;
+        let verifier = self.judge.verifier(self.judge.setup_verifier(&self.setup)?)?;
+        verifier.batched_verify(
+            &proof,
+            &digest(&[TAG, anchor, &red]),
+            statement,
+            BasisMode::Lagrange,
+            SetupPolicy::Check(None),
+        )?;
+        eprintln!("verified {} normalized states at one point", STAGES);
+        Ok(())
+    }
+}

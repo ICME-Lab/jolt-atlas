@@ -23,6 +23,8 @@ mod pair;
 mod rational;
 #[path = "resident.rs"]
 mod resident;
+#[path = "residual.rs"]
+mod residual;
 #[cfg(test)]
 #[path = "rotation.rs"]
 mod rotation;
@@ -527,6 +529,7 @@ fn inputs<const L: usize, const C: usize>(
     mut data: &[u8],
     kind: Mode,
     mut witness: Option<&mut Raw<'_>>,
+    mut state: Option<&mut residual::State>,
 ) -> Result<(Check<L, C>, Vec<E>)> {
     let mut retained = witness
         .as_deref_mut()
@@ -650,6 +653,9 @@ fn inputs<const L: usize, const C: usize>(
     let mut offsets = lo.clone();
     let mut quad = vec![gamma; PLANES * count]; // zero padding, except where overridden below
     let mut sparse = vec![];
+    if let Some(s) = state.as_deref_mut() {
+        goal += ext(scalar(1024)) * s.initial(ch, &a, &b, tags)?;
+    }
     let mut u = 0;
     for l in 0..BODY {
         if chat && !kind.paired() && (l == 10 || l == 20) {
@@ -669,7 +675,7 @@ fn inputs<const L: usize, const C: usize>(
             } else {
                 24
             };
-            let omitted = compress && (5..11).contains(&c);
+            let omitted = (compress && (5..11).contains(&c)) || (state.is_some() && matches!(c, 4 | 11));
             let row = if omitted {
                 vec![]
             } else {
@@ -700,7 +706,11 @@ fn inputs<const L: usize, const C: usize>(
             }
             y.push(row)
         }
-        let x = retained.project(&b, rows, K, || norm(&hidden, &gi))?;
+        let x = if let Some(s) = state.as_deref_mut() {
+            s.projected(2 * l, &mut retained)?
+        } else {
+            retained.project(&b, rows, K, || norm(&hidden, &gi))?
+        };
         selector.input(&mut xp, l * TILES, &x, &tags[l * 12..l * 12 + 4]);
         let mut timer = columns::Clock::start();
         let att = retained.project(&b, rows, 2 * K, || {
@@ -720,7 +730,11 @@ fn inputs<const L: usize, const C: usize>(
         for (v, &o) in hidden.iter_mut().zip(&y[4]) {
             *v = checked(*v + o, 24)?
         }
-        let post = retained.project(&b, rows, K, || norm(&hidden, &go))?;
+        let post = if let Some(s) = state.as_deref_mut() {
+            s.projected(2 * l + 1, &mut retained)?
+        } else {
+            retained.project(&b, rows, K, || norm(&hidden, &go))?
+        };
         selector.input(&mut xp, l * TILES + 6, &post, &tags[l * 12 + 5..l * 12 + 11]);
         if !compress {
             let mut gated = vec![0; rows * 3 * K];
@@ -747,7 +761,11 @@ fn inputs<const L: usize, const C: usize>(
     }
     retained.finish()?;
     let head_rows = if columns::certified() {
-        let x = norm(&hidden[(prompt - 1) * K..], &final_gain)?;
+        let x = if let Some(s) = state.as_deref() {
+            s.final_rows().to_vec()
+        } else {
+            norm(&hidden[(prompt - 1) * K..], &final_gain)?
+        };
         let known = cover::Known::new(&ids, &x, &input_rows)?;
         let h = cover::Head::new(data, &x, &known)?;
         let output = h.project(&x, &b);
@@ -775,11 +793,15 @@ fn inputs<const L: usize, const C: usize>(
             u = 3 * PLANES;
         }
         let wins = take(&mut data, 4, answer);
-        let output = weighted(
-            &norm(&hidden[(prompt - 1) * K..], &final_gain)?,
-            &b[prompt - 1..rows],
-            K,
-        );
+        let output = if let Some(s) = state.as_deref_mut() {
+            s.projected(BODY * 2, &mut hold::Retained::default())?
+        } else {
+            weighted(
+                &norm(&hidden[(prompt - 1) * K..], &final_gain)?,
+                &b[prompt - 1..rows],
+                K,
+            )
+        };
         let mut pref = vec![E::zero(); K + 1];
         for i in 0..K {
             pref[i + 1] = pref[i] + a[i]
@@ -1488,9 +1510,9 @@ fn reduce_all(
     digits: Option<Raw<'_>>,
 ) -> Result<Evaluations> {
     if kind.paired() {
-        reduce_layout::<21, 8>(ch, bind, model, req, hints, kind, digits)
+        reduce_layout::<21, 8>(ch, bind, model, req, hints, kind, digits, None)
     } else {
-        reduce_layout::<19, 4>(ch, bind, model, req, hints, kind, digits)
+        reduce_layout::<19, 4>(ch, bind, model, req, hints, kind, digits, None)
     }
 }
 
@@ -1502,10 +1524,11 @@ fn reduce_layout<const L: usize, const C: usize>(
     hints: &[u8],
     kind: Mode,
     mut digits: Option<Raw<'_>>,
+    mut state: Option<&mut residual::State>,
 ) -> Result<Evaluations> {
     let mut clock = columns::Clock::start();
     public_bytes(ch, site(0, 0), bind)?;
-    let (mut z, r) = inputs::<L, C>(ch, model, req, hints, kind, digits.as_mut())?;
+    let (mut z, r) = inputs::<L, C>(ch, model, req, hints, kind, digits.as_mut(), state.as_deref_mut())?;
     clock.step("inputs", 0);
     let count = z.tables.len();
     let mut goal = z.goal;
@@ -1702,6 +1725,9 @@ fn reduce_layout<const L: usize, const C: usize>(
         // The ten within-tile coordinates are fixed. The same
         // injection now acts on the weights and all 84 down tags.
         if compact && j == 9 {
+            if let Some(s) = state.as_deref_mut() {
+                s.lift(ch, &u, &mut xp)?;
+            }
             columns::prune(&mut xp, 1);
             if witness.is_some() && shared.is_none() {
                 columns::prune(&mut private_w, 1);

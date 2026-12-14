@@ -6,6 +6,8 @@ keywords: [integer attention, Akita commitments, weighted lookup, LogUp-GKR, rat
 
 # Verifying integer attention for one head with two Akita commitments
 
+The reference for shared inputs and output is [FlashProve §11.3](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-3-attention-segment.md#L304-L323). The reference feeds [the end of SF directly into SD](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-3-attention-segment.md#L766-L779) to authenticate a hidden maximizing index. This experiment uses public winner positions and public Q,K,V. Its weighted rational lookup and the division of D into 16-bit halves address the Q10 case. See [the comparison with earlier implementations](I0148-existing-qa.md).
+
 The next choice follows [measured quotients](I0144-quotient.md). First try one 1,024×128 head without making the verifier compute all pairs or disclosing probabilities, scores or remainders. Inputs are already normalized and rotated Q,K, together with V and the registered integer table. The output is the multilinear evaluation of rounded attention at a specified point. Identify which values must connect to the enclosing computation.
 
 ## Shared 16-bit table

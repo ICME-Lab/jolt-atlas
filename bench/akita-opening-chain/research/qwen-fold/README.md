@@ -654,3 +654,7 @@ done
 "$py" "$here/session-cost.py" "$gpu" "$tmp" "$tmp/measure" 54 both
 "$py" "$here/trace-cost.py" "$gpu" "$py" "$tmp/keys" "$tmp" "$tmp/measure/retained-both.csv" wide --hold both 1001
 ```
+
+## Residual proof
+
+The [optional state group](../normal/README.md) opens 57 steps of normalization with the O and down updates on the same requests. The [shared-table audit](../../results/qa-review/README.md) compares this verifier's attention tensors with the earlier Q10 segment.

@@ -1,0 +1,28 @@
+p1001-1
+verified 57 normalized states at one point
+verified fixed prefix of 1001 greedy tokens after 24 prompt tokens
+accepted 1001 greedy prediction(s), 28 layers, 151936 candidates each, 306 evaluations in two Akita groups plus one residual group
+p1024-1
+verified 57 normalized states at one point
+verified first generated stop 151645
+accepted 8 greedy prediction(s), 28 layers, 151936 candidates each, 234 evaluations in two Akita groups plus one residual group
+p216-1
+verified 57 normalized states at one point
+verified first generated stop 151645
+accepted 8 greedy prediction(s), 28 layers, 151936 candidates each, 84 evaluations in two Akita groups plus one residual group
+p54-1
+verified 57 normalized states at one point
+verified first generated stop 151645
+accepted 17 greedy prediction(s), 28 layers, 151936 candidates each, 48 evaluations in two Akita groups plus one residual group
+p54-jp-1
+verified 57 normalized states at one point
+verified first generated stop 151645
+accepted 11 greedy prediction(s), 28 layers, 151936 candidates each, 48 evaluations in two Akita groups plus one residual group
+pmax-1
+verified 57 normalized states at one point
+verified 1001 greedy tokens after 24 prompt tokens using a certified head cover
+accepted 1001 greedy prediction(s), 28 layers, 151936 candidates each, 282 evaluations in two Akita groups plus one residual group
+wiki00-1
+verified 57 normalized states at one point
+verified next token after 1024 prompt tokens
+accepted 1 greedy prediction(s), 28 layers, 151936 candidates each, 224 evaluations in two Akita groups plus one residual group

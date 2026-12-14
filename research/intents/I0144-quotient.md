@@ -6,6 +6,8 @@ keywords: [attention scores, quotient and remainder, causal mask, LogUp-GKR, Log
 
 # Using score quotients to spare the verifier computation over all causal pairs
 
+[FlashProve §11.3](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-3-attention-segment.md#L309-L323) already specifies an attained maximum and the two-sided test for rounded division. H and J below are its remainder and complementary slack. The [WL and WH keys](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-3-attention-segment.md#L430-L457) handle values wider than one word. Our 20-bit shift and measured Q10 bounds require a different check of the score gap.
+
 [FlashProve attention](https://github.com/anthropics/FlashProve/blob/main/verifier/src/vf_attention_check.h) and [Sable §§6.3–6.4](https://arxiv.org/pdf/2611.14083#page=19) establish a maximizing position and check lookups for every difference. Sable computes scores and commits probabilities. Qwen’s existing Q10 integer table ignores the low 20 bits of each difference. Can we avoid directly committing probabilities too? Use the separation of small tables from their inputs in [LogUp-GKR](https://opencryptology.org/2023/1284) and [Logup*](https://opencryptology.org/2025/946).
 
 ## Integer conditions

@@ -1,10 +1,11 @@
-//! One optional GPU operation in the upstream decompose-fold dispatch.
+//! Optional GPU operations in the upstream decompose-fold dispatch.
 //! The upstream prover owns the sampler, retry checks and complete transcript.
 use super::*;
 
 #[derive(PartialEq, Eq, Copy, Clone)]
 enum Kernel {
     Stock,
+    Packed,
     Direct,
     Window,
     Short,
@@ -14,33 +15,45 @@ enum Kernel {
 pub(super) struct State {
     kernel: Kernel,
     calls: AtomicUsize,
+    expected: usize,
+    seen: AtomicUsize,
 }
 impl State {
-    pub(super) fn new(available: bool) -> R<Self> {
-        let kernel = match std::env::var("AKITA_WEIGHT_FOLD").as_deref() {
+    pub(super) fn new(available: bool, expected: usize) -> R<Self> {
+        let name = if expected == 0 {
+            "AKITA_WEIGHT_FOLD"
+        } else {
+            "AKITA_DIGIT_FOLD"
+        };
+        let kernel = match std::env::var(name).as_deref() {
             Err(std::env::VarError::NotPresent) | Ok("stock") => Kernel::Stock,
             Ok("direct") => Kernel::Direct,
-            Ok("window") => Kernel::Window,
-            Ok("short") => Kernel::Short,
+            Ok("window") if expected == 0 => Kernel::Window,
+            Ok("short") if expected == 0 => Kernel::Short,
+            Ok("tile") if expected != 0 => Kernel::Short,
+            Ok("packed") if expected != 0 => Kernel::Packed,
             Ok("check") => Kernel::Check,
             Ok("bench") => Kernel::Bench,
-            _ => return Err(bad("invalid AKITA_WEIGHT_FOLD")),
+            _ => return Err(bad(&format!("invalid {name}"))),
         };
         if kernel != Kernel::Stock && !available {
-            return Err(bad("GPU weight Fold needs resident columns"));
+            return Err(bad("GPU Fold needs resident columns"));
         }
         Ok(Self {
             kernel,
+            expected,
+            seen: AtomicUsize::new(0),
             calls: AtomicUsize::new(0),
         })
     }
     pub(super) fn finish(&self) -> R<()> {
         let n = self.calls.swap(0, Ordering::Relaxed);
         if self.kernel != Kernel::Stock {
-            if n == 0 {
-                return Err(bad("missing GPU weight Fold"));
+            let kind = if self.expected == 0 { "weight" } else { "digit" };
+            if n == 0 || self.seen.swap(0, Ordering::Relaxed) != self.expected {
+                return Err(bad("missing GPU Fold"));
             }
-            eprintln!("GPU weight Fold calls {n} stock comparison {}", self.compare());
+            eprintln!("GPU {kind} Fold calls {n} stock comparison {}", self.compare());
         }
         Ok(())
     }
@@ -83,7 +96,7 @@ pub(super) fn run<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPlan<
     }
     let state = &src.0[0].cache.sparse;
     let mode = match state.kernel {
-        Kernel::Stock => return Err(bad("unexpected GPU dispatch")),
+        Kernel::Stock | Kernel::Packed => return Err(bad("unexpected GPU dispatch")),
         Kernel::Direct => 0,
         Kernel::Window => 1,
         Kernel::Short | Kernel::Check => 2,
@@ -152,9 +165,139 @@ pub(super) fn run<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPlan<
     ))
 }
 
+// The host verifies the multiplicities before exposing unsigned byte
+// indices to the kernel. The D=64 subring can include doubled shifts.
+fn digit_offsets<const D: usize>(cs: &[akita_challenges::SparseChallenge], h: u32) -> R<(Vec<u8>, usize)> {
+    let s = D as u32 / h;
+    let terms = cs
+        .first()
+        .ok_or_else(|| bad("missing digit challenge"))?
+        .positions
+        .len();
+    if !matches!((s, terms), (64, 41 | 42) | (128, 31)) {
+        return Err(bad(&format!("digit challenge S={s}, terms={terms}")));
+    }
+    let mut result = Vec::with_capacity(cs.len() * terms);
+    for c in cs {
+        c.validate::<D>()?;
+        if c.positions.len() != terms {
+            return Err(bad("uneven digit support"));
+        }
+        let start = result.len();
+        for m in [1, 2] {
+            for (&shift, &v) in c.positions.iter().zip(&c.coeffs) {
+                if v.unsigned_abs() != m {
+                    continue;
+                }
+                if !shift.is_multiple_of(h) {
+                    return Err(bad("outside digit subring"));
+                }
+                let offset = (if v < 0 { s } else { 2 * s }) - shift / h;
+                result.push((offset % (2 * s)) as u8);
+            }
+            if result.len() - start != if m == 1 { 31 } else { terms } {
+                return Err(bad("unexpected digit challenge mass"));
+            }
+        }
+    }
+    Ok((result, terms))
+}
+pub(super) fn digits<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPlan<'_>) -> R<CpuFoldResponses> {
+    extern "C" {
+        fn fold_digits(
+            code: *const u8,
+            len: usize,
+            slabs: *const *const u8,
+            offsets: *const u8,
+            out: *mut i32,
+            shape: u32,
+            terms: u32,
+            mode: u32,
+        ) -> i32;
+    }
+    let first = src.0[0];
+    let state = &first.cache.packed;
+    let mode = match state.kernel {
+        Kernel::Direct => 0,
+        Kernel::Short | Kernel::Check => 1,
+        Kernel::Packed => 2,
+        Kernel::Bench => 3,
+        _ => return Err(bad("unexpected digit path")),
+    };
+    let DecomposeFoldBatchPlan::Sparse {
+        challenges,
+        num_positions_per_block: positions,
+        num_digits: 1,
+        log_basis,
+    } = plan
+    else {
+        return Err(bad("expected single packed digits"));
+    };
+    let (shape, h) = match (first.cache.slots.len(), first.i, D, positions) {
+        (columns::SINGLE, columns::NW, 1024, 1024) => (0, 16),
+        (columns::TWO, columns::NW, 1024, 1024) => (1, 8),
+        (columns::TWO, columns::SINGLE, 256, 4096) => (2, 2),
+        _ => return Err(bad("unknown digit shape")),
+    };
+    if !(3..=16).contains(&log_basis)
+        || src.0.len() != 7
+        || plan.validate_uniform_batch(src.0.iter().map(|_| 16))? != 16
+        || challenges.len() != 112
+    {
+        return Err(bad("unexpected digit batch"));
+    }
+    let mut slabs = Vec::with_capacity(7);
+    for (k, s) in src.0.iter().enumerate() {
+        if s.i != first.i + k || !Arc::ptr_eq(&first.cache, &s.cache) || s.base.is_none() {
+            return Err(bad("unexpected digit buffer order"));
+        }
+        let slab = s
+            .slab
+            .as_ref()
+            .ok_or_else(|| bad("missing packed digit source"))?;
+        let addr = slab.as_ptr().cast::<u8>();
+        if !addr.addr().is_multiple_of(16384) || std::mem::size_of_val(&slab[..]) != 6 << 20 {
+            return Err(bad("unshared digit extent"));
+        }
+        slabs.push(addr);
+    }
+    let (off, terms) = digit_offsets::<D>(challenges, h)?;
+    let mut out = vec![0i32; 1 << 20];
+    let code = include_bytes!("sparse.metal");
+    // The original Arc<Slab> owners remain live until the synchronous
+    // command completes. All three shapes have 2^20 output coefficients.
+    let rc = unsafe {
+        fold_digits(
+            code.as_ptr(),
+            code.len(),
+            slabs.as_ptr(),
+            off.as_ptr(),
+            out.as_mut_ptr(),
+            shape,
+            terms as u32,
+            mode,
+        )
+    };
+    if rc != 0 {
+        return Err(bad("Metal digit response"));
+    }
+    state.calls.fetch_add(1, Ordering::Relaxed);
+    state
+        .seen
+        .fetch_or(if shape == 2 { 2 } else { 1 }, Ordering::Relaxed);
+    eprintln!(
+        "digit Fold shape {shape} basis {log_basis} terms {terms} bound {} coefficients {}",
+        112 * 4 * (31 + 2 * (terms - 31)),
+        out.len()
+    );
+    Ok(CpuFoldResponses::sparse(
+        DecomposeFoldWitness::from_centered_flat::<D>(out)?,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::offsets;
+    use super::{digit_offsets, offsets};
     use akita_challenges::SparseChallenge;
     #[test]
     fn shape_guard() {
@@ -179,5 +322,35 @@ mod tests {
             }
             assert!(offsets(&[d]).is_err());
         }
+    }
+
+    #[test]
+    fn mixed_digit_signs() {
+        let mut c = SparseChallenge {
+            positions: (0..42).map(|x| 16 * x).collect(),
+            coeffs: (0..42).map(|j| if j < 31 { 1 } else { -2 }).collect(),
+        };
+        c.positions[41] = 1008;
+        for mass in [42, 41] {
+            let (list, n) = digit_offsets::<1024>(std::slice::from_ref(&c), 16).unwrap();
+            assert_eq!((n, list[0], list[1], list[31]), (mass, 0, 127, 33));
+            if mass == 42 {
+                assert_eq!(list[41], 1);
+            }
+            c.coeffs.pop();
+            c.positions.pop();
+        }
+        assert!(digit_offsets::<1024>(std::slice::from_ref(&c), 16).is_err());
+        c.positions.push(640);
+        c.coeffs.push(1);
+        assert!(digit_offsets::<1024>(std::slice::from_ref(&c), 16).is_err());
+        c.coeffs[40] = -2;
+        c.positions[40] = 641;
+        assert!(digit_offsets::<1024>(std::slice::from_ref(&c), 16).is_err());
+        c.coeffs.truncate(31);
+        c.positions = (0..30).map(|x| 2 * x).chain([254]).collect();
+        c.coeffs[30] = -1;
+        let (v, _) = digit_offsets::<256>(std::slice::from_ref(&c), 2).unwrap();
+        assert_eq!((v[0], v[1], v[30]), (0, 255, 1));
     }
 }

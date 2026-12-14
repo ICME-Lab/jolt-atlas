@@ -1,5 +1,5 @@
 //! Share intermediate application values with Akita's root partials.
-//! Optionally perform the weight response on the same resident GPU arrays.
+//! Sparse responses can run on the same resident weights and packed digits.
 use super::{columns, CpuBackend, Slab, E, F, K, SHARDS, VARS};
 use akita_cpu_backend::SourceHandle;
 use akita_error::AkitaError;
@@ -122,6 +122,8 @@ struct Saved {
 pub(super) struct Cache {
     #[cfg(feature = "metal")]
     sparse: sparse::State,
+    #[cfg(feature = "metal")]
+    packed: sparse::State,
     slots: Vec<Mutex<Option<Saved>>>,
     pub(super) resident: Option<super::resident::Store>,
     check: bool,
@@ -137,10 +139,18 @@ impl Cache {
         }
         let resident = super::resident::Store::new(columns::compact(groups))?;
         #[cfg(feature = "metal")]
-        let sparse = sparse::State::new(resident.is_some() && columns::compact(groups))?;
+        let sparse = sparse::State::new(resident.is_some() && columns::compact(groups), 0)?;
+        #[cfg(feature = "metal")]
+        let packed = sparse::State::new(
+            resident.is_some() && columns::compact(groups),
+            if groups == columns::TWO { 3 } else { 1 },
+        )?;
         #[cfg(not(feature = "metal"))]
-        if std::env::var_os("AKITA_WEIGHT_FOLD").is_some_and(|s| s != "stock") {
-            return Err("GPU weight Fold requires Metal".into());
+        if ["AKITA_WEIGHT_FOLD", "AKITA_DIGIT_FOLD"]
+            .iter()
+            .any(|v| std::env::var_os(v).is_some_and(|s| s != "stock"))
+        {
+            return Err("GPU Fold requires Metal".into());
         }
         let check = match std::env::var("AKITA_PARTIALS").as_deref() {
             Ok("direct") if resident.is_none() => return Ok(None),
@@ -152,6 +162,8 @@ impl Cache {
         Ok(Some(Arc::new(Self {
             #[cfg(feature = "metal")]
             sparse,
+            #[cfg(feature = "metal")]
+            packed,
             slots: (0..groups).map(|_| Mutex::new(None)).collect(),
             resident,
             check,
@@ -196,7 +208,10 @@ impl Cache {
     }
     pub(super) fn finish(&self) -> R<()> {
         #[cfg(feature = "metal")]
-        self.sparse.finish()?;
+        {
+            self.sparse.finish()?;
+            self.packed.finish()?;
+        }
         if self.consumed.swap(0, Ordering::Relaxed) != self.slots.len()
             || self.slots.iter().any(|s| s.lock().unwrap().is_some())
         {
@@ -226,6 +241,8 @@ pub(super) fn import(
     match cache {
         None => backend.import_source(vec![base]),
         Some(c) => backend.import_source(vec![Source {
+            #[cfg(feature = "metal")]
+            slab: None,
             base: Some(base),
             i,
             cache: c.clone(),
@@ -242,6 +259,8 @@ pub(super) fn import_weight(
         if let Some(store) = &c.resident {
             store.insert(i, w)?;
             return Ok(backend.import_source(vec![Source {
+                #[cfg(feature = "metal")]
+                slab: None,
                 base: None,
                 i,
                 cache: c.clone(),
@@ -253,6 +272,7 @@ pub(super) fn import_weight(
 pub(super) fn many(
     backend: &CpuBackend<F, E>,
     polys: Vec<Option<SignedBlockPoly>>,
+    _slabs: &[Arc<Slab>],
     start: usize,
     cache: Option<&Arc<Cache>>,
 ) -> super::Result<SourceHandle<F, E>> {
@@ -261,6 +281,8 @@ pub(super) fn many(
             .into_iter()
             .enumerate()
             .map(|(j, base)| Source {
+                #[cfg(feature = "metal")]
+                slab: _slabs.get(j).cloned(),
                 base,
                 i: start + j,
                 cache: c.clone(),
@@ -277,6 +299,8 @@ pub(super) fn many(
     }
 }
 struct Source {
+    #[cfg(feature = "metal")]
+    slab: Option<Arc<Slab>>,
     // None selects the immutable buffer already registered in the cache.
     base: Option<SignedBlockPoly>,
     i: usize,
@@ -394,11 +418,20 @@ impl<const D: usize> OpeningBatchKernel<Batch<'_>, F, D> for CpuBackend<F, E> {
             || <Self as OpeningBatchKernel<_, F, D>>::decompose_fold_batch(self, setup, src.blocks(), plan);
         #[cfg(feature = "metal")]
         if let Some(first) = src.0.first() {
-            let state = &first.cache.sparse;
-            if state.enabled() && first.i < columns::NW {
-                let gpu = sparse::run::<D>(&src, plan)?;
+            let weights = first.i < columns::NW;
+            let state = if weights {
+                &first.cache.sparse
+            } else {
+                &first.cache.packed
+            };
+            if state.enabled() {
+                let gpu = if weights {
+                    sparse::run::<D>(&src, plan)?
+                } else {
+                    sparse::digits::<D>(&src, plan)?
+                };
                 if state.compare() && gpu != stock()? {
-                    return Err(bad("stock sparse weight Fold mismatch"));
+                    return Err(bad("stock sparse Fold mismatch"));
                 }
                 return Ok(gpu);
             }

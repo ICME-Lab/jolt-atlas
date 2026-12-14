@@ -236,7 +236,7 @@ pub(super) fn weights(
     if slot != 569 || polys.len() != NW {
         return Err("compact tiles".into());
     }
-    aligned::many(backend, polys, 0, cache)
+    aligned::many(backend, polys, &[], 0, cache)
 }
 
 pub(super) fn digits(
@@ -250,7 +250,7 @@ pub(super) fn digits(
     for (i, d) in cells.iter().enumerate() {
         polys.push(Some(aligned::digit(NW + offset + i, total, d.clone())?));
     }
-    aligned::many(backend, polys, NW + offset, cache)
+    aligned::many(backend, polys, cells, NW + offset, cache)
 }
 
 pub(super) fn claims(values: &[(Vec<E>, E)]) -> Result<(Vec<E>, Vec<E>)> {

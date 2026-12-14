@@ -778,11 +778,11 @@ struct Prefix {
     mass: Vec<E>,
 }
 // One immutable three-bit source serves both the reduction and Akita.
-struct Slab(Vec<Pack>);
+struct Slab(Vec<Pack>, usize);
 impl std::ops::Deref for Slab {
     type Target = [Pack];
     fn deref(&self) -> &[Pack] {
-        &self.0
+        &self.0[self.1..]
     }
 }
 impl SignedBlockDecoder for Slab {
@@ -802,7 +802,19 @@ impl SignedBlockDecoder for Slab {
 }
 impl Slab {
     fn load(input: &mut dyn Read, packed: bool) -> Result<Arc<Self>> {
-        let mut words = Vec::with_capacity(1 << (VARS - 3));
+        // Three is coprime to 16384, so the aligned sub-slice
+        // starts within one page worth of Pack elements.
+        let extra = if cfg!(feature = "metal") { 16384 } else { 0 };
+        let mut words = Vec::<Pack>::with_capacity((1 << (VARS - 3)) + extra);
+        let start = if extra == 0 {
+            0
+        } else {
+            words.as_ptr().align_offset(extra)
+        };
+        if start > extra {
+            return Err("digit alignment".into());
+        }
+        words.resize(start, Pack([0; 3]));
         let mut buf = [0u8; 8192];
         for _ in 0..(1 << (VARS - 13)) {
             if packed {
@@ -820,10 +832,11 @@ impl Slab {
                 }
             }
         }
-        Ok(Arc::new(Self(words)))
+        Ok(Arc::new(Self(words, start)))
     }
 }
 #[derive(Clone, Copy)]
+#[repr(transparent)]
 struct Pack([u8; 3]);
 impl Pack {
     fn new(v: &[i8; 8]) -> Self {

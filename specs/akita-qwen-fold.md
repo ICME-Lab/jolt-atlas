@@ -60,6 +60,7 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] 群を変えても、行縮約と部分評価を Akita と共有できる配置を検討する。GPU の測定値と配列の大きさ、プロセス全体の費用を区別する。
 - [x] [低ビットの重みと乱数の剰余類](../research/intents/I112-lanes.md)から負巡回積の中間和の上限を求める。同一の実証明で GPU と Akita の応答を比較し、短い加算を使える範囲と効果を検査する。
 - [x] [同じ重みで2件の検証を行う構成](../research/intents/I113-bundle.md)で、重み1群と各依頼の桁1群ずつを一括開示する。開示の共有と各依頼の単独検証に必要な情報を別々に計測する。
+- [x] [3ビットのまま保持した桁](../research/intents/I114-packed-response.md)から GPU で根の応答を計算する。単独と2件の全配置で標準の開示と一致するかを確認する。
 
 ### Testing Strategy
 

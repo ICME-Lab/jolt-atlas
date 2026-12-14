@@ -65,3 +65,73 @@ kernel void Name(device const short4 *a [[buffer(0)]], device const short4 *b [[
 FOLD(direct_fold,0,int4,512)
 FOLD(window_fold,1,int4,1536)
 FOLD(short_fold,2,short4,1536)
+
+// Natural source order (block, shift lane, position, residue). A tile
+// owns W consecutive values of x=position*H+residue. U=X^H moves whole
+// slices at fixed x. Only the final store uses Akita's physical order.
+inline char2 encode_digit(char2 v, char2) { return v; }
+inline int encode_digit(char2 v, int) { return int(v.x)+65536*int(v.y); }
+inline int2 unpack_digit(short2 v) { return int2(v); }
+inline int2 unpack_digit(int v) {
+    int y=(v+32768)>>16;
+    return int2(v-65536*y,y);
+}
+template <uint S, uint H, uint W, uint Threads, typename Word, typename Sum>
+inline void digit_rows(device const uchar *s0, device const uchar *s1, device const uchar *s2,
+                       device const uchar *s3, device const uchar *s4, device const uchar *s5,
+                       device const uchar *s6, constant uchar *off, device int2 *dst,
+                       uint terms, uint tile, uint tid, threadgroup Word *plane) {
+    device const uchar *src[7] = {s0,s1,s2,s3,s4,s5,s6};
+    constexpr uint pitch = W/2, height = Threads/pitch, count = S/height;
+    constexpr uint span = (1u<<20)/S;
+    uint pair = tid % pitch, line = tid / pitch;
+    uint x = tile*W+2*pair;
+    Sum total[count];
+    for (uint j=0; j<count; ++j) total[j]=Sum(0);
+    for (uint c=0; c<7; ++c) {
+        for (uint b=0; b<16; ++b) {
+            for (uint j=0; j<count; ++j) {
+                uint i = line+j*height;
+                uint cell = (b*S+i)*span+x;
+                device const uchar *p = src[c]+3*(cell>>3);
+                uint word = (uint(p[0]) | (uint(p[1])<<8) | (uint(p[2])<<16)) >> (3*(cell&7));
+                Word v = encode_digit(char2(word&7, (word>>3)&7) - char2(4),Word(0));
+                plane[i*pitch+pair] = v;
+                plane[(S+i)*pitch+pair] = -v;
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            for (uint t=0; t<terms; ++t) {
+                uint base = line+off[(c*16+b)*terms+t];
+                for (uint j=0; j<count; ++j) {
+                    uint k = (base+j*height)&(2*S-1);
+                    Sum v=Sum(plane[k*pitch+pair]);
+                    total[j] += t<31 ? v : v+v;
+                }
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    }
+    for (uint j=0; j<count; ++j) {
+        uint i = line+j*height;
+        dst[(((x/H)*S+i)*H + x%H)/2] = unpack_digit(total[j]);
+    }
+}
+#define DIGIT(Name, S, H, W, T, Store, Acc) \
+kernel void Name(device const uchar *a [[buffer(0)]], device const uchar *b [[buffer(1)]], \
+                 device const uchar *c [[buffer(2)]], device const uchar *d [[buffer(3)]], \
+                 device const uchar *e [[buffer(4)]], device const uchar *f [[buffer(5)]], \
+                 device const uchar *g [[buffer(6)]], constant uchar *off [[buffer(7)]], \
+                 device int2 *dst [[buffer(8)]], constant uint &terms [[buffer(9)]], \
+                 uint tile [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]]) { \
+    threadgroup Store plane[S*W]; \
+    digit_rows<S,H,W,T,Store,Acc>(a,b,c,d,e,f,g,off,dst,terms,tile,tid,plane); \
+}
+DIGIT(single_one,64,16,16,256,char2,short2)
+DIGIT(single_tile,64,16,64,256,char2,short2)
+DIGIT(left_one,128,8,8,256,char2,short2)
+DIGIT(left_tile,128,8,64,256,char2,short2)
+DIGIT(right_one,128,2,2,128,char2,short2)
+DIGIT(right_tile,128,2,64,256,char2,short2)
+DIGIT(single_pair,64,16,64,256,int,int)
+DIGIT(left_pair,128,8,64,256,int,int)
+DIGIT(right_pair,128,2,64,256,int,int)

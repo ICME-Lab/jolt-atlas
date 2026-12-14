@@ -344,3 +344,11 @@ python3 "$here/pair.py" "$gpu" "$tmp/bundle" "$tmp/keys" "$tmp/col-jp" "$tmp/col
 ```
 
 検証用の[差分](../../results/qwen3-fold/bundle.tar.xz)はカタログ、両方の桁のコミットメントと開示を一度だけ含む。左右それぞれの帰着と検証経路を加える。入力、補助値、モデルと登録は `columns` の例から復元する。[集計](../../results/qwen3-fold/bundle.csv)は個別の検証、保存時に共通部分を1回数える場合、両者にそれぞれ配る場合を分けた。
+
+## 群の候補と3ビット桁の Fold
+
+`"$exe" sweep columns > "$tmp/columns.csv"` で[分割の表](../../results/qwen3-fold/columns.csv)を生成する。標準のカタログを構成して再読込する。shapes は連続する同じ形を一度だけ書いたもの。順に群内の枚数、環の次元、位置、各列のブロック数、開く部分環の素体係数数、内側の桁数、Fold の桁数、開示の桁数、外側の桁数。出力長の意味は [I111](../../../../research/intents/I111-columns.md) を参照。
+
+上の `prove columns` と `prove bundle` で `AKITA_RESIDENT=1` と一緒に `AKITA_DIGIT_FOLD=bench` を指定する。既定の `stock` は標準 Akita の処理。`direct` は1位置、`tile` は幅64、`packed` は幅64で隣接する2個を32ビットで加算する。`check` は幅64の結果と標準を比較する。`bench` は3方式と標準を照合する。最初の位置からの順に桁を保持し、Metal にページ境界で共有する。
+
+標準エラーの `digit-fold,` 行はデバイス、配置（単独0、同時の左1、右2）、項数、試行、順序、幅、方式、GPU ミリ秒。[3方式の比較](../../results/qwen3-fold/digit-fold3.csv)には入力名を加えた。試行 −1 は予熱で中央値から除く。[先の2方式](../../results/qwen3-fold/digit-fold2.csv)では幅64だけがタイルで、それ以外は1位置。両方の測定条件を [I114](../../../../research/intents/I114-packed-response.md) に記した。

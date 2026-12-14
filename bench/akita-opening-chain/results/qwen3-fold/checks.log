@@ -408,3 +408,8 @@ bundle slot 0 accepted 11 predictions, rejected 180 changed views
 bundle slot 1 accepted 9 predictions, rejected 179 changed views
 bundle stock replay identical at split 5 depth 9, reversed and duplicate accepted, six sibling swaps rejected
 bundle wrong input row and short peer rejected before opening
+portable verifier, 26 cases passed and 1940 packet mutations rejected
+columns trusted schedules resolved 82 of 82 across both request counts
+digit Fold guard for mixed signs, magnitudes, residue support and shape passed
+digit Fold three Metal paths, single JP and EN, both slots of joint proof, all 1048576 coefficients per group matched stock
+digit Fold complete served packets unchanged, all four accepted by independent pre-change portable verifier

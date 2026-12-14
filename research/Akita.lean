@@ -17,3 +17,4 @@ import Akita.Selector
 import Akita.Signed
 import Akita.Merged
 import Akita.LaneLine
+import Akita.DigitTree

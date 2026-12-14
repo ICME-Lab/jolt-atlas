@@ -19,7 +19,7 @@ fn catalog_pin(tag: &[u8], cat: &[u8]) -> String {
     digest(&[tag, cat]).iter().map(|b| format!("{b:02x}")).collect()
 }
 pub(super) fn plans(attention: bool) -> Result<()> {
-    let slots = !attention && std::env::var("AKITA_QA").as_deref() == Ok("slots");
+    let slots = !attention && matches!(std::env::var("AKITA_QA").as_deref(), Ok("slots" | "packed"));
     for height in [64usize, 256, 1024] {
         let (n, width, label, tag) = if attention {
             (
@@ -30,7 +30,7 @@ pub(super) fn plans(attention: bool) -> Result<()> {
             )
         } else {
             let mode = std::env::var("AKITA_QA");
-            let counted = matches!(mode.as_deref(), Ok("counts" | "slots"));
+            let counted = matches!(mode.as_deref(), Ok("counts" | "slots" | "packed"));
             let selected = counted || mode.as_deref() == Ok("selected");
             let rows = selected || mode.as_deref() == Ok("rows");
             (
@@ -313,6 +313,7 @@ pub(super) struct State {
     selected: bool,
     counted: bool,
     slots: Option<SlotTable>,
+    packed: bool,
     count_words: Option<Arc<Vec<i16>>>,
     bits: usize,
     rows: usize,
@@ -415,7 +416,9 @@ impl State {
     }
 
     fn tag(&self) -> &'static [u8] {
-        if self.slots.is_some() {
+        if self.packed {
+            b"atlas/qwen3-q10/57-norm-product-residual/s16/packed/v1"
+        } else if self.slots.is_some() {
             SLOTS_TAG
         } else if self.counted {
             COUNTS_TAG
@@ -474,10 +477,11 @@ impl State {
         capture: Option<Capture>,
     ) -> Result<Option<Self>> {
         let mode = std::env::var("AKITA_QA");
-        let counted = matches!(mode.as_deref(), Ok("counts" | "slots"));
+        let counted = matches!(mode.as_deref(), Ok("counts" | "slots" | "packed"));
         let selected = counted || mode.as_deref() == Ok("selected");
         let norm_rows = selected || matches!(mode.as_deref(), Ok("rows"));
-        let slots = mode.as_deref() == Ok("slots");
+        let packed = mode.as_deref() == Ok("packed");
+        let slots = packed || mode.as_deref() == Ok("slots");
         let grouped = norm_rows || matches!(mode.as_deref(), Ok("grouped"));
         let mut capture = capture;
         let mut early = None;
@@ -493,14 +497,13 @@ impl State {
             Ok("selected") => Some(qa::Format::Selected),
             Ok("counts") => Some(qa::Format::Counts),
             Ok("slots") => Some(qa::Format::Slots),
+            Ok("packed") => Some(qa::Format::Packed),
             Ok("weighted" | "linked") => Some(qa::Format::Weighted),
             Ok("0") | Err(std::env::VarError::NotPresent) => None,
-            _ => {
-                return Err(
-                    "AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows, selected, counts or slots"
-                        .into(),
-                )
-            }
+            _ => return Err(
+                "AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows, selected, counts, slots or packed"
+                    .into(),
+            ),
         };
         match std::env::var("AKITA_STATE").as_deref() {
             Ok("1") => (),
@@ -737,6 +740,7 @@ impl State {
             selected,
             counted,
             slots: slot_table,
+            packed,
             count_words,
             layers,
             hist,
@@ -949,6 +953,9 @@ fn forest(
     } else {
         (vec![], E::zero())
     };
+    if prover && n >= 22 {
+        columns::footprint("range_levels", n);
+    }
     let (mut x, mut claim, result, mut last) = if counted {
         if n != 21 || !weighted {
             return Err("count format".into());
@@ -1235,10 +1242,21 @@ impl State {
         let z = ext_challenge(ch, site(0, 1))?;
         let mut acc = E::one();
         let mut ends = vec![];
-        let width = if self.grouped { 4 } else { 1 };
-        for (j, s) in self.layers.chunks(width).enumerate() {
-            let (e, x) = product(ch, j, self.bits, s, z, self.weighted())?;
+        let width = if self.packed {
+            16
+        } else if self.grouped {
+            4
+        } else {
+            1
+        };
+        let mut routes = Vec::with_capacity(STAGES);
+        while routes.len() < STAGES {
+            let pos = routes.len();
+            let len = 1usize << (STAGES - pos).min(width).ilog2();
+            let group = ends.len();
+            let (e, x) = product(ch, group, self.bits, &self.layers[pos..pos + len], z, self.weighted())?;
             acc *= x;
+            routes.extend((0..len).map(|i| (group, i)));
             ends.push(e);
         }
         let mut digits = if self.counted {
@@ -1283,7 +1301,8 @@ impl State {
         let mut terms = vec![];
         let mut common = E::zero();
         for j in 0..STAGES {
-            let (e, i) = (&ends[j / width], j % width);
+            let (group, i) = routes[j];
+            let e = &ends[group];
             let mut coins = ext_challenges::<E, _>(ch, site(base, j + 1), 4 + self.bits - 10)?;
             let eq = sc::equality(&coins[4..]);
             coins.truncate(4);

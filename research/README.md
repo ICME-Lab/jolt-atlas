@@ -88,6 +88,7 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0167](intents/I0167-multiplicities.md) uses binary multiplicities and a support bitmap to replace public counts in the same four commitment groups.
 - [I0168](intents/I0168-channel-slots.md) uses a public directory of channels to bind signed high corrections at an independent point in the state batch.
 - [I0169](intents/I0169-packed-forest.md) aligns heterogeneous range calls within the existing histograms and uses both gap endpoints to avoid a separate quotient evaluation.
+- [I0170](intents/I0170-reciprocals.md) uses two separately bound representations of the reciprocal to remove the remaining public residual energies.
 
 ## Following an idea
 

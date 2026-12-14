@@ -522,3 +522,50 @@ python3 "$here/changes.py" "$exe" "$qa" "$work/slot-data" slots export
 [The accounting check](../../results/channel-slots/sizes.csv) derives every directory bit and signed histogram entry from the older public lists. It checks the unchanged input and commitments, predicts the reduction length and records the other size changes separately. Transport uses the reversible shuffle on hints, state and QA, always decoding and checking exact bytes. Restore each of those files before verifying. [The additional runs](../../results/channel-slots/checked/compare.csv) use `AKITA_HOLD=check` and check every retained contraction.
 
 [The timing breakdown](../../results/channel-slots/times.csv) includes the common state opening once. Use `python3 "$here/slot_times.py" "$qa/slots" "$work/slot-data"` after computing the sizes. The pair count refers to the projected high-table buffer and excludes other working storage.
+
+For the [planner estimates](../../results/channel-slots/layouts.csv), use the libraries of the plain build. This compares output witness lengths and payload estimates. The timed proof uses only the state and high combination with the high group committed first. Planning three groups can take substantially longer than proving the examples.
+
+```sh
+deps="$work/plain/target/release/deps"
+set --
+for lib in akita_config akita_error akita_challenges akita_params akita_planner akita_schedules
+do
+  path=$(find "$deps" -name "lib$lib-*.rlib")
+  test -f "$path" || exit 1
+  set -- "$@" --extern "$lib=$path"
+done
+rustc +1.99.1 --edition 2021 -O -D warnings -L "dependency=$deps" "$@" "$here/layouts.rs" -o "$work/layouts"
+"$work/layouts" > "$work/estimates.csv"
+cmp "$work/estimates.csv" "$b/results/channel-slots/layouts.csv"
+```
+
+## Check packed range and fraction calls
+
+Use the [plain build and interval examples](#verify-public-examples-without-model-matrices) and make a new copy for this format. The four archived runs use neither the original Q10 weights nor private state for verification.
+
+```sh
+mkdir "$work/packed"
+for name in p54 p54-jp p1001 wiki00
+do
+  cp -R "$work/interval/$name" "$work/packed/"
+done
+tar xf "$b/results/packed/delta.tar.xz" -C "$work"
+python3 "$here/changes.py" "$exe" "$work" "$b/results/packed" packed
+python3 "$here/check.py" "$exe" "$work/packed" "$work/packed" packed
+cmp "$work/packed/rejections.csv" "$b/results/packed/rejections.csv"
+```
+
+[Aligned scalar calls](../qwen-fold/packed.inc) keep the histogram boundaries and use high coordinates for call weights. The low coordinates feed the original local checks. [The fraction path](../qwen-fold/qa_pairs.inc) checks two blended children for each pair of layer pairs. [The measured sizes](../../results/packed/sizes.csv) separate the changes to the product messages from the variable lengths of other proofs. The skipped buffer is a count of logical extension words removed from the initial gap read only.
+
+To regenerate after [the high-word runs](#check-committed-high-words), retain the same catalogs. For the two [new witness checks](../../results/packed/relations.log) use the test binary in the same p54 fixture as the previous section, with `AKITA_QA=packed`. Both probes regenerate all messages through the state equation. The [separate packet mutations](../../results/packed/rejections.csv) include every range and fraction child pair and every gap claim at full height.
+
+```sh
+mkdir -p "$qa/packed" "$work/packed-data"
+cp -R "$qa/slots/keys" "$qa/packed/"
+AKITA_HOLD=full python3 "$here/compare.py" "$gpu" "$root" "$qa/packed" "$work/packed-data" packed p54 p54-jp p216 wiki00 p1001 wiki23 p1024 pmax
+python3 "$here/packed.py" "$qa/slots" "$qa/packed" "$work/packed-data"
+python3 "$here/tree_times.py" "$qa/slots" "$qa/packed" "$work/packed-data"
+python3 "$here/changes.py" "$exe" "$qa" "$work/packed-data" packed export
+```
+
+[Phase times](../../results/packed/phases.csv) charge gap work separately from the scalar ranges. The peak stage is the first footprint sample recording the process maximum. The earlier build had no individual range-level samples. Blank live sizes mean unavailable. The end-to-end maximum is the one in [the full comparison](../../results/packed/compare.csv). Directory names provide the variant labels. In a different working directory run `compare.py` with `AKITA_HOLD=check` and p54, p216, p1001 and pmax to repeat the [retained contraction check](../../results/packed/checked/compare.csv).

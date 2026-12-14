@@ -117,12 +117,18 @@ impl FractionPairs for KeyPair<'_> {
     }
 
     fn folded(&self, pairs: usize, alpha: E) -> Vec<Frac> {
+        let mut result = vec![Frac(E::zero(), E::zero()); 2 * pairs];
+        self.fold_into(&mut result, alpha);
+        result
+    }
+}
+impl KeyPair<'_> {
+    fn fold_into(&self, result: &mut [Frac], alpha: E) {
         let t = self.t;
         let m = t / 2;
-        debug_assert_eq!(pairs, 16 * m * m);
+        debug_assert_eq!(result.len(), 32 * m * m);
         let values = self.projected(|_, a, b| a + alpha * (b - a));
         let words = [self.words(0), self.words(1)];
-        let mut result = vec![Frac(E::zero(), E::zero()); 2 * pairs];
         result.par_chunks_exact_mut(t).enumerate().for_each(|(i, dst)| {
             let r = i % m;
             let info = self.row(i);
@@ -147,6 +153,37 @@ impl FractionPairs for KeyPair<'_> {
                 }
             }
         });
+    }
+}
+
+// The high bit distinguishes pairs. The low bit still distinguishes
+// the two children, so both coordinates of each child remain bound.
+pub(super) struct KeyQuad<'a> {
+    lane: [KeyPair<'a>; 2],
+    size: usize,
+}
+impl<'a> KeyQuad<'a> {
+    pub(super) fn new(t: usize, z: E, layers: &'a [Layer], tables: &'a [Weighted]) -> Self {
+        let lane = std::array::from_fn(|k| KeyPair::new(t, z, &layers[2 * k..][..2], &tables[2 * k..][..2]));
+        Self { lane, size: 8 * t * t }
+    }
+}
+impl FractionPairs for KeyQuad<'_> {
+    fn at(&self, i: usize) -> [Frac; 2] {
+        self.lane[i / self.size].at(i % self.size)
+    }
+    fn leading(&self, suffix: &[E], rho: E) -> E {
+        let (&u, local) = suffix.split_last().unwrap();
+        let a = self.lane[0].leading(local, rho);
+        let b = self.lane[1].leading(local, rho);
+        a + u * (b - a)
+    }
+    fn folded(&self, pairs: usize, alpha: E) -> Vec<Frac> {
+        debug_assert_eq!(pairs, self.size);
+        let mut result = vec![Frac(E::zero(), E::zero()); 2 * pairs];
+        for (lane, out) in self.lane.iter().zip(result.chunks_exact_mut(pairs)) {
+            lane.fold_into(out, alpha);
+        }
         result
     }
 }
@@ -169,9 +206,9 @@ mod key_tests {
     #[test]
     fn mirrored_pairs() {
         for t in [2, 4, 8, 64, 256] {
-            let mut l = [Layer::new(vec![]), Layer::new(vec![])];
-            let mut tables = [Weighted::new(t), Weighted::new(t)];
-            for lane in 0..2 {
+            let mut l: [_; 4] = std::array::from_fn(|_| Layer::new(vec![]));
+            let mut tables: [_; 4] = std::array::from_fn(|_| Weighted::new(t));
+            for lane in 0..4 {
                 let a = &mut l[lane];
                 a.peak = (0..16 * t)
                     .map(|i| {
@@ -208,6 +245,14 @@ mod key_tests {
                 let rho = e(919);
                 assert_eq!(dense.leading(&suffix, rho), src.leading(&suffix, rho));
                 assert_eq!(dense.folded(pairs, a), src.folded(pairs, a));
+                let four = KeyQuad::new(t, e(653), &l, &tables);
+                let literal = |k: usize| {
+                    let j = k / (8 * t * t) * 2;
+                    [j, j + 1].map(|h| tables[h].fraction(&l[h], e(653), k % (8 * t * t)))
+                };
+                suffix.push(a);
+                assert_eq!(literal.leading(&suffix, rho), four.leading(&suffix, rho));
+                assert_eq!(literal.folded(2 * pairs, a), four.folded(2 * pairs, a));
             }
         }
     }

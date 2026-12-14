@@ -25,3 +25,7 @@ Each mixed terminal z − claim has one coefficient per call given by the high c
 Interleave the existing layer pairs at the low bit and concatenate two such pairs at the high bit. The two final children are each a blend across the high bit. Check their numerator and denominator coordinates separately with fresh coefficients. Weight both the source read and the claim with the high-bit weights, whose sum is one. Never interpolate the ratios. Share the same coordinate for the two blended children without assuming independent challenges. Keep all support, maximizing-key, terminal and count checks.
 
 At T = 1,024 each seven-layer block now has scalar depths 26, 26, 26, 25, 22, 21, 20. Residual groups have sizes 16, 16, 16, 8, 1. Seven trees of depth 25 replace fourteen fraction trees of depth 24. Use F0760 to predict the difference, then check actual serialized messages, independent verification, malformed examples, fresh witnesses, run times and memory. Treat each electronic transcript and every security estimate separately from these algebraic identities.
+
+## Results
+
+[F0918–F0933](../Akita/PackedForest.lean) establish alignment, the mixed terminal identities, the role of the high coordinate in the fraction test and the cost formulas. [O0034](../observations/O0034-packed-forest.md) compares the resulting packets and records the work still spent on the hierarchical products. See [the replay instructions](../../bench/akita-opening-chain/research/causal/README.md#check-packed-range-and-fraction-calls) for the two kinds of tests.

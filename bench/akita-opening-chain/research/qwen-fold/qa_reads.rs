@@ -105,21 +105,25 @@ impl Rect {
         l: &Layer,
         book: &mut Book,
         x: &[E],
-        r: E,
+        r: Option<E>,
         selected: bool,
-    ) -> Result<()> {
+    ) -> Result<E> {
         let t = self.b.len();
         let prover = !l.words.is_empty();
         let mut z = [E::zero()];
-        if prover {
+        if r.is_some() && prover {
             let mut val: Vec<_> = l.words[U * t * D..].iter().map(|&v| el(i64::from(v))).collect();
             for &a in x {
                 fold(&mut val, a)
             }
             z[0] = val[0];
         }
-        exchange_extension_group::<F, E, _>(ch, site(stage, 0), &mut z)?;
-        let mut claim = r + el(65536) * (z[0] + el(H));
+        let mut gap = E::zero();
+        if let Some(rem) = r {
+            exchange_extension_group::<F, E, _>(ch, site(stage, 0), &mut z)?;
+            gap = rem + el(65536) * (z[0] + el(H));
+        }
+        let mut claim = gap;
         let mut pairs: Vec<_> = if prover {
             (0..16).into_par_iter().map(|h| self.arrays(l, h)).collect()
         } else {
@@ -127,12 +131,16 @@ impl Rect {
         };
         let mut pt = vec![];
         for k in 0..bits(t * D) {
-            let mut msg = pairs
+            let direct = r.is_none() && k == 0;
+            let sums = pairs
                 .par_iter()
                 .enumerate()
                 .map(|(h, v)| {
-                    let mut m = [E::zero(); 2];
+                    let mut m = [E::zero(); 3];
                     for pair in v.chunks_exact(2) {
+                        if direct {
+                            m[2] += pair[1][0] * pair[1][1];
+                        }
                         let [a, b] = pair[0];
                         let [c, d] = sample(pair[0], pair[1]);
                         m[0] += a * b;
@@ -140,7 +148,15 @@ impl Rect {
                     }
                     m.map(|v| v * self.g[h])
                 })
-                .reduce(|| [E::zero(); 2], plus);
+                .reduce(|| [E::zero(); 3], plus);
+            let mut msg = [sums[0], sums[1]];
+            if direct {
+                // Use both endpoints of this same round, before its challenge.
+                z[0] = sums[0] + sums[2];
+                exchange_extension_group::<F, E, _>(ch, site(stage, 0), &mut z)?;
+                gap = z[0];
+                claim = gap;
+            }
             let a = sc::round(ch, stage, k + 1, &mut msg, &mut claim)?;
             pt.push(a);
             pairs.par_iter_mut().for_each(|v| {
@@ -164,11 +180,14 @@ impl Rect {
         {
             return Err("qa centered gap".into());
         }
-        let mix = ext_challenges::<E, _>(ch, site(stage, 51), 33)?;
+        let mix = ext_challenges::<E, _>(ch, site(stage, 51), 32 + usize::from(r.is_some()))?;
         let c = sc::equality(&pt[..7]);
         let w = sc::equality(&pt[7..]);
-        book.goal += dot(&mix[..32], &end) + mix[32] * z[0];
-        book.quotient(t, x, mix[32]);
+        book.goal += dot(&mix[..32], &end);
+        if r.is_some() {
+            book.goal += mix[32] * z[0];
+            book.quotient(t, x, mix[32]);
+        }
         if selected {
             book.address = Some(Pick {
                 score: self.clone(),
@@ -183,7 +202,7 @@ impl Rect {
             let key = self.centered(if selected { &[] } else { l.keys(t, h) }, &w);
             book.add(ROT + 16 + h / 2, mix[2 * h + 1], &key, &c);
         }
-        Ok(())
+        Ok(gap)
     }
 }
 
@@ -368,7 +387,7 @@ impl Book {
     }
     // A flat U read shares one row and one channel vector across all
     // quotient planes. The verifier never builds its T by T weights.
-    fn quotient(&mut self, t: usize, x: &[E], k: E) {
+    pub(super) fn quotient(&mut self, t: usize, x: &[E], k: E) {
         let n = bits(t * D);
         self.packed.push(Packed {
             weight: sc::equality(&x[n..]).into_iter().map(|v| v * k).collect(),

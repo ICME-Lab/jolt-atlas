@@ -62,7 +62,8 @@ fn source(t: usize, r: usize, s: usize, p: &[usize]) -> (usize, usize) {
     (i, if j == p[i] { i } else { j })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+// Each new format retains the earlier reductions, with new encodings.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Format {
     Raw,
     Interval,
@@ -72,6 +73,7 @@ pub(super) enum Format {
     Selected,
     Counts,
     Slots,
+    Packed,
 }
 
 struct Data {
@@ -82,6 +84,7 @@ struct Data {
     selected: bool,
     counted: bool,
     slots: bool,
+    format: Format,
     trig: Vec<i64>,
     exp: Vec<i64>,
     t: usize,
@@ -328,9 +331,13 @@ impl Layer {
         Ok(())
     }
     fn leaves(&self, d: &Data, start: usize, count: usize) -> Vec<u16> {
+        let mut out = vec![0u16; d.t * D * count];
+        self.fill_range(d, start, &mut out);
+        out
+    }
+    fn fill_range(&self, d: &Data, start: usize, out: &mut [u16]) {
         let t = d.t;
         let n = t * D;
-        let mut out = vec![0u16; n * count];
         out.par_chunks_exact_mut(n).enumerate().for_each(|(k, dst)| {
             let j = start + k;
             match j {
@@ -366,9 +373,10 @@ impl Layer {
                 }
             }
         });
-        out
     }
 }
+
+include!("packed.inc");
 
 // I0163. While the model is traced the existing exact attention
 // pass can fill the same private planes that the raw replay constructs.
@@ -386,18 +394,13 @@ impl Capture {
         let mut bytes = &model[BODY * 9216 + 4096..];
         let d = Data {
             bands,
-            weighted: matches!(
-                format,
-                Format::Weighted | Format::Grouped | Format::Rows | Format::Selected | Format::Counts | Format::Slots
-            ),
-            grouped: matches!(
-                format,
-                Format::Grouped | Format::Rows | Format::Selected | Format::Counts | Format::Slots
-            ),
-            norm: matches!(format, Format::Rows | Format::Selected | Format::Counts | Format::Slots),
-            selected: matches!(format, Format::Selected | Format::Counts | Format::Slots),
-            counted: matches!(format, Format::Counts | Format::Slots),
-            slots: format == Format::Slots,
+            weighted: format >= Format::Weighted,
+            grouped: format >= Format::Grouped,
+            norm: format >= Format::Rows,
+            selected: format >= Format::Selected,
+            counted: format >= Format::Counts,
+            slots: format >= Format::Slots,
+            format,
             t,
             rows,
             trig: take(&mut bytes, 1, t * D),
@@ -436,7 +439,9 @@ impl Capture {
             model,
             rows,
             t,
-            if std::env::var("AKITA_QA").as_deref() == Ok("slots") {
+            if std::env::var("AKITA_QA").as_deref() == Ok("packed") {
+                Format::Packed
+            } else if std::env::var("AKITA_QA").as_deref() == Ok("slots") {
                 Format::Slots
             } else if std::env::var("AKITA_QA").as_deref() == Ok("counts") {
                 Format::Counts
@@ -528,7 +533,9 @@ impl Context {
         self.d.weighted
     }
     pub(super) fn tag(&self) -> &'static [u8] {
-        if self.d.slots {
+        if self.d.format == Format::Packed {
+            b"atlas/qwen3-q10/qa-winner/packed/v1"
+        } else if self.d.slots {
             b"atlas/qwen3-q10/qa-winner/slots/v1"
         } else if self.d.counted {
             b"atlas/qwen3-q10/qa-winner/counts/v1"
@@ -572,23 +579,7 @@ impl Context {
             filled,
         } = match capture {
             None => Capture::new(model, rows, t, format)?,
-            Some(c)
-                if prove
-                    && c.d.grouped
-                    && matches!(
-                        format,
-                        Format::Grouped | Format::Rows | Format::Selected | Format::Counts | Format::Slots
-                    )
-                    && c.d.norm
-                        == matches!(format, Format::Rows | Format::Selected | Format::Counts | Format::Slots)
-                    && c.d.selected == matches!(format, Format::Selected | Format::Counts | Format::Slots)
-                    && c.d.counted == matches!(format, Format::Counts | Format::Slots)
-                    && c.d.slots == (format == Format::Slots)
-                    && c.d.t == t
-                    && c.d.rows == rows =>
-            {
-                c
-            }
+            Some(c) if prove && c.d.grouped && c.d.format == format && c.d.t == t && c.d.rows == rows => c,
             _ => return Err("unexpected attention capture".into()),
         };
         if traced && filled != BODY {
@@ -860,72 +851,85 @@ impl Context {
         let mut tables = vec![];
         let mut weighted = vec![E::zero(); B];
         let mut gap_ns = 0;
-        for (j, l) in self.layers.iter().enumerate() {
-            let group = j * blocks / BODY;
-            let z = roots[group];
-            let mut book = Book::new(t);
-            let mut w = Weighted::new(t);
-            let st = 100 + 200 * j as u32;
-            let mut gap = None;
-            for (k, (offset, count)) in SHAPES.into_iter().enumerate() {
-                if self.d.grouped && offset == 192 {
-                    continue;
+        let packed = self.d.format == Format::Packed;
+        if packed {
+            books.resize_with(BODY, || Book::new(t));
+            tables.resize_with(BODY, || Weighted::new(t));
+            gap_ns = self.packed_ranges(ch, &roots, &mut acc, &mut books, &mut tables)?;
+            for (j, l) in self.layers.iter().enumerate() {
+                if prover {
+                    tables[j].bins(l, &mut weighted);
                 }
-                let start = st + k as u32 * 32;
-                let pair = self.d.grouped && offset == 128 && count * t * D == 8 * t * t;
-                let leaves = prover.then(|| {
-                    let words = l.leaves(&self.d, offset, count);
-                    if pair {
-                        words
-                            .par_iter()
-                            .zip(&l.rem)
-                            .map(|(&a, &b)| [a, b])
-                            .collect::<Vec<_>>()
-                            .into_flattened()
-                    } else {
-                        words
+                tables[j].restore(l, &mut books[j], el(self.d.exp[0]));
+            }
+        } else {
+            for (j, l) in self.layers.iter().enumerate() {
+                let group = j * blocks / BODY;
+                let z = roots[group];
+                let mut book = Book::new(t);
+                let mut w = Weighted::new(t);
+                let st = 100 + 200 * j as u32;
+                let mut gap = None;
+                for (k, (offset, count)) in SHAPES.into_iter().enumerate() {
+                    if self.d.grouped && offset == 192 {
+                        continue;
                     }
-                });
-                let (x, claim, root, children) = product_tree(
-                    ch,
-                    start,
-                    (count * t * D).ilog2() as usize + usize::from(pair),
-                    z,
-                    leaves.as_deref(),
-                    self.d.weighted,
-                )?;
-                acc[group] *= root;
-                let mix = ext_challenge(ch, site(start + 30, 0))?;
-                if pair {
-                    // Each last child has its own read at the remaining
-                    // point. Their product alone would not bind them.
-                    book.range(&self.d, l, offset, &x[1..], z - children[0], mix, &mut w);
-                    gap = Some((x[1..].to_vec(), z - children[1]));
-                } else {
-                    book.range(&self.d, l, offset, &x, z - claim, mix, &mut w);
+                    let start = st + k as u32 * 32;
+                    let pair = self.d.grouped && offset == 128 && count * t * D == 8 * t * t;
+                    let leaves = prover.then(|| {
+                        let words = l.leaves(&self.d, offset, count);
+                        if pair {
+                            words
+                                .par_iter()
+                                .zip(&l.rem)
+                                .map(|(&a, &b)| [a, b])
+                                .collect::<Vec<_>>()
+                                .into_flattened()
+                        } else {
+                            words
+                        }
+                    });
+                    let (x, claim, root, children) = product_tree(
+                        ch,
+                        start,
+                        (count * t * D).ilog2() as usize + usize::from(pair),
+                        z,
+                        leaves.as_deref(),
+                        self.d.weighted,
+                    )?;
+                    acc[group] *= root;
+                    let mix = ext_challenge(ch, site(start + 30, 0))?;
+                    if pair {
+                        // Each last child has its own read at the remaining
+                        // point. Their product alone would not bind them.
+                        book.range(&self.d, l, offset, &x[1..], z - children[0], mix, &mut w);
+                        gap = Some((x[1..].to_vec(), z - children[1]));
+                    } else {
+                        book.range(&self.d, l, offset, &x, z - claim, mix, &mut w);
+                    }
                 }
+                let (x, target) = if let Some(end) = gap {
+                    end
+                } else {
+                    let rem = prover.then_some(l.rem.as_slice());
+                    let (x, claim, root, _) =
+                        product_tree(ch, st + 96, (8 * t * t).ilog2() as usize, z, rem, self.d.weighted)?;
+                    acc[group] *= root;
+                    (x, z - claim)
+                };
+                let clock = Instant::now();
+                Rect::new(t, &x).gap(ch, st + 128, l, &mut book, &x, Some(target), self.d.selected)?;
+                gap_ns += clock.elapsed().as_nanos();
+                if prover {
+                    w.bins(l, &mut weighted)
+                }
+                w.restore(l, &mut book, el(self.d.exp[0]));
+                books.push(book);
+                tables.push(w);
             }
-            let (x, target) = if let Some(end) = gap {
-                end
-            } else {
-                let rem = prover.then_some(l.rem.as_slice());
-                let (x, claim, root, _) =
-                    product_tree(ch, st + 96, (8 * t * t).ilog2() as usize, z, rem, self.d.weighted)?;
-                acc[group] *= root;
-                (x, z - claim)
-            };
-            let clock = Instant::now();
-            Rect::new(t, &x).gap(ch, st + 128, l, &mut book, &x, target, self.d.selected)?;
-            gap_ns += clock.elapsed().as_nanos();
-            if prover {
-                w.bins(l, &mut weighted)
+            if self.d.grouped {
+                self.tails(ch, &roots, &mut acc, &mut books, &mut tables)?;
             }
-            w.restore(l, &mut book, el(self.d.exp[0]));
-            books.push(book);
-            tables.push(w);
-        }
-        if self.d.grouped {
-            self.tails(ch, &roots, &mut acc, &mut books, &mut tables)?;
         }
         let mut pending = if self.d.norm {
             // F0852. Split the low-distance claim before mixing its
@@ -988,25 +992,49 @@ impl Context {
             want += c * (z - el(u as i64)).inverse().ok_or("qa lookup pole")?;
         }
         let mut product = Frac(E::zero(), E::one());
-        let stride = if self.d.grouped { 2 } else { 1 };
+        let stride = if packed {
+            4
+        } else if self.d.grouped {
+            2
+        } else {
+            1
+        };
         let bits = (8 * t * t).ilog2() as usize;
         for j in (0..BODY).step_by(stride) {
             let st = 6100 + 64 * j as u32;
             if self.d.grouped {
-                let pair = reads::KeyPair::new(t, z, &self.layers[j..j + 2], &tables[j..j + 2]);
-                let source = prover.then_some(&pair as &dyn FractionPairs);
-                let (x, _, root, children) = fraction_tree(ch, None, source, st, bits + 1, false, true)?;
+                let layers = &self.layers[j..j + stride];
+                let w = &tables[j..j + stride];
+                let (pair, quad);
+                let source: &dyn FractionPairs = if packed {
+                    quad = reads::KeyQuad::new(t, z, layers, w);
+                    &quad
+                } else {
+                    pair = reads::KeyPair::new(t, z, layers, w);
+                    &pair
+                };
+                let (x, _, root, children) = fraction_tree(
+                    ch,
+                    None,
+                    prover.then_some(source),
+                    st,
+                    bits + 1 + usize::from(packed),
+                    false,
+                    true,
+                )?;
                 product = product.merge(root);
                 let coins = ext_challenges::<E, _>(ch, site(st + 32, 0), 4)?;
-                for i in 0..2 {
+                let blends = sc::equality(&x[bits + 1..]);
+                for i in 0..stride {
                     let k = j + i;
+                    let lane = i % 2;
                     tables[k].authenticate(
                         &self.layers[k],
                         &mut books[k],
-                        &x[1..],
-                        children[i],
+                        &x[1..bits + 1],
+                        children[lane],
                         z,
-                        [coins[2 * i], coins[2 * i + 1]],
+                        [0, 1].map(|u| coins[2 * lane + u] * blends[i / 2]),
                     );
                 }
             } else {
@@ -1190,7 +1218,7 @@ fn inconsistent_reads() -> Result<()> {
 
 #[cfg(test)]
 #[test]
-#[ignore = "run alone with p54 raw hints and the matching rows, selected, counts or slots catalog"]
+#[ignore = "run alone with p54 raw hints and the matching rows, selected, counts, slots or packed catalog"]
 fn row_coupling() -> Result<()> {
     columns::pick(false, "")?;
     let mut hints = fs::read("hints")?;
@@ -1230,6 +1258,26 @@ fn row_coupling() -> Result<()> {
         Ok(())
     };
     check(&q, "control")?;
+    if s.packed {
+        // Preserve the histogram and all its tree products. Only the
+        // mixed read attached to the committed inputs can notice.
+        // With norm rows its discrepancy enters the state via row.target.
+        let a = &mut q.layers[0].rem;
+        let j = a.iter().position(|&v| v != a[0]).unwrap();
+        a.swap(0, j);
+        let why = check(&q, "reordered gap").unwrap_err().to_string();
+        assert_eq!(why, "residual terminal equation");
+        eprintln!("reordered gap rejected by {why}");
+        q.layers[0].rem.swap(0, j);
+        // Move two entire gap calls within the same histogram.
+        let (a, b) = q.layers.split_at_mut(1);
+        assert_ne!(a[0].rem, b[0].rem);
+        std::mem::swap(&mut a[0].rem, &mut b[0].rem);
+        let why = check(&q, "wrong layer").unwrap_err().to_string();
+        assert_eq!(why, "residual terminal equation");
+        eprintln!("wrong gap layer rejected by {why}");
+        return Ok(());
+    }
     if let Some(table) = &s.slots {
         let state = table.planes[..BASE_QA].iter().position(|v| !v.is_empty()).unwrap();
         let qa = BASE_QA + table.planes[BASE_QA..].iter().position(|v| !v.is_empty()).unwrap();

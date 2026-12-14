@@ -43,7 +43,13 @@ theorem evaluate (d : F) (e : Row n → F) (r : Fin (n+1) → F) :
     eval r (mixed d e) = d + r 0 * ∑ i, e i * eqWeight (fun k => r k.succ) i := by
   simp [mixed, eqWeight, map_prod, apply_ite (eval r)]
 
-private theorem corner (i j : Row n) :
+/--
+id: F171
+from: [I070, I081, F115]
+
+At a Boolean evaluation point exactly the indicated row remains.
+-/
+theorem corner (i j : Row n) :
     eqWeight (F := F) (fun k => if j k then 1 else 0) i = if i = j then 1 else 0 := by
   by_cases h : i = j
   · subst i

@@ -1,0 +1,68 @@
+"""Make new, internally consistent transcripts up to a single false relation.
+
+Requires the prover directory created by trace.py, plan and register.
+The directory holding a valid proof is never changed.
+"""
+
+import os
+import struct
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+
+exe, root = (Path(p).resolve() for p in sys.argv[1:3])
+req = (root / "request").read_bytes()
+p, r = struct.unpack("<II", req[:8])
+ids = np.frombuffer(req[8:], "<u4")
+rows = p + r - 1
+h = (root / "hints").read_bytes()
+d = (root / "digits.i8").read_bytes()
+n = 151936
+with TemporaryDirectory(dir=root) as tmp:
+    out = Path(tmp)
+    for name in ["matrix.akita", "joint.akita", "registered", "model"] + [
+        f"w{i:02}.i16" for i in range(38)
+    ]:
+        os.link(root / name, out / name)
+
+    def reject(label, request, hints, digits):
+        (out / "request").write_bytes(request)
+        (out / "hints").write_bytes(hints)
+        (out / "digits.i8").write_bytes(digits)
+        res = subprocess.run(
+            [exe, "prove", "response", "request"], cwd=out, check=False, capture_output=True, text=True
+        )
+        if (
+            res.returncode != 1
+            or not res.stderr.rstrip().endswith('Error: "terminal identity"')
+            or (out / "opening").exists()
+        ):
+            raise RuntimeError((label, res.returncode, res.stdout, res.stderr))
+        print("fresh rejection at the terminal identity", label, flush=True)
+
+    # Leave every bridge and every layer claim unchanged. Only the selected
+    # input row in the tied table is now wrong.
+    alt = bytearray(req)
+    alt[8] ^= 1
+    reject("prompt selection", alt, h, d)
+
+    # Raise the claimed top score by one Q10 unit. Increment every true gap
+    # accordingly. Every candidate relation and nonnegativity still holds.
+    # Only the extra read of the selected gap enforces the real winner.
+    at = 28 * 54 * rows * 1024
+    stop = at + 149 * r * 9 * 1024
+    a = np.frombuffer(d[at:stop], np.int8).reshape(149, r, 9, 1024).copy()
+    wins = np.frombuffer(h[-4 * r :], "<i4").copy()
+    digits = a[:, -1, :, :].astype(np.int64) + 4
+    gaps = (digits * (8 ** np.arange(9))[None, :, None]).sum(axis=1).ravel()
+    pos = ids[-1]
+    assert gaps[pos] == ((int(wins[-1]) + 512) // 1024) * 1024 + 511 - int(wins[-1])
+    wins[-1] += 1024
+    gaps[:n] += 1024
+    assert gaps.max() < 2**27 and gaps[pos] >= 1024
+    for j in range(9):
+        a[:, -1, j, :] = ((gaps.reshape(149, 1024) >> (3 * j)) & 7) - 4
+    reject("inflated maximum", req, h[: -4 * r] + wins.tobytes(), d[:at] + a.tobytes() + d[stop:])

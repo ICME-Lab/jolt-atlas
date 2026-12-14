@@ -1,0 +1,363 @@
+"""Reference Qwen3 Q10 generation, all-position causal replay and proof inputs.
+The 28 block exports are produced by bench/qwen3_segment_input.py.
+"""
+
+import hashlib
+import json
+import math
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+from tokenizers import Tokenizer
+
+checkpoint, work, exporter = map(Path, sys.argv[1:4])
+work.mkdir(exist_ok=True)
+L, WIDTH, V = 28, 1024, 151936
+# A known request requires only the causal pass. With a text prompt the
+# incremental reference is kept separately to check every internal cut.
+known = sys.argv[4:5] == ["--request"]
+if known:
+    request = Path(sys.argv[5]).read_bytes()
+    P, R = struct.unpack("<II", request[:8])
+    ids = np.frombuffer(request[8:], "<u4").tolist()
+    assert len(ids) == P + R and max(ids) < V
+    prompt = ids[:P]
+else:
+    tok = Tokenizer.from_file(str(checkpoint / "tokenizer.json"))
+    text = sys.argv[4] if len(sys.argv) > 4 else "The capital of France"
+    prompt = tok.encode(text, add_special_tokens=False).ids
+    P, R = len(prompt), 4
+    ids = list(prompt)
+T = P + R - 1
+if P < 1 or R < 1 or T > 8 or L * T * 54 + R * 149 * 9 > 2**14:
+    raise ValueError("request exceeds the selected catalog")
+cfg = json.loads((checkpoint / "config.json").read_text())
+assert cfg["tie_word_embeddings"] and cfg["num_hidden_layers"] == L
+
+
+def pack(a, t):
+    out = a.astype("<" + t)
+    assert np.array_equal(a, out)
+    return out.tobytes()
+
+
+def sha(a):
+    return hashlib.sha256(a).hexdigest()
+
+
+def save(name, a):
+    (work / name).write_bytes(a)
+    print(name, len(a), sha(a), flush=True)
+
+
+def matrix(g, w):
+    # Every product and every possible partial sum is exactly representable.
+    assert int(abs(g).max()) * int(max(abs(int(w.min())), abs(int(w.max())))) * w.shape[1] < (1 << 52)
+    return (g.astype(np.float64) @ w.astype(np.float64).T).astype(np.int64)
+
+
+def norm(x, g):
+    rad = (x * x).sum(axis=-1) * (4096 // x.shape[-1]) + 4295
+    root = np.array([math.isqrt(int(v)) for v in rad.ravel()], np.int64).reshape(rad.shape)
+    reciprocal = ((65536 << 14) + root // 2) // root
+    assert int(abs(x).max()) * int(abs(g).max()) * int(reciprocal.max()) < 2**62
+    return (x * reciprocal[..., None] * g + (1 << 23)) >> 24
+
+
+def rotate(x, offset):
+    a, b = np.split(x, 2, axis=-1)
+    c, s = (u[offset : offset + len(x), None] for u in (co, si))
+    return (np.concatenate((a * c - b * s, b * c + a * s), axis=-1) + 8) >> 4
+
+
+def rounded(x, n):
+    return (x + (1 << (n - 1))) >> n
+
+
+def read_tables():
+    m = checkpoint / "model.safetensors"
+    with m.open("rb") as f:
+        size = int.from_bytes(f.read(8), "little")
+        header = json.loads(f.read(size))
+
+    def get(name):
+        meta = header["model." + name + ".weight"]
+        assert meta["dtype"] == "BF16"
+        bits = np.memmap(
+            m,
+            mode="r",
+            dtype="<u2",
+            offset=8 + size + meta["data_offsets"][0],
+            shape=tuple(meta["shape"]),
+        )
+
+        def cast(x):
+            raw = np.floor((x.astype(np.uint32) << 16).view(np.float32).astype(np.float64) * 1024 + 0.5)
+            assert abs(raw).max() < 32768
+            return raw.astype(np.int16)
+
+        return np.concatenate([cast(a) for a in np.array_split(bits, 32)])
+
+    return get("embed_tokens"), get("norm").astype(np.int64)
+
+
+vocab, final_gain = read_tables()
+assert vocab.shape == (V, WIDTH)
+
+
+def emit_weights(l, a):
+    assert len(a) <= 16
+    w = np.zeros((16, 1024, 1024), np.int16)
+    for i, b in enumerate(a):
+        w[i, : len(b)] = b
+        assert np.array_equal(w[i, : len(b)], b)
+    assert -2048 <= w.min() <= w.max() < 2048
+    save(f"w{l:02}.i16", pack(w, "i2"))
+
+
+copy = work / "parameters.bin"
+if copy.exists():
+    raise ValueError("use a fresh directory")
+subprocess.run(
+    [
+        sys.executable,
+        exporter,
+        checkpoint,
+        copy,
+        *map(str, prompt + [0] * (8 - P)),
+        "--layers",
+        "28",
+        "--compact-nonlinear",
+    ],
+    check=True,
+)
+params = []
+constants = []
+with copy.open("rb") as f:
+
+    def get(*shape):
+        return np.fromfile(f, "<i8", math.prod(shape)).reshape(shape)
+
+    for l in range(L):
+        assert f.read(8) == b"QWEN3S13"
+        meta = get(13)
+        assert (
+            tuple(meta[:7]) == (8, 1024, 16, 8, 128, 3072, 24)
+            and tuple(meta[8:10]) == (4295, 20)
+            and meta[12] == 30
+        )
+        tables = get(8, 64), get(8, 64), get(4096), get(513)
+        if l == 0:
+            co, si, exp, silu = tables
+            assert np.array_equal(get(8, 1024)[:P], vocab[prompt])
+        else:
+            assert all(np.array_equal(x, y) for x, y in zip(tables, (co, si, exp, silu)))
+        weights = [
+            get(a, b)
+            for a, b in [
+                (2048, 1024),
+                (1024, 1024),
+                (1024, 1024),
+                (1024, 2048),
+                (3072, 1024),
+                (3072, 1024),
+                (1024, 3072),
+            ]
+        ]
+        gains = get(1024), get(128), get(128), get(1024)
+        constants.extend(pack(a, "i4") for a in gains)
+        tiles = [
+            m[r : r + 1024, c : c + 1024]
+            for m in weights
+            for r in range(0, len(m), 1024)
+            for c in range(0, m.shape[1], 1024)
+        ]
+        assert len(tiles) == 15
+        emit_weights(l, tiles)
+        params.append(([m.astype(np.int16) for m in weights], gains))
+copy.unlink()
+for q in range(10):
+    a = q * 16384
+    emit_weights(L + q, [vocab[i : i + 1024] for i in range(a, min(a + 16384, V), 1024)])
+constants.extend(
+    [pack(final_gain, "i4"), pack(co, "i1"), pack(si, "i1"), pack(exp, "u1"), pack(silu, "i2")]
+)
+save("model", b"".join(constants))
+
+
+def forward(ids, consume, cache=None, offset=0):
+    hidden = vocab[ids].astype(np.int64)
+    n = len(ids)
+    end = offset + n
+    for l, (m, (gi, gq, gk, go)) in enumerate(params):
+        x = norm(hidden, gi)
+        a = [matrix(x, w) for w in m[:3]]
+        q, k, v = [rounded(r, 10).reshape(n, -1, 128) for r in a]
+        q = rotate(norm(q, gq), offset)
+        k = rotate(norm(k, gk), offset)
+        if cache is not None:
+            if offset:
+                oldk, oldv = cache[l]
+                k, v = np.vstack((oldk, k)), np.vstack((oldv, v))
+            cache[l] = k, v
+        att = np.zeros((n, 16, 128), np.int64)
+        for h in range(16):
+            sc = matrix(q[:, h], k[:, h // 2])
+            mask = np.arange(end)[None, :] <= np.arange(offset, end)[:, None]
+            peak = np.where(mask, sc, -(2**62)).max(axis=1, keepdims=True)
+            wt = np.where(mask, exp[((peak - sc) >> 20).clip(0, 4095)], 0)
+            den = wt.sum(axis=1, keepdims=True)
+            num = wt @ v[:, h // 2]
+            assert den.min() > 0
+            att[:, h] = (2 * num + den) // (2 * den)
+        o = matrix(att.reshape(n, -1), m[3])
+        hidden = hidden + rounded(o, 10)
+        y = norm(hidden, go)
+        gate = matrix(y, m[4])
+        up = matrix(y, m[5])
+        g = rounded(gate, 16)
+        act = silu[g.clip(-256, 256) + 256] + np.maximum(0, g - 256)
+        gated = rounded(act * rounded(up, 10), 4)
+        down = matrix(gated, m[6])
+        hidden = hidden + rounded(down, 10)
+        consume(l, np.hstack([*a, o, gate, up, down]), hidden)
+    return hidden
+
+
+def scores(last):
+    x = norm(last, final_gain)
+    return np.hstack([matrix(x, b) for b in np.array_split(vocab, 32)])
+
+
+# Direct words for the signed-digit Akita table. No raw products reach the verifier.
+def digits(a, shift):
+    if shift:
+        z = a + (1 << (shift - 1))
+        blocks = [((z >> k) & 7) - 4 for k in range(0, shift - 1, 3)] + [((z >> (shift - 1)) & 1) - 1]
+        assert np.array_equal(
+            sum(d * (1 << (3 * j)) for j, d in enumerate(blocks))
+            + (292 if shift == 10 else 18724)
+            + (rounded(a, shift) << shift),
+            a,
+        )
+    else:
+        assert a.min() >= 0 and a.max() < 1 << 27
+        blocks = [((a >> k) & 7) - 4 for k in range(0, 27, 3)]
+    return pack(np.stack(blocks, axis=1), "i1")
+
+
+def encode(a):
+    # -32768 is a canonical escape to a signed 32-bit integer.
+    b = a.ravel()
+    bad = (b <= -32768) | (b >= 32768)
+    base = np.where(bad, -32768, b).astype("<i2")
+    if not bad.any():
+        return base.tobytes()
+    out = bytearray()
+    pos = 0
+    for i in np.flatnonzero(bad):
+        out.extend(base[pos : i + 1].tobytes())
+        out.extend(struct.pack("<i", int(b[i])))
+        pos = i + 1
+    out.extend(base[pos:].tobytes())
+    return bytes(out)
+
+
+reference = [[] for _ in range(L)]
+outputs = []
+if not known:
+    # Ordinary autoregressive decoding. No response tokens are supplied here.
+    cache = [None] * L
+    for r in range(R):
+        off = 0 if not r else len(ids) - 1
+        hidden = forward(ids[off:], lambda l, a, h: reference[l].append((a, h)), cache, off)
+        head = scores(hidden[-1:])[0]
+        y = rounded(head, 10)
+        best = int(np.argmax(y))
+        print(
+            "decoded",
+            r,
+            "position",
+            len(ids) - 1,
+            "id",
+            best,
+            repr(tok.decode([best])),
+            "score",
+            y[best],
+            "ties",
+            int((y == y[best]).sum()),
+            flush=True,
+        )
+        outputs.append(head)
+        ids.append(best)
+    print("prompt", ids[:P], "response", ids[P:], repr(tok.decode(ids[P:])), flush=True)
+save("request", struct.pack("<II", P, R) + pack(np.array(ids), "u4"))
+
+with (work / "hints").open("wb") as hints, (work / "digits.i8").open("wb") as witness:
+    hints.write(pack(vocab[ids[:-1]], "i2"))
+
+    def emit(l, a, hidden):
+        if not known:
+            left, right = zip(*reference[l])
+            assert np.array_equal(a, np.vstack(left)) and np.array_equal(hidden, np.vstack(right))
+            reference[l].clear()
+        for c, row in enumerate(np.split(a, 12, axis=1)):
+            shift = 16 if 5 <= c <= 7 else 10
+            hints.write(encode(rounded(row, shift)))
+            witness.write(digits(row, shift))
+        print("layer", l, "hidden", hidden.min(), hidden.max(), sha(pack(hidden, "i4")))
+
+    # Write the proof's exact signed cells during the masked pass. Discard
+    # a layer's unrounded products as soon as its bridges are encoded.
+    logits = scores(forward(ids[:-1], emit)[P - 1 :])
+    if not np.array_equal(rounded(logits, 10).argmax(axis=1), ids[P:]):
+        raise ValueError("the supplied continuation is not the greedy output")
+    if not known:
+        assert np.array_equal(logits, np.array(outputs))
+        print(
+            "cached vs prefill",
+            L,
+            T,
+            "raw products",
+            T * 12288 * L,
+            "hidden coordinates",
+            T * WIDTH * L,
+            "head products",
+            R * V,
+            flush=True,
+        )
+    wins = logits[np.arange(R), ids[P:]]
+    hints.write(pack(wins, "i4"))
+    gap = (
+        1024 * rounded(wins, 10)[:, None]
+        + 511
+        - 1024 * (np.arange(V)[None, :] < np.array(ids[P:])[:, None])
+        - logits
+    )
+    print(
+        "max gap",
+        int(gap.max()),
+        "winning gaps",
+        *gap[np.arange(R), ids[P:]],
+        "head hash",
+        sha(pack(logits, "i8")),
+        flush=True,
+    )
+    assert gap.min() >= 0 and gap.max() < 1 << 27
+    pad = np.pad(gap, ((0, 0), (0, 149 * 1024 - V)), constant_values=4 * ((1 << 27) - 1) // 7)
+    for tile in np.split(pad, 149, axis=1):
+        witness.write(digits(tile, 0))
+    live = witness.tell()
+    assert live == (L * T * 54 + R * 149 * 9) * WIDTH and live <= 2**24
+    print("live", live, "padding", 2**24 - live)
+    witness.truncate(2**24)
+for name in ["digits.i8", "hints"]:
+    path = work / name
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while part := f.read(1 << 20):
+            h.update(part)
+    print(name, path.stat().st_size, h.hexdigest())

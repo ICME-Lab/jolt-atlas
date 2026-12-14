@@ -26,3 +26,10 @@ import Akita.BitCells
 import Akita.BitFold
 import Akita.BitCount
 import Akita.Scaled
+import Akita.RoundTie
+import Akita.Octal
+import Akita.Tagged
+import Akita.Tiled
+import Akita.Causal
+import Akita.RoundedRows
+import Akita.WordFold

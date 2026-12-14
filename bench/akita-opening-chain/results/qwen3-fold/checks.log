@@ -1,0 +1,50 @@
+public accepted Q10 linear projections for 98 slots and 4096 outputs per slot
+packed accepted Q10 linear projections for 98 slots and 4096 outputs per slot
+block accepted QWEN3S13 block 1 at position 1023, 1024 output components, 245760 bridge bytes
+repeated accepted QWEN3S13 block 1 at position 1023, 1024 output components, 47104 bridge bytes
+readme accepted QWEN3S13 block 1 at position 1023, 1024 output components, 868352 bridge bytes
+distinct accepted QWEN3S13 block 1 at position 1023, 1024 output components, 2142208 bridge bytes
+response accepted 4 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 39 openings
+response verified_prover_packet_sha256 c5ccd0d55b66c7fb2dee5af0f3af7ae3463dd0a43638a1b1c1850c9c9ddb1abe
+response prompt [785, 6722, 315, 9625] response [374, 12095, 13, 576] ' is Paris. The'
+response cached vs prefill 28 7 raw products 2408448 hidden coordinates 200704 head products 607744
+response max gap 32141447 winning gaps 364 366 968 522 head hash 13b50962ba74933b71e6ac199802c2831ddd47adf65c4245dca26509e369252d
+response live 16330752 padding 446464
+response digits.i8 16777216 a78488fa86e29f46feddaa589beeb0fad7a0fa6d30bc66170d3954ec58d567bb
+response hints 4848820 759b2d54bb1593726d076d138bfdb7289977ac08718b9112835781bd35a50798
+response post-generation replay matched request digits.i8 hints model
+single1 accepted 1 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 39 openings
+single1 verified_prover_packet_sha256 a234c19d033410ab2e276fe5ff0f6a0fa86c6b631512c84c3286135d6583c1b0
+single2 accepted 1 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 39 openings
+single2 verified_prover_packet_sha256 841147630d7adc0baa84cad2550e51daa756a4b6fb4296285bbd5de1c5bc5f9c
+single3 accepted 1 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 39 openings
+single3 verified_prover_packet_sha256 f56336ae1c7d9a5c005ae5df34cd8c5633d55c659dfdc5618c98233c353bd1b2
+single4 accepted 1 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 39 openings
+single4 verified_prover_packet_sha256 a4076e467ae7ddd0487e2fc5d69188adc351d9663f09e24ae590e52c56a67bd3
+japanese accepted 4 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 39 openings
+japanese verified_prover_packet_sha256 efba9fffdab59ec54f426577a379ce36451b41672c0bbcbc177a3d33c5ddb5aa
+japanese prompt [131888, 106114, 15322] response [5373, 57326, 101478, 15767] '、その都市の'
+japanese cached vs prefill 28 6 raw products 2064384 hidden coordinates 172032 head products 607744
+japanese max gap 37672489 winning gaps 867 399 858 401 head hash 59e1177627e7d48623576fa27a2311180c4a7fa207ab487708f05b5c776d30e2
+japanese live 14782464 padding 1994752
+japanese digits.i8 16777216 3d58dd1e6bcd039f53e64dda4d7f3a6749bff50f94325fb6ff69b42554cd35f6
+japanese hints 4156396 fdba21bda12dca996065eae7d178310a50aeb605b28f3e967b91b0441a86e9d7
+japanese post-generation replay matched request digits.i8 hints model
+changed-statement and packet rejections 201
+rejected 36 changed statements or packets
+rejected 35 changed statements or packets
+matched all 4194304 ordered outputs and independent extension evaluation 17668858070731793044 11023244205477980272
+fresh Q rejected at terminal, same downstream inputs true
+fresh K rejected at terminal, same downstream inputs true
+fresh AV rejected at terminal, same downstream inputs true
+fresh O rejected at terminal, same downstream inputs true
+fresh gate rejected at terminal, same downstream inputs true
+fresh up rejected at terminal, same downstream inputs true
+fresh down rejected at terminal, same downstream inputs true
+fresh rejection at the terminal identity prompt selection
+fresh rejection at the terminal identity inflated maximum
+device Device(gpu, 0)
+input [785, 6722, 315, 9625] expected [374, 12095, 13, 576] cached [374, 12095, 13, 576] joint [374, 12095, 13, 576] different 0 0 total 607744 rounded_SHA256 01ada7c080957bb703ed92476b1f092b390fbc8995aef00847c87699f68ed326
+input [131888, 106114, 15322] expected [5373, 57326, 101478, 15767] cached [5373, 57326, 101478, 15767] joint [5373, 57326, 101478, 15767] different 0 0 total 607744 rounded_SHA256 de482834c41b8cd89b7372e049498281f82663bedce24da485dcb23fe0d154cd
+BF16 [785, 6722, 315, 9625] given same prefixes [374, 12095, 13, 576] generated [374, 12095, 13, 576] same winners 4 4
+BF16 [131888, 106114, 15322] given same prefixes [5373, 57326, 101478, 15767] generated [5373, 57326, 101478, 15767] same winners 4 4

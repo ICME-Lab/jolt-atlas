@@ -1,0 +1,856 @@
+//! A short greedy continuation, with tied embeddings.
+//! The verifier selects the public request and a model registration.
+use super::*;
+use akita_pcs::custom_source::SignedBlockPoly;
+const DOMAIN: &[u8] = b"atlas/research/qwen3-s13/causal-28/greedy-4/v1";
+const BODY: usize = 28;
+const VOCAB: usize = 151936;
+const SHARDS: usize = 38;
+const VARS: usize = 24;
+const TILES: usize = 16;
+type Cfg = Signed<3>;
+
+fn weights(l: usize) -> Result<Vec<i16>> {
+    let bytes = fs::read(format!("w{l:02}.i16"))?;
+    if bytes.len() != 2 << VARS {
+        return Err("weight bytes".into());
+    }
+    let w: Vec<_> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| i16::from_le_bytes(*b))
+        .collect();
+    let real = if l < BODY {
+        15 * K * K
+    } else {
+        (VOCAB - (l - BODY) * TILES * K).min(TILES * K) * K
+    };
+    if w.iter().any(|x| !(-2048..2048).contains(x)) || w[real..].iter().any(|x| *x != 0) {
+        return Err("registered range or padding".into());
+    }
+    Ok(w)
+}
+fn fingerprint(cat: &[u8], model: &[u8], reg: &[u8]) -> String {
+    let h = digest(&[DOMAIN, b"model", cat, model, reg]);
+    h.iter().map(|x| format!("{x:02x}")).collect()
+}
+pub(super) fn run() -> Result<()> {
+    let mode = std::env::args().nth(1).ok_or("missing action")?;
+    if mode == "plan" {
+        let m = catalog::<W>(vec![], "matrix.akita", VARS)?;
+        let desc = PrecommittedProducer::try_new(m, W::committed_source_contract()?)?;
+        let p = catalog::<Cfg>(vec![desc; SHARDS], "joint.akita", VARS)?;
+        assert_eq!(p.inner.digits.num_digits, 1);
+        return Ok(());
+    }
+    let cat = fs::read("joint.akita")?;
+    let model = fs::read("model")?;
+    let register = mode == "register";
+    let req = if register {
+        vec![]
+    } else {
+        let path = std::env::args()
+            .nth(3)
+            .ok_or("expected public prompt and response file")?;
+        fs::read(path)?
+    };
+    let hints = if register { vec![] } else { fs::read("hints")? };
+    let reg = if register { vec![] } else { fs::read("registered")? };
+    if !register
+        && fingerprint(&cat, &model, &reg) != "6ec9339ea83aacd3d219b2ce287d522b84758bd0b2d5e80da89c2e65637f9873"
+    {
+        return Err("wrong model registration".into());
+    }
+    let scheme =
+        AkitaCommitmentScheme::<Cfg>::new(TrustedScheduleCatalog::<Cfg>::from_artifact_bytes(&cat, CHUNKS)?);
+    let row = scheme.schedules().rows().next().ok_or("schedule")?;
+    let profiles = row.profiles();
+    let setup = scheme.setup_prover(VARS, SHARDS + 1)?;
+    if register || mode == "prove" {
+        let wc = TrustedScheduleCatalog::<W>::from_artifact_bytes(&fs::read("matrix.akita")?, CHUNKS)?;
+        let backend = CpuBackend::<F, E>::new(setup.expanded.clone())?;
+        let mut anchors = vec![];
+        let mut groups = vec![];
+        let mut handles = vec![];
+        // A trusted anchor already exists. Prepare each handle while consuming
+        // that shard for the row contraction, after the online commitment.
+        let mut retain = |l: usize, w: Vec<i16>| -> Result<()> {
+            let p = &profiles.precommitteds[l];
+            let source = backend.import_source(vec![SignedBlockPoly::i16(w, VARS)?])?;
+            let c = backend.commit(&wc, &source, GroupContext::explicit(p))?;
+            anchors.extend(coeff(&c.committed_group));
+            if !register {
+                groups.push(c.committed_group);
+                handles.push(c.private_handle)
+            }
+            Ok(())
+        };
+        if register {
+            for l in 0..SHARDS {
+                retain(l, weights(l)?)?
+            }
+            fs::write("registered", &anchors)?;
+            println!(
+                "shards {} registered {} bytes, model {}",
+                profiles.precommitteds.len(),
+                anchors.len(),
+                fingerprint(&cat, &model, &anchors)
+            );
+            return Ok(());
+        }
+        let digits: Vec<i8> = fs::read("digits.i8")?.into_iter().map(|x| x as i8).collect();
+        if digits.len() != 1 << VARS || digits.iter().any(|x| !(-4..4).contains(x)) {
+            return Err("digit source".into());
+        }
+        let source = backend.import_source(vec![SignedBlockPoly::i8(digits.clone(), VARS)?])?;
+        let c = backend.commit(
+            scheme.schedules(),
+            &source,
+            GroupContext::explicit(&profiles.final_group),
+        )?;
+        let bits = coeff(&c.committed_group);
+        let bind = digest(&[DOMAIN, &cat, &model, &reg, &req, &hints, &bits]);
+        let mut ch = new_prover_channel(DOMAIN);
+        let ends = reduce_all(
+            &mut ch,
+            &bind,
+            &model,
+            &req,
+            &hints,
+            Some(Raw {
+                cells: &digits,
+                retain: &mut retain,
+            }),
+        )?;
+        if anchors != reg {
+            return Err("weights differ from registration".into());
+        }
+        groups.push(c.committed_group);
+        handles.push(c.private_handle);
+        let red = ch.narg_string().to_vec();
+        let domain = digest(&[DOMAIN, &bind, &red]);
+        let mut claims = Vec::new();
+        for ((p, y), g) in ends.into_iter().zip(groups) {
+            claims.push(PolynomialGroupClaims::new(p, vec![y], g)?)
+        }
+        let sel = SelectedProverOpeningData::from_committed_claims::<Cfg>(
+            OpeningClaims::from_groups(claims)?,
+            handles,
+            scheme.schedules(),
+        )?;
+        eprintln!("joint reduction passed, opening {} groups", SHARDS + 1);
+        let pcs = scheme.batched_prove(&setup, sel, &backend, &domain, BasisMode::Lagrange)?;
+        fs::write("bits", &bits)?;
+        fs::write("reduction", &red)?;
+        fs::write("opening", &pcs)?;
+        let body = bits.len() + red.len() + pcs.len();
+        println!(
+            "commitment {} reduction {} opening {} core {body} bridges {} proof bytes {}",
+            bits.len(),
+            red.len(),
+            pcs.len(),
+            hints.len(),
+            body + hints.len()
+        );
+        return Ok(());
+    }
+    if mode != "verify" {
+        return Err("expected plan, register, prove or verify".into());
+    }
+    let bits = fs::read("bits")?;
+    let red = fs::read("reduction")?;
+    let pcs = fs::read("opening")?;
+    let v = scheme.verifier(scheme.setup_verifier(&setup)?)?;
+    let bind = digest(&[DOMAIN, &cat, &model, &reg, &req, &hints, &bits]);
+    let mut ch = new_verifier_channel(DOMAIN, &red);
+    let ends = reduce_all(&mut ch, &bind, &model, &req, &hints, None)?;
+    ch.check_eof()?;
+    let domain = digest(&[DOMAIN, &bind, &red]);
+    if reg.len() != SHARDS * 256 {
+        return Err("anchor count".into());
+    }
+    let mut groups = Vec::new();
+    for (a, &p) in reg.as_chunks::<256>().0.iter().zip(&profiles.precommitteds) {
+        groups.push(parse(p, a)?)
+    }
+    groups.push(parse(profiles.final_group, &bits)?);
+    let mut claims = Vec::new();
+    for ((p, y), g) in ends.into_iter().zip(&groups) {
+        claims.push(PolynomialGroupClaims::new(p, vec![y], g)?)
+    }
+    let st = GroupBatchStatement::new(row.selection(), OpeningClaims::from_groups(claims)?)?;
+    v.batched_verify(&pcs, &domain, st, BasisMode::Lagrange, SetupPolicy::Check(None))?;
+    let answer = u32::from_le_bytes(req[4..8].try_into()?);
+    println!("accepted {answer} greedy prediction(s), {BODY} layers, {VOCAB} candidates each, one Akita batch of {} openings",SHARDS+1);
+    Ok(())
+}
+
+use block::{checked, norm, rotate, take};
+
+// Each 1024-channel bridge has one rounded output per row. Activation
+// ranges are accepted only where the experiment's integer bounds apply.
+fn bridge(src: &mut &[u8], width: u32, rows: usize) -> Result<Vec<i64>> {
+    let mut values = Vec::with_capacity(rows * K);
+    for _ in 0..rows * K {
+        let x = i16::from_le_bytes(src.get(..2).ok_or("truncated bridge")?.try_into()?);
+        *src = &src[2..];
+        let y = if x == i16::MIN {
+            let z = i32::from_le_bytes(src.get(..4).ok_or("truncated escape")?.try_into()?);
+            *src = &src[4..];
+            if (-32767..32768).contains(&z) {
+                return Err("non-canonical escape".into());
+            }
+            i64::from(z)
+        } else {
+            i64::from(x)
+        };
+        values.push(checked(y, width)?);
+    }
+    Ok(values)
+}
+fn concat_rows(v: &[Vec<i64>]) -> Vec<i64> {
+    let rows = v[0].len() / K;
+    let mut a = Vec::with_capacity(rows * K * v.len());
+    for i in 0..rows {
+        for x in v {
+            a.extend_from_slice(&x[i * K..(i + 1) * K])
+        }
+    }
+    a
+}
+fn attention(bridges: &[Vec<i64>], gq: &[i64], gk: &[i64], trig: &[i64], exp: &[i64]) -> Result<Vec<i64>> {
+    let q = norm(&concat_rows(&bridges[..2]), gq)?;
+    let k = norm(&bridges[2], gk)?;
+    let v = &bridges[3];
+    let rows = v.len() / K;
+    let mut out = vec![0; rows * 2 * K];
+    for kv in 0..8 {
+        let keys = (0..rows)
+            .map(|s| rotate(&k[s * K + 128 * kv..], trig, s))
+            .collect::<Result<Vec<_>>>()?;
+        for h in 2 * kv..2 * kv + 2 {
+            for s in 0..rows {
+                let qr = rotate(&q[s * 2 * K + h * 128..], trig, s)?;
+                let scores = keys[..=s]
+                    .iter()
+                    .map(|row| row.iter().zip(qr).map(|(&u, a)| u * a).sum::<i64>())
+                    .collect::<Vec<_>>();
+                let max = *scores.iter().max().unwrap();
+                let wt = scores
+                    .iter()
+                    .map(|&score| exp[((max - score) >> 20).min(4095) as usize])
+                    .collect::<Vec<_>>();
+                let den = wt.iter().sum::<i64>();
+                if den <= 0 {
+                    return Err("attention denominator".into());
+                }
+                for i in 0..128 {
+                    let num = wt
+                        .iter()
+                        .enumerate()
+                        .map(|(j, &c)| c * v[j * K + kv * 128 + i])
+                        .sum::<i64>();
+                    out[s * 2 * K + h * 128 + i] = checked((2 * num + den).div_euclid(2 * den), 24)?;
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+const HEAD_TILES: usize = VOCAB.div_ceil(K);
+const N_BODY: usize = BODY * 12;
+const N_OPS: usize = N_BODY + HEAD_TILES;
+const BIAS: i64 = 4 * ((1 << 27) - 1) / 7;
+const AREA: usize = TILES * K;
+const PLANES: usize = 1 << (VARS - 10);
+
+struct Check {
+    ids: Vec<usize>,
+    a: Vec<E>,
+    sel: Vec<E>,
+    h: Vec<E>,
+    xp: Vec<E>,
+    goal: E,
+    lo: Vec<E>,
+    offsets: Vec<E>,
+    quad: Vec<E>,
+    sparse: Vec<(usize, E)>,
+    beta: E,
+    tau: Vec<E>,
+}
+
+fn inputs(ch: &mut impl ProofChannel, model: &[u8], req: &[u8], mut data: &[u8]) -> Result<(Check, Vec<E>)> {
+    if model.len() != 268290 || req.len() < 16 || req.len() > 44 || !req.len().is_multiple_of(4) {
+        return Err("instance length".into());
+    }
+    let ids = req
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| u32::from_le_bytes(*b) as usize)
+        .collect::<Vec<_>>();
+    let (prompt, answer) = (ids[0], ids[1]);
+    if prompt == 0 || answer == 0 || prompt + answer + 2 != ids.len() || ids[2..].iter().any(|i| *i >= VOCAB) {
+        return Err("prompt boundary or ID".into());
+    }
+    let rows = prompt + answer - 1;
+    if BODY * rows * 54 + answer * HEAD_TILES * 9 > PLANES || data.len() < rows * K * 2 {
+        return Err("witness capacity".into());
+    }
+    let ids = ids[2..].to_vec();
+    let mut gains = &model[..BODY * 9216];
+    let mut tables = &model[BODY * 9216..];
+    let final_gain = take(&mut tables, 4, K);
+    let trig = take(&mut tables, 1, 2 * 8 * 64);
+    let exp = take(&mut tables, 1, 4096);
+    let silu = take(&mut tables, 2, 513);
+    let r = ext_challenges::<E, _>(ch, site(0, 1), 10)?;
+    let b = sc::equality(&ext_challenges::<E, _>(ch, site(0, 2), 3)?);
+    let tau = ext_challenges::<E, _>(ch, site(0, 3), VARS)?;
+    let tags = ext_challenges::<E, _>(ch, site(0, 4), N_OPS + answer + rows + 2)?;
+    let a = sc::equality(&r);
+    let h = sc::equality(&ext_challenges::<E, _>(ch, site(0, 5), 10)?);
+    let sel = tags[N_OPS + answer..N_OPS + answer + rows].to_vec();
+    let beta = tags[tags.len() - 2];
+    let gamma = tags[tags.len() - 1];
+    let mut hidden = take(&mut data, 2, rows * K);
+    let mut goal = dot(&weighted(&hidden, &sel, K), &h);
+    let mut xp = vec![E::zero(); SHARDS * AREA];
+    let mut lo = vec![E::zero(); PLANES];
+    let mut offsets = lo.clone();
+    let mut quad = vec![gamma; PLANES]; // zero padding, except where overridden below
+    let mut sparse = vec![];
+    let mut u = 0;
+    let mut tile = |l: usize, t: usize, x: &[E], tag: E| {
+        let start = l * AREA + t * K;
+        for j in 0..K {
+            xp[start + j] = tag * x[j]
+        }
+    };
+    for l in 0..BODY {
+        let gi = take(&mut gains, 4, K);
+        let gq = take(&mut gains, 4, 128);
+        let gk = take(&mut gains, 4, 128);
+        let go = take(&mut gains, 4, K);
+        let mut y = Vec::new();
+        for c in 0..12 {
+            let gate = (5..8).contains(&c);
+            let width = if gate {
+                14
+            } else if (8..11).contains(&c) {
+                20
+            } else {
+                24
+            };
+            let row = bridge(&mut data, width, rows)?;
+            let (n, shift, bias) = if gate { (6, 16, 18724) } else { (4, 10, 292) };
+            for (s, ys) in row.as_chunks::<K>().0.iter().enumerate() {
+                let w = tags[l * 12 + c] * b[s];
+                let z = ys
+                    .iter()
+                    .zip(&a)
+                    .fold(E::zero(), |acc, (&y, &p)| acc + p * ext(scalar(y)));
+                goal += w * (ext(scalar(1 << shift)) * z + ext(scalar(bias)));
+                for j in 0..n {
+                    lo[u] = -w * ext(scalar(1 << (3 * j)));
+                    if j + 1 == n {
+                        offsets[u] = gamma
+                    } else {
+                        quad[u] = E::zero()
+                    }
+                    u += 1;
+                }
+            }
+            y.push(row)
+        }
+        let x = weighted(&norm(&hidden, &gi)?, &b, K);
+        for t in 0..4 {
+            tile(l, t, &x, tags[12 * l + t])
+        }
+        let att = weighted(&attention(&y, &gq, &gk, &trig, &exp)?, &b, 2 * K);
+        for t in 0..2 {
+            tile(l, 4 + t, &att[t * K..], tags[12 * l + 4])
+        }
+        for (v, &o) in hidden.iter_mut().zip(&y[4]) {
+            *v = checked(*v + o, 24)?
+        }
+        let post = weighted(&norm(&hidden, &go)?, &b, K);
+        for t in 0..6 {
+            tile(l, 6 + t, &post, tags[12 * l + 5 + t])
+        }
+        let mut gated = vec![0; rows * 3 * K];
+        for t in 0..3 {
+            for i in 0..rows * K {
+                let g = y[5 + t][i];
+                let f = silu[(g.clamp(-256, 256) + 256) as usize] + (g - 256).max(0);
+                gated[(i / K * 3 + t) * K + i % K] = checked((f * y[8 + t][i] + 8) >> 4, 30)?;
+            }
+        }
+        let down = weighted(&gated, &b, 3 * K);
+        for t in 0..3 {
+            tile(l, 12 + t, &down[t * K..], tags[12 * l + 11])
+        }
+        for (v, &d) in hidden.iter_mut().zip(&y[11]) {
+            *v = checked(*v + d, 24)?
+        }
+    }
+    if data.len() != answer * 4 {
+        return Err("winner bytes".into());
+    }
+    let wins = take(&mut data, 4, answer);
+    let output = weighted(
+        &norm(&hidden[(prompt - 1) * K..], &final_gain)?,
+        &b[prompt - 1..rows],
+        K,
+    );
+    let mut pref = vec![E::zero(); K + 1];
+    for i in 0..K {
+        pref[i + 1] = pref[i] + a[i]
+    }
+    for t in 0..HEAD_TILES {
+        let col = t * K;
+        let n = K.min(VOCAB - col);
+        tile(BODY + t / TILES, t % TILES, &output, tags[N_BODY + t]);
+        for s in 0..answer {
+            let m = tags[N_BODY + t] * b[prompt - 1 + s];
+            let label = ids[prompt + s];
+            let bound = ((wins[s] + 512) >> 10) * 1024 + 511;
+            let below = label.saturating_sub(col).min(n);
+            goal += m * (ext(scalar(bound - BIAS)) * pref[n] - ext(scalar(1024)) * pref[below]);
+            if label / K == t {
+                goal += tags[N_OPS + s] * ext(scalar(bound - wins[s] - BIAS))
+            }
+            for k in 0..9 {
+                let limb = ext(scalar(1 << (3 * k)));
+                lo[u] = m * limb;
+                quad[u] = E::zero();
+                if label / K == t {
+                    sparse.push((u * K + label % K, tags[N_OPS + s] * limb))
+                }
+                u += 1;
+            }
+        }
+    }
+    debug_assert_eq!(u, BODY * rows * 54 + answer * HEAD_TILES * 9);
+    Ok((
+        Check {
+            ids,
+            a,
+            sel,
+            h,
+            xp,
+            goal,
+            lo,
+            offsets,
+            quad,
+            sparse,
+            beta,
+            tau,
+        },
+        r,
+    ))
+}
+
+// First eliminate the shared input index j. The initial term for a tied
+// embedding read can use just the rows selected by the public IDs.
+struct Raw<'a> {
+    cells: &'a [i8],
+    retain: &'a mut dyn FnMut(usize, Vec<i16>) -> Result<()>,
+}
+fn contract(ids: &[usize], sel: &[E], a: &[E], source: &mut Raw<'_>) -> Result<(Vec<E>, Vec<E>)> {
+    let mut full = Vec::with_capacity(SHARDS * AREA);
+    let mut embed = vec![E::zero(); K];
+    for l in 0..SHARDS {
+        let w = weights(l)?;
+        if l >= BODY {
+            for (&id, &c) in ids.iter().zip(sel) {
+                if id / AREA == l - BODY {
+                    let start = (id % AREA) * K;
+                    for j in 0..K {
+                        embed[j] += c * ext(scalar(i64::from(w[start + j])))
+                    }
+                }
+            }
+        }
+        for t in w.as_chunks::<{ K * K }>().0 {
+            let mut y = vec![E::zero(); K];
+            for (row, &c) in t.as_chunks::<K>().0.iter().zip(a) {
+                for (z, &x) in y.iter_mut().zip(row) {
+                    *z += c * ext(scalar(i64::from(x)))
+                }
+            }
+            full.extend(y);
+        }
+        (source.retain)(l, w)?;
+    }
+    Ok((full, embed))
+}
+
+fn value(v: &[E], u: &[E], p: E) -> E {
+    (0..v.len() / 2).fold(E::zero(), |s, i| s + get(v, i, p) * get(u, i, p))
+}
+fn cell_weight(point: &[E], i: usize) -> E {
+    point.iter().enumerate().fold(E::one(), |s, (j, &x)| {
+        s * if i >> j & 1 == 1 { x } else { E::one() - x }
+    })
+}
+// The range test alone is invariant under complementing every cell
+// of a word (d -> -d-1). The signed linear read cannot use that quotient.
+// See Akita.WordFold for the two exact contributions.
+struct Prefix {
+    matrix: [[E; 4]; 4],
+    mass: Vec<E>,
+}
+fn word(v: &[i8]) -> usize {
+    pair(v) + 64 * pair(&v[2..])
+}
+fn pair_table(r: E) -> [E; 64] {
+    std::array::from_fn(|i| {
+        let a = ext(scalar((i % 8) as i64 - 4));
+        a + (ext(scalar((i / 8) as i64 - 4)) - a) * r
+    })
+}
+impl Prefix {
+    fn new(raw: &[i8], z: &Check, planes: &[E]) -> Self {
+        let suffix = sc::equality(&z.tau[2..10]);
+        // Marginalize the shared row selector on both sides of the
+        // four-cell boundary. No division by a challenge is required.
+        let mut lane = [E::zero(); 4];
+        let tail =
+            z.a.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|q| {
+                    let mut total = E::zero();
+                    for (a, &b) in lane.iter_mut().zip(q) {
+                        *a += b;
+                        total += b
+                    }
+                    total
+                })
+                .collect::<Vec<_>>();
+        let mut matrix = [[E::zero(); 4]; 4];
+        let mut mass = vec![E::zero(); 2048];
+        for (u, plane) in raw.as_chunks::<K>().0.iter().enumerate() {
+            let mut sums = [0i64; 4];
+            let mut gram = [[0i64; 4]; 4];
+            let mut reads = [E::zero(); 4];
+            for (i, d) in plane.as_chunks::<4>().0.iter().enumerate() {
+                let key = word(d);
+                mass[key.min(4095 - key)] += planes[u] * suffix[i];
+                for (a, &x) in d.iter().enumerate() {
+                    let x = i64::from(x);
+                    reads[a] += tail[i] * ext(scalar(x));
+                    if z.quad[u] != E::zero() {
+                        sums[a] += x;
+                        for (b, &y) in d.iter().enumerate() {
+                            gram[a][b] += x * i64::from(y)
+                        }
+                    }
+                }
+            }
+            for a in 0..4 {
+                let v = reads[a] * z.lo[u];
+                let w = z.offsets[u] * ext(scalar(sums[a]));
+                for (b, &c) in lane.iter().enumerate() {
+                    matrix[a][b] += v * c + w + z.quad[u] * ext(scalar(gram[a][b]))
+                }
+            }
+        }
+        for &(k, c) in &z.sparse {
+            for (a, row) in matrix.iter_mut().enumerate() {
+                row[k % 4] += c * ext(scalar(i64::from(raw[(k & !3) + a])))
+            }
+        }
+        Self { matrix, mass }
+    }
+    fn bilinear(&self, v: [E; 4]) -> E {
+        v.iter()
+            .zip(&self.matrix)
+            .fold(E::zero(), |s, (&x, row)| s + x * dot(&v, row))
+    }
+    fn message(&self, z: &Check, point: &[E]) -> [E; 9] {
+        let mut result = [E::zero(); 9];
+        if point.is_empty() {
+            let mut pair_mass = [E::zero(); 32];
+            for (k, &w) in self.mass.iter().enumerate() {
+                let (lo, hi) = (k % 64, k / 64);
+                pair_mass[lo.min(63 - lo)] += w * (E::one() - z.tau[1]);
+                pair_mass[hi] += w * z.tau[1];
+            }
+            for (v, t) in result.iter_mut().zip(samples()) {
+                let x = E::one() - t;
+                let zero = E::zero();
+                let eval = pair_table(t);
+                let h = pair_mass
+                    .iter()
+                    .zip(eval)
+                    .fold(zero, |s, (&m, a)| s + m * range_test(a));
+                *v = self.bilinear([x, t, zero, zero])
+                    + self.bilinear([zero, zero, x, t])
+                    + z.beta * factor(z.tau[0], t) * h
+            }
+        } else {
+            let r = point[0];
+            let eval = pair_table(r);
+            let p = z.beta * factor(z.tau[0], r);
+            for (v, t) in result.iter_mut().zip(samples()) {
+                let h = self.mass.iter().enumerate().fold(E::zero(), |s, (k, &m)| {
+                    let x = eval[k % 64];
+                    let y = eval[k / 64];
+                    s + m * range_test(x + (y - x) * t)
+                });
+                let x = E::one() - r;
+                let y = E::one() - t;
+                *v = self.bilinear([x * y, r * y, x * t, r * t]) + p * factor(z.tau[1], t) * h
+            }
+        }
+        result
+    }
+}
+
+// A pair of three-bit cells has only 64 possible folded values, for
+// every first challenge. Four consecutive cells have 4,096 keys. The
+// actual row weights remain in full precision and can differ at every cell.
+struct DigitFold<'a> {
+    raw: &'a [i8],
+    summary: Prefix,
+    data: Vec<E>,
+    column: Vec<E>,
+    planes: Vec<E>,
+    tail: Vec<E>,
+    quad: Vec<E>,
+}
+fn samples() -> [E; 9] {
+    [0, 2, 3, 4, 5, 6, 7, 8, 9].map(|i| ext(scalar(i)))
+}
+fn pair(v: &[i8]) -> usize {
+    (v[0] + 4) as usize + 8 * (v[1] + 4) as usize
+}
+fn factor(y: E, x: E) -> E {
+    E::one() - y + x * (y + y - E::one())
+}
+impl<'a> DigitFold<'a> {
+    fn new(raw: &'a [i8], z: &Check) -> Self {
+        let planes = sc::equality(&z.tau[10..]);
+        Self {
+            raw,
+            summary: Prefix::new(raw, z, &planes),
+            data: Vec::new(),
+            column: z.a.clone(),
+            planes,
+            tail: Vec::new(),
+            quad: z.quad.clone(),
+        }
+    }
+    fn message(&self, z: &Check, point: &[E]) -> [E; 9] {
+        let j = point.len();
+        if j < 2 {
+            return self.summary.message(z, point);
+        }
+        let mut msg = [E::zero(); 9];
+        let pts = samples();
+        if j >= 10 {
+            for (dst, t) in msg.iter_mut().zip(pts) {
+                for i in 0..self.data.len() / 2 {
+                    *dst += polynomial(
+                        get(&self.data, i, t),
+                        get(&self.tail, i, t),
+                        get(&self.quad, i, t),
+                        get(&self.planes, i, t),
+                        true,
+                    )
+                }
+            }
+            return msg;
+        }
+        let width = 1 << (9 - j);
+        let suffix = sc::equality(&z.tau[j + 1..10]);
+        let weight = z.beta * sc::product_point(&z.tau[..j], point);
+        let [mut f0, mut f1, mut f2] = [E::zero(); 3];
+        for u in 0..PLANES {
+            let (lo, b, q) = (z.lo[u], z.offsets[u], self.quad[u]);
+            for (i, &c) in suffix.iter().enumerate() {
+                let idx = 2 * (u * width + i);
+                let scale = c * self.planes[u];
+                let (x, y) = (self.data[idx], self.data[idx + 1]);
+                for (dst, t) in msg.iter_mut().zip(pts) {
+                    *dst += scale * range_test(x + (y - x) * t)
+                }
+                let left = self.column[2 * i] * lo + b + q * x;
+                let right = self.column[2 * i + 1] * lo + b + q * y;
+                f0 += x * left;
+                f1 += y * right;
+                f2 += (y - x) * (right - left)
+            }
+        }
+        for (dst, t) in msg.iter_mut().zip(pts) {
+            *dst = (*dst) * weight * factor(z.tau[j], t) + f0 + (f1 - f0) * t + f2 * t * (t - E::one());
+            for &(k, c) in &z.sparse {
+                let ii = (k >> j) & !1;
+                let x = self.data[ii];
+                let y = self.data[ii + 1];
+                let select = if k >> j & 1 == 1 { t } else { E::one() - t };
+                *dst += c * cell_weight(point, k) * select * (x + (y - x) * t)
+            }
+        }
+        msg
+    }
+    fn advance(&mut self, z: &Check, point: &[E]) {
+        let j = point.len() - 1;
+        let t = point[j];
+        if j == 1 {
+            let lut = pair_table(point[0]);
+            let words = (0..4096)
+                .map(|k| lut[k % 64] + (lut[k / 64] - lut[k % 64]) * t)
+                .collect::<Vec<_>>();
+            self.data = self
+                .raw
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|v| words[word(v)])
+                .collect();
+        } else if j > 1 {
+            fold(&mut self.data, t)
+        }
+        if j < 10 {
+            fold(&mut self.column, t)
+        }
+        if j == 9 {
+            let scale = z.beta * sc::product_point(&z.tau[..10], point);
+            for i in 0..PLANES {
+                self.planes[i] *= scale;
+                self.tail.push(self.column[0] * z.lo[i] + z.offsets[i])
+            }
+            for &(k, c) in &z.sparse {
+                self.tail[k / K] += c * cell_weight(point, k)
+            }
+        }
+        if j >= 10 {
+            fold(&mut self.planes, t);
+            fold(&mut self.quad, t);
+            fold(&mut self.tail, t);
+        }
+    }
+}
+
+type Evaluations = Vec<(Vec<E>, E)>;
+fn reduce_all(
+    ch: &mut impl ProofChannel,
+    bind: &[u8],
+    model: &[u8],
+    req: &[u8],
+    hints: &[u8],
+    digits: Option<Raw<'_>>,
+) -> Result<Evaluations> {
+    public_bytes(ch, site(0, 0), bind)?;
+    let (mut z, r) = inputs(ch, model, req, hints)?;
+    let mut goal = z.goal;
+    let mut xp = std::mem::take(&mut z.xp);
+    let mut hx = std::mem::take(&mut z.h);
+    let active = z.ids[..z.sel.len()]
+        .iter()
+        .map(|id| BODY + *id / AREA)
+        .collect::<BTreeSet<_>>();
+    let ordinary = (0..SHARDS).filter(|l| !active.contains(l)).collect::<Vec<_>>();
+    let (mut w, mut e, mut witness) = if let Some(mut src) = digits {
+        let (w, e) = contract(&z.ids, &z.sel, &z.a, &mut src)?;
+        (w, e, Some(DigitFold::new(src.cells, &z)))
+    } else {
+        Default::default()
+    };
+    let mut u = Vec::with_capacity(VARS);
+    let mut ends = vec![(vec![], E::zero()); SHARDS + 1];
+    for j in 0..VARS {
+        let mut msg = [E::zero(); 9];
+        if let Some(ref d) = witness {
+            msg = d.message(&z, &u);
+            for (v, t) in msg.iter_mut().zip(samples()) {
+                *v += value(&e, &hx, t);
+                if j < 14 {
+                    *v += value(&w, &xp, t)
+                }
+            }
+        }
+        let p = high_round(ch, j, &mut msg, &mut goal)?;
+        u.push(p);
+        if j < 14 {
+            fold(&mut xp, p)
+        }
+        fold(&mut hx, p);
+        if let Some(ref mut d) = witness {
+            if j < 14 {
+                fold(&mut w, p)
+            }
+            fold(&mut e, p);
+            d.advance(&z, &u);
+        }
+        if j == 9 {
+            // At the new column point a dense row check and the selected
+            // row check become two linear forms on the same 16,384 values.
+            let hv = hx[0];
+            hx.clear();
+            e.clear();
+            let col = sc::equality(&u);
+            for &l in &active {
+                let from = hx.len();
+                for c in &mut xp[l * TILES..(l + 1) * TILES] {
+                    hx.extend(z.a.iter().map(|&a| a * *c));
+                    *c = E::zero();
+                }
+                for (&id, &s) in z.ids.iter().zip(&z.sel) {
+                    if id / AREA == l - BODY {
+                        hx[from + id % AREA] += s * hv
+                    }
+                }
+                if witness.is_some() {
+                    for row in weights(l)?.as_chunks::<K>().0 {
+                        e.push(
+                            row.iter()
+                                .zip(&col)
+                                .fold(E::zero(), |sum, (&v, &a)| sum + a * ext(scalar(i64::from(v)))),
+                        );
+                    }
+                }
+            }
+        }
+        if j == 13 {
+            let mut claim = ordinary
+                .iter()
+                .map(|&l| w.get(l).copied().unwrap_or(E::zero()))
+                .collect::<Vec<_>>();
+            exchange_extension_group::<F, E, _>(ch, site(2, 0), &mut claim)?;
+            let wp = [&u[..10], &r[..], &u[10..14]].concat();
+            for (&l, &y) in ordinary.iter().zip(&claim) {
+                goal -= y * xp[l];
+                ends[l] = (wp.clone(), y)
+            }
+        }
+    }
+    let mut claim = vec![E::zero(); active.len() + 1];
+    if let Some(d) = witness {
+        claim[..active.len()].copy_from_slice(&e);
+        claim[active.len()] = d.data[0];
+    }
+    exchange_extension_group::<F, E, _>(ch, site(2, 1), &mut claim)?;
+    for (i, &l) in active.iter().enumerate() {
+        goal -= claim[i] * hx[i];
+        ends[l] = (u.clone(), claim[i])
+    }
+    let y = claim[active.len()];
+    let plane = sc::equality(&u[10..]);
+    let row = sc::equality(&u[..10]);
+    let mut linear = dot(&z.lo, &plane) * dot(&z.a, &row) + dot(&z.offsets, &plane);
+    for &(k, c) in &z.sparse {
+        linear += c * cell_weight(&u, k)
+    }
+    let quad = dot(&z.quad, &plane);
+    if goal != polynomial(y, linear, quad, z.beta * sc::product_point(&z.tau, &u), true) {
+        return Err("terminal identity".into());
+    }
+    ends[SHARDS] = (u, y);
+    Ok(ends)
+}

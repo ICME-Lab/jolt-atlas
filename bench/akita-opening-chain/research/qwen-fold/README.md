@@ -1,0 +1,106 @@
+# Qwen3 の因果的な応答を Akita で検証する実験
+
+モデルは [Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B/tree/c1899de289a04d12100db370d81485cdf75e47ca)。[既存の整数推論](../../../qwen3_segment_input.py)と同じ Q10 変換、Q14 正規化、Q4 の位置回転とゲートを使う。重みとオンラインの桁の PCS は全て [Akita](https://github.com/LayerZero-Labs/akita/tree/b2a2506e0f3b4f86321106d253c4a8521c434e99)。FlashProve はリンクしない。検証の対象はトークン ID であり、文章の真偽や BF16 での推論ではない。
+
+## 検証だけを行う
+
+このディレクトリを起点とし、空きのある作業ディレクトリを使う。ビルドは Rust 1.99.1、検証の変更試験は Python 3 の標準ライブラリで行った。作業パスに空白を含めない。
+
+```sh
+here=$PWD
+tmp=$(mktemp -d)
+git clone https://github.com/LayerZero-Labs/akita.git "$tmp/akita"
+git -C "$tmp/akita" checkout --detach b2a2506e0f3b4f86321106d253c4a8521c434e99
+"$here/build.sh" "$tmp/akita" "$tmp/build"
+exe="$tmp/build/target/release/akita-fold-check"
+"$here/replay.sh" "$exe"
+```
+
+[配布物](../../results/qwen3-fold/)をハッシュ照合し、一時ディレクトリに展開する。重み、秘密の桁、モデルのダウンロード、GPU は不要。指定したモデルと公開入力に対する検証である。実際の検証者は自分の依頼と応答から `request` を作る。配布物の `request` は試験用。
+
+```sh
+export RAYON_NUM_THREADS=4 RUST_MIN_STACK=67108864
+ulimit -s 65520
+tar -xf "$here/../../results/qwen3-fold/packets.tar.xz" -C "$tmp"
+python3 - "$tmp/expected" <<'PY'
+from pathlib import Path
+import struct, sys
+x = [785, 6722, 315, 9625]
+y = [374, 12095, 13, 576]
+Path(sys.argv[1]).write_bytes(struct.pack("<10I", len(x), len(y), *x, *y))
+PY
+(cd "$tmp/response" && "$exe" verify response "$tmp/expected")
+```
+
+- `request` はリトルエンディアン u32 列で P, R, P 個の入力 ID, R 個の出力 ID。先頭予測は P−1 行、最後は P+R−2 行。所与の応答を最後の ID まで全て検査する。同点では最小 ID。乱択は対象外。
+- `model` は正規化係数と表。`registered` は重みの束。`joint.akita` はスケジュール。検証器が固定する SHA3-256 にこの三つを含める。モデルの取得、Q10 変換、余白、登録時の範囲と表の正しさは登録者の責任。`register` で再計算できる。登録前に決めたモデルとの一致は、証明者が選ぶハッシュだけでは保証されない。
+- `bits` は桁へのコミットメント。`reduction` は混合した sumcheck と終端値。`opening` は未変更の Akita の一括開示。`hints` には埋め込み、丸め済み中間値と各勝者の生の内積を置く。検証者はこれらから Attention、正規化、非線形演算と残差を計算する。秘匿性はない。
+- `response` と `japanese` は英語と日本語の固定長4トークン応答。`single1` から `single4` は同じ英語の接頭辞ごとに生成した1位置の独立証明。同じ登録で T=P+R−1≤8、1512T+1341R≤16384 の範囲を使う。差が27 bitを超えるなどの範囲外の入力は失敗する。
+- `public` は第1層の全 QKV の丸め値、`packed` はその位置順を保つ1点だけの主張。`block` など4件は1,024位置のうち第1層の最後の出力だけを検査する。これらは ID と埋め込みまたは正規化済み入力を個別に固定してある。
+
+## 測定値を読む
+
+[通信の内訳](../../results/qwen3-fold/summary.csv)、[全層の計算量](../../results/qwen3-fold/response.csv)、[第1層の Attention](../../results/qwen3-fold/attention.csv)、[検査結果](../../results/qwen3-fold/checks.log)。バイト数は送受信するファイルそのもの。配布用の圧縮サイズは使わない。
+
+|項目|意味|
+|---|---|
+|core|コミットメント、帰着、開示の和|
+|bridges|公開する中間値。無料の助言とは扱わない|
+|proof|core と bridges の和|
+|setup|カタログ、登録、全層では公開モデル定数も含む|
+|public_data|公開依頼。第1層だけの比較では定数や入力表も含む。public では公開した出力も含む|
+|separate_output|第1層の独立した最終出力|
+|verifier_total|proof、setup、public_data、separate_output の合計|
+
+MAC は形状から数えた積和の個数。CUDA 時間や最大メモリの比較を含まない。証明器は Akita の CPU バックエンド。GPU の照合は推論の意味だけを検査する。
+
+## 証人と証明の再生成
+
+環境変数 `Q` に上記のチェックポイントのディレクトリを指定する。`config.json`、`tokenizer.json`、`model.safetensors` を使う。Python 3.9 以降、NumPy と tokenizers が必要。モデルごとに一時的に約3.5 GB の整数エクスポートを作り、読込み後に削除する。重みの作業ファイルには1件あたり約1.28 GB を使う。
+
+```sh
+exporter="$here/../../../qwen3_segment_input.py"
+work="$tmp/english"
+python3 "$here/trace.py" "$Q" "$work" "$exporter" "The capital of France"
+(cd "$work" && "$exe" plan response && "$exe" register response &&
+ "$exe" prove response request && "$exe" verify response request)
+python3 "$here/check.py" "$exe" "$work"
+python3 "$here/false.py" "$exe" "$work"
+python3 "$here/prefixes.py" "$work"
+for i in 1 2 3 4; do
+  (cd "$work/single$i" && "$exe" prove response request && "$exe" verify response request)
+done
+python3 "$here/trace.py" "$Q" "$tmp/known" "$exporter" --request "$work/request"
+cmp "$work/hints" "$tmp/known/hints"
+cmp "$work/digits.i8" "$tmp/known/digits.i8"
+```
+
+日本語の固定長実験のプロンプトは `日本の首都は`。テキスト入力時は KV キャッシュで生成し、既知の列の再計算と全層で突き合わせる。`--request` では一括の因果的な再計算だけで各層の桁と補助値を出力する。`false.py` では埋め込みの参照と勝者の追加検査を一つずつ壊して新しい証明の生成を試す。
+
+Apple GPU での別実装との比較には MLX、mlx-lm と [既存の評価スクリプト](../../../qwen_nonlinear_search.py)の依存が必要。ここでは mlx 0.32.5、mlx-lm 0.32.2、transformers 5.27.0 と pyarrow 26.0.1 を使った。
+
+```sh
+PYTHONPATH="$here/../../.." python3 "$here/metal.py" "$Q" "$work"
+```
+
+### 1,024トークンの第1層の比較
+
+```sh
+ids="$here/../../results/qwen3-v15-cpu-chain.tokens"
+python3 "$exporter" "$Q" "$tmp/first.bin" $(cat "$ids") --compact-nonlinear
+python3 "$here/block.py" "$tmp/first.bin" "$ids" "$tmp/first"
+for kind in public packed block; do
+  d="$tmp/first/$kind"
+  if [ "$kind" = block ]; then d="$tmp/first"; fi
+  (cd "$d" && "$exe" plan "$kind" && "$exe" register "$kind" &&
+   "$exe" prove "$kind" && "$exe" verify "$kind" > verify.log)
+done
+python3 "$here/ordered.py" "$tmp/first/packed" "$tmp/first/packed/verify.log"
+(cd "$tmp/first" && "$exe" fresh block)
+```
+
+他の比較は配布した `repeated`、`readme`、`distinct` の `ids` をリトルエンディアン u32 として読み、空白区切りで渡す。`block` だけを使う。
+
+## 数式と未確定の点
+
+[位置と因果性](../../../../research/intents/I084-causal.md)、[同点と差](../../../../research/intents/I085-greedy.md)、[全層の帰着](../../../../research/intents/I086-joint.md)、[短い桁の Fold](../../../../research/intents/I088-word-fold.md)、[全体費用](../../../../research/intents/I089-whole-cost.md)。[対話型算術の評価](../../../../research/intents/I081-tagged.md)は、先に誤差表が固定され、最終開示が正しいという条件付きである。Fiat–Shamir、Akita の仮定、登録の真正性、実装全体まで含めた安全性を Lean で証明したわけではない。

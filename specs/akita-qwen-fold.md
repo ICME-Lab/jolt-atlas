@@ -115,7 +115,7 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 
 - [x] [1ヘッドの出力評価](../research/intents/I0145-head-check.md)の証明と独立検証で、実際の1,024位置と不正な証人、転送量と作業量を調べる。
 
-- [ ] For [the H100 comparison](../research/intents/I0142-roomy.md), pair eight batches of two exact 49-response statements on the public model, cross-check the GPU output and independently verify both sides. Count all per-request files and separate cold start from throughput.
+- [x] For [the H100 comparison](../research/intents/I0142-roomy.md), pair eight batches of two exact 49-response statements on the public model, cross-check the GPU output and independently verify both sides. Count all per-request files and separate cold start from throughput.
 
 - [ ] [残差更新と正規化](../research/intents/I0146-residual.md)の整数への復元条件を証明し、公開値と追加の証人、検証の演算数を既存モデルで調べる。
 

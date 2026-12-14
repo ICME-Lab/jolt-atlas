@@ -1,0 +1,9 @@
+{
+  "elapsed_ns": 16231760089,
+  "exit": 0,
+  "gpu_idle_B": 501219328,
+  "gpu_peak_B": 2210856960,
+  "host_peak_rss_B": 1873772544,
+  "max_individual_hwm_B": 1688735744,
+  "samples": 2716
+}

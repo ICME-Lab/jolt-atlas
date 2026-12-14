@@ -1,0 +1,178 @@
+[
+  {
+    "case": "roomy",
+    "commit_ns": 15108773,
+    "contraction_ns": 2756169,
+    "proof_B": 8472252,
+    "rest_ns": 2597828554,
+    "send_ns": 151167480,
+    "total_ns": 3181003875,
+    "trace_ns": 414142899,
+    "verify_ns": 820355788
+  },
+  {
+    "case": "new",
+    "commit_ns": 17837077,
+    "contraction_ns": 2417159,
+    "proof_B": 8472330,
+    "rest_ns": 2576974721,
+    "send_ns": 157964604,
+    "total_ns": 2874626659,
+    "trace_ns": 119433098,
+    "verify_ns": 869288417
+  },
+  {
+    "case": "roomy",
+    "commit_ns": 12373109,
+    "contraction_ns": 809849,
+    "proof_B": 8472252,
+    "rest_ns": 2571541163,
+    "send_ns": 133681705,
+    "total_ns": 2813456275,
+    "trace_ns": 95050449,
+    "verify_ns": 836699328
+  },
+  {
+    "case": "new",
+    "commit_ns": 9030813,
+    "contraction_ns": 2490196,
+    "proof_B": 8472330,
+    "rest_ns": 2371555279,
+    "send_ns": 138303081,
+    "total_ns": 2643988243,
+    "trace_ns": 122608874,
+    "verify_ns": 770895834
+  },
+  {
+    "case": "roomy",
+    "commit_ns": 16218184,
+    "contraction_ns": 736387,
+    "proof_B": 8472252,
+    "rest_ns": 2464289406,
+    "send_ns": 150432752,
+    "total_ns": 2755578815,
+    "trace_ns": 123902086,
+    "verify_ns": 767911966
+  },
+  {
+    "case": "new",
+    "commit_ns": 15995861,
+    "contraction_ns": 1107279,
+    "proof_B": 8472330,
+    "rest_ns": 2550413993,
+    "send_ns": 151149972,
+    "total_ns": 2844121778,
+    "trace_ns": 125454673,
+    "verify_ns": 778105840
+  },
+  {
+    "case": "roomy",
+    "commit_ns": 16443887,
+    "contraction_ns": 790751,
+    "proof_B": 8472252,
+    "rest_ns": 2498386484,
+    "send_ns": 145478935,
+    "total_ns": 2784176261,
+    "trace_ns": 123076204,
+    "verify_ns": 773650866
+  },
+  {
+    "case": "new",
+    "commit_ns": 16275941,
+    "contraction_ns": 971101,
+    "proof_B": 8472330,
+    "rest_ns": 1395651630,
+    "send_ns": 145337198,
+    "total_ns": 1677431744,
+    "trace_ns": 119195874,
+    "verify_ns": 746896161
+  },
+  {
+    "case": "roomy",
+    "commit_ns": 9865301,
+    "contraction_ns": 727152,
+    "proof_B": 8472252,
+    "rest_ns": 2262338024,
+    "send_ns": 68518208,
+    "total_ns": 2458697088,
+    "trace_ns": 117248403,
+    "verify_ns": 778513573
+  },
+  {
+    "case": "new",
+    "commit_ns": 11414702,
+    "contraction_ns": 2322964,
+    "proof_B": 8472330,
+    "rest_ns": 1208042721,
+    "send_ns": 126047116,
+    "total_ns": 1448120217,
+    "trace_ns": 100292714,
+    "verify_ns": 761170968
+  },
+  {
+    "case": "roomy",
+    "commit_ns": 6351358,
+    "contraction_ns": 748788,
+    "proof_B": 8472252,
+    "rest_ns": 1227348155,
+    "send_ns": 69955722,
+    "total_ns": 1426872637,
+    "trace_ns": 122468614,
+    "verify_ns": 771350818
+  },
+  {
+    "case": "new",
+    "commit_ns": 8982411,
+    "contraction_ns": 759669,
+    "proof_B": 8472330,
+    "rest_ns": 2459814221,
+    "send_ns": 83293375,
+    "total_ns": 2681359371,
+    "trace_ns": 128509695,
+    "verify_ns": 756057773
+  },
+  {
+    "case": "roomy",
+    "commit_ns": 16843341,
+    "contraction_ns": 664503,
+    "proof_B": 8472252,
+    "rest_ns": 2388342432,
+    "send_ns": 148366784,
+    "total_ns": 2674562820,
+    "trace_ns": 120345760,
+    "verify_ns": 776938448
+  },
+  {
+    "case": "new",
+    "commit_ns": 16406999,
+    "contraction_ns": 725521,
+    "proof_B": 8472330,
+    "rest_ns": 2107719243,
+    "send_ns": 144593669,
+    "total_ns": 2384017411,
+    "trace_ns": 114571979,
+    "verify_ns": 788559493
+  },
+  {
+    "case": "roomy",
+    "commit_ns": 16509111,
+    "contraction_ns": 753714,
+    "proof_B": 8472252,
+    "rest_ns": 2273901965,
+    "send_ns": 150108437,
+    "total_ns": 2560585003,
+    "trace_ns": 119311776,
+    "verify_ns": 788486114
+  },
+  {
+    "case": "new",
+    "commit_ns": 16320089,
+    "contraction_ns": 755880,
+    "proof_B": 8472330,
+    "rest_ns": 1731196975,
+    "send_ns": 143515062,
+    "total_ns": 2016748821,
+    "trace_ns": 124960815,
+    "verify_ns": 761587403
+  }
+]

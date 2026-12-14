@@ -1,0 +1,57 @@
+[
+  {
+    "case": "constant",
+    "commit_ns": 8476353,
+    "contraction_ns": 331525990,
+    "proof_B": 8471842,
+    "rest_ns": 1770439320,
+    "send_ns": 148902393,
+    "total_ns": 2621403781,
+    "trace_ns": 362059725,
+    "verify_ns": 764628090
+  },
+  {
+    "case": "example",
+    "commit_ns": 14287632,
+    "contraction_ns": 304084896,
+    "proof_B": 8471974,
+    "rest_ns": 1937173557,
+    "send_ns": 145985068,
+    "total_ns": 2535294822,
+    "trace_ns": 133763669,
+    "verify_ns": 809747788
+  },
+  {
+    "case": "full",
+    "commit_ns": 15783684,
+    "contraction_ns": 323532447,
+    "proof_B": 8472355,
+    "rest_ns": 1756179280,
+    "send_ns": 75881537,
+    "total_ns": 2295152583,
+    "trace_ns": 123775635,
+    "verify_ns": 769981033
+  },
+  {
+    "case": "new",
+    "commit_ns": 7296792,
+    "contraction_ns": 316291692,
+    "proof_B": 8472330,
+    "rest_ns": 2016622185,
+    "send_ns": 143340162,
+    "total_ns": 2595150581,
+    "trace_ns": 111599750,
+    "verify_ns": 799288725
+  },
+  {
+    "case": "roomy",
+    "commit_ns": 14931883,
+    "contraction_ns": 304396770,
+    "proof_B": 8472252,
+    "rest_ns": 2069145426,
+    "send_ns": 143683192,
+    "total_ns": 2648192211,
+    "trace_ns": 116034940,
+    "verify_ns": 803548620
+  }
+]

@@ -1,6 +1,6 @@
 # Akita 研究環境
 
-[記述規則](AGENTS.md)に従い、研究の着想は [intents/](intents/) に、Lean で証明した定理は [Akita/](Akita/) に置く。[研究の起点](intents/I0001-goal.md)から、Akita、推論、両者の統合、全体評価の問いに分ける。本文の「検討案」は[以前の24案](../bench/akita-opening-chain/akita-ideas.md)と追加の9案を指す。番号は Intent ID とは独立しており、採用の決定は含まない。
+[記述規則](AGENTS.md)に従い、研究の着想は [intents/](intents/) に、Lean で証明した定理は [Akita/](Akita/) に、着想の根拠になる観察は [observations/](observations/) に置く。[研究の起点](intents/I0001-goal.md)から、Akita、推論、両者の統合、全体評価の問いに分ける。本文の「検討案」は[以前の24案](../bench/akita-opening-chain/akita-ideas.md)と追加の9案を指す。番号は Intent ID とは独立しており、採用の決定は含まない。
 
 ## 使い始める
 
@@ -14,7 +14,7 @@ lake build
 
 ## ファイルを扱う
 
-- Intent は Markdown を直接編集する。研究上のつながりは `from` を検索してたどる。専用のコマンドやデータベースは使わない。
+- Intent と Observation は Markdown を直接編集する。研究上のつながりは `from` を検索してたどる。専用のコマンドやデータベースは使わない。
 - Fact はテーマ別に `Akita/<テーマ>.lean` に書き、必要なモジュールを各ファイルで import する。`lake build` は [Akita.lean](Akita.lean) から未参照のサブモジュールも検査する。まとめて `import Akita` から参照したいモジュールは Akita.lean に追加する。
 - ビルドでは警告もエラーにする。Fact の登録時はさらに `#print axioms` で間接依存を確認する。この確認は手動で行う。
 
@@ -65,3 +65,46 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [最大値との差の商と仮想的な余り](intents/I0144-quotient.md)で検証者から二次の負担を取り除く条件を調べる。
 - [全スコアを検証者が作らない1ヘッドの証明](intents/I0145-head-check.md)を、実際の整数入力と丸めを含めて調べる。
 - [I0146](intents/I0146-residual.md) は残差更新の差と正規化を同じ短い状態から検証する。
+
+## 着想をたどる
+
+[Attention の商の分布を調べた問い](intents/I0144-quotient.md)から、[測定した差と丸めの範囲](observations/O0001-attention.md)を経て、[同じ16ビットの表で検査する問い](intents/I0145-head-check.md)が生まれた。どの条件で通用したかは Observation に、任意の入力で成立するための仮定は [Lean の命題](Akita/Poles.lean)にある。
+
+参照元は `from`、参照先の検索は例えば `rg '^from: .*\bO0001\b' intents observations Akita` で調べる。ID は種類と番号を分けて扱う。以下は `research/` でそのまま使える一時的な検査例。重複、飛び番、参照切れ、親の重複、循環、ファイル名と ID の食い違いを調べる。
+
+```sh
+python3 - <<'PY'
+from pathlib import Path
+import re
+from graphlib import TopologicalSorter
+
+def key(text):
+    kind, digits = re.fullmatch(r"([IFO])([0-9]+)", text).groups()
+    n = int(digits)
+    assert n > 0 and text == f"{kind}{n:04d}", text
+    return kind, n
+
+assert key("I0999") < key("I1000") < key("I9999") < key("I10000")
+nodes = {}
+for kind, pattern in (("I", "intents/*.md"), ("O", "observations/*.md"), ("F", "Akita/*.lean")):
+    for file in Path(".").glob(pattern):
+        s = file.read_text()
+        entries = re.findall(r"^id: (\S+)\nfrom: \[([^\n]*)\]$", s, re.M)
+        if kind == "F":
+            assert len(entries) == len(re.findall(r"^theorem ", s, re.M)), file
+        else:
+            assert len(entries) == 1 and file.name.partition("-")[0] == entries[0][0], file
+        for label, line in entries:
+            k = key(label)
+            assert k[0] == kind and k not in nodes, label
+            parents = list(map(key, line.split(", "))) if line else []
+            assert len(parents) == len(set(parents)), label
+            nodes[k] = parents
+    nums = sorted(n for k, n in nodes if k == kind)
+    assert nums == list(range(1, len(nums) + 1)), kind
+    print(kind, len(nums))
+assert all(p in nodes for ps in nodes.values() for p in ps)
+TopologicalSorter(nodes).prepare()
+print(len(nodes), "nodes", sum(map(len, nodes.values())), "edges")
+PY
+```

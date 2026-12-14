@@ -1,0 +1,20 @@
+{
+  "prior": 24.0728492619819,
+  "price": 4.39,
+  "actual_hourly": 4.39,
+  "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+  "guard_hourly": 4.6,
+  "start": "2026-12-14T14:36:18Z",
+  "volume": 0,
+  "disk": 30,
+  "pre_active": 0,
+  "pre_exited": 15,
+  "limit": 30,
+  "bundle_sha256": "faf0298c80128a48e3fa330448d81a8cb45e8bd6407341887d26c4821f131741",
+  "removed": true,
+  "end": "2026-12-14T14:45:30Z",
+  "elapsed_s": 551.8526523620822,
+  "guarded_total": 24.816327651111227,
+  "active_after": 0,
+  "posted_after": 24.07562704005977
+}

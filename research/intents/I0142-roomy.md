@@ -53,3 +53,22 @@ Akita の第2群は、位置6ビット、候補9ビット、桁の下位3ビッ�
 [検証結果](../../bench/akita-opening-chain/results/roomy/verify.log)。検証器に重み行列を渡さず、5件の全167予測を独立に検査した。constant では選ばれなかったエキスパートもある。検証者は推論器の行列積に入る値を自分で作る。[25件の変更](../../bench/akita-opening-chain/results/roomy/negative.log)には中間の応答 ID、勝者、設定、公開値、開示の変更と、最初から不一致な値で作り直した内積の検査を含めた。
 
 これまでの Ω 版と違い元の PCS を一つも呼び出さない。公開値が多く、検証者が Attention や非線形演算を再計算する点は同じ入力規模で比較する費用に含める。
+
+## 公式版との H100 比較
+
+[実行環境](../../bench/akita-opening-chain/results/roomy/h100/machine.json)。いずれも同じ2件の応答を1件につき49予測ずつ、8組生成した。公開の入力と合成重みを使う。原版は2件を1バッチに、Akita 版は常駐プロセスで個々に生成した。推論と重みの射影が CUDA、和検査と Akita はホスト。下表の連続処理は最初の組と最後の組がそろった時刻の差から求めた。別々の単独検証にかかった時間は含めていない。
+
+|測定項目|公式版|Akita 版|
+|---|---:|---:|
+|生成プロセスの経過秒、起動込み|12.330|43.111|
+|連続処理の入力位置数/秒|97.94|26.79|
+|連続処理の予測数/秒|74.98|20.51|
+|1件当たりの平均送信量 B|4,155,605.5|8,472,291|
+|生成時の GPU 最大 B|6,051,135,488|1,657,602,048|
+|生成時のホスト RSS 最大 B|1,039,564,800|1,392,734,208|
+
+[生成と内訳](../../bench/akita-opening-chain/results/roomy/h100/cuda.log)。同じ機械での小型モデルの比較では速度と通信量で目標に届かない。登録を含めた最大値と混同しない。原版の [登録](../../bench/akita-opening-chain/results/roomy/h100/commit.json)での GPU 最大は78,224,621,568バイト、Akita は準備済みの行列ファイルとカタログを使い [再コミット](../../bench/akita-opening-chain/results/roomy/h100/register.json)した。生成の原版では登録済みの鍵を読み、Akita では登録を再計算して照合する。
+
+[公式検証器](../../bench/akita-opening-chain/results/roomy/h100/native-checked.json)の中央値は1.414秒。[Akita](../../bench/akita-opening-chain/results/roomy/h100/cuda-checked.json) は Python を開いたままRustは毎回起動したときに0.775秒、[両方を起動](../../bench/akita-opening-chain/results/roomy/h100/client-cold.json)した1件で2.383秒。16件ずつ独立検証し、最後のIDと検証範囲が一致した。両者の起動と処理の範囲が異なり、この差から純粋な検証器の優劣は決められない。
+
+別途 [5件の照合](../../bench/akita-opening-chain/results/roomy/h100/audit.log)で全167予測の各512候補と重みの射影を確認した。作成した公開中間値と証明本体も Mac と同じハッシュだった。[持ち帰った1件の独立検証](../../bench/akita-opening-chain/results/roomy/h100/returned.log)では先に配布した roomy.tar.xz と4ファイルの内容が一致した。

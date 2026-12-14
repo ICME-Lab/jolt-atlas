@@ -1,0 +1,9 @@
+{
+  "cores": 224,
+  "cpu": "2380000 100000",
+  "device": "NVIDIA H100 80GB HBM3, 81559 MiB, 595.112.07",
+  "gpu_idle_B": 501219328,
+  "memory": "250999996416",
+  "pairs": 8,
+  "versions": "3.12.3 2.15.0+cu132 2.5.4 True"
+}

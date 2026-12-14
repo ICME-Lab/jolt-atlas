@@ -323,3 +323,71 @@ identical jp packet without weight files
 identical en packet without weight files
 rejected unsafe signed accumulator before GPU dispatch
 fresh build, 20 verifier cases across five archives passed, 933 packet mutations rejected
+paired shared opening, split 7 depth 7, all groups cross-checked
+resident load bytes 598329536 new weight commitments 38
+resident load bytes 0 new weight commitments 0
+resident load bytes 0 new weight commitments 0
+row split 7 blocks 8 tiles 4 selected bytes 0 partial bytes 524288
+row split 7 blocks 14 tiles 12 selected bytes 0 partial bytes 1572864
+pair shared row projection, 13 selected tiles
+shared Metal row projection Apple M3 Pro active 556 cached 13 identical buffers 38
+digit depth 7 packed 44040192 expanded 13991936 lookup 1048576 bytes
+digit depth 7 packed 44040192 expanded 13991936 lookup 1048576 bytes
+pair shared 14 in-place weight folds, 38 terminal values
+consumed 52 aligned partials, 366592 extension elements, stock comparison true
+slot 0 both commitments 3584 reduction 8528 branch 1072 opening 76465 core 89649 bridges 9059096 proof bytes 9148745
+slot 1 both commitments 3584 reduction 8528 branch 1072 opening 76465 core 89649 bridges 9411176 proof bytes 9500825
+slot 0 verified 11 predictions through first EOS, 28 layers, 52 Akita groups
+slot 1 verified 9 predictions through first EOS, 28 layers, 52 Akita groups
+paired verifier opening SHA-256 a1fdb5ef545695cd9fa371eb543451d935c93f047cb0fe9200335bfc1eb1a90f
+replay split 5 depth 9
+resident load bytes 598329536 new weight commitments 38
+resident load bytes 0 new weight commitments 0
+resident load bytes 0 new weight commitments 0
+row split 5 blocks 10 tiles 4 selected bytes 0 partial bytes 2097152
+row split 5 blocks 16 tiles 12 selected bytes 0 partial bytes 6291456
+pair shared row projection, 13 selected tiles
+shared Metal row projection Apple M3 Pro active 556 cached 13 identical buffers 38
+digit depth 9 packed 44040192 expanded 3497984 lookup 4194304 bytes
+digit depth 9 packed 44040192 expanded 3497984 lookup 4194304 bytes
+pair shared 14 in-place weight folds, 38 terminal values
+consumed 52 aligned partials, 366592 extension elements, stock comparison false
+slot 0 verified 11 predictions through first EOS, 28 layers, 52 Akita groups
+slot 1 verified 9 predictions through first EOS, 28 layers, 52 Akita groups
+replay both sibling swaps rejected
+all replay files identical
+reversed split 7 depth 7
+resident load bytes 1191968768 new weight commitments 38
+resident load bytes 0 new weight commitments 0
+resident load bytes 0 new weight commitments 0
+row split 7 blocks 8 tiles 4 selected bytes 0 partial bytes 524288
+row split 7 blocks 14 tiles 12 selected bytes 0 partial bytes 1572864
+pair shared row projection, 13 selected tiles
+shared Metal row projection Apple M3 Pro active 556 cached 13 identical buffers 38
+digit depth 7 packed 44040192 expanded 13991936 lookup 1048576 bytes
+digit depth 7 packed 44040192 expanded 13991936 lookup 1048576 bytes
+pair shared 14 in-place weight folds, 38 terminal values
+consumed 52 aligned partials, 366592 extension elements, stock comparison false
+slot 0 verified 9 predictions through first EOS, 28 layers, 52 Akita groups
+slot 1 verified 11 predictions through first EOS, 28 layers, 52 Akita groups
+reversed both sibling swaps rejected
+same split 8 depth 4
+resident load bytes 598329536 new weight commitments 38
+resident load bytes 0 new weight commitments 0
+resident load bytes 0 new weight commitments 0
+row split 8 blocks 14 tiles 12 selected bytes 0 partial bytes 786432
+row split 8 blocks 14 tiles 12 selected bytes 0 partial bytes 786432
+pair shared row projection, 12 selected tiles
+shared Metal row projection Apple M3 Pro active 557 cached 12 identical buffers 38
+digit depth 4 packed 44040192 expanded 111935488 lookup 131072 bytes
+digit depth 4 packed 44040192 expanded 111935488 lookup 131072 bytes
+pair shared 14 in-place weight folds, 38 terminal values
+consumed 52 aligned partials, 366592 extension elements, stock comparison false
+slot 0 verified 11 predictions through first EOS, 28 layers, 52 Akita groups
+slot 1 verified 11 predictions through first EOS, 28 layers, 52 Akita groups
+same both sibling swaps rejected
+wrong input row fresh rejection before opening Error: "terminal identity"
+short peer fresh rejection before opening Error: InvalidProof
+pair slot 0 rejected 194 changed statements or packets
+pair slot 1 rejected 193 changed statements or packets
+portable verifier, 22 cases across six archives passed, 1320 packet mutations rejected

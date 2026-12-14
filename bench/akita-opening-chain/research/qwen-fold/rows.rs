@@ -3,6 +3,7 @@
 use super::*;
 use std::io::{Seek, SeekFrom};
 use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
 
 const TILE: usize = K * K;
 struct Source {
@@ -169,6 +170,89 @@ impl First {
     }
 }
 
+pub(super) fn load(retain: &mut dyn FnMut(usize, Vec<i16>) -> Result<()>) -> Result<()> {
+    let mut src = Source::new()?;
+    for l in 0..SHARDS {
+        let mut w = Vec::with_capacity(live(l).next_multiple_of(TILE));
+        for t in 0..TILES {
+            w.extend(src.tile(l * TILES + t, &[], &[], true)?.0)
+        }
+        retain(l, w)?
+    }
+    eprintln!(
+        "resident load bytes {} new weight commitments {SHARDS}",
+        src.bytes
+    );
+    Ok(())
+}
+
+// Each entry is keyed by its actual prefix for this pair only. The
+// per-client row tags and hidden-coordinate weights must never be shared.
+type Projected = (Vec<E>, Vec<E>);
+struct Running {
+    prefix: Vec<E>,
+    values: Arc<Vec<E>>,
+}
+type Joint = (Vec<E>, Mutex<Running>);
+pub(super) struct Shared {
+    selected: Vec<OnceLock<Projected>>,
+    rows: OnceLock<std::result::Result<Joint, String>>,
+}
+impl Shared {
+    pub(super) fn new() -> Self {
+        Self {
+            selected: (0..HEAD_TILES).map(|_| OnceLock::new()).collect(),
+            rows: OnceLock::new(),
+        }
+    }
+    // Both clients release the old slice before exchanging their
+    // next digest. The first to arrive here after that exchange
+    // folds it in place. The other only takes a new shared reference.
+    pub(super) fn at(&self, u: &[E]) -> Result<Arc<Vec<E>>> {
+        let (_, state) = self
+            .rows
+            .get()
+            .and_then(|x| x.as_ref().ok())
+            .ok_or("missing row projection")?;
+        let mut w = state.lock().unwrap();
+        if w.prefix.len() + 1 == u.len() && u.starts_with(&w.prefix) {
+            let p = u[u.len() - 1];
+            fold(
+                Arc::get_mut(&mut w.values).ok_or("row projection still in use")?,
+                p,
+            );
+            w.prefix.push(p);
+            if u.len() == 14 {
+                eprintln!(
+                    "pair shared 14 in-place weight folds, {} terminal values",
+                    w.values.len()
+                );
+            }
+        }
+        if w.prefix != u {
+            return Err("weight prefix mismatch".into());
+        }
+        Ok(w.values.clone())
+    }
+}
+fn fill(store: &resident::Store, r: &[E], m: usize, tables: &[(usize, &[E])]) -> Result<Vec<E>> {
+    let mut skip = [0u16; SHARDS];
+    for &(id, _) in tables {
+        skip[id / TILES] |= 1 << (id % TILES);
+    }
+    let mut rows = store.project(&sc::equality(r), &skip)?;
+    let high = sc::equality(&r[m..]);
+    for &(id, tile) in tables {
+        let out = &mut rows[id * K..(id + 1) * K];
+        for (p, &x) in tile.as_chunks::<K>().0.iter().zip(&high) {
+            for (v, &u) in out.iter_mut().zip(p) {
+                *v += x * u
+            }
+        }
+    }
+    Ok(rows)
+}
+
 // Before the split only selected B-row blocks can have nonzero ID
 // selectors. After the split recompute the *whole* projected tile,
 // including the siblings that start mixing with these blocks.
@@ -189,6 +273,7 @@ pub(super) fn first(
     let mut cache = std::collections::BTreeMap::new();
     let mut source = None;
     let mut m = 7;
+    let shared = witness.as_ref().and_then(|raw| raw.shared);
     let resident = witness
         .as_ref()
         .and_then(|w| w.cache)
@@ -197,29 +282,16 @@ pub(super) fn first(
         if let Ok(x) = std::env::var("AKITA_ROW_SPLIT") {
             m = x.parse::<usize>()?
         }
-        if m > 10 {
+        if m > 10 || (shared.is_some() && m == 10) {
             return Err("row split".into());
         }
         let b = 1 << m;
         // A warm resident request never constructs a file-backed Source,
         // even for the sparse exception trailer of the bit masks.
-        if resident.is_none() || !raw.ready {
-            let mut src = Source::new()?;
-            if resident.is_some() {
-                for l in 0..SHARDS {
-                    let mut w = Vec::with_capacity(live(l).next_multiple_of(TILE));
-                    for t in 0..TILES {
-                        w.extend(src.tile(l * TILES + t, &[], &[], true)?.0)
-                    }
-                    (raw.retain)(l, w)?
-                }
-                eprintln!(
-                    "resident load bytes {} new weight commitments {SHARDS}",
-                    src.bytes
-                );
-            } else {
-                source = Some(src);
-            }
+        if resident.is_none() {
+            source = Some(Source::new()?);
+        } else if !raw.ready {
+            load(raw.retain)?;
         } else {
             eprintln!("resident load bytes 0 new weight commitments 0");
         }
@@ -273,18 +345,35 @@ pub(super) fn first(
     for j in 0..=10 {
         if j == m && witness.is_some() {
             let a = sc::equality(&r);
-            partial = vec![E::zero(); cache.len() * (TILE >> m)];
-            for ((&id, w), p) in cache.iter().zip(partial.chunks_exact_mut(TILE >> m)) {
-                if let Some(store) = resident {
-                    store.selected(id, &a, p);
-                    continue;
+            if let (Some(shared), Some(store)) = (shared, resident) {
+                // Both clients finish these entries before the last
+                // synchronized row draw. Keep just one copy of each tile.
+                v.clear();
+                for &id in cache.keys() {
+                    let (key, tile) = shared.selected[id - BODY * TILES].get_or_init(|| {
+                        let mut tile = vec![E::zero(); TILE >> m];
+                        store.selected(id, &a, &mut tile);
+                        (a.clone(), tile)
+                    });
+                    if key != &a {
+                        return Err("row prefix mismatch".into());
+                    }
+                    v.extend(tile.as_chunks::<K>().0.iter().map(|p| dot(p, &h)));
                 }
-                for (x, y) in w.chunks_exact(K << m).zip(p.as_chunks_mut::<K>().0.iter_mut()) {
-                    project(x, &a, y)
+            } else {
+                partial = vec![E::zero(); cache.len() * (TILE >> m)];
+                for ((&id, w), p) in cache.iter().zip(partial.chunks_exact_mut(TILE >> m)) {
+                    if let Some(store) = resident {
+                        store.selected(id, &a, p);
+                        continue;
+                    }
+                    for (x, y) in w.chunks_exact(K << m).zip(p.as_chunks_mut::<K>().0.iter_mut()) {
+                        project(x, &a, y)
+                    }
                 }
-            }
-            if j < 10 {
-                v = partial.as_chunks::<K>().0.iter().map(|p| dot(p, &h)).collect()
+                if j < 10 {
+                    v = partial.as_chunks::<K>().0.iter().map(|p| dot(p, &h)).collect()
+                }
             }
         }
         if j == 10 {
@@ -301,19 +390,38 @@ pub(super) fn first(
         fold(&mut v, p);
     }
     if let Some(store) = resident {
-        let mut skip = [0u16; SHARDS];
-        for id in cache.keys() {
-            skip[id / TILES] |= 1 << (id % TILES)
-        }
-        rows = store.project(&sc::equality(&r), &skip)?;
-        let high = sc::equality(&r[m..]);
-        for (&id, tile) in cache.keys().zip(partial.chunks_exact(TILE >> m)) {
-            let out = &mut rows[id * K..(id + 1) * K];
-            for (p, &x) in tile.as_chunks::<K>().0.iter().zip(&high) {
-                for (v, &u) in out.iter_mut().zip(p) {
-                    *v += x * u
-                }
+        if let Some(shared) = shared {
+            let both = shared.rows.get_or_init(|| {
+                let inputs: Vec<_> = shared
+                    .selected
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, s)| s.get().map(|(_, p)| (BODY * TILES + i, p.as_slice())))
+                    .collect();
+                eprintln!("pair shared row projection, {} selected tiles", inputs.len());
+                fill(store, &r, m, &inputs)
+                    .map(|rows| {
+                        (
+                            r.clone(),
+                            Mutex::new(Running {
+                                prefix: Vec::new(),
+                                values: Arc::new(rows),
+                            }),
+                        )
+                    })
+                    .map_err(|e| e.to_string())
+            });
+            let (key, _) = both.as_ref().map_err(|s| s.to_owned())?;
+            if key != &r {
+                return Err("row point mismatch".into());
             }
+        } else {
+            let inputs: Vec<_> = cache
+                .keys()
+                .copied()
+                .zip(partial.chunks_exact(TILE >> m))
+                .collect();
+            rows = fill(store, &r, m, &inputs)?;
         }
     } else if let (Some(raw), Some(mut src)) = (witness, source) {
         let a = sc::equality(&r);

@@ -13,26 +13,29 @@ use std::sync::{
 
 type R<T> = Result<T, AkitaError>;
 type Part = SubringCoefficientPackingPartials<F>;
-const GROUPS: usize = SHARDS + 7;
 const TAIL: usize = 6;
 
-// (packing bits, position bits). The last online group uses D=256.
-fn split(i: usize) -> (usize, usize) {
+// (packing bits, position bits). The last geometry depends on the catalog.
+fn split(i: usize, groups: usize) -> (usize, usize) {
     if i < SHARDS {
         (4, 7)
-    } else if i == GROUPS - 1 {
-        (2, 11)
+    } else if i + 1 == groups {
+        if groups == SHARDS + 7 {
+            (2, 11)
+        } else {
+            (4, 9)
+        }
     } else {
         (4, 8)
     }
 }
 
-pub(super) fn permute(i: usize, x: &[E]) -> Vec<E> {
+pub(super) fn permute(i: usize, x: &[E], groups: usize) -> Vec<E> {
     if i < SHARDS {
         // Natural axes [column 10, row 10, tile 4].
         return [&x[..1], &x[17..20], &x[1..7], &x[10..17], &x[7..10], &x[20..]].concat();
     }
-    let (a, p) = split(i);
+    let (a, p) = split(i, groups);
     [&x[..a], &x[a + p..a + p + TAIL], &x[a..a + p], &x[a + p + TAIL..]].concat()
 }
 
@@ -55,10 +58,20 @@ pub(super) fn weights(mut src: Vec<i16>) -> Vec<i16> {
 
 // Keep a single packed backing store. The decoder presents the permuted
 // order to the signed Akita source and supports arbitrary slice boundaries.
-pub(super) struct Digits(pub(super) usize, pub(super) Arc<Slab>);
+pub(super) fn digit(i: usize, groups: usize, slab: Arc<Slab>) -> super::Result<SignedBlockPoly> {
+    if (i - SHARDS) % 7 >= 4 && slab[57 * (1 << 15)..].iter().any(|p| p.words() != [4 * 585; 2]) {
+        return Err("unused gate lanes".into());
+    }
+    Ok(SignedBlockPoly::decoded_i8(
+        Arc::new(Digits(i, slab, groups)),
+        1 << VARS,
+        VARS,
+    )?)
+}
+struct Digits(usize, Arc<Slab>, usize);
 impl SignedBlockDecoder for Digits {
     fn decode_i8(&self, start: usize, out: &mut [i8]) {
-        let (a, p) = split(self.0);
+        let (a, p) = split(self.0, self.2);
         let mut done = 0;
         while done < out.len() {
             let x = start + done;
@@ -90,7 +103,7 @@ fn bad(s: &str) -> AkitaError {
     AkitaError::InvalidInput(s.into())
 }
 impl Cache {
-    pub(super) fn new(active: bool) -> super::Result<Option<Arc<Self>>> {
+    pub(super) fn new(active: bool, groups: usize) -> super::Result<Option<Arc<Self>>> {
         if !active {
             return Ok(None);
         }
@@ -103,14 +116,14 @@ impl Cache {
             _ => return Err("expected direct, check or reuse".into()),
         };
         Ok(Some(Arc::new(Self {
-            slots: (0..GROUPS).map(|_| Mutex::new(None)).collect(),
+            slots: (0..groups).map(|_| Mutex::new(None)).collect(),
             resident,
             check,
             consumed: AtomicUsize::new(0),
         })))
     }
     pub(super) fn save(&self, i: usize, prefix: &[E], v: &[E]) -> R<()> {
-        let (a, p) = split(i);
+        let (a, p) = split(i, self.slots.len());
         if prefix.len() != a + p || v.len() != 1 << (VARS - a - p) {
             return Err(bad("partial shape"));
         }
@@ -142,13 +155,15 @@ impl Cache {
         Ok(())
     }
     pub(super) fn finish(&self) -> R<()> {
-        if self.consumed.swap(0, Ordering::Relaxed) != GROUPS
+        if self.consumed.swap(0, Ordering::Relaxed) != self.slots.len()
             || self.slots.iter().any(|s| s.lock().unwrap().is_some())
         {
             return Err(bad("missed partial"));
         }
         eprintln!(
-            "consumed 45 aligned partials, 337920 extension elements, stock comparison {}",
+            "consumed {} aligned partials, {} extension elements, stock comparison {}",
+            self.slots.len(),
+            SHARDS * 8192 + (self.slots.len() - SHARDS - 1) * 4096 + 2048,
             self.check
         );
         Ok(())
@@ -319,7 +334,7 @@ impl<const D: usize> SubringCoefficientPackingBatchKernel<Batch<'_>, F, E, D> fo
         let pt = plan.tables.point();
         let mut out = Vec::new();
         for s in src.0 {
-            let (a, p) = split(s.i);
+            let (a, p) = split(s.i, s.cache.slots.len());
             let v = s.cache.slots[s.i]
                 .lock()
                 .unwrap()

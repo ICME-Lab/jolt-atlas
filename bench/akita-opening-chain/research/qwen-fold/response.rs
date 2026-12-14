@@ -4,6 +4,8 @@
 mod aligned;
 #[path = "mlp.rs"]
 mod mlp;
+#[path = "pair.rs"]
+mod pair;
 #[path = "resident.rs"]
 mod resident;
 #[path = "rows.rs"]
@@ -56,10 +58,55 @@ pub(super) enum Mode {
     Mlp,
     Rows,
     Aligned,
+    Pair,
 }
+fn plan(count: usize, path: &str) -> Result<()> {
+    let m = catalog::<W>(vec![], "matrix.akita", VARS)?;
+    let desc = PrecommittedProducer::try_new(m, W::committed_source_contract()?)?;
+    let mut producers = vec![desc; SHARDS];
+    if count > 1 {
+        let d = catalog::<Cfg>(vec![], "digit.akita", VARS)?;
+        assert_eq!(d.inner.digits.num_digits, 1);
+        let desc = PrecommittedProducer::try_new(d, Cfg::committed_source_contract()?)?;
+        producers.extend(vec![desc; count - 1]);
+    }
+    let p = catalog::<Cfg>(producers, path, VARS)?;
+    assert_eq!(p.inner.digits.num_digits, 1);
+    Ok(())
+}
+
+fn parse_groups(
+    reg: &[u8],
+    bits: &[u8],
+    profiles: &CommittedGroupBatchProfile,
+) -> Result<Vec<CommittedGroup<F>>> {
+    if reg.len() != SHARDS * 256 {
+        return Err("anchor count".into());
+    }
+    let mut groups = Vec::new();
+    for (a, &p) in reg.as_chunks::<256>().0.iter().zip(&profiles.precommitteds) {
+        groups.push(parse(p, a)?)
+    }
+    let mut online = bits;
+    for p in profiles.precommitteds[SHARDS..]
+        .iter()
+        .chain([&profiles.final_group])
+    {
+        let n = 8 * p.outer_compression_plan()?.terminal_coefficients();
+        let (head, tail) = online.split_at_checked(n).ok_or("short digit commitments")?;
+        groups.push(parse(*p, head)?);
+        online = tail;
+    }
+    if !online.is_empty() {
+        return Err("extra digit commitment".into());
+    }
+    Ok(groups)
+}
+
 pub(super) fn run(kind: Mode) -> Result<()> {
     let chat = kind != Mode::Short;
     let domain: &[u8] = match kind {
+        Mode::Pair => return pair::run(),
         Mode::Short => DOMAIN,
         Mode::Chat => CHAT,
         Mode::Aligned => b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/aligned/v1",
@@ -69,22 +116,12 @@ pub(super) fn run(kind: Mode) -> Result<()> {
     let count = match kind {
         Mode::Short => 1,
         Mode::Chat => 4,
+        Mode::Pair => 14,
         Mode::Mlp | Mode::Rows | Mode::Aligned => 7,
     };
     let mode = std::env::args().nth(1).ok_or("missing action")?;
     if mode == "plan" {
-        let m = catalog::<W>(vec![], "matrix.akita", VARS)?;
-        let desc = PrecommittedProducer::try_new(m, W::committed_source_contract()?)?;
-        let mut producers = vec![desc; SHARDS];
-        if chat {
-            let d = catalog::<Cfg>(vec![], "digit.akita", VARS)?;
-            assert_eq!(d.inner.digits.num_digits, 1);
-            let desc = PrecommittedProducer::try_new(d, Cfg::committed_source_contract()?)?;
-            producers.extend(vec![desc; count - 1]);
-        }
-        let p = catalog::<Cfg>(producers, "joint.akita", VARS)?;
-        assert_eq!(p.inner.digits.num_digits, 1);
-        return Ok(());
+        return plan(count, "joint.akita");
     }
     let cat = fs::read("joint.akita")?;
     let model = fs::read("model")?;
@@ -124,7 +161,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
         let mut anchors = vec![];
         let mut groups = vec![];
         let mut handles = vec![];
-        let cache = aligned::Cache::new(kind == Mode::Aligned && !register)?;
+        let cache = aligned::Cache::new(kind == Mode::Aligned && !register, SHARDS + 7)?;
         let mut jobs = vec![(std::path::PathBuf::from("."), req)];
         if matches!(kind, Mode::Rows | Mode::Aligned) && mode == "prove" {
             for dir in std::env::args().skip(4).map(std::path::PathBuf::from) {
@@ -197,15 +234,11 @@ pub(super) fn run(kind: Mode) -> Result<()> {
                     )
                 };
                 digits.push(slab.clone());
-                let decoder: Arc<dyn SignedBlockDecoder> = if kind == Mode::Aligned {
-                    if i >= 4 && slab[57 * (1 << 15)..].iter().any(|p| p.words() != [4 * 585; 2]) {
-                        return Err("unused gate lanes".into());
-                    }
-                    Arc::new(aligned::Digits(SHARDS + i, slab))
+                let poly = if kind == Mode::Aligned {
+                    aligned::digit(SHARDS + i, SHARDS + 7, slab)?
                 } else {
-                    slab
+                    SignedBlockPoly::decoded_i8(slab, 1 << VARS, VARS)?
                 };
-                let poly = SignedBlockPoly::decoded_i8(decoder, 1 << VARS, VARS)?;
                 let source = aligned::import(&backend, poly, SHARDS + i, cache.as_ref())?;
                 let c = backend.commit(family, &source, GroupContext::explicit(profile))?;
                 bits.extend(coeff(&c.committed_group));
@@ -235,6 +268,8 @@ pub(super) fn run(kind: Mode) -> Result<()> {
                     ready,
                     cells: &digits,
                     cache: cache.as_deref(),
+                    shared: None,
+                    offset: 0,
                     retain: &mut retain,
                 }),
             )?;
@@ -296,26 +331,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
     let ends = reduce_all(&mut ch, &bind, &model, &req, &hints, kind, None)?;
     ch.check_eof()?;
     let domain = digest(&[domain, &bind, &red]);
-    if reg.len() != SHARDS * 256 {
-        return Err("anchor count".into());
-    }
-    let mut groups = Vec::new();
-    for (a, &p) in reg.as_chunks::<256>().0.iter().zip(&profiles.precommitteds) {
-        groups.push(parse(p, a)?)
-    }
-    let mut online = bits.as_slice();
-    for p in profiles.precommitteds[SHARDS..]
-        .iter()
-        .chain([&profiles.final_group])
-    {
-        let n = 8 * p.outer_compression_plan()?.terminal_coefficients();
-        let (head, tail) = online.split_at_checked(n).ok_or("short digit commitments")?;
-        groups.push(parse(*p, head)?);
-        online = tail;
-    }
-    if !online.is_empty() {
-        return Err("extra digit commitment".into());
-    }
+    let groups = parse_groups(&reg, &bits, profiles)?;
     let mut claims = Vec::new();
     for ((p, y), g) in ends.into_iter().zip(&groups) {
         claims.push(PolynomialGroupClaims::new(p, vec![y], g)?)
@@ -440,7 +456,7 @@ fn inputs(
     witness: Option<&mut Raw<'_>>,
 ) -> Result<(Check, Vec<E>)> {
     let chat = kind != Mode::Short;
-    let compress = matches!(kind, Mode::Mlp | Mode::Rows | Mode::Aligned);
+    let compress = matches!(kind, Mode::Mlp | Mode::Rows | Mode::Aligned | Mode::Pair);
     let count = if chat { 4 } else { 1 };
     let row_bits = if chat { 5 } else { 3 };
     let capacity = 1 << row_bits;
@@ -481,7 +497,7 @@ fn inputs(
     let exp = take(&mut tables, 1, 4096);
     let silu = take(&mut tables, 2, 513);
     let mut hidden = take(&mut data, 2, rows * K);
-    let first = if matches!(kind, Mode::Rows | Mode::Aligned) {
+    let first = if matches!(kind, Mode::Rows | Mode::Aligned | Mode::Pair) {
         Some(rows::first(ch, &ids[..rows], &hidden, witness)?)
     } else {
         None
@@ -698,6 +714,8 @@ struct Raw<'a> {
     ready: bool,
     cells: &'a [Arc<Slab>],
     cache: Option<&'a aligned::Cache>,
+    shared: Option<&'a rows::Shared>,
+    offset: usize,
     retain: &'a mut dyn FnMut(usize, Vec<i16>) -> Result<()>,
 }
 fn contract(ids: &[usize], sel: &[E], a: &[E], source: &mut Raw<'_>) -> Result<(Vec<E>, Vec<E>)> {
@@ -1268,10 +1286,12 @@ fn reduce_all(
         .collect::<BTreeSet<_>>();
     let ordinary = (0..SHARDS).filter(|l| !active.contains(l)).collect::<Vec<_>>();
     let mut reader = Reader::new(digits.is_some())?;
+    let offset = digits.as_ref().map_or(0, |d| d.offset);
     let cache = digits.as_ref().and_then(|d| d.cache);
     let aux = digits.as_ref().map(|d| &d.cells[count..]);
-    let (mut w, mut e, mut witness) = if let Some(mut src) = digits {
-        let (w, e) = if matches!(kind, Mode::Rows | Mode::Aligned) {
+    let shared = digits.as_ref().and_then(|d| d.shared);
+    let (mut private_w, mut e, mut witness) = if let Some(mut src) = digits {
+        let (w, e) = if matches!(kind, Mode::Rows | Mode::Aligned | Mode::Pair) {
             (std::mem::take(&mut z.projected), vec![])
         } else {
             contract(&z.ids, &z.sel, &z.a, &mut src)?
@@ -1315,11 +1335,13 @@ fn reduce_all(
     } else {
         Default::default()
     };
+    let mut common = shared.map(|s| s.at(&[])).transpose()?;
     let mut u = Vec::with_capacity(VARS);
     let mut ends = vec![(vec![], E::zero()); SHARDS + count];
     let probe = std::env::var_os("AKITA_PROBE_DIR").filter(|_| witness.is_some());
     let mut range_check = z.tables[0].tau.clone();
     for j in 0..VARS {
+        let w = common.as_deref().unwrap_or(&private_w);
         let mut msg = [E::zero(); 9];
         if let Some((prefix, ds)) = &mut witness {
             if j < 2 {
@@ -1338,16 +1360,19 @@ fn reduce_all(
             for (v, t) in msg.iter_mut().zip(samples()) {
                 *v += value(&e, &hx, t);
                 if j < 14 {
-                    *v += value(&w, &xp, t)
+                    *v += value(w, &xp, t)
                 }
             }
         }
         if j < 18 {
             if let (Some(gate), Some(raw)) = (&z.gate, aux) {
-                for (a, x) in msg.iter_mut().zip(gate.message(&u, &w, raw, &reader)) {
+                for (a, x) in msg.iter_mut().zip(gate.message(&u, w, raw, &reader)) {
                     *a += x
                 }
             }
+        }
+        if j < 14 {
+            common = None;
         }
         let p = high_round(ch, j, &mut msg, &mut goal)?;
         u.push(p);
@@ -1357,19 +1382,24 @@ fn reduce_all(
         fold(&mut hx, p);
         if let Some((_, ds)) = &mut witness {
             if j < 14 {
-                fold(&mut w, p)
+                if let Some(s) = shared {
+                    common = Some(s.at(&u)?)
+                } else {
+                    fold(&mut private_w, p)
+                }
             }
             fold(&mut e, p);
             for (d, table) in ds.iter_mut().zip(&z.tables) {
                 d.advance(table, &u, &reader)
             }
         }
+        let w = common.as_deref().unwrap_or(&private_w);
         if let Some(gate) = &mut z.gate {
             if j < 18 {
                 gate.advance(j, p, aux, &reader)
             }
             if j == 9 {
-                gate.columns(ch, &w, &mut xp, &mut goal)?
+                gate.columns(ch, w, &mut xp, &mut goal)?
             }
             if j == 17 {
                 gate.retire(ch, &mut goal)?
@@ -1378,7 +1408,7 @@ fn reduce_all(
         if let Some((_, ds)) = &witness {
             if let Some(cache) = cache {
                 match j + 1 {
-                    1 => {
+                    1 if offset == 0 => {
                         let prefix = [&u[..1], &r[7..], &r[..7]].concat();
                         for (l, v) in w.as_chunks::<{ AREA / 2 }>().0.iter().enumerate() {
                             cache.save(l, &prefix, v)?;
@@ -1386,15 +1416,16 @@ fn reduce_all(
                     }
                     12 => {
                         for (l, d) in ds.iter().enumerate() {
-                            cache.save(SHARDS + l, &u, &d.data)?;
+                            cache.save(SHARDS + offset + l, &u, &d.data)?;
                         }
                         let gate = z.gate.as_ref().ok_or("missing gate")?;
-                        for tile in 0..2 {
-                            cache.save(SHARDS + 4 + tile, &u, &gate.partial(tile, 12))?;
+                        let last = if kind == Mode::Pair && offset == 0 { 3 } else { 2 };
+                        for tile in 0..last {
+                            cache.save(SHARDS + offset + 4 + tile, &u, &gate.partial(tile, 12))?;
                         }
                     }
-                    13 => cache.save(
-                        SHARDS + 6,
+                    13 if kind != Mode::Pair || offset != 0 => cache.save(
+                        SHARDS + offset + 6,
                         &u,
                         &z.gate.as_ref().ok_or("missing gate")?.partial(2, 13),
                     )?,
@@ -1509,7 +1540,7 @@ fn reduce_all(
     }
     if kind == Mode::Aligned {
         for (i, (point, _)) in ends.iter_mut().enumerate() {
-            *point = aligned::permute(i, point);
+            *point = aligned::permute(i, point, SHARDS + 7);
         }
     }
     Ok(ends)

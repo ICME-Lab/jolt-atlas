@@ -51,3 +51,15 @@ for mode in aligned-jp aligned-en; do
   echo "$mode"
   python3 "$here/check.py" "$exe" "$dir/$mode" aligned
 done
+# Separate local verifier inputs. Neither side needs the other request,
+# hints, reduction or branch. The catalog, bits and opening occur once.
+shasum -a 256 -c pair.sha256
+tar -xf pair.tar.xz -C "$dir"
+for n in jp en; do
+  slot=0
+  if [ "$n" = en ]; then slot=1; fi
+  for f in request hints model registered; do cp "$dir/aligned-$n/$f" "$dir/pair-$n/"; done
+  for f in pair.akita bits opening; do cp "$dir/pair-common/$f" "$dir/pair-$n/"; done
+  echo "pair-$n"
+  python3 "$here/check.py" "$exe" "$dir/pair-$n" pair "$slot"
+done

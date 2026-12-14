@@ -7,12 +7,18 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 exe, source = (Path(p).resolve() for p in sys.argv[1:3])
+pair = sys.argv[3:4] == ["pair"]
+slot = int(sys.argv[4]) if pair else None
+if pair:
+    assert slot in (0, 1)
+schedule = "pair.akita" if pair else "joint.akita"
+
 with TemporaryDirectory() as d:
     d = Path(d)
     files = {
         s: (source / s).read_bytes()
         for s in [
-            "joint.akita",
+            schedule,
             "model",
             "registered",
             "request",
@@ -22,18 +28,27 @@ with TemporaryDirectory() as d:
             "opening",
         ]
     }
+    if pair:
+        files["branch"] = (source / "branch").read_bytes()
+        assert len(files["branch"]) == 1072
     for key, b in files.items():
         (d / key).write_bytes(b)
 
-    kind = {256: "response", 1024: "chat", 1792: "mlp"}[len(files["bits"])]
+    kind = {256: "response", 1024: "chat", 1792: "mlp", 3584: "pair"}[len(files["bits"])]
 
     if len(sys.argv) == 4:
         assert sys.argv[3] in ("rows", "aligned") and kind == "mlp"
         kind = sys.argv[3]
 
-    def run():
+    assert (kind == "pair") == pair
+
+    def run(at=slot):
         return subprocess.run(
-            [exe, "verify", kind, "request"], cwd=d, check=False, capture_output=True, text=True
+            [exe, "verify", kind, "request"] + ([str(at)] if pair else []),
+            cwd=d,
+            check=False,
+            capture_output=True,
+            text=True,
         )
 
     original = run()
@@ -60,6 +75,34 @@ with TemporaryDirectory() as d:
         b[k] ^= 1
         reject(name, file, b)
 
+    base = 0
+    if pair:
+        wrong = run(1 - slot)
+        if wrong.returncode != 1 or not wrong.stderr.startswith("Error: "):
+            raise RuntimeError("wrong slot")
+        print("rejected wrong slot")
+        count += 1
+        base = slot * 1792
+        for j in range(25):
+            flip(f"sibling hash {j}", "branch", 32 * j)
+        for j in range(10):
+            flip(f"peer suffix {j}", "branch", 800 + 16 * j)
+        for j in range(7):
+            flip(f"peer evaluation {j}", "branch", 960 + 16 * j)
+            flip(f"peer commitment {j}", "bits", (1 - slot) * 1792 + 256 * j)
+        path = files["branch"]
+        reject("reordered siblings", "branch", path[32:64] + path[:32] + path[64:])
+        reject(
+            "noncanonical coordinate",
+            "branch",
+            path[:800] + b"\xff" * 8 + path[808:],
+            "noncanonical peer coordinate",
+        )
+        bits = files["bits"]
+        reject("reversed commitments", "bits", bits[1792:] + bits[:1792])
+        reject("short branch", "branch", path[:-1])
+        reject("long branch", "branch", path + bytes(1))
+
     p, r = struct.unpack("<II", files["request"][:8])
     for i in range(p + r):
         flip(f"prompt {i + 1}" if i < p else f"label {i - p + 1}", "request", 8 + i * 4)
@@ -74,32 +117,36 @@ with TemporaryDirectory() as d:
             files["request"][:-4] + bytes(4),
             "first generated stop",
         )
-        if kind in ("mlp", "rows", "aligned"):
+        if kind in ("mlp", "rows", "aligned", "pair"):
             ids = struct.unpack("<" + "I" * (p + r), files["request"][8:])
             active = len({i // 16384 for i in ids[:-1]})
             prefix = 0
-            if kind in ("rows", "aligned"):
+            if kind in ("rows", "aligned", "pair"):
                 prefix = 20
                 active = 0
                 for j in range(20):
                     flip(f"input row sample {j}", "reduction", 16 * j)
                 for j in range(38):
-                    flip(f"common point {j}", "reduction", 16 * (prefix + 14 * 9 + 84 + j))
+                    flip(
+                        f"common point {j}",
+                        "reduction",
+                        16 * (prefix + 14 * 9 + 84 + j),
+                    )
             # Ten rounds, then 84 provisional W_down values. The ordinary
             # matrix values occur after the fourteenth round.
             offset = 16 * (prefix + 18 * 9 + 84 + 38 - active)
             assert len(files["reduction"]) == 16 * (prefix + 24 * 9 + 84 + 171 + 38 + 4)
             for k in range(3):
-                flip(f"gate table {k}", "bits", (4 + k) * 256)
+                flip(f"gate table {k}", "bits", base + (4 + k) * 256)
                 flip(f"gate value {k}", "reduction", offset + 16 * 57 * k)
             for j in [0, 40, 83]:
                 flip(f"down partial {j}", "reduction", 16 * (prefix + 10 * 9 + j))
         for j in range(1, 4):
-            flip(f"additional commitment {j}", "bits", j * 256)
+            flip(f"additional commitment {j}", "bits", base + j * 256)
             flip(f"additional terminal {j}", "reduction", -16 * (j + 1))
     reject("negative ID", "request", files["request"][:-4] + b"\xff" * 4)
     for name, key, k in [
-        ("schedule", "joint.akita", 0),
+        ("schedule", schedule, 0),
         ("gain", "model", 0),
         ("layer register", "registered", 0),
         ("vocabulary register", "registered", 28 * 256),
@@ -107,12 +154,12 @@ with TemporaryDirectory() as d:
         ("first Q", "hints", (p + r - 1) * 2048),
         ("middle layer", "hints", len(files["hints"]) // 2),
         ("last down", "hints", -4 * r - 2),
-        ("digits", "bits", 0),
+        ("digits", "bits", base),
         ("sumcheck", "reduction", 0),
         (
             "main reduction",
             "reduction",
-            320 if kind in ("rows", "aligned") else (-32 if kind == "response" else -80),
+            320 if kind in ("rows", "aligned", "pair") else (-32 if kind == "response" else -80),
         ),
         ("digit opening value", "reduction", -16),
         ("opening", "opening", 0),

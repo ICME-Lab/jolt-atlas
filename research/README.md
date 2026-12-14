@@ -33,3 +33,5 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [独立検証の手順とデータ](../bench/akita-opening-chain/research/qwen-fold/README.md)は Lean の外で実行できる。実装による検査は Fact に数えない。
 - [先行研究と残る問い](intents/I104-prior-work.md)から[表の寿命](intents/I096-residency.md)、[固定アドレス](intents/I097-fixed-keys.md)、[長さに伴う費用](intents/I098-scaling.md)に進む。候補を選ぶときは既存の論文、実装と適用条件を調べ、残った差を具体的に書く。
 - [埋め込みを先に扱う帰着](intents/I099-row-first.md)と[行縮約の積和](intents/I100-limbs.md)、[範囲の検査](intents/I101-range-cost.md)と[4桁ごとの集計](intents/I102-moments.md)を組み合わせ、[開示の部分評価](intents/I103-aligned.md)と[同じ重み表](intents/I105-shared-source.md)を共有する。
+- [依頼ごとの検証と重みの共有](intents/I106-pair.md)では、[既存の問い](intents/I017-batch.md)を2件の応答で試した。共通の点を選べる条件、片側だけの検証に渡す情報、開示の回数と配信のバイト数を分けて扱う。
+- [新しい抽選ごとの誤差](intents/I107-attempts.md)と[抽出した値が後から揃う条件](intents/I108-affine.md)を分ける。どちらも非対話化した実装全体の安全性は未証明。

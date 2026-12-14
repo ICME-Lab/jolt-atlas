@@ -872,12 +872,13 @@ fn main() -> Result<()> {
     match std::env::args().nth(2).as_deref() {
         Some("response") => response::run(response::Mode::Short),
         Some("chat") => response::run(response::Mode::Chat),
+        Some("pair") => response::run(response::Mode::Pair),
         Some("aligned") => response::run(response::Mode::Aligned),
         Some("rows") => response::run(response::Mode::Rows),
         Some("mlp") => response::run(response::Mode::Mlp),
         Some("block") => run::<3>(true),
         Some("packed") => run::<3>(false),
         Some("public") | None => run::<1>(false),
-        _ => Err("expected aligned, rows, mlp, chat, response, block, packed or public".into()),
+        _ => Err("expected pair, aligned, rows, mlp, chat, response, block, packed or public".into()),
     }
 }

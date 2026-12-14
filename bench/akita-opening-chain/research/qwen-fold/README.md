@@ -202,7 +202,7 @@ python3 "$here/false.py" "$exe" "$tmp/align-jp" aligned
 
 ### Apple GPU の使用
 
-通常のビルドには Metal は不要。以下は Apple シリコン上でホストと GPU が1枚の重み表を[共有する検査](../../../../research/intents/I105-shared-source.md)。共有ビルドで `AKITA_RESIDENT=1` を指定した aligned 証明に限り、実際の行縮約を Metal に送る。2件目は同一プロセスでハンドルを保持する。別プロセスで検証するときは通常ビルドを使える。ファイルを切り離す検査では同じファイルシステム上の一時的なハードリンクを使う。
+通常のビルドには Metal は不要。以下は Apple シリコン上でホストと GPU が1枚の重み表を[共有する検査](../../../../research/intents/I105-shared-source.md)。共有ビルドで `AKITA_RESIDENT=1` を指定した aligned と pair の証明では、実際の行縮約を Metal に送る。2件目は同一プロセスでハンドルを保持する。別プロセスで検証するときは通常ビルドを使える。ファイルを切り離す検査では同じファイルシステム上の一時的なハードリンクを使う。
 
 ```sh
 AKITA_METAL=1 "$here/build.sh" "$tmp/akita" "$tmp/device"
@@ -228,3 +228,23 @@ done
 ```
 
 [桁の値域](../../../../research/intents/I101-range-cost.md)、[モーメント](../../../../research/intents/I102-moments.md)、[共有時の費用](../../../../research/intents/I105-shared-source.md)と[先行研究との関係](../../../../research/intents/I104-prior-work.md)を参照。
+
+## 2件で1本の開示を作る
+
+[先行研究と検査条件](../../../../research/intents/I106-pair.md)を踏まえた `pair` の実験。生成時は上で作成した2件の証人、同じモデルの登録、Metal 対応の証明器を使う。通常のビルドで検証できる。公開順は左が0、右が1。実際の検証者は自分のスロットと、期待する入力と応答の ID 列を指定する。
+
+```sh
+mkdir "$tmp/pair"
+cp "$tmp/align-jp/model" "$tmp/align-jp/registered" "$tmp/pair"
+(cd "$tmp/pair" && "$exe" plan pair &&
+  AKITA_RESIDENT=1 AKITA_PARTIALS=check AKITA_KEYS="$tmp/keys" \
+  "$gpu" prove pair "$tmp/align-jp" "$tmp/align-en")
+(cd "$tmp/pair/left" && "$exe" verify pair "$tmp/align-jp/request" 0)
+(cd "$tmp/pair/right" && "$exe" verify pair "$tmp/align-en/request" 1)
+python3 "$here/pair.py" "$gpu" "$tmp/pair" "$tmp/keys" "$tmp/align-jp" "$tmp/align-en"
+```
+
+- モデルの重みは1件用の `aligned` と同じ順序。2件用の `pair.akita` は最後の桁表の配置が異なる。入力には `request`、`hints`、`digits.i8` を使う。`AKITA_ROW_SPLIT` は0〜9で、最後の共通の行乱数を引くまでに対象の部分和をすべて用意する。単独検査用の `AKITA_PROBE_DIR` は設定しない。
+- 片方の検証に使うファイルは `pair.akita`、`model`、`registered`、本人の `request`、`hints`、`reduction`、`branch`、共通の `bits` と `opening`。相手の入力や検証結果を確認する機能はない。両方の桁コミットメントと相手の17個の拡大体要素を配るため秘匿性はない。
+- `replay.sh` は[配布物](../../results/qwen3-fold/pair.tar.xz)と既存の配布例からこの9ファイルを組み立て、片側ずつ別の作業ディレクトリで検査する。`check.py` では順序、各ラウンドの要約、相手の点や値、本人の全トークンなどを変更する。`pair.py` は証明を作り直し、順番の逆転、同じ依頼の重複、片側の誤りを調べる。重みと桁は一時的なハードリンクを使うため同じファイルシステムに置く。
+- [サイズ](../../results/qwen3-fold/pair.csv)の `unique` は両者が共有するファイルを1回だけ数えた量で、`sent` は両者へ別々に全ファイルを配る量。いずれも無圧縮。重複しない形で保存する場合も通信量や証明者のピークメモリは別に評価する。

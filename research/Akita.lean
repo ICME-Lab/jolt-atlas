@@ -46,3 +46,6 @@ import Akita.Moments
 import Akita.Scaling
 import Akita.Aligned
 import Akita.Resident
+import Akita.Clients
+import Akita.Attempts
+import Akita.AffineBatch

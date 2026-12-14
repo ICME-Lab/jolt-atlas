@@ -1,4 +1,4 @@
-"""Exercise modified public packets, both encodings and the separate cheap parser."""
+"""Exercise modified public packets, tree encodings and the separate cheap parser."""
 import csv
 import os
 from pathlib import Path
@@ -10,7 +10,7 @@ import tempfile
 
 exe, root, out = map(lambda v: Path(v).resolve(), sys.argv[1:4])
 mode = sys.argv[4]
-assert mode in ("1", "interval")
+assert mode in ("1", "interval", "weighted")
 first, other = (root / name / "public" for name in ("p54","p54-jp"))
 env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_")}
 env.update(AKITA_STATE="1", AKITA_PANELS="54", AKITA_BASIS="shared", AKITA_ATTN="host",
@@ -115,6 +115,8 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
     tbl.writerow(check(d,"encoding","no_qa","0"))
     tbl.writerow(check(d,"encoding","no_state",mode,state="0"))
     tbl.writerow(check(d,"encoding","different_qa","interval" if mode=="1" else "1"))
+    if mode == "weighted":
+        tbl.writerow(check(d,"encoding","cubic","interval"))
     for name,label,alt in tests:
         if alt is None:
             (d/name).unlink()
@@ -123,4 +125,4 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
         tbl.writerow(check(d,name,label,mode))
         (d/name).write_bytes(files[name])
     tbl.writerow(check(d,"restored","control",mode,True))
-    print(mode,"two accepted and",len(tests)+3,"rejected")
+    print(mode,"two accepted and",len(tests)+3+int(mode=="weighted"),"rejected")

@@ -114,7 +114,14 @@ pub(super) fn distances(
             a
         });
         let stage = 10000 + 32 * block as u32;
-        let (x, claim, root) = product_tree(ch, stage, (2 * half).ilog2() as usize, z, leaves.as_deref())?;
+        let (x, claim, root) = product_tree(
+            ch,
+            stage,
+            (2 * half).ilog2() as usize,
+            z,
+            leaves.as_deref(),
+            q.d.weighted,
+        )?;
         acc[block] *= root;
         let mix: E = ext_challenge(ch, site(stage + 30, 0))?;
         books[len * block].goal += mix * (z - claim);

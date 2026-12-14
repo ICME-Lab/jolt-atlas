@@ -1,0 +1,89 @@
+name,case,result,reason
+original,control,accepted,
+encoding,no_qa,rejected,"""truncated bridge"""
+encoding,no_state,rejected,"""qa requires AKITA_STATE=1"""
+encoding,different_qa,rejected,"""QK energy"""
+encoding,cubic,rejected,"""terminal identity"""
+qa,flip_0,rejected,"""bad qa multiplicities"""
+qa,flip_447652,rejected,"""bad qa multiplicities"""
+qa,flip_895303,rejected,"""terminal identity"""
+qa,short,rejected,"""commit length"""
+qa,long,rejected,"""commit length"""
+qa,swap,rejected,"""terminal identity"""
+qa,absent,rejected,"Os { code: 2, kind: NotFound, message: ""No such file or directory"" }"
+qa-products,flip_0,rejected,"""incorrect product reduction"""
+qa-products,flip_416648,rejected,"""incorrect product reduction"""
+qa-products,flip_833295,rejected,"""qa terminal equation"""
+qa-products,short,rejected,InvalidProof
+qa-products,long,rejected,VerificationError
+qa-products,swap,rejected,"""incorrect product reduction"""
+qa-products,absent,rejected,"Os { code: 2, kind: NotFound, message: ""No such file or directory"" }"
+qa-opening,flip_0,rejected,InvalidProof
+qa-opening,flip_37518,rejected,InvalidProof
+qa-opening,flip_75036,rejected,InvalidProof
+qa-opening,short,rejected,InvalidProof
+qa-opening,long,rejected,InvalidProof
+qa-opening,swap,rejected,InvalidProof
+qa-opening,absent,rejected,"Os { code: 2, kind: NotFound, message: ""No such file or directory"" }"
+state,flip_0,rejected,"""histogram total"""
+state,flip_179050,rejected,"""histogram total"""
+state,flip_358099,rejected,"""terminal identity"""
+state,short,rejected,"""commit length"""
+state,long,rejected,"""commit length"""
+state,swap,rejected,"""terminal identity"""
+state,absent,rejected,"Os { code: 2, kind: NotFound, message: ""No such file or directory"" }"
+products,flip_0,rejected,"""incorrect product reduction"""
+products,flip_150328,rejected,"""incorrect product reduction"""
+products,flip_300655,rejected,"""residual terminal equation"""
+products,short,rejected,InvalidProof
+products,long,rejected,VerificationError
+products,swap,rejected,"""incorrect product reduction"""
+products,absent,rejected,"Os { code: 2, kind: NotFound, message: ""No such file or directory"" }"
+state-opening,flip_0,rejected,InvalidProof
+state-opening,flip_37233,rejected,InvalidProof
+state-opening,flip_74466,rejected,InvalidProof
+state-opening,short,rejected,InvalidProof
+state-opening,long,rejected,InvalidProof
+state-opening,swap,rejected,InvalidProof
+state-opening,absent,rejected,"Os { code: 2, kind: NotFound, message: ""No such file or directory"" }"
+opening,flip_0,rejected,InvalidProof
+opening,flip_37462,rejected,InvalidProof
+opening,flip_74924,rejected,InvalidProof
+opening,short,rejected,InvalidProof
+opening,long,rejected,InvalidProof
+opening,swap,rejected,InvalidProof
+opening,absent,rejected,"Os { code: 2, kind: NotFound, message: ""No such file or directory"" }"
+reduction,flip_0,rejected,"""terminal identity"""
+reduction,flip_6840,rejected,"""terminal identity"""
+reduction,flip_13679,rejected,"""terminal identity"""
+reduction,short,rejected,InvalidProof
+reduction,long,rejected,VerificationError
+reduction,swap,rejected,"""terminal identity"""
+reduction,absent,rejected,"Os { code: 2, kind: NotFound, message: ""No such file or directory"" }"
+model,bit,rejected,"""wrong model registration"""
+hints,bit,rejected,"""terminal identity"""
+registered,bit,rejected,"""wrong model registration"""
+request,bit,rejected,"""prompt boundary or ID"""
+bits,bit,rejected,"""terminal identity"""
+joint.akita,bit,rejected,"""wrong model registration"""
+state-16.akita,bit,rejected,"""residual catalog pin"""
+qa-15.akita,bit,rejected,"""qa catalog pin"""
+qa,range_count_unchanged,rejected,"""terminal identity"""
+qa,quotient_count_unchanged,rejected,"""terminal identity"""
+qa,label_too_small,rejected,"""qa root label"""
+qa,sentinel_wrong,rejected,"""noncanonical qa label"""
+qa,label_overflow,rejected,"""qa root label"""
+qa,empty_interval,rejected,"""empty qa interval"""
+qa,root_or_energy,rejected,"""terminal identity"""
+qa,future_key,rejected,"""noncausal qa key"""
+qa,nonzero_padding_index,rejected,"""noncausal qa key"""
+qa,other_causal_key,rejected,"""terminal identity"""
+qa,remainder_high,rejected,"""qa correction count"""
+qa,zero_correction,rejected,"""noncanonical qa high"""
+qa,correction_limit,rejected,"""noncanonical qa high"""
+qa,outside,rejected,"""noncanonical qa high"""
+qa,duplicate,rejected,"""noncanonical qa high"""
+qa,commitment,rejected,"""terminal identity"""
+qa-products,first_packed_plane,rejected,"""qa terminal equation"""
+qa-products,last_packed_plane,rejected,"""qa terminal equation"""
+restored,control,accepted,

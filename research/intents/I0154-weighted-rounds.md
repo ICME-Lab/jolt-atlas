@@ -27,3 +27,7 @@ For the first round of every nontrivial tree layer, [F0721 and F0722](../Akita/T
 Use the [original RoundFormat](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/lean/Alg/SumCheck.lean#L318-L361) and its bound on bad challenges with this basis. Distinguish a local quadratic error bound from extraction and Fiat–Shamir security. Check nonzero incoming error, both degenerate coordinates, and honest endpoints in the standalone graph.
 
 For a tree on 2^b leaves, the round savings are b(b−1)/2 + b−1 field elements. The first term comes from the reference equality functional, the second from the earlier unmasked pair. Use a separate transcript domain. Keep the model, signed tables, commitments, statement, all causal positions and openings. Compare actual files including changes to challenge-dependent lengths. Check verification in the original and new modes separately.
+
+## Outcome
+
+[WeightedRound.lean](../Akita/WeightedRound.lean) proves the basis change and the first-round substitutions. [UseRounds.lean](../../bench/akita-opening-chain/research/UseRounds.lean) applies FlashProve's own completeness and bad-challenge results at every equality coordinate. [O0018](../observations/O0018-weighted-tree.md) breaks the observed reduction into its two sources across eight full requests. The verifier with no model weights also rejected [altered public files and mode mismatches](../../bench/akita-opening-chain/results/weighted/rejections.csv).

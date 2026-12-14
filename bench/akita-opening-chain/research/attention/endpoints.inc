@@ -1,6 +1,67 @@
 // I0152. The preceding terminal pair already supplies both endpoints
 // of the first quadratic. All other rounds only need one endpoint.
-// This helper is prover-only. The reader checks the original cubic.
+// I0154. The weighted round sends d and k, omitting d when the
+// preceding pair is known. The original cubic uses the same sums.
+#[derive(Clone, Copy)]
+struct Quadratic {
+    a: E,
+    d: E,
+    k: E,
+}
+
+impl Quadratic {
+    fn empty() -> Self {
+        Self {
+            a: E::zero(),
+            d: E::zero(),
+            k: E::zero(),
+        }
+    }
+
+    fn cubic(self, x: E) -> [E; 3] {
+        let k2 = self.k + self.k;
+        let h = self.a + self.d + self.d;
+        let e = E::one() - x;
+        let delta = x - e;
+        [
+            e * self.a,
+            (x + delta) * (h + k2),
+            (x + delta + delta) * (h + self.d + k2 + k2 + k2),
+        ]
+    }
+
+    fn round(
+        self,
+        ch: &mut impl ProofChannel,
+        stage: u32,
+        index: usize,
+        weighted: bool,
+        x: E,
+        prior: Option<[E; 2]>,
+        claim: &mut E,
+    ) -> Result<E> {
+        if !weighted {
+            return sc::round(ch, stage, index, &mut self.cubic(x), claim);
+        }
+        let mut msg = [self.d, self.k];
+        let skip = if let Some([a, b]) = prior {
+            if *claim != a + x * (b - a) {
+                return Err("inconsistent parent endpoints".into());
+            }
+            msg[0] = b - a;
+            1
+        } else {
+            0
+        };
+        // Both sides know the format before sampling. No inverse or
+        // equality-prefix multiplier occurs on the verifier.
+        let id = site(stage, index);
+        exchange_extension_group::<F, E, _>(ch, id, &mut msg[skip..])?;
+        let t = ext_challenge(ch, id)?;
+        *claim += (t - x) * msg[0] + t * (t - E::one()) * msg[1];
+        Ok(t)
+    }
+}
 fn tree_message<T: Sync>(
     v: &[T],
     x: &[E],
@@ -9,7 +70,7 @@ fn tree_message<T: Sync>(
     prior: Option<[E; 2]>,
     endpoint: impl Fn(&T, &T) -> E + Sync,
     leading: impl Fn(&[T]) -> E + Sync,
-) -> [E; 3] {
+) -> Quadratic {
     let low = x.len().min(9);
     let inner = sc::equality(&x[1..low]);
     let outer = sc::equality(&x[low..]);
@@ -51,16 +112,11 @@ fn tree_message<T: Sync>(
             (claim - end) * jolt_field::Field::inverse(&x[0]).expect("nonzero coordinate"),
         )
     };
-    let c = prefix * k;
-    let c2 = c + c;
-    let h = a + slope + slope;
-    let e = E::one() - x[0];
-    let delta = x[0] - e;
-    [
-        e * a,
-        (x[0] + delta) * (h + c2),
-        (x[0] + delta + delta) * (h + slope + c2 + c2 + c2),
-    ]
+    Quadratic {
+        a,
+        d: slope,
+        k: prefix * k,
+    }
 }
 
 // Fold two adjacent children together across the next Boolean axis.

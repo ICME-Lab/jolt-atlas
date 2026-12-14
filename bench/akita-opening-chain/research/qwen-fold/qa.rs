@@ -63,8 +63,16 @@ fn source(t: usize, r: usize, s: usize, p: &[usize]) -> (usize, usize) {
     (i, if j == p[i] { i } else { j })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Format {
+    Raw,
+    Interval,
+    Weighted,
+}
+
 struct Data {
     bands: bool,
+    weighted: bool,
     trig: Vec<i64>,
     exp: Vec<i64>,
     t: usize,
@@ -352,8 +360,13 @@ pub(super) struct Context {
     output: Vec<E>,
 }
 impl Context {
+    pub(super) fn weighted(&self) -> bool {
+        self.d.weighted
+    }
     pub(super) fn tag(&self) -> &'static [u8] {
-        if self.d.bands {
+        if self.d.weighted {
+            b"atlas/qwen3-q10/qa-winner/interval/weighted/v1"
+        } else if self.d.bands {
             interval::DOMAIN
         } else {
             TAG
@@ -366,8 +379,9 @@ impl Context {
         t: usize,
         dir: &Path,
         prove: bool,
-        bands: bool,
+        format: Format,
     ) -> Result<Self> {
+        let bands = format != Format::Raw;
         let start = Instant::now();
         let n = (4 * t * D).ilog2() as usize;
         let poly = BODY * (U + t / 16) / 4;
@@ -377,6 +391,7 @@ impl Context {
         let mut bytes = &model[BODY * 9216 + 4096..];
         let d = Data {
             bands,
+            weighted: format == Format::Weighted,
             t,
             rows,
             trig: take(&mut bytes, 1, t * D),
@@ -569,13 +584,20 @@ impl Context {
             for (k, (offset, count)) in SHAPES.into_iter().enumerate() {
                 let start = st + k as u32 * 32;
                 let leaves = prover.then(|| l.leaves(&self.d, offset, count));
-                let (x, claim, root) = product_tree(ch, start, (count * t * D).ilog2() as usize, z, leaves.as_deref())?;
+                let (x, claim, root) = product_tree(
+                    ch,
+                    start,
+                    (count * t * D).ilog2() as usize,
+                    z,
+                    leaves.as_deref(),
+                    self.d.weighted,
+                )?;
                 acc[group] *= root;
                 let mix = ext_challenge(ch, site(start + 30, 0))?;
                 book.range(&self.d, l, offset, &x, z - claim, mix, &mut w);
             }
             let rem = prover.then_some(l.rem.as_slice());
-            let (x, claim, root) = product_tree(ch, st + 96, (8 * t * t).ilog2() as usize, z, rem)?;
+            let (x, claim, root) = product_tree(ch, st + 96, (8 * t * t).ilog2() as usize, z, rem, self.d.weighted)?;
             acc[group] *= root;
             let clock = Instant::now();
             Rect::new(t, &x).gap(ch, st + 128, l, &mut book, &x, z - claim)?;
@@ -609,7 +631,7 @@ impl Context {
         for (j, ((l, w), book)) in self.layers.iter().zip(&tables).zip(&mut books).enumerate() {
             let st = 6100 + 64 * j as u32;
             let v = prover.then(|| w.leaves(l, z));
-            let (x, leaf, root) = fraction_tree(ch, v, st, (8 * t * t).ilog2() as usize, false)?;
+            let (x, leaf, root) = fraction_tree(ch, v, st, (8 * t * t).ilog2() as usize, false, self.d.weighted)?;
             product = product.merge(root);
             let coins = ext_challenges::<E, _>(ch, site(st + 32, 0), 2)?;
             w.authenticate(l, book, &x, leaf, z, [coins[0], coins[1]]);
@@ -699,7 +721,12 @@ fn inconsistent_reads() -> Result<()> {
     let mut s =
         State::begin(Mode::Six, &model, &fs::read("request")?, &mut hints, dir, false)?.ok_or("need AKITA_STATE=1")?;
     assert!(s.rows == 54 && s.table.is_none());
-    let mut q = Context::begin(&model, &mut hints, s.rows, 64, dir, true, true)?;
+    let format = if std::env::var_os("AKITA_TEST_WEIGHTED").is_some() {
+        Format::Weighted
+    } else {
+        Format::Interval
+    };
+    let mut q = Context::begin(&model, &mut hints, s.rows, 64, dir, true, format)?;
     let mut ch = new_prover_channel(b"p54/test/qa-reads");
     public_bytes(&mut ch, site(0, 0), &q.side)?;
     let v = ext_challenges::<E, _>(&mut ch, site(0, 1), N_OPS + 26)?;

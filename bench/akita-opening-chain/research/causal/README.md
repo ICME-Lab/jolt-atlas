@@ -101,3 +101,42 @@ AKITA_HOLD=stock python3 "$here/repeat.py" "$gpu" "$root" "$work/direct" "$work/
 ```
 
 The [first comparison](../../results/shared-qa/full/paired.csv) changes the ownership of signed words. The [second](../../results/shared-qa/direct/paired.csv) keeps shared words and disables retained projections. The two comparisons test the same public files. They measure the process footprint with all other allocations still present.
+
+## Weighted tree rounds
+
+Use the [standalone proof](../../../../research/Akita/WeightedRound.lean) and [external adapter](../UseRounds.lean) to check the equality functional. Follow [the reference setup](../../results/qa-review/README.md) with the exact revision 9e2bdd8ff5bf9c62f18263d7dac189b0400b260c. Set `ref` to the absolute path of its extracted Lean project. In particular, the original Alg.SumCheck source is unchanged.
+
+```sh
+(cd "$ref" && lake build +Alg.SumCheck)
+(
+  cd research
+  lake build
+  lake env sh -c 'LEAN_PATH="$1/.lake/build/lib/lean:$LEAN_PATH" lean --stdin < "$2"' sh "$ref" "$here/../UseRounds.lean"
+)
+```
+
+See the [axiom output](../../results/weighted/axioms.log). The new tree mode is explicit. The three existing catalogs and Akita openings apply. Separate transcript domains bind the protocol version before any read. Check a [three-request archive](../../results/weighted/delta.tar.xz) using only the interval examples already extracted above. Start from a fresh copy so the original control remains available.
+
+```sh
+mkdir "$work/weighted"
+for name in p54 p54-jp p1001
+do
+  cp -R "$work/interval/$name" "$work/weighted/"
+done
+tar xf "$b/results/weighted/delta.tar.xz" -C "$work"
+python3 "$here/changes.py" "$exe" "$work" "$b/results/weighted" weighted
+python3 "$here/check.py" "$exe" "$work/weighted" "$work/weighted" weighted
+cmp "$work/weighted/rejections.csv" "$b/results/weighted/rejections.csv"
+```
+
+The [full-request checks](../../results/weighted/portable.csv) used a verifier built without Metal. To regenerate from the original prover directory `qa` and the model inputs `root`, keep the earlier interval outputs in `$qa/short-label`. Use fresh output paths.
+
+```sh
+mkdir "$qa/weighted"
+cp -R "$qa/keys" "$qa/weighted/"
+AKITA_HOLD=full python3 "$here/compare.py" "$gpu" "$root" "$qa/weighted" "$work/tree-data" weighted p54 p54-jp p216 wiki00 p1001 wiki23 p1024 pmax
+python3 "$here/trees.py" "$work/tree-data"
+python3 "$here/changes.py" "$exe" "$qa" "$work/tree-data" weighted export
+```
+
+[trees.py](trees.py) predicts the savings from the number of variables of each product and fraction tree. For the [transport comparison](../../results/weighted/trees.csv) it checks the hashes of all three compressed files before using the earlier frame lengths. The other files count in full. Each case includes all ten packet files and excludes the fixed public inputs. The standard verifier checks the uncompressed files. Separate tests exercise the new endpoint encoding at coordinates zero and one and compare the old cubic evaluations with a dense reference. The [earlier isolated test](#check-the-algebra-with-fresh-messages) also selects the new messages when run with `AKITA_TEST_WEIGHTED=1`.

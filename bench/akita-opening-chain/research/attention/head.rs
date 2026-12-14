@@ -572,7 +572,7 @@ fn reduce(
     let z = ext_challenge(ch, site(1, 1))?;
     let mu = ext_challenge(ch, site(1, 2))?;
     let leaf = data.map(|(a, b)| leaves(f, pt, a, b, z, mu));
-    let (v, r, _) = fraction_tree(ch, leaf, 2, LEVELS, true)?;
+    let (v, r, _) = fraction_tree(ch, leaf, 2, LEVELS, true, false)?;
     let tag = ext_challenges::<E, _>(ch, site(39, 0), 4)?;
     Linear::new(p, f, pt, &v, r, z, mu, &tag, value).run(ch, p, f, pt, data.map(|(a, _)| a))
 }

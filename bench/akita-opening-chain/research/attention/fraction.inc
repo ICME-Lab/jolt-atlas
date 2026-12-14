@@ -20,6 +20,7 @@ fn fraction_tree(
     first: u32,
     depth_bits: usize,
     zero: bool,
+    weighted: bool,
 ) -> Result<(Vec<E>, Frac, Frac)> {
     let prover = leaf.is_some();
     let mut levels = Vec::new();
@@ -56,23 +57,26 @@ fn fraction_tree(
         let project = |a: Frac, b: Frac| a.0 * b.1 + a.1 * (b.0 + rho * b.1);
         let delta = |a: Frac, b: Frac| Frac(b.0 - a.0, b.1 - a.1);
         for round in 0..depth {
-            let mut msg = if prover {
+            let prior = (round == 0).then(|| previous.map(|p| p.mix(rho)));
+            let msg = if prover {
                 tree_message(
                     &v,
                     &x[round..],
                     prefix,
                     sum,
-                    (round == 0).then(|| previous.map(|p| p.mix(rho))),
+                    prior,
                     |a, b| project(*a, *b),
                     |d| project(delta(d[0], d[2]), delta(d[1], d[3])),
                 )
             } else {
-                [E::zero(); 3]
+                Quadratic::empty()
             };
-            let a = sc::round(ch, stage, round + 1, &mut msg, &mut sum)?;
+            let a = msg.round(ch, stage, round + 1, weighted, x[round], prior, &mut sum)?;
             if prover {
                 fold_tree(&mut v, |l, r| l.line(r, a));
-                prefix *= a * x[round] + (E::one() - a) * (E::one() - x[round]);
+                if !weighted {
+                    prefix *= a * x[round] + (E::one() - a) * (E::one() - x[round]);
+                }
             }
             y.push(a)
         }
@@ -84,7 +88,8 @@ fn fraction_tree(
         exchange_extension_group::<F, E, _>(ch, site(stage, depth + 1), &mut pair)?;
         let left = Frac(pair[0], pair[1]);
         let right = Frac(pair[2], pair[3]);
-        if sum != sc::product_point(&x, &y) * left.merge(right).mix(rho) {
+        let weight = if weighted { E::one() } else { sc::product_point(&x, &y) };
+        if sum != weight * left.merge(right).mix(rho) {
             return Err("fraction tree terminal".into());
         }
         let a = ext_challenge(ch, site(stage, depth + 2))?;
@@ -124,6 +129,9 @@ mod endpoint_tests {
                 (E::one(), e(43)),
                 (e(67), E::zero()),
                 (e(69), e(71)),
+                (E::zero(), E::one()),
+                (E::one(), E::one()),
+                (e(81), E::one()),
             ] {
                 x[0] = u;
                 let z = [0, 1, 2, 3].map(|k| {
@@ -141,7 +149,27 @@ mod endpoint_tests {
                         |a, b| a.merge(*b).mix(rho),
                         |d| diff(d[0], d[2]).merge(diff(d[1], d[3])).mix(rho),
                     );
-                    assert_eq!(got, [z[0], z[2], z[3]]);
+                    assert_eq!(got.cubic(u), [z[0], z[2], z[3]]);
+                    if prefix == E::one() {
+                        let tag = b"tree/weighted/check";
+                        let mut ch = new_prover_channel(tag);
+                        let mut claim = z[0] + z[1];
+                        let t = got.round(&mut ch, 1, 0, true, u, prior, &mut claim).unwrap();
+                        assert_eq!(claim, dense(t));
+                        let bytes = ch.narg_string();
+                        assert_eq!(bytes.len(), if prior.is_some() { 16 } else { 32 });
+                        let mut reader = new_verifier_channel(tag, bytes);
+                        let mut read = z[0] + z[1];
+                        let a = Quadratic::empty()
+                            .round(&mut reader, 1, 0, true, u, prior, &mut read)
+                            .unwrap();
+                        reader.check_eof().unwrap();
+                        assert_eq!((a, read), (t, claim));
+                        if prior.is_some() {
+                            let mut bad = z[0] + z[1] + E::one();
+                            assert!(got.round(&mut ch, 1, 0, true, u, prior, &mut bad).is_err());
+                        }
+                    }
                 }
             }
         }

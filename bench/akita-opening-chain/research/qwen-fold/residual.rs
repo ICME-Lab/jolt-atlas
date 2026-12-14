@@ -273,7 +273,7 @@ pub(super) fn bind(orig: [u8; 32], s: &Option<State>) -> [u8; 32] {
     match s {
         None => orig,
         Some(p) => {
-            let key = digest(&[TAG, &orig, &p.side]);
+            let key = digest(&[p.tag(), &orig, &p.side]);
             match &p.table {
                 Some(a) => digest(&[a.tag(), &key, &a.side]),
                 None => key,
@@ -283,6 +283,18 @@ pub(super) fn bind(orig: [u8; 32], s: &Option<State>) -> [u8; 32] {
 }
 
 impl State {
+    fn weighted(&self) -> bool {
+        self.table.as_ref().is_some_and(qa::Context::weighted)
+    }
+
+    fn tag(&self) -> &'static [u8] {
+        if self.weighted() {
+            b"atlas/qwen3-q10/57-norm-product-residual/s16/weighted/v1"
+        } else {
+            TAG
+        }
+    }
+
     // The public state file ends at the outer commitment. It precedes
     // even the first embedding challenge of the weight proof.
     pub(super) fn begin(
@@ -293,16 +305,17 @@ impl State {
         dir: &Path,
         prove: bool,
     ) -> Result<Option<Self>> {
-        let (attention, bands) = match std::env::var("AKITA_QA").as_deref() {
-            Ok("1") => (true, false),
-            Ok("interval") => (true, true),
-            Ok("0") | Err(std::env::VarError::NotPresent) => (false, false),
-            _ => return Err("AKITA_QA expects 0, 1 or interval".into()),
+        let format = match std::env::var("AKITA_QA").as_deref() {
+            Ok("1") => Some(qa::Format::Raw),
+            Ok("interval") => Some(qa::Format::Interval),
+            Ok("weighted") => Some(qa::Format::Weighted),
+            Ok("0") | Err(std::env::VarError::NotPresent) => None,
+            _ => return Err("AKITA_QA expects 0, 1, interval or weighted".into()),
         };
         match std::env::var("AKITA_STATE").as_deref() {
             Ok("1") => (),
             Ok("0") | Err(std::env::VarError::NotPresent) => {
-                return if attention {
+                return if format.is_some() {
                     Err("qa requires AKITA_STATE=1".into())
                 } else {
                     Ok(None)
@@ -431,11 +444,9 @@ impl State {
             parse(mp, src)?;
             (src.to_vec(), None)
         };
-        let table = if attention {
-            Some(qa::Context::begin(model, hints, rows, height, dir, prove, bands)?)
-        } else {
-            None
-        };
+        let table = format
+            .map(|q| qa::Context::begin(model, hints, rows, height, dir, prove, q))
+            .transpose()?;
         Ok(Some(Self {
             table,
             bits,
@@ -616,6 +627,7 @@ fn product_tree(
     n: usize,
     z: E,
     leaves: Option<&[u16]>,
+    weighted: bool,
 ) -> Result<(Vec<E>, E, E)> {
     let prover = leaves.is_some();
     if n < 2 || leaves.is_some_and(|a| a.len() != 1 << n) {
@@ -650,13 +662,14 @@ fn product_tree(
         let mut prefix = E::one();
         for k in 0..depth {
             let raw = (k == 0 && depth + 1 == n).then_some(leaves).flatten();
-            let mut msg = if let Some(words) = raw {
+            let prior = (k == 0).then_some(last);
+            let msg = if let Some(words) = raw {
                 tree_message(
                     words,
                     &x,
                     prefix,
                     parent,
-                    Some(last),
+                    prior,
                     |_, _| unreachable!("both endpoints are known"),
                     |d| el((i64::from(d[0]) - i64::from(d[2])) * (i64::from(d[1]) - i64::from(d[3]))),
                 )
@@ -666,14 +679,14 @@ fn product_tree(
                     &x[k..],
                     prefix,
                     parent,
-                    (k == 0).then_some(last),
+                    prior,
                     |a, b| *a * *b,
                     |d| (d[2] - d[0]) * (d[3] - d[1]),
                 )
             } else {
-                [E::zero(); 3]
+                Quadratic::empty()
             };
-            let p = sc::round(ch, stage, k, &mut msg, &mut parent)?;
+            let p = msg.round(ch, stage, k, weighted, x[k], prior, &mut parent)?;
             if let Some(words) = raw {
                 let line = |a: u16, b: u16| z - el(i64::from(a)) + p * el(i64::from(a) - i64::from(b));
                 v = words
@@ -685,7 +698,9 @@ fn product_tree(
             } else if prover {
                 fold_tree(&mut v, |a, b| a + p * (b - a))
             }
-            prefix *= p * x[k] + (E::one() - p) * (E::one() - x[k]);
+            if !weighted {
+                prefix *= p * x[k] + (E::one() - p) * (E::one() - x[k]);
+            }
             y.push(p);
         }
         let mut pair = if prover { [v[0], v[1]] } else { [E::zero(); 2] };
@@ -702,13 +717,14 @@ fn product_tree(
     Ok((x, claim, r[0]))
 }
 
-fn product(ch: &mut impl ProofChannel, j: usize, n: usize, step: &Step, z: E) -> Result<(End, E)> {
+fn product(ch: &mut impl ProofChannel, j: usize, n: usize, step: &Step, z: E, weighted: bool) -> Result<(End, E)> {
     let (x, claim, root) = product_tree(
         ch,
         100 + (j as u32) * 32,
         n + 2,
         z,
         (!step.rows.is_empty()).then(|| leaf(step)).as_deref(),
+        weighted,
     )?;
     Ok((
         End {
@@ -848,7 +864,7 @@ impl State {
         let mut acc = E::one();
         let mut ends = vec![];
         for (j, s) in self.layers.iter().enumerate() {
-            let (e, x) = product(ch, j, self.bits, s, z)?;
+            let (e, x) = product(ch, j, self.bits, s, z, self.weighted())?;
             acc *= x;
             ends.push(e);
         }
@@ -927,7 +943,7 @@ impl State {
         Ok((u, value))
     }
     pub(super) fn prove(&mut self, dir: &Path, anchor: &[u8]) -> Result<usize> {
-        let mut ch = new_prover_channel(TAG);
+        let mut ch = new_prover_channel(self.tag());
         let (u, values) = self.check(&mut ch, anchor)?;
         let time = Instant::now();
         let private = self.private.take().ok_or("missing state witness")?;
@@ -938,7 +954,7 @@ impl State {
             private,
             u,
             values,
-            &digest(&[TAG, anchor, &red]),
+            &digest(&[self.tag(), anchor, &red]),
         )?;
         fs::write(dir.join("state"), &self.side)?;
         fs::write(dir.join("products"), &red)?;
@@ -960,7 +976,7 @@ impl State {
     pub(super) fn verify(&self, dir: &Path, anchor: &[u8]) -> Result<()> {
         let red = bounded(&dir.join("products"), 1 << 22)?;
         let proof = bounded(&dir.join("state-opening"), 1 << 22)?;
-        let mut ch = new_verifier_channel(TAG, &red);
+        let mut ch = new_verifier_channel(self.tag(), &red);
         let (u, values) = self.check(&mut ch, anchor)?;
         ch.check_eof()?;
         verify_group(
@@ -969,7 +985,7 @@ impl State {
             &self.com,
             u,
             values,
-            &digest(&[TAG, anchor, &red]),
+            &digest(&[self.tag(), anchor, &red]),
             &proof,
         )?;
         eprintln!("verified {} normalized states at one point", STAGES);

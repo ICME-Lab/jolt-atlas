@@ -14,11 +14,11 @@ import sys
 import hashlib
 
 exe, root, work, out = (Path(p).resolve() for p in sys.argv[1:5])
-interval = sys.argv[5:6] == ["interval"]
-names = sys.argv[6:] if interval else sys.argv[5:]
+variant = sys.argv[5] if sys.argv[5:6] in (["interval"], ["weighted"]) else "1"
+names = sys.argv[6:] if variant != "1" else sys.argv[5:]
 env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_")}
 env.update(RAYON_NUM_THREADS="4", RUST_MIN_STACK="67108864", AKITA_PHASES="1",
-           AKITA_STATE="1", AKITA_QA="interval" if interval else "1", AKITA_BASIS="shared")
+           AKITA_STATE="1", AKITA_QA=variant, AKITA_BASIS="shared")
 fixed = ["registered", "model", "joint.akita"]
 packet = "hints bits reduction opening state products state-opening qa qa-products qa-opening".split()
 phases = "request trace commit_digits bind application claims opening write".split()

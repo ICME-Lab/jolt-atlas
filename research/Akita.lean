@@ -18,3 +18,5 @@ import Akita.Signed
 import Akita.Merged
 import Akita.LaneLine
 import Akita.DigitTree
+import Akita.HalfTree
+import Akita.RowCheck

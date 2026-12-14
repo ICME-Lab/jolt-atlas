@@ -263,3 +263,17 @@ cmp "$work/expected.csv" "$work/four.csv"
 - `word_read_B` counts only the four signed 16-bit quotients on each pass. `projection_B` counts a single table. `leading_tables_B` includes that table, both equality vectors and the packed key weights. It excludes capacity slack, stack space and the output. Both provers still produce the same first folded table, and the projected implementation initializes its output to zero. These are expression counts and logical array lengths. They do not model cache misses, compiler optimizations or relative cycle costs.
 
 See [the corresponding Lean properties](../../../../research/Akita/KeyFold.lean), [full runs](../../results/pushed/compare.csv), [matching files and phase times](../../results/pushed/paired.csv) and [the cost breakdown](../../results/pushed/cost.csv).
+
+## Repeat the two quotient reads
+
+[I0159](../../../../research/intents/I0159-quotient-reads.md) changes how the grouped prover computes the channel and time sumcheck. The signed quotient planes have two linear readers per layer. The prover now folds their projections. At the common point it evaluates each original signed plane separately to recover the required ordered Akita claims. The other forms, wire format, reader challenges, opening and verifier remain the same.
+
+Start from the original model inputs and generated catalogs above. Use the [two-build procedure](#repeat-the-projected-key-fold) with revision `1433b0c2c` as the reference. Use fresh directories for both builds and their outputs. The additional counts and clocks come from the current executable.
+
+```sh
+python3 "$here/planes.py" "$work/after" "$work/after-data"
+```
+
+[The counters](../../results/planes/reads.csv) assume T/16 planes, 128T coefficients per plane and 28 layers. Each table visits 128T−1 pairs through all coordinates. The previous prover scanned the short quotient source for the first three messages and the first stored fold at T=1,024. At smaller heights it used one message and one fold. Both projected paths now scan once for the contractions and once for the individual evaluations. The raw byte counts cover only the signed quotient words. The table volumes count 16 bytes per extension element at the first materialization. `late_weights_B` counts the final common equality vector. Tile accumulators for 256 adjacent cells take 16 KiB per worker. Temporary vectors, allocator capacity and the original short words still matter for process peak.
+
+The `project_ns` and `revisit_ns` columns are inside `new_reads_ns`. The remainder covers all other work in that clock, including model read preparation, the folding of every active plane and the final checks. [The full comparison](../../results/planes/paired.csv) comes from the same 16-file test as the projected key fold. [O0023](../../../../research/observations/O0023-quotient-reads.md) discusses the first two long requests.

@@ -273,6 +273,7 @@ impl Weighted {
 }
 
 include!("qa_pairs.inc");
+include!("qa_planes.inc");
 
 struct Term {
     time: Vec<E>,
@@ -307,6 +308,7 @@ pub(super) struct Book {
     forms: Vec<Form>,
     trig: Vec<E>,
     packed: Vec<Packed>,
+    projected: bool,
 }
 impl Book {
     pub(super) fn new(t: usize) -> Self {
@@ -315,6 +317,7 @@ impl Book {
             forms: (0..U + t / 16).map(|_| Form::default()).collect(),
             trig: vec![],
             packed: vec![],
+            projected: false,
         }
     }
     fn add(&mut self, j: usize, k: E, time: &[E], col: &[E]) {
@@ -441,7 +444,7 @@ impl Book {
     fn message(&self, l: &Layer, t: usize, k: usize, eq: &[E]) -> [E; 3] {
         let cols = (D >> k).max(1);
         let mut msg = [E::zero(); 3];
-        for (j, f) in self.forms.iter().enumerate() {
+        for (j, f) in self.forms[..self.active_planes()].iter().enumerate() {
             let temp;
             let v = if !f.folded.is_empty() {
                 &f.folded
@@ -465,6 +468,9 @@ impl Book {
             let at = |idx: usize| {
                 let (r, c) = (idx / cols, idx % cols);
                 if j >= U {
+                    if self.projected {
+                        return self.packed[j - U].base.at(r, c);
+                    }
                     return self
                         .packed
                         .iter()
@@ -498,7 +504,8 @@ impl Book {
         msg
     }
     fn advance(&mut self, l: &Layer, t: usize, k: usize, eq: &[E], p: E) {
-        for (j, f) in self.forms.iter_mut().enumerate() {
+        let active = self.active_planes();
+        for (j, f) in self.forms[..active].iter_mut().enumerate() {
             if !f.folded.is_empty() {
                 fold(&mut f.folded, p);
             } else if !l.words.is_empty() && k == if t >= 1024 { 2 } else { 0 } {
@@ -555,6 +562,14 @@ impl Book {
 pub(super) fn finish(ch: &mut impl ProofChannel, q: &Context, mut books: Vec<Book>) -> Result<(Vec<E>, Vec<E>)> {
     let t = q.d.t;
     let prover = q.private.is_some();
+    let project = Instant::now();
+    if prover && q.d.grouped {
+        books
+            .par_iter_mut()
+            .zip(&q.layers)
+            .try_for_each(|(b, l)| b.project_planes(l, t))?;
+    }
+    let project_ns = project.elapsed().as_nanos();
     let mut claim = books.iter().fold(E::zero(), |s, b| s + b.goal);
     let mut pt = vec![];
     let mut eq = vec![E::one()];
@@ -586,6 +601,15 @@ pub(super) fn finish(ch: &mut impl ProofChannel, q: &Context, mut books: Vec<Boo
     let col = sc::equality(&pt[..7]);
     let time = sc::equality(&pt[7..]);
     let width = U + t / 16;
+    if prover && q.d.grouped {
+        let revisit = Instant::now();
+        let weights = sc::equality(&pt).into_iter().map(coordinates).collect::<Vec<_>>();
+        books
+            .par_iter_mut()
+            .zip(&q.layers)
+            .for_each(|(b, l)| b.ordered_values(l, t, &weights));
+        eprintln!("qa planes {} revisit {}", project_ns, revisit.elapsed().as_nanos());
+    }
     let mut val = vec![E::zero(); width * BODY];
     let close = |v: &mut [E]| {
         books

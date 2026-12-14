@@ -1,0 +1,9 @@
+'Akita.ChannelCut.separate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelCut.rotary' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelCut.append' depends on axioms: [propext, Quot.sound]
+'Akita.ChannelCut.revisit' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelCut.notEnough' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelCut.corrected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelCut.magnitude' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelCut.correctedDot' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelCut.counts' does not depend on any axioms

@@ -33,7 +33,8 @@ fn accumulate(s: &mut WidePair, x: [u64; 2], d: i64) {
     s[1] += i128::from(x[1]) * i128::from(d);
 }
 
-// F0781–F0783. At most 512 signed products per coordinate.
+// F0781–F0783 and F0789–F0790. The key pairs stay below 2^105
+// and longer dots with 16-bit words stay below 2^96.
 // The first reduction puts the magnitude inside the low-digit bound.
 fn finish_wide(v: WidePair) -> E {
     let [a, b] = v.map(|x| {
@@ -102,9 +103,8 @@ impl FractionPairs for KeyPair<'_> {
         let w = sc::equality(key);
         let rows = sc::equality(row);
         debug_assert_eq!(rows.len(), 16 * m);
-        let pack = |x: E| x.coeffs.map(|a| a.to_canonical_u64());
-        let dv = self.projected(|j, a, b| pack(w[j] * (b - a)));
-        let units = w.iter().copied().map(pack).collect::<Vec<_>>();
+        let dv = self.projected(|j, a, b| coordinates(w[j] * (b - a)));
+        let units = w.iter().copied().map(coordinates).collect::<Vec<_>>();
         let [u, v] = [self.words(0), self.words(1)];
         rows.par_iter()
             .enumerate()

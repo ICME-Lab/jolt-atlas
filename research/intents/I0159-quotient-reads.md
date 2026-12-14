@@ -27,3 +27,7 @@ The projections have a kernel. For example the four short words (4,−2,−2,1) 
 Use [the signed reduction](../Akita/KeyFold.lean) per coordinate on both passes. With 64-bit canonical weights, signed 16-bit words and up to 131,072 summands, even the full read has magnitude below 2⁹⁶. At height 1,024 the two projected tables per layer occupy 117,440,512 bytes over 28 layers. The old layout retained 469,762,048 bytes for the first extension tables after three bindings. Charge both complete scans, the late equality vector, projection workspace and the coexistence of all other tables. Measure the whole process separately from these counts.
 
 [QuotientReads.lean](../Akita/QuotientReads.lean) gives the low-bit evaluation order, prefix and terminal identities, counterexample and integer bounds. Compare actual sumcheck messages including at 0 and 1, individual terminal claims and all published files with [the implementation before this change](../observations/O0022-key-fold.md).
+
+## Result
+
+F0784–F0791 justify the contraction, revisit, limits and cost counts. [O0023](../observations/O0023-quotient-reads.md) records the comparison for all eight cases, with the largest gain on the full-height instances. The quotient planes are only one contribution to the last read. [I0160](I0160-channel-cut.md) asks whether to change the other linear terms at a different point.

@@ -78,6 +78,7 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0157](intents/I0157-channel-defaults.md) tests whether persistent channel values reduce sparse corrections without changing a single integer or proof read.
 - [I0158](intents/I0158-key-fold.md) moves the first fraction fold onto projected values and contracts differences of short words in the original rectangle.
 - [I0159](intents/I0159-quotient-reads.md) projects linear quotient contributions into two tables and returns to the signed source at the common opening point.
+- [I0160](intents/I0160-channel-cut.md) contracts time for separable terms and heads for the rotary term before seven channel bindings.
 
 ## Following an idea
 

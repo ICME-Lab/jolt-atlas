@@ -10,3 +10,4 @@ import Akita.Signs
 import Akita.Carrier
 import Akita.Restricted
 import Akita.Parity
+import Akita.Interval

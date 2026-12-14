@@ -10,6 +10,31 @@ variable {E R W I K U C A G : Type*} [Ring E] [Ring R] [AddCommGroup W]
   [Module R W] [Fintype U] [DecidableEq U] [Fintype A]
   [Fintype K] [DecidableEq K] [Fintype C] [Nonempty C]
 
+private theorem fiber_count (ok : (U → A) → Finset (K → C))
+    (miss : (U → A) → Prop) [DecidablePred miss]
+    (few : (Finset.univ.filter miss).card * card A ≤ card (U → A))
+    (other : ∀ b, ¬miss b → (ok b).card * card C ≤ card (K → C)) :
+    (∑ b, (ok b).card) * card C * card A ≤
+      card (U → A) * card (K → C) * (card A + (card C - 1)) := by
+  let M := Finset.univ.filter miss
+  let T := card (K → C)
+  have each (b) : (ok b).card * card C ≤ T + if miss b then T * (card C - 1) else 0 := by
+    by_cases hm : miss b
+    · rw [if_pos hm, ← mul_one_add, Nat.add_comm 1, Nat.sub_add_cancel card_pos]
+      exact Nat.mul_le_mul_right _ (Finset.card_le_univ _)
+    rw [if_neg hm, add_zero]
+    exact other b hm
+  have total := Finset.sum_le_sum (s := Finset.univ) (fun b _ => each b)
+  rw [← Finset.sum_mul, Finset.sum_add_distrib, ← Finset.sum_filter,
+    Finset.sum_const, Finset.sum_const, smul_eq_mul, smul_eq_mul, Finset.card_univ] at total
+  calc
+    _ ≤ (card (U → A) * T + M.card * (T * (card C - 1))) * card A :=
+      Nat.mul_le_mul_right _ total
+    _ = card (U → A) * T * card A + M.card * card A * (T * (card C - 1)) := by ring
+    _ ≤ card (U → A) * T * card A + card (U → A) * (T * (card C - 1)) :=
+      Nat.add_le_add_left (Nat.mul_le_mul_right _ few) _
+    _ = _ := by unfold T; ring
+
 /--
 id: F029
 from: [I046, F010, F028]
@@ -34,33 +59,19 @@ theorem projected_count {Y : Type*} [AddCommGroup Y] [Module E Y]
   classical
   let miss (b : U → A) := response (w ∘ b) r = 0
   let M := Finset.univ.filter miss
-  let T := card (K → C)
   have few : M.card * card A ≤ card (U → A) := by
     apply collision_count w wu bad M
     intro b hb
     rw [show response (w ∘ b) r = 0 from (Finset.mem_filter.mp hb).2]
     simp [response]
-  have each (b) : (ok b).card * card C ≤ T + if miss b then T * (card C - 1) else 0 := by
-    by_cases hm : miss b
-    · rw [if_pos hm, ← mul_one_add, Nat.add_comm 1, Nat.sub_add_cancel card_pos]
-      exact Nat.mul_le_mul_right _ (Finset.card_le_univ _)
-    rw [if_neg hm, add_zero]
-    by_cases ho : (ok b).Nonempty
-    · have d : ∃ g i, v b g i ≠ 0 := by
-        by_contra! he
-        exact hm (link b ho he)
-      exact shared_count slot inj (v b) d a units (ok b) (test b)
-    · simp [Finset.not_nonempty_iff_eq_empty.mp ho]
-  have total := Finset.sum_le_sum (s := Finset.univ) (fun b _ => each b)
-  rw [← Finset.sum_mul, Finset.sum_add_distrib, ← Finset.sum_filter,
-    Finset.sum_const, Finset.sum_const, smul_eq_mul, smul_eq_mul, Finset.card_univ] at total
-  calc
-    _ ≤ (card (U → A) * T + M.card * (T * (card C - 1))) * card A :=
-      Nat.mul_le_mul_right _ total
-    _ = card (U → A) * T * card A + M.card * card A * (T * (card C - 1)) := by ring
-    _ ≤ card (U → A) * T * card A + card (U → A) * (T * (card C - 1)) :=
-      Nat.add_le_add_left (Nat.mul_le_mul_right _ few) _
-    _ = _ := by unfold T; ring
+  apply fiber_count ok miss few
+  intro b hm
+  by_cases ho : (ok b).Nonempty
+  · have d : ∃ g i, v b g i ≠ 0 := by
+      by_contra! he
+      exact hm (link b ho he)
+    exact shared_count slot inj (v b) d a units (ok b) (test b)
+  · simp [Finset.not_nonempty_iff_eq_empty.mp ho]
 
 /--
 id: F030
@@ -95,5 +106,45 @@ theorem tile_count [Module E W] [Fintype I] [Fintype G]
   · intro b t ht g
     simp only [response, v, smul_sub, Finset.sum_sub_distrib]
     exact sub_eq_zero.mpr (test b t ht g)
+
+/--
+id: F039
+from: [I049, F010, F029]
+
+The first projection need not start with a known fixed source. If
+a sufficiently dense fiber yields some projected solution, a high total
+density forces a full solution or two distinct extracted sources.
+-/
+theorem projected_dichotomy {X Y : Type*} [AddCommGroup Y] [Module E Y]
+    (w : A → E) (wu : ∀ j k, j ≠ k → IsUnit (w j - w k))
+    (r : X → U → Y) (ok : (U → A) → Finset (K → C))
+    (got : (U → A) → X → Prop)
+    (lift : ∀ b, card (K → C) < (ok b).card * card C →
+      ∃ x, got b x ∧ response (w ∘ b) (r x) = 0)
+    (many : card (U → A) * card (K → C) * (card A + (card C - 1)) <
+      (∑ b, (ok b).card) * card C * card A) :
+    (∃ b x, got b x ∧ r x = 0) ∨
+      ∃ b c x y, got b x ∧ got c y ∧ x ≠ y := by
+  classical
+  let dense (b : U → A) := card (K → C) < (ok b).card * card C
+  let D := Finset.univ.filter dense
+  have large : card (U → A) < D.card * card A := by
+    by_contra! small
+    exact many.not_ge (fiber_count ok dense small fun _ h => le_of_not_gt h)
+  obtain ⟨b, hb⟩ := Finset.card_pos.mp (Nat.pos_of_mul_pos_right (Nat.zero_le _ |>.trans_lt large))
+  obtain ⟨x, hx, _⟩ := lift b (Finset.mem_filter.mp hb).2
+  by_cases valid : r x = 0
+  · exact Or.inl ⟨b,x,hx,valid⟩
+  right
+  by_contra no
+  apply large.not_ge
+  apply collision_count w wu valid D
+  intro c hc
+  obtain ⟨y, hy, eq⟩ := lift c (Finset.mem_filter.mp hc).2
+  have xy : x = y := by
+    by_contra ne
+    exact no ⟨b,c,x,y,hx,hy,ne⟩
+  rw [xy, eq]
+  simp [response]
 
 end Akita.Fold

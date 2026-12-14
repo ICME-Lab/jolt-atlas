@@ -62,7 +62,7 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [同じ重みで2件の検証を行う構成](../research/intents/I113-bundle.md)で、重み1群と各依頼の桁1群ずつを一括開示する。開示の共有と各依頼の単独検証に必要な情報を別々に計測する。
 - [x] [3ビットのまま保持した桁](../research/intents/I114-packed-response.md)から GPU で根の応答を計算する。単独と2件の全配置で標準の開示と一致するかを確認する。
 - [x] [2組の上位桁とゲート](../research/intents/I115-paired-limbs.md)を同じ表で検査する。元の丸めと同一か、表1枚の削減と引き換えに何が増えるかを単独と2件で調べる。
-- [ ] [証明の段階とラウンド別の費用](../research/intents/I116-profile.md)を同じ条件で比較し、常駐メモリと転送用の配列、GPU とプロセスの計測を区別する。
+- [x] [証明の段階とラウンド別の費用](../research/intents/I116-profile.md)を同じ条件で比較し、常駐メモリと転送用の配列、GPU とプロセスの計測を区別する。
 - [ ] [下位桁の線形項を先に縮約](../research/intents/I117-low-projection.md)する条件と限界を示す。範囲検査を含む実際の証明で、元の各ラウンドとの一致と時間、メモリを検査する。
 
 ### Testing Strategy

@@ -265,7 +265,27 @@ pub(super) fn claims(values: &[(Vec<E>, E)]) -> Result<(Vec<E>, Vec<E>)> {
     Ok((key.clone(), values.iter().map(|v| v.1).collect()))
 }
 
+// Host intervals include any synchronous GPU work. The nested round
+// intervals partition the application reduction, not the PCS opening.
+pub(super) struct Clock(Option<std::time::Instant>);
+impl Clock {
+    pub(super) fn start() -> Self {
+        Self(std::env::var_os("AKITA_PHASES").map(|_| std::time::Instant::now()))
+    }
+    pub(super) fn step(&mut self, phase: &str, index: usize) {
+        if let Some(previous) = self.0 {
+            let now = std::time::Instant::now();
+            eprintln!(
+                "phase,{phase},{index},{}",
+                now.duration_since(previous).as_nanos()
+            );
+            self.0 = Some(now);
+        }
+    }
+}
+
 pub(crate) fn run(kind: Mode) -> Result<()> {
+    let mut clock = Clock::start();
     let (tag, pin) = if kind.paired() {
         (SIX_TAG, SIX_PIN)
     } else {
@@ -345,7 +365,9 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
     let wc = TrustedScheduleCatalog::<W>::from_artifact_bytes(&fs::read("matrix.akita")?, CHUNKS)?;
     let backend = CpuBackend::<F, E>::new(setup.expanded.clone())?;
     let cache = aligned::Cache::new(!reg, total)?;
+    clock.step("setup", 0);
     let w = weights(&backend, cache.as_ref())?;
+    clock.step("load_weights", 0);
     let weights = backend.commit(&wc, &w, GroupContext::explicit(mp))?;
     drop(w);
     let got = coeff(&weights.committed_group);
@@ -361,6 +383,7 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
     if anchor != got {
         return Err("weights differ from registration".into());
     }
+    clock.step("commit_weights", 0);
     let stream = action == "stream";
     let mut jobs = vec![(
         std::path::PathBuf::from("."),
@@ -373,7 +396,7 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         let req = fs::read(dir.join("request"))?;
         jobs.push((dir, req));
     }
-    for (dir, req) in jobs {
+    for (job, (dir, req)) in jobs.into_iter().enumerate() {
         let mut input: Box<dyn Read> = if stream {
             Box::new(std::io::stdin().lock())
         } else {
@@ -392,12 +415,15 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             }
             fs::read(dir.join("hints"))?
         };
+        clock.step("load_digits", job);
         let d = digits(&backend, cache.as_ref(), &cells, 0, total)?;
         let dg = backend.commit(scheme.schedules(), &d, GroupContext::explicit(dp))?;
         drop(d);
+        clock.step("commit_digits", job);
         let bits = coeff(&dg.committed_group);
         let bind = digest(&[tag, &cat, &model, &anchor, &req, &hints, &bits]);
         let mut ch = new_prover_channel(tag);
+        clock.step("bind", job);
         let ends = reduce_all(
             &mut ch,
             &bind,
@@ -414,6 +440,7 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
                 retain: &mut |_, _| Err("unexpected repeated load".into()),
             }),
         )?;
+        clock.step("application", job);
         let red = ch.narg_string().to_vec();
         let domain = digest(&[tag, &bind, &red]);
         let (p, y) = claims(&ends[..NW])?;
@@ -427,10 +454,12 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             vec![weights.private_handle.clone(), dg.private_handle],
             scheme.schedules(),
         )?;
+        clock.step("claims", job);
         let pcs = scheme.batched_prove(&setup, opening, &backend, &domain, BasisMode::Lagrange)?;
         if let Some(c) = &cache {
             c.finish()?;
         }
+        clock.step("opening", job);
         if stream {
             fs::write(dir.join("hints"), &hints)?;
         }
@@ -446,6 +475,7 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             hints.len(),
             body + hints.len()
         );
+        clock.step("write", job);
     }
     Ok(())
 }

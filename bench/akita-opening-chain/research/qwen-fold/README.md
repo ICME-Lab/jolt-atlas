@@ -393,3 +393,14 @@ unset AKITA_KEYS AKITA_RESIDENT AKITA_PARTIALS AKITA_WEIGHT_FOLD AKITA_DIGIT_FOL
 ```
 
 [検証材料の差分](../../results/qwen3-fold/six.tar.xz)にはカタログ、帰着、桁のコミットメント、開示、2件での経路が入る。依頼とモデル登録、補助値は元と同一である。`replay.sh` が検証側のファイルを復元する。配置3の測定値は `duo` の右の列である。
+
+## 証明全体と各ラウンド
+
+`AKITA_PHASES=1` を付けると、単独の `columns` と `six` で標準エラーの `phase` 行に区間名、依頼番号または0始まりのラウンド番号、経過ナノ秒を出す。帰着の中に入力処理、度数表、各ラウンド、終端の費用が含まれる。GPU 列も既に対応する区間に入っている。
+
+```sh
+python3 "$here/phases.py" "$gpu" "$tmp/keys" "$tmp/profile" \
+  "$tmp/col-jp" "$tmp/col-en" "$tmp/six-jp" "$tmp/six-en"
+```
+
+[段階別の記録](../../results/qwen3-fold/phases.csv)は同一プロセスの2件でピークを共有する。重みの費用は最初の1件にだけ記録する。両者とも登録後の合計 `request_ms` から固定費を除く。[ラウンドの記録](../../results/qwen3-fold/rounds.csv)は第1ラウンドを1とした。比較の条件と解釈は [I116](../../../../research/intents/I116-profile.md) に記載した。

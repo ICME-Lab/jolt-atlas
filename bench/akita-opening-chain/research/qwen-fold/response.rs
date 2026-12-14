@@ -1353,8 +1353,10 @@ fn reduce_layout<const L: usize, const C: usize>(
     kind: Mode,
     mut digits: Option<Raw<'_>>,
 ) -> Result<Evaluations> {
+    let mut clock = columns::Clock::start();
     public_bytes(ch, site(0, 0), bind)?;
     let (mut z, r) = inputs::<L, C>(ch, model, req, hints, kind, digits.as_mut())?;
+    clock.step("inputs", 0);
     let count = z.tables.len();
     let mut goal = z.goal;
     let mut xp = std::mem::take(&mut z.xp);
@@ -1405,6 +1407,7 @@ fn reduce_layout<const L: usize, const C: usize>(
                 sum
             })
             .ok_or("empty digit tables")?;
+        clock.step("prefix_d", 0);
         if let (Some(gate), Some(raw)) = (&mut z.gate, aux) {
             gate.prepare(raw, &z.tables[0].tau, &mut prefix.mass)?
         }
@@ -1427,6 +1430,7 @@ fn reduce_layout<const L: usize, const C: usize>(
     let mut ends = vec![(vec![], E::zero()); nw + count];
     let probe = std::env::var_os("AKITA_PROBE_DIR").filter(|_| witness.is_some());
     let mut range_check = z.tables[0].tau.clone();
+    clock.step("prefix_h", 0);
     for j in 0..VARS {
         let w = common.as_deref().unwrap_or(&private_w);
         let mut msg = [E::zero(); 9];
@@ -1444,6 +1448,7 @@ fn reduce_layout<const L: usize, const C: usize>(
                 range_check.push(ds[0].prior);
                 range_check.extend(ds[0].grid);
             }
+            clock.step("digits", j);
             for (v, t) in msg.iter_mut().zip(samples()) {
                 *v += value(&e, &hx, t);
                 if j < 14 {
@@ -1451,6 +1456,7 @@ fn reduce_layout<const L: usize, const C: usize>(
                 }
             }
         }
+        clock.step("weights", j);
         if j < 18 {
             if let (Some(gate), Some(raw)) = (&z.gate, aux) {
                 for (a, x) in msg.iter_mut().zip(gate.message(&u, w, raw, &reader)) {
@@ -1458,6 +1464,7 @@ fn reduce_layout<const L: usize, const C: usize>(
                 }
             }
         }
+        clock.step("gate", j);
         if j < 14 {
             common = None;
         }
@@ -1599,6 +1606,7 @@ fn reduce_layout<const L: usize, const C: usize>(
                 ends[l] = (wp.clone(), y)
             }
         }
+        clock.step("advance", j);
     }
     if let Some(dir) = probe {
         let dest = std::path::PathBuf::from(dir);
@@ -1655,5 +1663,6 @@ fn reduce_layout<const L: usize, const C: usize>(
             *point = aligned::permute(i, point, nw + kind.width());
         }
     }
+    clock.step("terminal", 0);
     Ok(ends)
 }

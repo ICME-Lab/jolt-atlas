@@ -50,3 +50,4 @@ import Akita.Clients
 import Akita.Attempts
 import Akita.AffineBatch
 import Akita.ScoreBridge
+import Akita.Rotated

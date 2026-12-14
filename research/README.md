@@ -36,3 +36,4 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [依頼ごとの検証と重みの共有](intents/I106-pair.md)では、[既存の問い](intents/I017-batch.md)を2件の応答で試した。共通の点を選べる条件、片側だけの検証に渡す情報、開示の回数と配信のバイト数を分けて扱う。
 - [新しい抽選ごとの誤差](intents/I107-attempts.md)と[抽出した値が後から揃う条件](intents/I108-affine.md)を分ける。どちらも非対話化した実装全体の安全性は未証明。
 - [公開する Q と K をスコア差に置き換える条件](intents/I109-scores.md)では、入力長の境目と、追加する整数検査の費用、既存の丸めを統合したときの相違を比較した。
+- [2回の丸めを保って中間の商を省く条件](intents/I110-rotation.md)をガウス整数の整除性から導いた。実際の3枚の桁表を開く試験と、これから必要な推論との対応の証明を分けている。

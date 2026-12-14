@@ -256,3 +256,23 @@ Python 3 と NumPy で次を実行すると、配布物のモデル定数と補�
 ```sh
 python3 "$here/bridges.py"
 ```
+
+## 正規化と位置回転の桁表を開く
+
+[2回の丸めを維持する案](../../../../research/intents/I110-rotation.md)を単独で調べる。上で作成した通常版の `$tmp/build` と配布済みの `mlp.tar.xz`、Python 3 と NumPy を使う。重みと推論の再生成は不要。表は1件あたり18 MiB で、2件の入力と出力先に同じディレクトリを使う。
+
+```sh
+export AKITA_ROTATION_DIR="$tmp/rotation"
+export RAYON_NUM_THREADS=4 RUST_MIN_STACK=67108864
+ulimit -s 65520
+mkdir -p "$AKITA_ROTATION_DIR"
+python3 "$here/rotation.py" >"$tmp/rotation.csv"
+cmp "$here/../../results/qwen3-fold/rotation.csv" "$tmp/rotation.csv"
+(cd "$tmp/build" && CARGO_PROFILE_TEST_OPT_LEVEL=3 CARGO_PROFILE_TEST_DEBUG=0 \
+  cargo +1.99.1 test --locked --jobs 4 --bin akita-fold-check -- \
+    response::rotation::three_openings --ignored --nocapture --test-threads 1)
+```
+
+[比較表](../../results/qwen3-fold/rotation.csv)では `bytes` は二乗和で幅を変えた場合、`static_bytes` は3枚を固定した場合。`static_capacity` は27行の割当量で、末尾の59,160桁を含まない。`static_layout_sha256` は桁幅と回転の余りの位置を照合する。各表の中身には別に `static_packed_sha256` がある。環境変数 `AKITA_ROTATION_DIR` を省くと Python は表を保存せず、比較表だけを出力する。
+
+Rust の試験は公開のコミットメントと評価値から Akita の一括開示を検査する。[検査記録](../../results/qwen3-fold/checks.log)の `rotation` 行は開示だけの長さとハッシュを含む。現在の推論証明の形式は変わらず、公開の Q と K を省く検証器はまだない。

@@ -54,6 +54,7 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] Akita の係数パッキングが使う途中の値を[LLM の帰着から直接渡す方式](../research/intents/I103-aligned.md)について、実際のカタログの全群で標準計算と照合し、表の配置変更の費用を併記する。
 - [x] [同じ重みの配置](../research/intents/I105-shared-source.md)で Akita の登録と開示、選択済みの語彙区画の再利用、GPU での行縮約を行う。2件目に使う重みのファイルと複製を点検する。
 - [x] [依頼ごとに検証できる2件の開示](../research/intents/I106-pair.md)で、相手の依頼と中間値を持たない検証者が受理できることを確認する。位置、要約、評価、相手のコミットメントを変更し、共通部分の保存と配信の費用を分ける。
+- [x] [正規化と位置回転の整数結果](../research/intents/I110-rotation.md)を保ち、中間の商を送らない条件を検査する。2件で同じ配置の3枚の桁表について Akita の開示を実行し、Attention の算術の証明とは区別する。
 
 ### Testing Strategy
 

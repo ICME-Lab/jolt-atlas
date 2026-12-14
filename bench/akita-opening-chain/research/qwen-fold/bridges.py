@@ -53,7 +53,7 @@ def compressed(data):
     return len(blob)
 
 
-def compare(name, req, data, model):
+def compare(name, req, data, model, transform=rotate):
     p, r = struct.unpack_from("<II", req)
     t = p + r - 1
     gains = np.frombuffer(model, "<i4", 28 * 2304).astype(np.int64).reshape(28, -1)
@@ -92,8 +92,8 @@ def compare(name, req, data, model):
     b = rng.choice([-1, 1], size=(1, t, 1))
     for layer in range(28):
         g = gains[layer]
-        q, fq, sq = rotate(np.concatenate([channel("q"), channel("q")]), g[1024:1152], co, si)
-        k, fk, sk = rotate(channel("k"), g[1152:1280], co, si)
+        q, fq, sq = transform(np.concatenate([channel("q"), channel("q")]), g[1024:1152], co, si)
+        k, fk, sk = transform(channel("k"), g[1152:1280], co, si)
         diff[0] += np.count_nonzero(fq != q) + np.count_nonzero(fk != k)
         k = k.repeat(2, axis=0)
         assert max(abs(fq).max(), abs(fk).max()) < 2**23
@@ -177,12 +177,19 @@ def compare(name, req, data, model):
     )
 
 
-with tarfile.open(archive) as f:
-    for request in ("jp", "en"):
-        record = compare(
-            request, *(f.extractfile(f"mlp-{request}/{key}").read() for key in ("request", "hints", "model"))
-        )
-        if request == "jp":
+def samples():
+    with tarfile.open(archive) as f:
+        for name in ("jp", "en"):
+            yield (
+                name,
+                *(f.extractfile(f"mlp-{name}/{key}").read() for key in ("request", "hints", "model")),
+            )
+
+
+if __name__ == "__main__":
+    for sample in samples():
+        record = compare(*sample)
+        if record["request"] == "jp":
             writer = csv.DictWriter(sys.stdout, record, lineterminator="\n")
             writer.writeheader()
         writer.writerow(record)

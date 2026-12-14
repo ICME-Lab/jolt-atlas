@@ -9,7 +9,7 @@ mkdir "$dir"
 mkdir "$dir/src"
 sed "s|path = \"akita/|path = \"$akita/|" "$base/Cargo.toml" > "$dir/Cargo.toml"
 cp "$base/Cargo.lock" "$dir/"
-cp "$here"/main.rs "$here"/block.rs "$here"/response.rs "$here"/pair.rs "$here"/mlp.rs "$here"/rows.rs "$here"/aligned.rs "$here"/resident.rs "$here"/projection.metal "$dir/src"
+cp "$here"/main.rs "$here"/block.rs "$here"/response.rs "$here"/pair.rs "$here"/rotation.rs "$here"/mlp.rs "$here"/rows.rs "$here"/aligned.rs "$here"/resident.rs "$here"/projection.metal "$dir/src"
 printf '\n[features]\nmetal = []\n' >> "$dir/Cargo.toml"
 # Keep the existing equality, interpolation and protocol-channel implementation.
 sed '/^pub(super) enum Column/,$d;s/{Field, One,/{One,/' "$base/src/segment/sumcheck.rs" > "$dir/src/round.rs"

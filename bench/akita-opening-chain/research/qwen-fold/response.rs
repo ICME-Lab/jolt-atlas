@@ -8,6 +8,9 @@ mod mlp;
 mod pair;
 #[path = "resident.rs"]
 mod resident;
+#[cfg(test)]
+#[path = "rotation.rs"]
+mod rotation;
 #[path = "rows.rs"]
 mod rows;
 use super::*;

@@ -72,6 +72,7 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0151](intents/I0151-root-interval.md) studies recovering the exact normalization multiplier and a 16-bit interval from a single small public label.
 - [I0152](intents/I0152-tree-endpoints.md) checks which endpoint sums can be carried across scalar and fraction tree layers.
 - [I0153](intents/I0153-shared-words.md) compares the signed source for Akita with the words needed by the attention reduction and retained model projections.
+- [I0154](intents/I0154-weighted-rounds.md) uses FlashProve’s equality rounds and the preceding unmasked pair to reduce tree communication.
 
 ## Following an idea
 

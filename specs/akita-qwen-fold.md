@@ -127,7 +127,8 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [Full shared attention](../research/intents/I0150-shared-attention.md) should remove public QKV and quadratic verifier replay, bind both model read points, check all arithmetic with Akita and compare the same real requests including malformed cases.
 - [x] [Public root intervals](../research/intents/I0151-root-interval.md) should recover the original integer multiplier, retain both distance checks and compare communication including the extra product reduction.
 - [x] [Tree endpoint reuse](../research/intents/I0152-tree-endpoints.md) should preserve every challenge, message and opening in both trees, cover zero equality coordinates and measure prover work with identical inputs.
-- [ ] [Shared attention storage](../research/intents/I0153-shared-words.md) should retain the same low words for the application and Akita, cover centered reach and lifetime, and distinguish copy counts from measured process peaks.
+- [x] [Shared attention storage](../research/intents/I0153-shared-words.md) should retain the same low words for the application and Akita, cover centered reach and lifetime, and distinguish copy counts from measured process peaks.
+- [ ] [Weighted tree rounds](../research/intents/I0154-weighted-rounds.md) should bind both transcripts independently, agree with the reference equality functional at every coordinate and count the unmasked endpoint savings separately.
 
 ### Testing Strategy
 

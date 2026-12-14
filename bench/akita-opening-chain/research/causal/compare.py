@@ -71,7 +71,7 @@ def trial(name, folder):
                  AKITA_LOW="metal", AKITA_GATE="metal", AKITA_ALGEBRA="both",
                  AKITA_BINS="wide", AKITA_WEIGHT_FOLD="short", AKITA_DIGIT_FOLD="packed",
                  AKITA_INNER="probe" if n == 20 else "stock", AKITA_GRID="both",
-                 AKITA_HOLD="full", AKITA_ATTN="metal")
+                 AKITA_HOLD=os.environ.get("AKITA_HOLD", "full"), AKITA_ATTN="metal")
     if panel == "cover":
         prove.update(AKITA_HEAD_MAXIMA=str(root / "maxima.bin"))
     s, ptime, pp = run(a, "infer", prove)

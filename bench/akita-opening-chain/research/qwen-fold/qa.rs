@@ -7,6 +7,8 @@ include!("fraction.inc");
 mod interval;
 #[path = "qa_reads.rs"]
 mod reads;
+#[path = "qa_source.rs"]
+mod shared;
 use reads::{Book, Rect, Weighted};
 
 pub(super) const TAG: &[u8] = b"atlas/qwen3-q10/qa-winner/v1";
@@ -76,7 +78,7 @@ struct Layer {
     peak: Vec<usize>,
     high: Vec<Vec<u32>>,
     // Prover only. U uses query, mirror row, key in that order.
-    words: Vec<i16>,
+    words: Arc<Vec<i16>>,
     rem: Vec<u16>,
     slack: Vec<u16>,
 }
@@ -89,7 +91,7 @@ impl Layer {
             sigma: vec![],
             peak: vec![],
             high: vec![vec![]; U],
-            words: vec![],
+            words: Arc::default(),
             rem: vec![],
             slack: vec![],
         }
@@ -109,15 +111,15 @@ impl Layer {
         }
         x
     }
-    fn put(&mut self, t: usize, j: usize, i: usize, x: i64) -> Result<()> {
+    fn put(words: &mut [i16], high: &mut Vec<u32>, i: usize, x: i64) -> Result<()> {
         let short = x as i16;
         let h = (x - i64::from(short)) >> 16;
         if !(-127..=127).contains(&h) {
             return Err("qa high coefficient".into());
         }
-        self.words[j * t * D + i] = short;
+        words[i] = short;
         if h != 0 {
-            self.high[j].push(((i as u32) << 8) | (h + 128) as u32)
+            high.push(((i as u32) << 8) | (h + 128) as u32)
         }
         Ok(())
     }
@@ -180,7 +182,8 @@ impl Layer {
     fn generate(&mut self, d: &Data, src: &mut &[u8], m: &mut [u32], hist: &mut [u32]) -> Result<()> {
         let t = d.t;
         let n = t * D;
-        self.words = vec![0; (U + t / 16) * n];
+        self.words = Arc::new(vec![0; (U + t / 16) * n]);
+        let words = Arc::get_mut(&mut self.words).ok_or("qa layer already shared")?;
         let a = (0..4).map(|_| bridge(src, 24, d.rows)).collect::<Result<Vec<_>>>()?;
         let mut rotated = [vec![], vec![], vec![]];
         self.energy = vec![0; 24 * t];
@@ -191,7 +194,7 @@ impl Layer {
                 raw.extend_from_slice(&line[(h % 8) * D..][..D]);
             }
             for (i, &x) in raw.iter().enumerate() {
-                self.put(t, plane(h), i, x)?;
+                Self::put(&mut words[plane(h) * n..], &mut self.high[plane(h)], i, x)?;
             }
             if h >= 24 {
                 continue;
@@ -205,11 +208,11 @@ impl Layer {
                 let rot = rotate(&y[i * D..][..D], &d.trig, i)?;
                 for (c, &v) in rot.iter().enumerate() {
                     let z = i * D + c;
-                    self.put(t, Y + h, z, y[z])?;
-                    self.put(t, ROT + h, z, v)?;
+                    Self::put(&mut words[(Y + h) * n..], &mut self.high[Y + h], z, y[z])?;
+                    Self::put(&mut words[(ROT + h) * n..], &mut self.high[ROT + h], z, v)?;
                     let g = self.gain[usize::from(h >= 16) * D + c];
                     let num = raw[z] * self.sigma[h * t + i] * g + (1 << 23);
-                    self.words[(A + h) * n + z] = (((num >> 8) & 65535) - H) as i16;
+                    words[(A + h) * n + z] = (((num >> 8) & 65535) - H) as i16;
                     hist[((num & 255) << 8) as usize] += 1;
                     let k = i * 64 + c % 64;
                     let trig = y[z] * d.trig[k] + y[z ^ 64] * d.trig[64 * t + k] * if c < 64 { -1 } else { 1 };
@@ -265,12 +268,13 @@ impl Layer {
                 Ok::<_, &'static str>((p, gaps, o, slack))
             })
             .collect();
+        let words = Arc::get_mut(&mut self.words).ok_or("qa layer already shared")?;
         self.slack = vec![0; 32 * n];
         for (h, output) in outputs.into_iter().enumerate() {
             let (p, gaps, o, slack) = output?;
             self.peak.extend(p);
             for (i, x) in o.into_iter().enumerate() {
-                self.put(t, OUT + h, i, x)?;
+                Self::put(&mut words[(OUT + h) * n..], &mut self.high[OUT + h], i, x)?;
             }
             self.slack[h * n..][..n].copy_from_slice(&slack[..n]);
             self.slack[(16 + h) * n..][..n].copy_from_slice(&slack[n..]);
@@ -280,7 +284,7 @@ impl Layer {
             for (j, gap) in gaps.into_iter().enumerate() {
                 let gap = u32::try_from(gap).map_err(|_| "attention gap exceeds 32 bits")?;
                 let u = (gap >> 16) as usize;
-                self.words[U * n + h * t * t / 2 + j] = (u as i64 - H) as i16;
+                words[U * n + h * t * t / 2 + j] = (u as i64 - H) as i16;
                 self.rem.push(gap as u16);
                 hist[gap as u16 as usize] += 1;
                 m[u] += 1
@@ -419,11 +423,7 @@ impl Context {
             }
             let prepared = start.elapsed().as_nanos();
             let backend = CpuBackend::new(setup.expanded.clone())?;
-            let polys = layers
-                .iter()
-                .flat_map(|a| a.words.chunks_exact(1 << n))
-                .map(|x| SignedBlockPoly::i16(x.to_vec(), n))
-                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let polys = layers.iter().flat_map(|a| shared::chunks(&a.words, n)).collect();
             let group = backend.commit(
                 judge.schedules(),
                 &backend.import_source(polys)?,

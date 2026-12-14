@@ -91,3 +91,13 @@ python3 "$here/repeat.py" "$gpu" "$root" "$work/new" "$work/result" "$short" p54
 ```
 
 The [paired table](../../results/endpoints/paired.csv) measures process time, peak footprint and prover phases. It uses the same inputs and four Rayon workers as the original runs. The [full record](../../results/endpoints/compare.csv) contains the packet digests and the independent verification results. The script requires equality of the entire public directory as well as equality of the proof digests with the stored interval results. Timings compare isolated runs across versions, without randomization. Interpret short-run fluctuations cautiously.
+
+For [shared words](../../../../research/intents/I0153-shared-words.md) start with the interval work from revision 81fce6d4b as `previous`. Use the same plans and public inputs. The retained path comes first, then the direct path in reverse request order.
+
+```sh
+AKITA_HOLD=full python3 "$here/repeat.py" "$gpu" "$root" "$work/full" "$work/full-data" "$previous" p54 p216 wiki00 p1001
+AKITA_HOLD=stock python3 "$here/repeat.py" "$gpu" "$root" "$work/direct" "$work/direct-data" "$work/full" p1001 wiki00 p216 p54
+(cd "$work/plain" && cargo +1.99.1 test --locked --bin akita-fold-check signed_slices_match_owned)
+```
+
+The [first comparison](../../results/shared-qa/full/paired.csv) changes the ownership of signed words. The [second](../../results/shared-qa/direct/paired.csv) keeps shared words and disables retained projections. The two comparisons test the same public files. They measure the process footprint with all other allocations still present.

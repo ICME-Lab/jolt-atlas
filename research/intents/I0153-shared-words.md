@@ -17,3 +17,7 @@ For layer l, plane h, time i and channel c, the model reader takes word (hT+i)12
 ## Check the peak, including work elsewhere
 
 Compare identical proof bytes and the same model, panels and process settings as [I0152](I0152-tree-endpoints.md). Distinguish the exact repeated payload from the process peak. In a separate comparison turn off [retained projections](I0141-hold.md). Their previous role was to avoid replaying a large part of inference. After I0150 the prover already holds the rounded attention outputs and normalized residuals. Reading these tables again has a different cost from replaying inference. Check wall time as well as peak memory and include the proof's own repetitions.
+
+## Outcome
+
+The [shared slices](../../bench/akita-opening-chain/research/qwen-fold/qa_source.rs) remove one entire copy of the low words. [O0017](../observations/O0017-shared-memory.md) separates this exact storage change from peak footprint and from the effect of retaining the projection cache. Keep the latter enabled in matched comparisons. The [reproduction notes](../../bench/akita-opening-chain/research/causal/README.md#repeat-an-endpoint-or-storage-comparison) include both controls.

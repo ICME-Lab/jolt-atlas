@@ -114,3 +114,5 @@ import Akita.ComparisonRisk
 import Akita.SlackWeights
 import Akita.ChunkedResidues
 import Akita.LinearPlanes
+import Akita.SlackCarries
+import Akita.ScoreBounds

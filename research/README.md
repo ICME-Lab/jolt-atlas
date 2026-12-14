@@ -102,6 +102,8 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0180](intents/I0180-slack-weights.md) uses both rounding inequalities to test for missing live keys without a table of multiplicities.
 - [I0181](intents/I0181-chunked-residues.md) studies one table reduction for weighted chunks and the dependence on context length.
 - [O0042](observations/O0042-qa-terminal.md) motivates [I0182](intents/I0182-linear-planes.md) on projecting the linear attention planes at the existing Akita point.
+- [I0183](intents/I0183-slack-carries.md) checks wider attention rounding slacks through the existing signed correction table.
+- [I0184](intents/I0184-score-bounds.md) tests a layer-specific certificate for all 32-bit score gaps using the registered gains and Q4 rotary coefficients.
 
 ## Following an idea
 

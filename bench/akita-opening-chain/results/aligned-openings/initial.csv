@@ -1,0 +1,15 @@
+name,order,polys,d,positions,blocks,width,packing_bits,tail_bits
+joint-54.akita,0,36,2048,1024,8,256,4,7
+joint-54.akita,1,12,1024,2048,8,128,4,6
+joint-prefix.akita,0,36,2048,1024,8,256,4,7
+joint-prefix.akita,1,270,1024,4096,4,128,4,6
+all-54-16.akita,0,36,2048,1024,8,256,4,7
+all-54-16.akita,1,12,1024,2048,8,256,3,7
+all-54-16.akita,2,868,256,64,2,256,1,7
+all-54-16.akita,3,8,512,64,2,256,2,7
+all-54-16.akita,4,278,256,128,2,256,1,7
+all-prefix-20.akita,0,36,2048,1024,8,256,4,7
+all-prefix-20.akita,1,270,1024,4096,4,256,3,7
+all-prefix-20.akita,2,1288,1024,256,2,256,3,7
+all-prefix-20.akita,3,20,1024,256,4,256,3,7
+all-prefix-20.akita,4,196,256,2048,2,256,1,7

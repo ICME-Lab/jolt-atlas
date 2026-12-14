@@ -332,7 +332,7 @@ impl SlotReads {
             });
         }
         let projected = pairs.len();
-        slot_rounds(ch, &mut goal, &mut x, pairs, table.bits - 10)?;
+        slot_rounds(ch, 12102, &mut goal, &mut x, pairs, table.bits - 10)?;
         let time = sc::equality(&x);
         let mut c = vec![E::zero(); K * slot_width(table.bits)];
         for term in &self.terms {
@@ -351,7 +351,7 @@ impl SlotReads {
         } else {
             vec![]
         };
-        let folded = slot_rounds(ch, &mut goal, &mut x, pairs, 10)?;
+        let folded = slot_rounds(ch, 12102, &mut goal, &mut x, pairs, 10)?;
         let mut y = vec![E::zero(); slot_width(table.bits)];
         if table.words.is_some() {
             for (a, v) in y.iter_mut().zip(folded) {
@@ -387,6 +387,7 @@ fn slot_dot(d: &[i16], wt: &[E]) -> E {
 }
 fn slot_rounds(
     ch: &mut impl ProofChannel,
+    stage: u32,
     goal: &mut E,
     x: &mut Vec<E>,
     mut pairs: Vec<[E; 2]>,
@@ -399,7 +400,7 @@ fn slot_rounds(
             m[0] += ab[0][0] * ab[0][1];
             m[1] += d[0] * d[1];
         }
-        let r = sc::round(ch, 12102, x.len(), &mut m, goal)?;
+        let r = sc::round(ch, stage, x.len(), &mut m, goal)?;
         for i in 0..pairs.len() / 2 {
             pairs[i] = line(pairs[2 * i], pairs[2 * i + 1], r);
         }

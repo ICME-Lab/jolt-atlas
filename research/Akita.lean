@@ -109,3 +109,6 @@ import Akita.TerminalWeights
 import Akita.MultipleRoots
 import Akita.PublicPages
 import Akita.TerminalDigits
+import Akita.Checkpoint
+import Akita.ComparisonRisk
+import Akita.SlackWeights

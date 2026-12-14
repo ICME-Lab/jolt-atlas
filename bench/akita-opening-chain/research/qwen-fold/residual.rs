@@ -297,8 +297,10 @@ impl Step {
     }
 }
 
+include!("joint.inc");
+
 struct Secret {
-    backend: CpuBackend<F, E>,
+    backend: Host,
     group: akita_cpu_backend::CommitOutput<F, E>,
     high: Option<akita_cpu_backend::CommitOutput<F, E>>,
 }
@@ -315,12 +317,14 @@ enum Embedding {
     Linked(InputRead),
 }
 pub(super) struct State {
+    batch: Option<[u8; 32]>,
     norm_rows: bool,
     selected: bool,
     counted: bool,
     slots: Option<SlotTable>,
     packed: bool,
     reciprocals: bool,
+    late: bool,
     count_words: Option<Arc<Vec<i16>>>,
     bits: usize,
     rows: usize,
@@ -339,7 +343,7 @@ pub(super) struct State {
     stamp: E,
     ys: Vec<E>,
     judge: AkitaCommitmentScheme<Coef>,
-    setup: akita_cpu_backend::AkitaProverSetup<F>,
+    setup: Material,
     com: Vec<u8>,
     private: Option<Secret>,
     table: Option<qa::Context>,
@@ -484,8 +488,14 @@ impl State {
         dir: &Path,
         prove: bool,
         capture: Option<Capture>,
+        batch: Option<&Batch>,
     ) -> Result<Option<Self>> {
-        let mode = std::env::var("AKITA_QA");
+        let late = batch.is_some_and(|b| b.late);
+        let mode = if batch.is_some() {
+            Ok("reciprocals".to_owned())
+        } else {
+            std::env::var("AKITA_QA")
+        };
         let counted = matches!(mode.as_deref(), Ok("counts" | "slots" | "packed" | "reciprocals"));
         let selected = counted || mode.as_deref() == Ok("selected");
         let norm_rows = selected || matches!(mode.as_deref(), Ok("rows"));
@@ -512,7 +522,7 @@ impl State {
             Ok("weighted" | "linked") => Some(qa::Format::Weighted),
             Ok("0") | Err(std::env::VarError::NotPresent) => None,
             _ => return Err(
-                "AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows, selected, counts, slots, packed or reciprocals"
+                "AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows, selected, counts, slots, packed, reciprocals, batched, single, late, lateall, joined or split"
                     .into(),
             ),
         };
@@ -540,15 +550,22 @@ impl State {
         let start = ids[0] - 1;
         let bits = (height * K).ilog2() as usize;
         let timer = Instant::now();
-        let judge = schedule(bits, norm_rows, selected, counted, slots)?;
-        let setup = judge.setup_prover(
-            bits,
-            GROUP
-                + if norm_rows { ROW_WORDS } else { 0 }
-                + if selected { (bits - 10) / 2 } else { 0 }
-                + if counted { count_polys(bits) } else { 0 }
-                + if slots { slot_width(bits) } else { 0 },
-        )?;
+        let (judge, setup) = if let Some(b) = batch {
+            (b.judge.clone(), b.setup.clone())
+        } else {
+            let judge = schedule(bits, norm_rows, selected, counted, slots)?;
+            let setup = Material::new(
+                &judge,
+                prove,
+                bits,
+                GROUP
+                    + if norm_rows { ROW_WORDS } else { 0 }
+                    + if selected { (bits - 10) / 2 } else { 0 }
+                    + if counted { count_polys(bits) } else { 0 }
+                    + if slots { slot_width(bits) } else { 0 },
+            )?;
+            (judge, setup)
+        };
         let mp = judge
             .schedules()
             .rows()
@@ -570,7 +587,12 @@ impl State {
                     .next()
                     .ok_or("high schedule")?
                     .profiles()
-                    .precommitteds[0],
+                    .precommitteds
+                    .iter()
+                    .rev()
+                    .nth(usize::from(late))
+                    .copied()
+                    .ok_or("no high profile")?,
             )
         } else {
             None
@@ -636,10 +658,11 @@ impl State {
                     format.ok_or("missing QK format")?,
                     capture.take(),
                     if reciprocals { &layers } else { &[] },
+                    batch,
                 )?);
             }
             let committing = Instant::now();
-            let backend = CpuBackend::new(setup.expanded.clone())?;
+            let backend = host_for(batch, &setup)?;
             let mut polys: Vec<_> = layers.iter().flat_map(|s| shared::chunks(&s.words, bits)).collect();
             if let Some(q) = &early {
                 let row = q.norm.as_ref().ok_or("missing QK row words")?;
@@ -739,7 +762,7 @@ impl State {
             early
         } else {
             format
-                .map(|q| qa::Context::begin(model, hints, rows, height, dir, prove, q, capture, &[]))
+                .map(|q| qa::Context::begin(model, hints, rows, height, dir, prove, q, capture, &[], batch))
                 .transpose()?
         };
         let embed = if linked {
@@ -751,6 +774,7 @@ impl State {
             Embedding::Public(embed)
         };
         Ok(Some(Self {
+            batch: batch.map(|v| v.stamp),
             table,
             bits,
             rows,
@@ -763,6 +787,7 @@ impl State {
             slots: slot_table,
             packed,
             reciprocals,
+            late,
             count_words,
             layers,
             hist,
@@ -945,49 +970,80 @@ fn product_tree(
     leaves: Option<&[u16]>,
     weighted: bool,
 ) -> Result<(Vec<E>, E, E, [E; 2])> {
-    forest(ch, first, n, z, leaves, weighted, false)
+    let (x, v, p, last) = forest(ch, first, n, &[z], leaves, weighted, false)?;
+    Ok((x, v, p[0], last))
 }
 fn forest(
     ch: &mut impl ProofChannel,
     first: u32,
     n: usize,
-    z: E,
+    shifts: &[E],
     leaves: Option<&[u16]>,
     weighted: bool,
     counted: bool,
-) -> Result<(Vec<E>, E, E, [E; 2])> {
+) -> Result<(Vec<E>, E, Vec<E>, [E; 2])> {
+    let skip = weighted
+        && n == 27
+        && shifts.len() > 1
+        && leaves.is_some()
+        && std::env::var("AKITA_PAIR_LEVEL").as_deref() != Ok("retain");
+    forest_mode(ch, first, n, shifts, leaves, weighted, counted, skip)
+}
+fn forest_mode(
+    ch: &mut impl ProofChannel,
+    first: u32,
+    n: usize,
+    shifts: &[E],
+    leaves: Option<&[u16]>,
+    weighted: bool,
+    counted: bool,
+    skip: bool,
+) -> Result<(Vec<E>, E, Vec<E>, [E; 2])> {
     let prover = leaves.is_some();
-    if n < 2 || leaves.is_some_and(|a| a.len() != 1 << n) {
+    if !shifts.len().is_power_of_two() || n < 2 || leaves.is_some_and(|a| a.len() != 1 << n) {
         return Err("bad product size".into());
     }
-    // Do not materialize the N extension-field leaves. The first stored
-    // layer is already half as long, and the raw words can be borrowed.
+    let top = shifts.len().ilog2() as usize;
+    let k = top + 5 * usize::from(counted);
+    if (k > 0 && (!weighted || n < k + 3)) || counted && n != 21 + top {
+        return Err("bad joined product size".into());
+    }
+    let z = shifts[0];
+    // The shift is constant on each subtree. No dense shifted leaves.
     let (mut layers, root) = if let Some(a) = leaves {
-        let zz = z * z;
-        tree(
-            a.par_chunks_exact(2)
-                .with_min_len(1024)
-                .map(|p| {
-                    let (a, b) = (i64::from(p[0]), i64::from(p[1]));
-                    zz - z * el(a + b) + el(a * b)
-                })
-                .collect(),
-        )
+        if skip {
+            if !weighted || n < top + 3 || n < k + 2 {
+                return Err("unaligned checkpoint".into());
+            }
+            upper_tree(a, shifts)
+        } else {
+            let zz = z * z;
+            let pairs = a.par_chunks_exact(2).with_min_len(1024);
+            tree(if top == 0 {
+                pairs.map(|p| shifted_pair(p, z, zz)).collect()
+            } else {
+                let shifts: Vec<_> = shifts.iter().map(|&z| (z, z * z)).collect();
+                pairs
+                    .enumerate()
+                    .map(|(i, p)| {
+                        let (z, zz) = shifts[i >> (n - top - 1)];
+                        shifted_pair(p, z, zz)
+                    })
+                    .collect()
+            })
+        }
     } else {
         (vec![], E::zero())
     };
     if prover && n >= 22 {
         columns::footprint("range_levels", n);
     }
-    let (mut x, mut claim, result, mut last) = if counted {
-        if n != 21 || !weighted {
-            return Err("count format".into());
-        }
-        join_roots(ch, first, &mut layers, prover)?
+    let (mut x, mut claim, result, mut last) = if k > 0 {
+        join_roots(ch, first, &mut layers, prover, n, k, counted)?
     } else {
-        let mut r = [root];
+        let mut r = vec![root];
         exchange_extension_group::<F, E, _>(ch, site(first, 0), &mut r)?;
-        (vec![], r[0], r[0], [E::zero(); 2])
+        (vec![], r[0], r, [E::zero(); 2])
     };
     for depth in x.len()..n {
         let stage = first + 1 + depth as u32;
@@ -995,16 +1051,23 @@ fn forest(
         let mut v = layers.pop().unwrap_or_default();
         let mut y = vec![];
         let mut prefix = E::one();
+        if skip && depth + 2 == n {
+            if let Some(words) = leaves {
+                let (r, folded) = resume_products(ch, stage, words, shifts, &x, last, &mut parent)?;
+                v = folded;
+                y.push(r);
+            }
+        }
         if weighted && depth + 1 == n && depth >= 2 {
             if let Some(words) = leaves {
                 let begin = Instant::now();
-                let grid = LeafGrid::new(words, &x[2..], z);
+                let grid = LeafGrid::across(words, &x[2..], shifts);
                 let r = grid
                     .first(last, x[1])
                     .round(ch, stage, 0, true, x[0], Some(last), &mut parent)?;
                 let t = grid.second(r).round(ch, stage, 1, true, x[1], None, &mut parent)?;
                 let ready = begin.elapsed().as_nanos();
-                v = restore_pairs(words, r, t, z);
+                v = restore_pairs(words, r, t, shifts);
                 if std::env::var_os("AKITA_PHASES").is_some() {
                     eprintln!(
                         "range leaves {} grid {} restore {}",
@@ -1312,6 +1375,7 @@ impl State {
                 reads,
                 self.count_words.as_deref().map(Vec::as_slice),
                 self.bits,
+                self.late,
             )?)
         } else {
             None
@@ -1515,10 +1579,10 @@ impl State {
         let extra = self.slots.as_ref().map(|t| high.reduce(ch, t)).transpose()?;
         Ok((u, value, extra))
     }
-    pub(super) fn prove(&mut self, dir: &Path, anchor: &[u8]) -> Result<usize> {
+    pub(super) fn prove(&mut self, dir: &Path, anchor: &[u8], mut prefix: Openings<Produced>) -> Result<usize> {
         let prior = if self.norm_rows {
             let q = self.table.take().ok_or("missing shared attention")?;
-            Some(q.prove(dir, anchor, self)?)
+            Some(q.prove(dir, anchor, self, &mut prefix)?)
         } else {
             None
         };
@@ -1537,7 +1601,8 @@ impl State {
             extra,
             u,
             values,
-            &digest(&[self.tag(), anchor, &red]),
+            &self.opening_domain(anchor, &red),
+            prefix,
         )?;
         columns::footprint("state_open", 0);
         fs::write(dir.join("state"), &self.side)?;
@@ -1553,18 +1618,18 @@ impl State {
         let mut length = earlier + self.side.len() + red.len() + proof.len();
         if let Some(qa) = self.table.take() {
             self.layers.clear();
-            length += qa.prove(dir, anchor, self)?.0;
+            length += qa.prove(dir, anchor, self, &mut vec![])?.0;
         }
         Ok(length)
     }
-    pub(super) fn verify(&self, dir: &Path, anchor: &[u8]) -> Result<()> {
+    pub(super) fn verify(&self, dir: &Path, anchor: &[u8], mut prefix: Openings<Vec<u8>>) -> Result<()> {
         let red = bounded(&dir.join("products"), 1 << 22)?;
         let proof = bounded(&dir.join("state-opening"), 1 << 22)?;
         let (key, pending) = if self.norm_rows {
             self.table
                 .as_ref()
                 .ok_or("missing shared attention")?
-                .verify(dir, anchor, self)?
+                .verify(dir, anchor, self, &mut prefix)?
         } else {
             ([0; 32], None)
         };
@@ -1579,13 +1644,17 @@ impl State {
             self.slots.as_ref().zip(extra).map(|(s, x)| (s.com.as_slice(), x)),
             u,
             values,
-            &digest(&[self.tag(), anchor, &red]),
+            &self.opening_domain(anchor, &red),
             &proof,
+            prefix,
         )?;
+        if self.batch.is_some() {
+            eprintln!("verified 448 attention heads at one Akita point");
+        }
         eprintln!("verified {} normalized states at one point", STAGES);
         if !self.norm_rows {
             if let Some(qa) = &self.table {
-                qa.verify(dir, anchor, self)?;
+                qa.verify(dir, anchor, self, &mut vec![])?;
             }
         }
         Ok(())
@@ -1594,23 +1663,25 @@ impl State {
 
 fn open_group(
     judge: &AkitaCommitmentScheme<Coef>,
-    setup: &akita_cpu_backend::AkitaProverSetup<F>,
+    setup: &Material,
     private: Secret,
     extra: Option<SlotPoint>,
     u: Vec<E>,
     values: Vec<E>,
     domain: &[u8; 32],
+    mut prefix: Openings<Produced>,
 ) -> Result<Vec<u8>> {
     let Secret { backend, group, high } = private;
     let mut claims = vec![];
     let mut private = vec![];
     match (high, extra) {
-        (Some(g), Some((x, y))) => {
-            claims.push(PolynomialGroupClaims::new(x, y, g.committed_group)?);
-            private.push(g.private_handle);
-        }
+        (Some(g), Some(point)) => place_high(&mut prefix, (g, point)),
         (None, None) => (),
         _ => return Err("missing high opening".into()),
+    }
+    for (source, (x, y)) in prefix {
+        claims.push(PolynomialGroupClaims::new(x, y, source.committed_group)?);
+        private.push(source.private_handle);
     }
     claims.push(PolynomialGroupClaims::new(u, values, group.committed_group)?);
     private.push(group.private_handle);
@@ -1619,31 +1690,73 @@ fn open_group(
         private,
         judge.schedules(),
     )?;
-    let proof = judge.batched_prove(setup, selected, &backend, domain, BasisMode::Lagrange)?;
+    let proof = judge.batched_prove(setup.prover()?, selected, &backend, domain, BasisMode::Lagrange)?;
     Ok(proof)
 }
-fn verify_group(
+fn verify_group<'a>(
     judge: &AkitaCommitmentScheme<Coef>,
-    setup: &akita_cpu_backend::AkitaProverSetup<F>,
-    com: &[u8],
-    extra: Option<(&[u8], SlotPoint)>,
+    setup: &Material,
+    com: &'a [u8],
+    extra: Option<(&'a [u8], SlotPoint)>,
     u: Vec<E>,
     values: Vec<E>,
     domain: &[u8; 32],
     proof: &[u8],
+    mut prefix: Openings<Vec<u8>>,
 ) -> Result<()> {
     let row = judge.schedules().rows().next().ok_or("state plan")?;
-    let group = parse(row.profiles().final_group, com)?;
-    let mut claims = vec![];
-    let high;
-    if let Some((bytes, (x, y))) = extra {
-        high = parse(row.profiles().precommitteds[0], bytes)?;
-        claims.push(PolynomialGroupClaims::new(x, y, &high)?);
+    if let Some((g, q)) = extra {
+        place_high(&mut prefix, (g.to_vec(), q));
     }
-    claims.push(PolynomialGroupClaims::new(u, values, &group)?);
-    let statement = GroupBatchStatement::new(row.selection(), OpeningClaims::from_groups(claims)?)?;
-    let verifier = judge.verifier(judge.setup_verifier(setup)?)?;
-    verifier.batched_verify(proof, domain, statement, BasisMode::Lagrange, SetupPolicy::Check(None))?;
+    prefix.push((com.to_vec(), (u, values)));
+    let p = row.profiles();
+    if prefix.len() != p.precommitteds.len() + 1 {
+        return Err("incomplete grouped opening".into());
+    }
+    let groups = prefix
+        .iter()
+        .zip(p.precommitteds.iter().chain([&p.final_group]))
+        .map(|((bytes, _), &profile)| parse(profile, bytes))
+        .collect::<Result<Vec<_>>>()?;
+    let verifier = judge.verifier(setup.verifier(judge)?)?;
+    let check = |points: &[SlotPoint], groups: &[CommittedGroup<F>]| -> Result<()> {
+        let mut claims = Vec::new();
+        for ((x, y), g) in points.iter().zip(groups) {
+            claims.push(PolynomialGroupClaims::new(x.as_slice(), y.clone(), g)?);
+        }
+        let statement = GroupBatchStatement::new(row.selection(), OpeningClaims::from_groups(claims)?)?;
+        verifier.batched_verify(proof, domain, statement, BasisMode::Lagrange, SetupPolicy::Check(None))?;
+        Ok(())
+    };
+    let mut points: Vec<_> = prefix.into_iter().map(|(_, p)| p).collect();
+    check(&points, &groups)?;
+    // Hold all arithmetic transcripts fixed and perturb each local
+    // claim at the PCS boundary itself.
+    if points.len() >= 3 && std::env::var_os("AKITA_CHECK_ORDER").is_some() {
+        for j in 0..points.len() {
+            points[j].0[0] += E::one();
+            if check(&points, &groups).is_ok() {
+                return Err("unbound group point".into());
+            }
+            points[j].0[0] -= E::one();
+            points[j].1[0] += E::one();
+            if check(&points, &groups).is_ok() {
+                return Err("unbound group evaluation".into());
+            }
+            points[j].1[0] -= E::one();
+            let k = (j + 1) % points.len();
+            points.swap(j, k);
+            if check(&points, &groups).is_ok() {
+                return Err("unbound group order".into());
+            }
+            points.swap(j, k);
+        }
+        check(&points, &groups)?;
+        eprintln!(
+            "rejected point, evaluation and order for each of {} groups",
+            points.len()
+        );
+    }
     Ok(())
 }
 
@@ -1790,6 +1903,7 @@ fn input_binding() -> Result<()> {
         &mut hints,
         Path::new("."),
         true,
+        None,
         None,
     )?
     .ok_or("need AKITA_STATE=1")?;

@@ -14,11 +14,7 @@ fn plan<C: CommitmentConfig>(n: usize, prev: Vec<PrecommittedProducer>) -> Resul
     plan_range::<C>(n, prev, (3, 3))
 }
 
-fn plan_range<C: CommitmentConfig>(
-    n: usize,
-    prev: Vec<PrecommittedProducer>,
-    bounds: (u32, u32),
-) -> Result<Plan> {
+fn plan_range<C: CommitmentConfig>(n: usize, prev: Vec<PrecommittedProducer>, bounds: (u32, u32)) -> Result<Plan> {
     let req = GroupedGenerationRequest::new(PolynomialGroupLayout::new(VARS, n), prev);
     let key = req.key();
     let def = policy_of::<C>(CHUNKS);
@@ -62,12 +58,7 @@ fn plan_range<C: CommitmentConfig>(
     let [z, e, t, partial, commit] = totals;
     let output = root.output_witness_len;
     let overhead = output.checked_sub(z + e + t).ok_or("witness formula")?;
-    let recursive: usize = p
-        .schedule
-        .recursive_folds
-        .iter()
-        .map(|f| f.output_witness_len)
-        .sum();
+    let recursive: usize = p.schedule.recursive_folds.iter().map(|f| f.output_witness_len).sum();
     let setup = p.estimate.estimated_num_setup_field_elements;
     let payload = p.estimate.estimated_proof_payload_bytes()?;
     let steps = p.schedule.recursive_folds.len();
@@ -86,14 +77,7 @@ fn plan_range<C: CommitmentConfig>(
         .params
         .groups()
         .iter()
-        .map(|g| {
-            format!(
-                "{}/{}/{}",
-                g.log_basis_inner(),
-                g.log_basis_outer(),
-                g.log_basis_open()
-            )
-        })
+        .map(|g| format!("{}/{}/{}", g.log_basis_inner(), g.log_basis_outer(), g.log_basis_open()))
         .collect::<Vec<_>>()
         .join("|");
     let cat = ValidatedScheduleCatalog::try_new(
@@ -104,7 +88,11 @@ fn plan_range<C: CommitmentConfig>(
     )?;
     let bytes = TrustedScheduleCatalog::<C>::new(cat, CHUNKS)?.to_artifact_bytes()?;
     TrustedScheduleCatalog::<C>::from_artifact_bytes(&bytes, CHUNKS)?.resolve_key(&key)?;
-    let costs=format!("{groups},{z},{e},{t},{overhead},{output},{steps},{recursive},{partial},{setup},{commit},{payload},{},{}",bytes.len(),shapes.join("|"));
+    let costs = format!(
+        "{groups},{z},{e},{t},{overhead},{output},{steps},{recursive},{partial},{setup},{commit},{payload},{},{}",
+        bytes.len(),
+        shapes.join("|")
+    );
     Ok(Plan {
         profile,
         bytes,
@@ -149,9 +137,7 @@ fn panels() -> Result<()> {
 fn producers() -> Result<()> {
     use akita_params::sis::{rounded_up_collision_inf_norm, SisMatrixRole};
     let policy = policy_of::<Cfg>(CHUNKS);
-    println!(
-        "bits,source,ring_a,ring_b,declared_a,declared_b,price3,price4,price5,price6,shapes_io,standalone_root"
-    );
+    println!("bits,source,ring_a,ring_b,declared_a,declared_b,price3,price4,price5,price6,shapes_io,standalone_root");
     for b in 3..=6 {
         let out = |label: &str, p: &Plan| -> Result<()> {
             let a = &p.profile.inner.matrix;
@@ -576,10 +562,7 @@ impl Clock {
     pub(super) fn step(&mut self, phase: &str, index: usize) {
         if let Some(previous) = self.0 {
             let now = std::time::Instant::now();
-            eprintln!(
-                "phase,{phase},{index},{}",
-                now.duration_since(previous).as_nanos()
-            );
+            eprintln!("phase,{phase},{index},{}", now.duration_since(previous).as_nanos());
             footprint(phase, index);
             self.0 = Some(now);
         }
@@ -652,11 +635,16 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
     if !reg && fingerprint(tag, &cat, &model, &anchor) != pin {
         return Err("wrong model registration".into());
     }
-    let scheme =
-        AkitaCommitmentScheme::<Cfg>::new(TrustedScheduleCatalog::<Cfg>::from_artifact_bytes(&cat, CHUNKS)?);
+    let scheme = AkitaCommitmentScheme::<Cfg>::new(TrustedScheduleCatalog::<Cfg>::from_artifact_bytes(&cat, CHUNKS)?);
     let row = scheme.schedules().rows().next().ok_or("schedule")?;
     let profiles = row.profiles();
-    let setup = scheme.setup_prover(VARS, total)?;
+    let batch = residual::Batch::load(action != "verify", profiles)?;
+    let single = batch.as_ref().is_some_and(|b| b.all);
+    let setup = if single {
+        None
+    } else {
+        Some(residual::Material::new(&scheme, action != "verify", VARS, total)?)
+    };
     let mp = &profiles.precommitteds[0];
     let dp = &profiles.final_group;
     if action == "verify" {
@@ -664,9 +652,9 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         let bits = fs::read("bits")?;
         let mut hints = fs::read("hints")?;
         let dir = std::path::Path::new(".");
-        let mut state = residual::State::begin(kind, &model, &req, &mut hints, dir, false, None)?;
+        let mut state = residual::State::begin(kind, &model, &req, &mut hints, dir, false, None, batch.as_ref())?;
         let red = fs::read("reduction")?;
-        let proof = fs::read("opening")?;
+
         let wg = parse(*mp, &anchor)?;
         let dg = parse(*dp, &bits)?;
         let bind = residual::bind(digest(&[tag, &cat, &model, &anchor, &req, &hints, &bits]), &state);
@@ -684,36 +672,49 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             audit_prefix(red.len())?;
         }
         let domain = digest(&[tag, &bind, &red]);
-        let verifier = scheme.verifier(scheme.setup_verifier(&setup)?)?;
-        let verify = |v: &Evaluations| -> Result<()> {
-            let (p, y) = claims(&v[..NW])?;
-            let (u, z) = claims(&v[NW..])?;
-            let claims = vec![
-                PolynomialGroupClaims::new(p, y, &wg)?,
-                PolynomialGroupClaims::new(u, z, &dg)?,
-            ];
-            let st = GroupBatchStatement::new(row.selection(), OpeningClaims::from_groups(claims)?)?;
-            verifier.batched_verify(&proof, &domain, st, BasisMode::Lagrange, SetupPolicy::Check(None))?;
-            Ok(())
-        };
-        verify(&ends)?;
-        if let Some(s) = &state {
-            s.verify(dir, &domain)?
-        }
-        if std::env::var_os("AKITA_CHECK_ORDER").is_some() {
-            for i in [0, NW] {
-                let mut bad = ends.clone();
-                bad.swap(i, i + 1);
-                if bad == ends || verify(&bad).is_ok() {
-                    return Err("unbound order".into());
-                }
-                bad = ends.clone();
-                bad[i].0[0] += E::one();
-                if verify(&bad).is_ok() {
-                    return Err("unbound point".into());
-                }
+        if single {
+            if dir.join("opening").try_exists()? {
+                return Err("unexpected model opening".into());
             }
-            eprintln!("rejected both column swaps and both inconsistent points");
+            let prefix = vec![(anchor, claims(&ends[..NW])?), (bits, claims(&ends[NW..])?)];
+            state
+                .as_ref()
+                .ok_or("missing full state")?
+                .verify(dir, &domain, prefix)?;
+        } else {
+            let proof = fs::read("opening")?;
+            let verifier = scheme.verifier(setup.as_ref().ok_or("model setup")?.verifier(&scheme)?)?;
+            let verify = |v: &Evaluations| -> Result<()> {
+                let (p, y) = claims(&v[..NW])?;
+                let (u, z) = claims(&v[NW..])?;
+                let claims = vec![
+                    PolynomialGroupClaims::new(p, y, &wg)?,
+                    PolynomialGroupClaims::new(u, z, &dg)?,
+                ];
+                let st = GroupBatchStatement::new(row.selection(), OpeningClaims::from_groups(claims)?)?;
+                verifier.batched_verify(&proof, &domain, st, BasisMode::Lagrange, SetupPolicy::Check(None))?;
+                Ok(())
+            };
+            verify(&ends)?;
+            if std::env::var_os("AKITA_CHECK_ORDER").is_some() {
+                for i in [0, NW] {
+                    let mut bad = ends.clone();
+                    bad.swap(i, i + 1);
+                    if bad == ends || verify(&bad).is_ok() {
+                        return Err("unbound order".into());
+                    }
+                    bad = ends.clone();
+                    bad[i].0[0] += E::one();
+                    if verify(&bad).is_ok() {
+                        return Err("unbound point".into());
+                    }
+                }
+                eprintln!("rejected both column swaps and both inconsistent points");
+            }
+            drop(verifier);
+            if let Some(s) = &state {
+                s.verify(dir, &domain, vec![])?;
+            }
         }
         if next_only() {
             println!("verified next token after 1024 prompt tokens");
@@ -724,7 +725,11 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         } else {
             println!("verified first generated stop 151645");
         }
-        let extra = if state.as_ref().is_some_and(residual::State::shared_qa) {
+        let extra = if single {
+            " plus attention, high and residual groups in the same opening"
+        } else if batch.is_some() {
+            " plus attention, high and residual groups in a second opening"
+        } else if state.as_ref().is_some_and(residual::State::shared_qa) {
             " plus one residual group and one shared attention group"
         } else if state.is_some() {
             " plus one residual group"
@@ -742,7 +747,13 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         return Err("columns action".into());
     }
     let wc = TrustedScheduleCatalog::<W>::from_artifact_bytes(&fs::read("matrix.akita")?, CHUNKS)?;
-    let backend = CpuBackend::<F, E>::new(setup.expanded.clone())?;
+    let backend = if let Some(b) = batch.as_ref().filter(|b| b.all) {
+        b.host()?
+    } else {
+        Arc::new(CpuBackend::<F, E>::new(
+            setup.as_ref().ok_or("model setup")?.prover()?.expanded.clone(),
+        )?)
+    };
     let cache = aligned::Cache::new(!reg, total)?;
     let check_inner = match std::env::var("AKITA_INNER").as_deref() {
         Err(std::env::VarError::NotPresent) | Ok("stock") => false,
@@ -752,9 +763,7 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             v == "check"
         }
         _ => {
-            return Err(
-                "AKITA_INNER expects stock, or metal/probe/check on the 1024-position cached Metal path".into(),
-            )
+            return Err("AKITA_INNER expects stock, or metal/probe/check on the 1024-position cached Metal path".into())
         }
     };
     clock.step("setup", 0);
@@ -853,7 +862,7 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         if !(infer || stream) && std::env::var("AKITA_STATE").as_deref() == Ok("1") {
             return Err("residual prover needs fresh infer or stream".into());
         }
-        let mut state = residual::State::begin(kind, &model, &req, &mut hints, &dir, true, capture)?;
+        let mut state = residual::State::begin(kind, &model, &req, &mut hints, &dir, true, capture, batch.as_ref())?;
         let bind = residual::bind(digest(&[tag, &cat, &model, &anchor, &req, &hints, &bits]), &state);
         let mut ch = new_prover_channel(tag);
         clock.step("bind", job);
@@ -876,33 +885,62 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         let domain = digest(&[tag, &bind, &red]);
         let (p, y) = claims(&ends[..NW])?;
         let (u, z) = claims(&ends[NW..])?;
-        let groups = vec![
-            PolynomialGroupClaims::new(p, y, weights.committed_group.clone())?,
-            PolynomialGroupClaims::new(u, z, dg.committed_group)?,
-        ];
-        let opening = SelectedProverOpeningData::from_committed_claims::<Cfg>(
-            OpeningClaims::from_groups(groups)?,
-            vec![weights.private_handle.clone(), dg.private_handle],
-            scheme.schedules(),
-        )?;
-        clock.step("claims", job);
-        let pcs = scheme.batched_prove(&setup, opening, &backend, &domain, BasisMode::Lagrange)?;
-        if let Some(c) = &cache {
-            c.finish()?;
+        let mut prefix = vec![];
+        let pcs = if single {
+            let w = akita_cpu_backend::CommitOutput {
+                committed_group: weights.committed_group.clone(),
+                private_handle: weights.private_handle.clone(),
+            };
+            prefix.push((w, (p, y)));
+            prefix.push((dg, (u, z)));
+            clock.step("claims", job);
+            vec![]
+        } else {
+            let groups = vec![
+                PolynomialGroupClaims::new(p, y, weights.committed_group.clone())?,
+                PolynomialGroupClaims::new(u, z, dg.committed_group)?,
+            ];
+            let opening = SelectedProverOpeningData::from_committed_claims::<Cfg>(
+                OpeningClaims::from_groups(groups)?,
+                vec![weights.private_handle.clone(), dg.private_handle],
+                scheme.schedules(),
+            )?;
+            clock.step("claims", job);
+            scheme.batched_prove(
+                setup.as_ref().ok_or("model setup")?.prover()?,
+                opening,
+                &backend,
+                &domain,
+                BasisMode::Lagrange,
+            )?
+        };
+        if !single {
+            if let Some(c) = &cache {
+                c.finish()?;
+            }
         }
         clock.step("opening", job);
         drop(cells);
         let extra = if let Some(s) = state.as_mut() {
-            s.prove(&dir, &domain)?
+            s.prove(&dir, &domain, prefix)?
+        } else if single {
+            return Err("missing full state".into());
         } else {
             0
         };
+        if single {
+            if let Some(c) = &cache {
+                c.finish()?;
+            }
+        }
         if stream || infer {
             fs::write(dir.join("hints"), &hints)?;
         }
         fs::write(dir.join("bits"), &bits)?;
         fs::write(dir.join("reduction"), &red)?;
-        fs::write(dir.join("opening"), &pcs)?;
+        if !single {
+            fs::write(dir.join("opening"), &pcs)?;
+        }
         let body = bits.len() + red.len() + pcs.len() + extra;
         println!(
             "commitment {} reduction {} opening {} core {body} bridges {} proof bytes {}",

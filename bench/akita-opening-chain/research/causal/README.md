@@ -2,6 +2,8 @@
 
 [The model contract](../../../../research/intents/I0001-goal.md) fixes deterministic integer inference. This experiment is for the Q10 panel procedure. It uses Akita for the model, digits, residual states and a new group covering the 448 attention heads together. It preserves the Q10 request and the greedy result, including the first stop or the chosen prefix rule. Equivalence to floating-point inference or to the different FlashProve reference model is not implied.
 
+For the smallest packets in these comparisons, [verify a request with a shared Akita opening](#verify-a-request-with-a-shared-akita-opening).
+
 To omit the high corrections, lookup counts, winning keys and Q/K normalization labels, use the standalone build and interval archive below, then [check the committed high words](#check-committed-high-words). [Committed counts](#check-committed-lookup-counts) keeps the high corrections public. [Committed winning keys](#check-committed-winning-keys) keeps the histograms public. [Committed normalization rows](#check-committed-normalization-rows) keeps the positions public for comparison. [The grouped trees](#check-the-grouped-trees) provide the earlier control. [Channel grouping](#measure-channel-grouping-on-verified-packets) is a separate lossless transport experiment.
 
 ## Verify public examples without model matrices
@@ -607,3 +609,95 @@ The [rotation](../../results/reciprocals/matched.csv) requires the three complet
 python3 "$here/matched.py" "$gpu" "$root" "$qa/channel-slots" "$qa/packed" "$qa/reciprocals" "$work/scale-data" reciprocals
 python3 "$here/verify_samples.py" "$qa/reciprocals" "$work/scale-data" "$work/scale-data"
 ```
+
+## Verify a request with a shared Akita opening
+
+Use the unmodified Akita checkout and the standalone executable from [the public example](#verify-public-examples-without-model-matrices). Every variant below uses the same Q10 requests. In group order W is the registered model, D the input-dependent digits, A the attention table, H the high corrections, L the late weighted lookup and S the residual and normalization state. A slash separates two independent Akita openings. The public proof for each opening contains its own argument for every listed group.
+
+| `AKITA_QA` | Groups in order | Scalar trees | Quotient support |
+| --- | --- | --- | --- |
+| `reciprocals` | WD / A / HS | Separate histograms | Public |
+| `batched` | WD / AHS | Separate histograms | Public |
+| `single` | WDAHS | Separate histograms | Public |
+| `late` | WD / AHLS | Separate histograms | Committed |
+| `lateall` | WDAHLS | Separate histograms | Committed |
+| `split` | WD / AHLS | Multiple roots through depth 26 | Committed |
+| `joined` | WDAHLS | Multiple roots through depth 26 | Committed |
+| `wide` | WD / AHLS | Multiple roots through depth 27 | Committed |
+| `wideall` | WDAHLS | Multiple roots through depth 27 | Committed |
+
+In the last six modes, the commitment L comes after the range coefficients but before the offset and pole challenges. The other commitments precede the application challenges. The model and digit openings can be completed before the range proof when the groups are split. In the single opening the original model and digit claims remain live to the end. No group borrows another group's evaluation point. The earlier state and attention opening checks still supply distinct final constraints.
+
+Restore one of the eight new examples by copying the interval requests. Remove the superseded files only from the new copies. Each delta is relative to the original interval archive. No intermediate versions of the packet are needed. Use a fresh destination for each replay.
+
+```sh
+v=wide
+data="$b/results/$v"
+mkdir "$work/$v"
+for c in p54 p54-jp p1001 wiki00
+do
+  cp -R "$work/interval/$c" "$work/$v/"
+  d="$work/$v/$c/public"
+  rm "$d/qa-opening" "$d"/qa-*.akita
+  case "$v" in single|lateall|joined|wideall) rm "$d/opening" ;; esac
+done
+tar xf "$data/delta.tar.xz" -C "$work"
+export AKITA_PUBLIC_SETUP=prefix AKITA_QA_READER=terminal AKITA_DIGIT_READER=terminal
+python3 "$here/changes.py" "$exe" "$work" "$data" "$v"
+python3 "$here/check.py" "$exe" "$work/$v" "$work/$v" "$v"
+cmp "$work/$v/rejections.csv" "$data/rejections.csv"
+(cd "$work/$v/p1001/public" && AKITA_PANELS=prefix AKITA_STATE=1 AKITA_QA="$v" AKITA_BASIS=shared AKITA_ATTN=host "$exe" verify six request)
+```
+
+The four examples cover two short traces, a long answer and a long prompt. The separate files in `public` are all the verifier receives. The standalone verifier checks the registration, request, greedy output, the algebraic transcript and all Akita openings. The replay also tests mismatched claim order and evaluation points. The application is unmasked. In particular the high correction directory, associated histogram and head hints are still public. The alternative `cover` representation in the full runs also carries explicit embeddings and intermediate words. It is excluded from these four small archives.
+
+### Verifier memory
+
+The environment settings above use only the original Akita API. `prefix` builds a schedule-specific direct prefix after the application checks. The terminal readers evaluate the attention and digit coefficient vectors at their actual last points. Set a reader to `compare` to reproduce its dense reference alongside it. The verifier does not use the prover's partials. [I0173](../../../../research/intents/I0173-verifier-setup.md), [I0174](../../../../research/intents/I0174-terminal-weights.md) and [I0177](../../../../research/intents/I0177-terminal-digits.md) give the conditions for these changes.
+
+[The bounded page experiment](../../../../research/intents/I0176-public-pages.md) uses a separate copy. Akita at the pinned revision supports a prepared terminal artifact for scalar Q128. For these fp64 schedules [pages.py](pages.py) adds a constructor that derives the terminal transform locally from the original seed. It also instruments the direct scan in the copy. No external cache, matrix, supplied responses or trusted file is used. Only the last opening is paged. An earlier WD opening still uses its direct prefix.
+
+```sh
+python3 "$here/pages.py" "$akita" "$work/plain" "$work/pages"
+(cd "$work/pages" && cargo +1.99.1 build --locked --release --bin akita-fold-check)
+pages="$work/pages/target/release/akita-fold-check"
+(cd "$work/$v/p1001/public" && AKITA_PANELS=prefix AKITA_STATE=1 AKITA_QA="$v" AKITA_BASIS=shared AKITA_ATTN=host AKITA_PAGES=on "$pages" verify six request)
+mkdir "$work/$v/pages-test"
+AKITA_PAGES=on python3 "$here/check.py" "$pages" "$work/$v" "$work/$v/pages-test" "$v"
+cmp "$work/$v/pages-test/rejections.csv" "$data/rejections.csv"
+python3 "$here/page_times.py" "$pages" "$exe" "$work/$v" "$data" "$work/$v/page-data" "$v" p54 p54-jp p1001 wiki00
+```
+
+`page_times.py` uses macOS `/usr/bin/time -l`. Each invocation starts a separate verifier process. First run the stock verifier and the instrumented direct and page implementations with both digit readers. Compare all seven answers in order, every sampled page to its full prefix and every reduced index weight to the full domain. Then rotate the four combinations of setup and digit reader. The two longest comparisons use four orders. Entries at block zero are controls. Their memory includes redundant calculations. `AKITA_PAGES=audit` also tests incorrect and incomplete obligations. The full implementation rejects an unclosed obligation in both modes.
+
+### Regenerate proofs and count bytes
+
+Keep the inputs, setup seed, registration and files used by [the reciprocal control](#check-all-residual-scales). [The 18 grouped catalogs](../../results/aligned-openings/catalogs.tar.xz) and their [digests](../../results/aligned-openings/catalogs.csv) let this run skip offline planning. Extract them in a separate directory from the model catalogs. Each comparison copies only its specific state catalog into the public proof.
+
+```sh
+mkdir "$work/catalogs"
+tar xf "$b/results/aligned-openings/catalogs.tar.xz" -C "$work/catalogs"
+for v in joined split wide wideall late lateall single batched
+do
+  out="$qa/$v"
+  data="$work/$v-data"
+  mkdir -p "$out/keys" "$data"
+  case "$v" in
+    batched) cp "$work/catalogs"/state-*.akita "$out/keys/" ;;
+    single) cp "$work/catalogs"/all-*.akita "$out/keys/" ;;
+    late|split|wide) cp "$work/catalogs"/late-[0-9][0-9].akita "$out/keys/" ;;
+    lateall|joined|wideall) cp "$work/catalogs"/late-*-*.akita "$out/keys/" ;;
+  esac
+  AKITA_HOLD=full python3 "$here/compare.py" "$gpu" "$root" "$out" "$data" "$v" p54 p54-jp p216 wiki00 p1001 wiki23 p1024 pmax
+  python3 "$here/roots.py" "$qa/reciprocals" "$out" "$data" "$v"
+  python3 "$here/tree_times.py" "$qa/reciprocals" "$out" "$data"
+done
+python3 "$here/verification.py" "$gpu" "$qa/joined" "$work/joined-data" "$work/terminal-data" joined
+python3 "$here/matched.py" "$gpu" "$root" "$qa/late" "$qa/split" "$qa/joined" "$work/split-data" split
+python3 "$here/matched.py" "$gpu" "$root" "$qa/reciprocals" "$qa/batched" "$qa/single" "$work/single-data" single
+python3 "$here/matched.py" "$gpu" "$root" "$qa/split" "$qa/wide" "$qa/wide" "$work/wide-data" wide
+```
+
+Use Python with `blosc` for `roots.py`. It checks every retained public input and the main commitment bytes, derives removed payloads from the earlier packet and round counts and tests restored transport bytes. A packet excludes the token request and fixed files. `total_B` includes both. Compression does not change the bytes supplied to the verifier. `AKITA_HOLD=check` reproduces the held projections. `AKITA_PAIR_LEVEL=retain` retains the full pair layer on wide trees. The rotating runs compare every public file to the original run. The label `retain` refers to the same `wide` transcript as the recomputing prover.
+
+The catalogs were generated by [layouts.rs](layouts.rs) using `roots` or `late` with the three old state and attention profiles and the six model profiles in the working directory. For the first three cases use the original planner. For the last six use [align.py](align.py) on a temporary copy of the pinned planner crate before compilation. It limits only two opening dimensions of the 24-variable sources. [O0040](../../../../research/observations/O0040-aligned-openings.md) explains this condition. The `inspect` and `capacities` commands accept the resulting catalog filenames on the command line with the stock library. All measurement builds use the original planner and catalog validator.

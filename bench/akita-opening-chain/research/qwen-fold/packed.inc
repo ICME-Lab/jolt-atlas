@@ -44,6 +44,32 @@ fn forest_layout(t: usize, first: usize, count: usize) -> Vec<Vec<Call>> {
     trees
 }
 
+// I0175. The four equal-size short trees can share the same low
+// point. The next-to-largest tree fits twice under the existing cap.
+fn block_layout(t: usize, blocks: usize, joined: bool, wide: bool) -> Vec<(usize, usize, Vec<Call>)> {
+    let block = BODY / blocks;
+    let layout: Vec<_> = (0..blocks).map(|i| forest_layout(t, i * block, block)).collect();
+    let mut out = vec![];
+    for (h, trees) in layout.iter().enumerate() {
+        for (i, calls) in trees.iter().enumerate() {
+            let size = calls.iter().map(|c| c.len).sum::<usize>();
+            let groups = if joined {
+                blocks.min((65536 << usize::from(wide)) * t / size)
+            } else {
+                1
+            };
+            if h % groups == 0 {
+                let items = layout[h..h + groups]
+                    .iter()
+                    .flat_map(|a| a[i].iter().copied())
+                    .collect();
+                out.push((h, groups, items));
+            }
+        }
+    }
+    out
+}
+
 impl Context {
     fn packed_ranges(
         &self,
@@ -55,68 +81,70 @@ impl Context {
     ) -> Result<u128> {
         let t = self.d.t;
         let prover = self.private.is_some();
-        let block = BODY / roots.len();
         let mut gap_ns = 0;
         let mut stage = 15000;
-        for (h, &z) in roots.iter().enumerate() {
-            for calls in forest_layout(t, h * block, block) {
-                let size = calls.iter().map(|c| c.len).sum::<usize>();
-                let words = prover.then(|| {
-                    let mut buf = vec![0; size];
-                    let mut pos = 0;
-                    for c in &calls {
-                        let dest = &mut buf[pos..][..c.len];
-                        let l = &self.layers[c.layer];
-                        if c.start == GAP {
-                            dest.copy_from_slice(&l.rem);
-                        } else {
-                            l.fill_range(&self.d, c.start, dest);
-                        }
-                        pos += c.len;
-                    }
-                    buf
-                });
-                let (x, claim, root, _) = product_tree(ch, stage, size.ilog2() as usize, z, words.as_deref(), true)?;
-                drop(words);
-                acc[h] *= root;
-                // Fix every centered gap before mixing this tree into
-                // the linear goal. Reuse the score sumcheck directly.
-                let now = Instant::now();
-                let mut gaps = vec![];
-                for c in calls.iter().filter(|c| c.start == GAP) {
-                    let j = c.layer;
-                    let pt = &x[..c.len.ilog2() as usize];
-                    gaps.push(Rect::new(t, pt).gap(
-                        ch,
-                        19000 + j as u32,
-                        &self.layers[j],
-                        &mut books[j],
-                        pt,
-                        None,
-                        true,
-                    )?);
-                }
-                gap_ns += now.elapsed().as_nanos();
-                let mix: E = ext_challenge(ch, site(stage + 30, 0))?;
-                books[calls[0].layer].goal += mix * (z - claim);
+        for (h, groups, calls) in block_layout(t, roots.len(), self.joined, self.wide) {
+            let shifts = &roots[h..h + groups];
+            let size = calls.iter().map(|c| c.len).sum::<usize>();
+            let words = prover.then(|| {
+                let mut buf = vec![0; size];
                 let mut pos = 0;
-                let mut gaps = gaps.into_iter();
-                for c in calls {
-                    let j = c.layer;
-                    let (pt, address) = x.split_at(c.len.ilog2() as usize);
-                    let a = mix * sc::equality(address)[pos / c.len];
+                for c in &calls {
+                    let dest = &mut buf[pos..][..c.len];
+                    let l = &self.layers[c.layer];
                     if c.start == GAP {
-                        // R = G - 2^16 (Q + 2^15). The later opening
-                        // reads signed Q at exactly the same local point.
-                        books[j].goal -= a * (gaps.next().unwrap() - el(65536 * H));
-                        books[j].quotient(t, pt, -a * el(65536));
+                        dest.copy_from_slice(&l.rem);
                     } else {
-                        books[j].range(&self.d, &self.layers[j], c.start, pt, E::zero(), a, &mut tables[j]);
+                        l.fill_range(&self.d, c.start, dest);
                     }
                     pos += c.len;
                 }
-                stage += 32;
+                buf
+            });
+            let (x, claim, result, _) =
+                forest(ch, stage, size.ilog2() as usize, shifts, words.as_deref(), true, false)?;
+            drop(words);
+            for (i, val) in result.into_iter().enumerate() {
+                acc[h + i] *= val;
             }
+            let z = dot(shifts, &sc::equality(&x[x.len() - groups.ilog2() as usize..]));
+            // Fix every centered gap before mixing this tree into
+            // the linear goal. Reuse the score sumcheck directly.
+            let now = Instant::now();
+            let mut gaps = vec![];
+            for c in calls.iter().filter(|c| c.start == GAP) {
+                let j = c.layer;
+                let pt = &x[..c.len.ilog2() as usize];
+                gaps.push(Rect::new(t, pt).gap(
+                    ch,
+                    19000 + j as u32,
+                    &self.layers[j],
+                    &mut books[j],
+                    pt,
+                    None,
+                    true,
+                )?);
+            }
+            gap_ns += now.elapsed().as_nanos();
+            let mix: E = ext_challenge(ch, site(stage + 30, 0))?;
+            books[calls[0].layer].goal += mix * (z - claim);
+            let mut pos = 0;
+            let mut gaps = gaps.into_iter();
+            for c in calls {
+                let j = c.layer;
+                let (pt, address) = x.split_at(c.len.ilog2() as usize);
+                let a = mix * sc::equality(address)[pos / c.len];
+                if c.start == GAP {
+                    // R = G - 2^16 (Q + 2^15). The later opening
+                    // reads signed Q at exactly the same local point.
+                    books[j].goal -= a * (gaps.next().unwrap() - el(65536 * H));
+                    books[j].quotient(t, pt, -a * el(65536));
+                } else {
+                    books[j].range(&self.d, &self.layers[j], c.start, pt, E::zero(), a, &mut tables[j]);
+                }
+                pos += c.len;
+            }
+            stage += 32;
         }
         Ok(gap_ns)
     }
@@ -146,5 +174,36 @@ fn packed_calls() {
             }
             assert_eq!(seen.len(), 4 * block);
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn joined_blocks() {
+    for (t, b, n, wide) in [
+        (64, 1, 13, false),
+        (256, 1, 14, false),
+        (1024, 4, 17, false),
+        (1024, 4, 10, true),
+    ] {
+        let blocks = block_layout(t, b, true, wide);
+        assert_eq!(blocks.len(), n);
+        let mut total = vec![0; b];
+        let mut seen = std::collections::BTreeSet::new();
+        for (h, g, calls) in blocks {
+            let size = calls.iter().map(|c| c.len).sum::<usize>();
+            assert!(size <= (65536 << usize::from(wide)) * t && size.is_power_of_two() && g.is_power_of_two());
+            let mut pos = 0;
+            for c in calls {
+                let group = c.layer * b / BODY;
+                assert!(seen.insert((c.layer, c.start)));
+                assert_eq!(pos % c.len, 0);
+                assert_eq!(group, h + pos / (size / g));
+                total[group] += c.len;
+                pos += c.len;
+            }
+        }
+        assert_eq!(seen.len(), 4 * BODY);
+        assert_eq!(total, vec![(BODY / b) * (200 * D * t + 8 * t * t); b]);
     }
 }

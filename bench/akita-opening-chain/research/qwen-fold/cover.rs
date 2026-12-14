@@ -125,8 +125,7 @@ impl Head {
                 continue;
             }
             let (a, b) = (&rows[j], &rows[i]);
-            let (h, d) =
-                parameters(dot_int(a, a), dot_int(b, b), dot_int(a, b)).ok_or("invalid cover scale")?;
+            let (h, d) = parameters(dot_int(a, a), dot_int(b, b), dot_int(a, b)).ok_or("invalid cover scale")?;
             tighten(&mut upper[j], known.targets[i], h, d);
         }
         Ok(Self { reps, upper })
@@ -189,8 +188,10 @@ impl Terms<'_> {
                 }
                 out += m * rhs;
                 for k in 0..9 {
-                    self.lo[index] = m * ext(scalar(1 << (3 * k)));
-                    self.quad[index] = E::zero();
+                    if !self.lo.is_empty() {
+                        self.lo[index] = m * ext(scalar(1 << (3 * k)));
+                        self.quad[index] = E::zero();
+                    }
                     index += 1;
                 }
             }
@@ -215,9 +216,7 @@ pub(super) mod selection {
         pub fn from_decode(path: std::ffi::OsString) -> Result<Self> {
             let mut data = Vec::new();
             let cap = R * GROUPS * 4;
-            fs::File::open(path)?
-                .take((cap + 1) as u64)
-                .read_to_end(&mut data)?;
+            fs::File::open(path)?.take((cap + 1) as u64).read_to_end(&mut data)?;
             if data.len() != cap {
                 return Err("head maximum length".into());
             }

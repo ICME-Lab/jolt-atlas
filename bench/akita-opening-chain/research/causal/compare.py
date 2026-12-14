@@ -14,13 +14,18 @@ import sys
 import hashlib
 
 exe, root, work, out = (Path(p).resolve() for p in sys.argv[1:5])
-variant = sys.argv[5] if sys.argv[5:6] in (["interval"], ["weighted"], ["linked"], ["grouped"], ["rows"], ["selected"], ["counts"], ["slots"], ["packed"], ["reciprocals"]) else "1"
+variant = sys.argv[5] if sys.argv[5:6] in (["interval"], ["weighted"], ["linked"], ["grouped"], ["rows"], ["selected"], ["counts"], ["slots"], ["packed"], ["reciprocals"], ["batched"], ["single"], ["late"], ["lateall"], ["joined"], ["split"], ["wide"], ["wideall"]) else "1"
+joint = variant in ("batched","single","late","lateall","joined","split","wide","wideall")
 names = sys.argv[6:] if variant != "1" else sys.argv[5:]
 env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_")}
 env.update(RAYON_NUM_THREADS="4", RUST_MIN_STACK="67108864", AKITA_PHASES="1",
            AKITA_STATE="1", AKITA_QA=variant, AKITA_BASIS="shared")
 fixed = ["registered", "model", "joint.akita"]
 packet = "hints bits reduction opening state products state-opening qa qa-products qa-opening".split()
+if joint:
+    packet.remove("qa-opening")
+if variant in ("single","lateall","joined","wideall"):
+    packet.remove("opening")
 phases = "request trace commit_digits bind application claims opening write".split()
 ref = Path(__file__).resolve().parents[2] / "results/normal/compare.csv"
 control = {row["case"]: row for row in csv.DictReader(ref.open()) if row["state"] == "1"}
@@ -65,8 +70,12 @@ def trial(name, folder):
     for w in (root / "p54").glob("w??.i16"):
         (a / w.name).symlink_to(w)
     plans = [f"state-{n}.akita", f"qa-{n-1}.akita"]
+    if joint:
+        plans.pop()
     for f in plans:
-        shutil.copyfile(work / "keys" / f, a / f)
+        key = {"single":f"all-{panel}-{n}.akita", "late":f"late-{n}.akita", "split":f"late-{n}.akita", "wide":f"late-{n}.akita", "wideall":f"late-{panel}-{n}.akita",
+               "lateall":f"late-{panel}-{n}.akita","joined":f"late-{panel}-{n}.akita"}.get(variant,f)
+        shutil.copyfile(work / "keys" / key, a / f)
     check = dict(env, AKITA_PANELS=panel, AKITA_ATTN="host")
     prove = dict(check, AKITA_RESIDENT="1", AKITA_KEYS=str(root / "keys"),
                  AKITA_PARTIALS="reuse", AKITA_ROW_SPLIT="7", AKITA_DIGIT_DEPTH="7",
@@ -74,6 +83,8 @@ def trial(name, folder):
                  AKITA_BINS="wide", AKITA_WEIGHT_FOLD="short", AKITA_DIGIT_FOLD="packed",
                  AKITA_INNER="probe" if n == 20 else "stock", AKITA_GRID="both",
                  AKITA_HOLD=os.environ.get("AKITA_HOLD", "full"), AKITA_ATTN="metal")
+    if variant in ("wide","wideall"):
+        prove["AKITA_PAIR_LEVEL"]=os.environ.get("AKITA_PAIR_LEVEL","resume")
     if panel == "cover":
         prove.update(AKITA_HEAD_MAXIMA=str(root / "maxima.bin"))
     s, ptime, pp = run(a, "infer", prove)
@@ -95,7 +106,7 @@ def trial(name, folder):
     count = 2*t*1024
     tail = (2 if panel == "cover" else 4)*r
     with (src / "hints").open("rb") as original:
-        data = b"" if variant in ("linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals") and panel != "cover" else original.read(count)
+        data = b"" if variant in ("linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall") and panel != "cover" else original.read(count)
         original.seek(-tail, 2)
         assert data + original.read() == (b / "hints").read_bytes()
     timing = {k: int(ns) for k, ns in re.findall(r"^phase,(\w+),0,(\d+)$", s, re.M)}

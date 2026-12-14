@@ -44,40 +44,54 @@ fn power(mut x: E, mut n: u64) -> E {
     a
 }
 
-// The first five variables are joined directly from the 32 public
-// roots. Preserve the two interpolated endpoints for the first round.
+// I0175. Join equal-depth roots after they have been fixed. Each
+// histogram retains its own shift and its original product check.
 fn join_roots(
     ch: &mut impl ProofChannel,
     first: u32,
     layers: &mut Vec<Vec<E>>,
     prover: bool,
-) -> Result<(Vec<E>, E, E, [E; 2])> {
+    n: usize,
+    k: usize,
+    counted: bool,
+) -> Result<(Vec<E>, E, Vec<E>, [E; 2])> {
     let mut panel = if prover {
-        layers.truncate(16);
-        layers.pop().ok_or("missing multiplicity roots")?
+        layers.truncate(n - k);
+        layers.pop().ok_or("missing product roots")?
     } else {
-        vec![E::zero(); COUNT_BITS]
+        vec![E::zero(); 1 << k]
     };
-    if panel.len() != COUNT_BITS {
-        return Err("multiplicity forest width".into());
+    if panel.len() != 1 << k {
+        return Err("product forest width".into());
     }
     exchange_extension_group::<F, E, _>(ch, site(first, 0), &mut panel)?;
-    let x = ext_challenges::<E, _>(ch, site(first, 1), 5)?;
+    let x = ext_challenges::<E, _>(ch, site(first, 1), k)?;
     let y = sc::equality(&x[1..]);
-    let mut root = panel[COUNT_BITS - 1];
-    for &a in panel[..COUNT_BITS - 1].iter().rev() {
-        root = a * (root * root);
-    }
-    let pair: [E; 2] = std::array::from_fn(|k| {
+    let pair: [E; 2] = std::array::from_fn(|i| {
         y.iter()
             .enumerate()
-            .fold(E::zero(), |a, (i, &p)| a + p * panel[2 * i + k])
+            .fold(E::zero(), |a, (j, &w)| a + w * panel[2 * j + i])
     });
     let goal = pair[0] + x[0] * (pair[1] - pair[0]);
-    Ok((x, goal, root, pair))
+    let roots = if counted {
+        panel
+            .chunks_exact(COUNT_BITS)
+            .map(|bits| {
+                let mut root = bits[COUNT_BITS - 1];
+                for &p in bits[..COUNT_BITS - 1].iter().rev() {
+                    root = p * (root * root);
+                }
+                root
+            })
+            .collect()
+    } else {
+        panel
+    };
+    Ok((x, goal, roots, pair))
 }
 
 struct CountRead {
+    mix: Option<E>,
     point: Vec<E>,
     target: E,
     total: usize,
@@ -85,6 +99,60 @@ struct CountRead {
 }
 
 impl CountRead {
+    fn together(
+        ch: &mut impl ProofChannel,
+        hist: &[Vec<u32>],
+        totals: &[usize],
+        shifts: &[E],
+        keys: &[E],
+        prover: bool,
+    ) -> Result<Vec<Self>> {
+        if shifts.len() != 4
+            || hist.len() != 4
+            || keys.len() != 4
+            || totals.len() != 4
+            || totals.iter().any(|&v| v >= 1 << 28)
+            || shifts.contains(&E::zero())
+            || hist.iter().any(|h| h.len() != B)
+        {
+            return Err("grouped multiplicity dimensions or challenge".into());
+        }
+        let start = Instant::now();
+        let words = prover.then(|| {
+            (0..4 * PANEL)
+                .into_par_iter()
+                .with_min_len(2048)
+                .map(|j| {
+                    let i = j % B;
+                    (i as u16) * count_digit(hist[j / PANEL][i], j / B % COUNT_BITS, false) as u16
+                })
+                .collect::<Vec<_>>()
+        });
+        let (point, v, roots, _) = forest(ch, 9700, 23, shifts, words.as_deref(), true, true)?;
+        let w = sc::equality(&point[21..]);
+        let claim = dot(shifts, &w) - v;
+        let mut out = Vec::with_capacity(4);
+        for i in 0..4 {
+            let missing = B as u64 * u64::from(u32::MAX) - totals[i] as u64;
+            if roots[i] != keys[i] * power(shifts[i], missing) {
+                return Err("multiplicity table product".into());
+            }
+            // F0986. A single target can be charged to the first
+            // counter. Each counter uses its own high factor.
+            out.push(Self {
+                point: point[..21].to_vec(),
+                mix: Some(w[i]),
+                target: if i == 0 { claim } else { E::zero() },
+                total: totals[i],
+                support: vec![],
+            });
+        }
+        if std::env::var_os("AKITA_PHASES").is_some() {
+            eprintln!("count forest 9700 {}", start.elapsed().as_nanos());
+        }
+        Ok(out)
+    }
+
     fn reduce(
         ch: &mut impl ProofChannel,
         first: u32,
@@ -120,9 +188,9 @@ impl CountRead {
             });
             raw
         });
-        let (point, v, root, _) = forest(ch, first, 21, z, words.as_deref(), true, true)?;
+        let (point, v, root, _) = forest(ch, first, 21, &[z], words.as_deref(), true, true)?;
         let missing = B as u64 * u64::from(u32::MAX) - total as u64;
-        if root * restore != key * power(z, missing) {
+        if root[0] * restore != key * power(z, missing) {
             return Err("multiplicity table product".into());
         }
         if std::env::var_os("AKITA_PHASES").is_some() {
@@ -131,6 +199,7 @@ impl CountRead {
         Ok(Self {
             point,
             target: z - v,
+            mix: None,
             total,
             support,
         })
@@ -197,7 +266,13 @@ impl Counter {
     // A fresh row point and 32 independent scalars test bitness.
     fn new(read: CountRead, coins: Vec<E>, words: Option<&[i16]>) -> Self {
         let jmask = sc::equality(&read.point[16..]);
-        let cols: [CountBit; 32] = std::array::from_fn(|j| [coins[0] * jmask[j], el(1i64 << j), coins[19 + j]]);
+        let cols: [CountBit; 32] = std::array::from_fn(|j| {
+            [
+                coins[0] * read.mix.unwrap_or_else(E::one) * jmask[j],
+                el(1i64 << j),
+                coins[19 + j],
+            ]
+        });
         let mut raw: Vec<[i16; 32]> = vec![];
         let mut rows = vec![];
         if let Some(words) = words {
@@ -396,9 +471,17 @@ struct CountCheck {
 }
 
 impl CountCheck {
-    fn begin(ch: &mut impl ProofChannel, reads: Vec<CountRead>, words: Option<&[i16]>, n: usize) -> Result<Self> {
+    fn begin(
+        ch: &mut impl ProofChannel,
+        reads: Vec<CountRead>,
+        words: Option<&[i16]>,
+        n: usize,
+        late: bool,
+    ) -> Result<Self> {
         let planes = PANEL >> n;
-        if reads.len() * planes != count_polys(n) || words.is_some_and(|w| w.len() != reads.len() * PANEL) {
+        if reads.len() * planes + usize::from(late) * planes != count_polys(n)
+            || words.is_some_and(|w| w.len() != reads.len() * PANEL)
+        {
             return Err("missing count rows".into());
         }
         let coins = ext_challenges::<E, _>(ch, site(3030, 0), 51 * reads.len())?;
@@ -406,11 +489,11 @@ impl CountCheck {
             .into_iter()
             .enumerate()
             .map(|(i, read)| {
-                Counter::new(
-                    read,
-                    coins[51 * i..][..51].to_vec(),
-                    words.map(|w| &w[i * PANEL..][..PANEL]),
-                )
+                let mut factors = coins[51 * i..][..51].to_vec();
+                if read.mix.is_some() {
+                    factors[0] = coins[0];
+                }
+                Counter::new(read, factors, words.map(|w| &w[i * PANEL..][..PANEL]))
             })
             .collect();
         Ok(Self {
@@ -546,5 +629,106 @@ fn count_forest() -> Result<()> {
         let mut bad = new_verifier_channel(domain, c.narg_string());
         assert!(CountRead::reduce(&mut bad, 128, &h, support, n, z, key + E::one(), false).is_err());
     }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn joined_products() -> Result<()> {
+    let domain = b"independent roots";
+    for k in [1, 2] {
+        let zs = (0..1 << k)
+            .map(|i| E::new(scalar(5 + 19 * i), scalar(17 - 11 * i)))
+            .collect::<Vec<_>>();
+        for low in [3, 4, 9, 14] {
+            let words = (0..1usize << (low + k))
+                .map(|i| {
+                    if i % 7 == 1 {
+                        65535
+                    } else {
+                        ((i * 52893 + 517) >> (i % 5)) as u16
+                    }
+                })
+                .collect::<Vec<_>>();
+            let mut c = new_prover_channel(domain);
+            let proof = forest(&mut c, 381, low + k, &zs, Some(&words), true, false)?;
+            let mut other = new_prover_channel(domain);
+            assert_eq!(
+                proof,
+                forest_mode(&mut other, 381, low + k, &zs, Some(&words), true, false, true)?
+            );
+            assert_eq!(other.narg_string(), c.narg_string());
+            let (x, val, roots, _) = &proof;
+            let actual = words
+                .chunks_exact(1 << low)
+                .zip(&zs)
+                .map(|(v, &z)| v.iter().fold(E::one(), |p, &u| p * (z - el(i64::from(u)))))
+                .collect::<Vec<_>>();
+            assert_eq!(roots, &actual);
+            let point = sc::equality(x);
+            let ext = words
+                .iter()
+                .enumerate()
+                .fold(E::zero(), |a, (i, &u)| a + point[i] * (zs[i >> low] - el(i64::from(u))));
+            assert_eq!(*val, ext);
+            let mut v = new_verifier_channel(domain, c.narg_string());
+            assert_eq!(proof, forest(&mut v, 381, low + k, &zs, None, true, false)?);
+            v.check_eof()?;
+            assert_eq!(c.narg_string().len(), 16 * ((1 << k) + (low + k) * (low + k) - k * k));
+            let mut raw = c.narg_string().to_vec();
+            raw[..32].rotate_left(16);
+            let mut v = new_verifier_channel(domain, &raw);
+            assert!(forest(&mut v, 381, low + k, &zs, None, true, false).is_err());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn joined_counts() -> Result<()> {
+    let domain = b"joined count roots";
+    let zs = (0..4)
+        .map(|i| E::new(scalar(3 + 5 * i), scalar(71 + 11 * i)))
+        .collect::<Vec<_>>();
+    let mut hist = vec![vec![0; B]; 4];
+    for (i, h) in hist.iter_mut().enumerate() {
+        h[0] = 321;
+        h[1] = 1 << 27;
+        h[237 + i] = 7u32 << i;
+        h[65535] = 7040 - i as u32;
+    }
+    let ns = hist
+        .iter()
+        .map(|h| h.iter().map(|&x| x as usize).sum::<usize>())
+        .collect::<Vec<_>>();
+    let keys = hist.iter().zip(&zs).map(|(h, &z)| eval_hist(h, z)).collect::<Vec<_>>();
+    let mut c = new_prover_channel(domain);
+    let p = CountRead::together(&mut c, &hist, &ns, &zs, &keys, true)?;
+    let mut v = new_verifier_channel(domain, c.narg_string());
+    let r = CountRead::together(&mut v, &hist, &ns, &zs, &keys, false)?;
+    v.check_eof()?;
+    assert_eq!(c.narg_string().len(), 608 * 16);
+    let mut actual = E::zero();
+    let row = sc::equality(&p[0].point[..16]);
+    let col = sc::equality(&p[0].point[16..]);
+    for (i, h) in hist.iter().enumerate() {
+        assert_eq!(p[i].point, p[0].point);
+        assert_eq!(p[i].point, r[i].point);
+        assert_eq!(p[i].target, r[i].target);
+        assert_eq!(p[i].mix, r[i].mix);
+        for k in [0, 1, 237 + i, B - 1] {
+            for (j, &a) in col.iter().enumerate() {
+                if h[k] >> j & 1 != 0 {
+                    actual += p[i].mix.unwrap() * row[k] * a * el(k as i64);
+                }
+            }
+        }
+    }
+    assert_eq!(p.iter().fold(E::zero(), |v, c| v + c.target), actual);
+    let mut swapped = keys;
+    swapped.swap(0, 1);
+    let mut v = new_verifier_channel(domain, c.narg_string());
+    assert!(CountRead::together(&mut v, &hist, &ns, &zs, &swapped, false).is_err());
     Ok(())
 }

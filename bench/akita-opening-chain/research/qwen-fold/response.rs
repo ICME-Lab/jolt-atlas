@@ -128,10 +128,7 @@ fn parse_groups(
         groups.push(parse(p, a)?)
     }
     let mut online = bits;
-    for p in profiles.precommitteds[anchors..]
-        .iter()
-        .chain([&profiles.final_group])
-    {
+    for p in profiles.precommitteds[anchors..].iter().chain([&profiles.final_group]) {
         let n = 8 * p.outer_compression_plan()?.terminal_coefficients();
         let (head, tail) = online.split_at_checked(n).ok_or("short digit commitments")?;
         groups.push(parse(*p, head)?);
@@ -191,8 +188,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
     if !register && fingerprint(domain, &cat, &model, &reg) != pin {
         return Err("wrong model registration".into());
     }
-    let scheme =
-        AkitaCommitmentScheme::<Cfg>::new(TrustedScheduleCatalog::<Cfg>::from_artifact_bytes(&cat, CHUNKS)?);
+    let scheme = AkitaCommitmentScheme::<Cfg>::new(TrustedScheduleCatalog::<Cfg>::from_artifact_bytes(&cat, CHUNKS)?);
     let row = scheme.schedules().rows().next().ok_or("schedule")?;
     let profiles = row.profiles();
     let setup = scheme.setup_prover(VARS, SHARDS + count)?;
@@ -468,6 +464,8 @@ const BIAS: i64 = 4 * ((1 << 27) - 1) / 7;
 const AREA: usize = TILES * K;
 const PLANES: usize = 1 << (VARS - 10);
 
+include!("digit_reader.inc");
+
 struct Check<const L: usize, const C: usize> {
     projected: Vec<E>,
     ids: Vec<usize>,
@@ -478,6 +476,7 @@ struct Check<const L: usize, const C: usize> {
     selector: basis::Selector,
     goal: E,
     tables: Vec<Table>,
+    terminal: Option<digit_reader::Plan>,
     gates: Vec<mlp::Gate<L, C>>,
 }
 struct Table {
@@ -531,6 +530,7 @@ fn inputs<const L: usize, const C: usize>(
     mut witness: Option<&mut Raw<'_>>,
     mut state: Option<&mut residual::State>,
 ) -> Result<(Check<L, C>, Vec<E>)> {
+    let proving = witness.is_some();
     let mut retained = witness
         .as_deref_mut()
         .map(|r| std::mem::take(&mut r.retained))
@@ -538,14 +538,7 @@ fn inputs<const L: usize, const C: usize>(
     let chat = kind != Mode::Short;
     let compress = matches!(
         kind,
-        Mode::Mlp
-            | Mode::Rows
-            | Mode::Aligned
-            | Mode::Pair
-            | Mode::Bundle
-            | Mode::Columns
-            | Mode::Six
-            | Mode::Duo
+        Mode::Mlp | Mode::Rows | Mode::Aligned | Mode::Pair | Mode::Bundle | Mode::Columns | Mode::Six | Mode::Duo
     );
     let layout = columns::layout();
     let count = if kind.paired() {
@@ -610,13 +603,10 @@ fn inputs<const L: usize, const C: usize>(
     } else {
         ext_challenges::<E, _>(ch, site(0, 1), 10)?
     };
-    let b = sc::equality(&ext_challenges::<E, _>(ch, site(0, 2), row_bits)?);
+    let time = ext_challenges::<E, _>(ch, site(0, 2), row_bits)?;
+    let b = sc::equality(&time);
     let tau = ext_challenges::<E, _>(ch, site(0, 3), VARS)?;
-    let tag_at = if columns::certified() {
-        N_OPS
-    } else {
-        N_OPS + answer
-    };
+    let tag_at = if columns::certified() { N_OPS } else { N_OPS + answer };
     let key_count = tag_at + (if first.is_some() { 1 } else { rows }) + count + 1;
     let all = ext_challenges::<E, _>(
         ch,
@@ -657,14 +647,18 @@ fn inputs<const L: usize, const C: usize>(
         dot(&weighted(&hidden, &sel, K), &h)
     };
     let (mut selector, mut xp) = basis::Selector::new(kind.paired())?;
-    let mut lo = vec![E::zero(); PLANES * count];
+    let mut terminal = digit_reader::Plan::new(kind.paired(), proving, &time, gamma)?;
+    let dense = terminal.as_ref().is_none_or(|p| p.compare);
+    let cells = if dense { PLANES * count } else { 0 };
+    let mut lo = vec![E::zero(); cells];
     let mut offsets = lo.clone();
-    let mut quad = vec![gamma; PLANES * count]; // zero padding, except where overridden below
+    let mut quad = vec![gamma; cells]; // zero padding, except where overridden below
     let mut sparse = vec![];
     if let Some(s) = state.as_deref_mut() {
         goal += ext(scalar(1024)) * s.initial(ch, &a, &b, tags)?;
     }
     let qa = state.as_deref().is_some_and(residual::State::shared_qa);
+    let live_mass = b[..rows].iter().copied().fold(E::zero(), |x, y| x + y);
     let mut u = 0;
     for l in 0..BODY {
         if chat && !kind.paired() && (l == 10 || l == 20) {
@@ -684,13 +678,23 @@ fn inputs<const L: usize, const C: usize>(
             } else {
                 24
             };
-            let omitted = (qa && c < 4) || (compress && (5..11).contains(&c)) || (state.is_some() && matches!(c, 4 | 11));
+            let omitted =
+                (qa && c < 4) || (compress && (5..11).contains(&c)) || (state.is_some() && matches!(c, 4 | 11));
             let row = if omitted {
                 vec![]
             } else {
                 bridge(&mut data, width, rows)?
             };
             let (n, shift, bias) = if gate { (6, 16, 18724) } else { (4, 10, 292) };
+            if let Some(plan) = terminal.as_mut() {
+                plan.push(u, n - 1, 0, rows, -tags[l * 12 + c]);
+                if omitted && !dense {
+                    goal += tags[l * 12 + c] * live_mass * ext(scalar(bias));
+                    u += (n - 1) * rows;
+                    y.push(row);
+                    continue;
+                }
+            }
             for (s, &mass) in b.iter().take(rows).enumerate() {
                 let w = tags[l * 12 + c] * mass;
                 goal += w * ext(scalar(bias));
@@ -704,6 +708,10 @@ fn inputs<const L: usize, const C: usize>(
                 // The signed high limb in the dense layout contributes
                 // the same tagged 512 or 32768 factor through the gate.
                 for j in 0..n - usize::from(kind.paired()) {
+                    if !dense {
+                        u += 1;
+                        continue;
+                    }
                     lo[u] = -w * ext(scalar(1 << (3 * j)));
                     if j + 1 == n {
                         offsets[u] = gamma
@@ -783,6 +791,10 @@ fn inputs<const L: usize, const C: usize>(
         let h = cover::Head::new(data, &x, &known)?;
         let output = h.project(&x, &b);
         selector.input(&mut xp, BODY * TILES, &output, &tags[N_BODY..N_OPS]);
+        if let Some(plan) = terminal.as_mut() {
+            let weights = h.reps.iter().map(|&i| b[cover::PROMPT - 1 + i]).collect();
+            plan.representatives(u, weights, &tags[N_BODY..N_OPS]);
+        }
         let mut terms = cover::Terms {
             bins: cover::buckets(model)?,
             ids: &ids,
@@ -821,6 +833,9 @@ fn inputs<const L: usize, const C: usize>(
         }
         selector.input(&mut xp, BODY * TILES, &output, &tags[N_BODY..N_BODY + HEAD_TILES]);
         for t in 0..HEAD_TILES {
+            if let Some(plan) = terminal.as_mut() {
+                plan.push(u, 9, prompt - 1, rows, tags[N_BODY + t]);
+            }
             let col = t * K;
             let n = K.min(VOCAB - col);
             for s in 0..answer {
@@ -834,8 +849,10 @@ fn inputs<const L: usize, const C: usize>(
                 }
                 for k in 0..9 {
                     let limb = ext(scalar(1 << (3 * k)));
-                    lo[u] = m * limb;
-                    quad[u] = E::zero();
+                    if dense {
+                        lo[u] = m * limb;
+                        quad[u] = E::zero();
+                    }
                     if label / K == t {
                         sparse.push((u * K + label % K, tags[N_OPS + s] * limb))
                     }
@@ -861,13 +878,16 @@ fn inputs<const L: usize, const C: usize>(
     } else {
         vec![]
     };
+    if let Some(plan) = terminal.as_ref() {
+        plan.check_size(u, count * PLANES)?;
+    }
     let tables = beta
         .iter()
         .enumerate()
         .map(|(j, &beta)| {
-            let range = j * PLANES..(j + 1) * PLANES;
+            let range = if dense { j * PLANES..(j + 1) * PLANES } else { 0..0 };
             Table {
-                a: a.clone(),
+                a: if dense { a.clone() } else { vec![] },
                 lo: lo[range.clone()].to_vec(),
                 offsets: offsets[range.clone()].to_vec(),
                 quad: quad[range].to_vec(),
@@ -892,6 +912,7 @@ fn inputs<const L: usize, const C: usize>(
             selector,
             goal,
             tables,
+            terminal,
             gates,
         },
         r,
@@ -1154,20 +1175,13 @@ impl Prefix {
         }
         for &(k, c) in &z.sparse {
             for (a, row) in matrix.iter_mut().enumerate() {
-                row[k % 4] += c * ext(scalar(i64::from(
-                    Pack::digits(raw[k / 8].words()[(k / 4) & 1])[a],
-                )))
+                row[k % 4] += c * ext(scalar(i64::from(Pack::digits(raw[k / 8].words()[(k / 4) & 1])[a])))
             }
         }
         Self { matrix, mass }
     }
     fn merge(&mut self, next: Self) {
-        for (a, b) in self
-            .matrix
-            .iter_mut()
-            .flatten()
-            .zip(next.matrix.into_iter().flatten())
-        {
+        for (a, b) in self.matrix.iter_mut().flatten().zip(next.matrix.into_iter().flatten()) {
             *a += b
         }
         for (a, b) in self.mass.iter_mut().zip(next.mass) {
@@ -1196,9 +1210,7 @@ impl Prefix {
                     .iter()
                     .zip(eval)
                     .fold(zero, |s, (&m, a)| s + m * range_test(a));
-                *v = self.bilinear([x, t, zero, zero])
-                    + self.bilinear([zero, zero, x, t])
-                    + factor(z.tau[0], t) * h
+                *v = self.bilinear([x, t, zero, zero]) + self.bilinear([zero, zero, x, t]) + factor(z.tau[0], t) * h
             }
         } else {
             let r = point[0];
@@ -1890,20 +1902,39 @@ fn reduce_layout<const L: usize, const C: usize>(
     }
     let plane = sc::equality(&u[10..]);
     let row = sc::equality(&u[..10]);
+    let digit_values = z
+        .terminal
+        .as_ref()
+        .map(|p| p.eval(&u[10..], &plane, z.tables.len()))
+        .transpose()?;
+    let projected = dot(&z.a, &row);
     for (i, table) in z.tables.iter().enumerate() {
         let y = claim[active.len() + i];
-        let mut linear = dot(&table.lo, &plane) * dot(&table.a, &row) + dot(&table.offsets, &plane);
-        for &(k, c) in &table.sparse {
-            linear += c * cell_weight(&u, k)
-        }
-        let quad = dot(&table.quad, &plane);
-        goal -= polynomial(
-            y,
-            linear,
-            quad,
-            table.beta * sc::product_point(&table.tau, &u),
-            true,
-        );
+        let dense = || {
+            let mut linear = dot(&table.lo, &plane) * dot(&table.a, &row) + dot(&table.offsets, &plane);
+            for &(k, c) in &table.sparse {
+                linear += c * cell_weight(&u, k)
+            }
+            (linear, dot(&table.quad, &plane))
+        };
+        let (linear, quad) = if let Some(ref values) = digit_values {
+            let [low, quad] = values[i];
+            let mut linear = low * projected;
+            for &(k, c) in &table.sparse {
+                linear += c * plane[k / K] * row[k % K]
+            }
+            if z.terminal.as_ref().unwrap().compare
+                && (low != dot(&table.lo, &plane)
+                    || table.offsets.iter().any(|x| !x.is_zero())
+                    || (linear, quad) != dense())
+            {
+                return Err("terminal digit coefficient".into());
+            }
+            (linear, quad)
+        } else {
+            dense()
+        };
+        goal -= polynomial(y, linear, quad, table.beta * sc::product_point(&table.tau, &u), true);
         ends[nw + i] = (u.clone(), y);
     }
     if goal != E::zero() {

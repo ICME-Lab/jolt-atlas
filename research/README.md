@@ -96,6 +96,10 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0175](intents/I0175-multiple-roots.md) keeps independent histogram shifts and packs several roots into shared reductions.
 - [O0038](observations/O0038-terminal-weights.md) motivates [I0176](intents/I0176-public-pages.md) on verifying direct setup contributions in bounded memory.
 - [The digit peak](observations/O0039-digit-peak.md) motivates [I0177](intents/I0177-terminal-digits.md) on terminal coefficient evaluation by binary carries.
+- [Opening geometry](observations/O0040-aligned-openings.md) limits reuse of precomputed projections when grouping commitments.
+- [Measurements of the tree peak](observations/O0041-tree-peak.md) motivate [I0178](intents/I0178-checkpoint.md) on retaining only higher products.
+- [I0179](intents/I0179-comparison-risk.md) bounds the combined ideal collision event of the fixed scalar products and adaptive rational check.
+- [I0180](intents/I0180-slack-weights.md) uses both rounding inequalities to test for missing live keys without a table of multiplicities.
 
 ## Following an idea
 

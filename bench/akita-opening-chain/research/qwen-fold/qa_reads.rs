@@ -225,6 +225,11 @@ impl Weighted {
             v: vec![],
         }
     }
+    pub(super) fn add_shift(&mut self, mu: E) {
+        for v in &mut self.r {
+            *v += mu;
+        }
+    }
     fn bracket(&self, h: usize, i: usize, j: usize) -> E {
         let t = self.s.len() / 16;
         let k = h * t + i;
@@ -352,7 +357,9 @@ struct HighRange {
     planes: Vec<(usize, E)>,
 }
 
+include!("terminal.inc");
 pub(super) struct Book {
+    factors: Option<Factors>,
     pub(super) goal: E,
     address: Option<Pick>,
     high: Vec<HighRange>,
@@ -368,6 +375,7 @@ impl Book {
     pub(super) fn new(t: usize) -> Self {
         Self {
             goal: E::zero(),
+            factors: None,
             address: None,
             high: vec![],
             scale_time: Default::default(),
@@ -380,6 +388,15 @@ impl Book {
         }
     }
     fn add(&mut self, j: usize, k: E, time: &[E], col: &[E]) {
+        if let Some(v) = &mut self.factors {
+            let f = &mut self.forms[j];
+            let scale = f.norm == Some(f.lin.len());
+            v.record(j, k, time, col, scale);
+            if !v.compare {
+                f.norm = None;
+                return;
+            }
+        }
         self.forms[j].lin.push(Term {
             time: time.to_vec(),
             col: col.iter().map(|&a| a * k).collect(),
@@ -428,7 +445,10 @@ impl Book {
                     // Transpose the signed half-turn on the coefficient
                     // column. All 24 heads share this one public read.
                     self.forms[Y + h].rot = weight * el(4096);
-                    if self.trig.is_empty() {
+                    if let Some(f) = &mut self.factors {
+                        f.rotation(&a, &c);
+                    }
+                    if self.trig.is_empty() && !self.terminal_only() {
                         self.trig.reserve(t * D);
                         for (i, &u) in a.iter().enumerate() {
                             for k in 0..D {
@@ -633,7 +653,9 @@ impl Book {
         for f in &mut self.packed {
             f.base.advance(p)
         }
-        fold(&mut self.trig, p);
+        if !self.trig.is_empty() {
+            fold(&mut self.trig, p);
+        }
         if !self.head_mix.is_empty() {
             fold(&mut self.head_mix, p);
         }
@@ -800,6 +822,22 @@ pub(super) fn finish(
     }
     let col = sc::equality(&pt[..7]);
     let time = sc::equality(&pt[7..]);
+    if books[0].factors.is_some() {
+        let start = Instant::now();
+        let mut rotations = vec![];
+        let mut counts = [0; 3];
+        for b in &mut books {
+            b.arrive(&time, &col, &q.d.trig, &mut rotations, &mut counts)?;
+        }
+        eprintln!(
+            "terminal factors {} {} {} rotations {} elapsed {}",
+            counts[0],
+            counts[1],
+            counts[2],
+            rotations.len(),
+            start.elapsed().as_nanos()
+        );
+    }
     let width = U + t / 16;
     if prover && q.d.grouped {
         let revisit = Instant::now();

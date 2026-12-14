@@ -4,6 +4,7 @@
 //! corrections, leaving their channel directory public.
 use super::*;
 include!("fraction.inc");
+include!("late.inc");
 #[path = "qa_interval.rs"]
 mod interval;
 #[path = "qa_reads.rs"]
@@ -440,7 +441,10 @@ impl Capture {
             model,
             rows,
             t,
-            if std::env::var("AKITA_QA").as_deref() == Ok("reciprocals") {
+            if matches!(
+                std::env::var("AKITA_QA").as_deref(),
+                Ok("reciprocals" | "batched" | "single" | "late" | "lateall" | "joined" | "split" | "wide" | "wideall")
+            ) {
                 Format::Reciprocals
             } else if std::env::var("AKITA_QA").as_deref() == Ok("packed") {
                 Format::Packed
@@ -506,6 +510,11 @@ impl Capture {
 }
 
 pub(super) struct Context {
+    late: bool,
+    joined: bool,
+    wide: bool,
+    #[cfg(test)]
+    fault: &'static str,
     pub(super) norm: Option<NormRows>,
     pub(super) addresses: Option<Arc<Vec<i16>>>,
     d: Data,
@@ -516,7 +525,7 @@ pub(super) struct Context {
     com: Vec<u8>,
     private: Option<Secret>,
     judge: AkitaCommitmentScheme<Coef>,
-    setup: akita_cpu_backend::AkitaProverSetup<F>,
+    setup: Material,
     raw: E,
     output: Vec<E>,
 }
@@ -529,14 +538,21 @@ impl Context {
             self.hist
                 .iter()
                 .map(|v| (v.as_slice(), false))
-                .chain([(self.m.as_slice(), true), (state, false)]),
+                .chain((!self.late).then_some((self.m.as_slice(), true)))
+                .chain([(state, false)]),
         )
     }
     pub(super) fn weighted(&self) -> bool {
         self.d.weighted
     }
     pub(super) fn tag(&self) -> &'static [u8] {
-        if self.d.format == Format::Reciprocals {
+        if self.wide {
+            b"atlas/qwen3-q10/qa-winner/wide-roots/v1"
+        } else if self.joined {
+            b"atlas/qwen3-q10/qa-winner/joined-roots/v1"
+        } else if self.late {
+            b"atlas/qwen3-q10/qa-winner/late-residues/v1"
+        } else if self.d.format == Format::Reciprocals {
             b"atlas/qwen3-q10/qa-winner/reciprocals/v1"
         } else if self.d.format == Format::Packed {
             b"atlas/qwen3-q10/qa-winner/packed/v1"
@@ -568,14 +584,26 @@ impl Context {
         format: Format,
         capture: Option<Capture>,
         steps: &[Step],
+        batch: Option<&Batch>,
     ) -> Result<Self> {
         let bands = format != Format::Raw;
         let start = Instant::now();
         let n = (4 * t * D).ilog2() as usize;
         let poly = BODY * (U + t / 16) / 4;
-        let judge = plan(n)?;
-        let setup = judge.setup_prover(n, poly)?;
-        let profile = judge.schedules().rows().next().ok_or("qa plan")?.profiles().final_group;
+        let late = batch.is_some_and(|b| b.late);
+        let (judge, setup, profile) = if let Some(b) = batch {
+            let p = b.judge.schedules().rows().next().ok_or("grouped attention")?.profiles();
+            let profile = p.precommitteds[if b.all { 2 } else { 0 }];
+            if !prove {
+                omitted(dir, &format!("qa-{n}.akita"))?;
+            }
+            (b.judge.clone(), b.setup.clone(), profile)
+        } else {
+            let judge = plan(n)?;
+            let setup = Material::new(&judge, prove, n, poly)?;
+            let profile = judge.schedules().rows().next().ok_or("qa plan")?.profiles().final_group;
+            (judge, setup, profile)
+        };
         let traced = capture.is_some();
         let Capture {
             d,
@@ -622,7 +650,9 @@ impl Context {
             hints.truncate(2 * rows * K);
             hints.extend(rest);
             if d.counted {
-                side.extend(occupied_bitmap(&m));
+                if !late {
+                    side.extend(occupied_bitmap(&m));
+                }
             } else {
                 for &count in hist.iter().flatten().chain(&m) {
                     side.extend_from_slice(&count.to_le_bytes())
@@ -633,7 +663,7 @@ impl Context {
             }
             columns::footprint("qa_prepare", 0);
             let prepared = start.elapsed().as_nanos();
-            let backend = CpuBackend::new(setup.expanded.clone())?;
+            let backend = host_for(batch, &setup)?;
             let polys = layers.iter().flat_map(|a| shared::chunks(&a.words, n)).collect();
             columns::footprint("qa_inputs", 0);
             let group = backend.commit(
@@ -665,10 +695,12 @@ impl Context {
         } else {
             let mut src = &side[..];
             if d.counted {
-                let (bitmap, rest) = src.split_at_checked(B / 8).ok_or("missing quotient support")?;
-                src = rest;
-                for (i, x) in m.iter_mut().enumerate() {
-                    *x = u32::from((bitmap[i / 8] >> (i % 8)) & 1);
+                if !late {
+                    let (bitmap, rest) = src.split_at_checked(B / 8).ok_or("missing quotient support")?;
+                    src = rest;
+                    for (i, x) in m.iter_mut().enumerate() {
+                        *x = u32::from((bitmap[i / 8] >> (i % 8)) & 1);
+                    }
                 }
             } else {
                 for x in hist.iter_mut().flatten().chain(&mut m) {
@@ -709,6 +741,15 @@ impl Context {
             hist,
             m,
             norm,
+            late,
+            joined: late
+                && matches!(
+                    std::env::var("AKITA_QA").as_deref(),
+                    Ok("joined" | "split" | "wide" | "wideall")
+                ),
+            wide: late && matches!(std::env::var("AKITA_QA").as_deref(), Ok("wide" | "wideall")),
+            #[cfg(test)]
+            fault: "",
             addresses,
             side,
             com,
@@ -849,7 +890,7 @@ impl Context {
         ch: &mut impl ProofChannel,
         anchor: &[u8],
         s: &State,
-    ) -> Result<(Vec<E>, Vec<E>, Option<RowCheck>)> {
+    ) -> Result<(Vec<E>, Vec<E>, Option<RowCheck>, Option<Late>)> {
         public_bytes(ch, site(0, 0), anchor)?;
         let timer = Instant::now();
         let t = self.d.t;
@@ -859,11 +900,22 @@ impl Context {
         let mut acc = vec![E::one(); blocks];
         let mut books = vec![];
         let mut tables = vec![];
-        let mut weighted = vec![E::zero(); B];
+        let mut weighted = vec![E::zero(); if prover { B } else { 0 }];
         let mut gap_ns = 0;
         let packed = self.d.format >= Format::Packed;
         if packed {
-            books.resize_with(BODY, || Book::new(t));
+            let style = std::env::var("AKITA_QA_READER");
+            let reader = match style.as_deref() {
+                _ if prover => None,
+                Ok("terminal") => Some(false),
+                Ok("compare") => Some(true),
+                Ok("fold") | Err(std::env::VarError::NotPresent) => None,
+                _ => return Err("unknown QA reader".into()),
+            };
+            books.resize_with(BODY, || match reader {
+                Some(check) => Book::terminal(t, check),
+                None => Book::new(t),
+            });
             tables.resize_with(BODY, || Weighted::new(t));
             gap_ns = self.packed_ranges(ch, &roots, &mut acc, &mut books, &mut tables)?;
             for (j, l) in self.layers.iter().enumerate() {
@@ -972,35 +1024,71 @@ impl Context {
             }
             None
         };
-        for i in 0..blocks {
-            if self.d.counted {
-                let n = (BODY / blocks) * (200 * t * D + 8 * t * t) + if i == 0 { 12 * K * t } else { 0 };
-                let check = CountRead::reduce(
-                    ch,
-                    9700 + 32 * i as u32,
-                    &self.hist[i],
-                    false,
-                    n,
-                    roots[i],
-                    acc[i],
-                    prover,
-                )?;
-                pending.as_mut().ok_or("counted range needs state")?.counts.push(check);
-            } else if acc[i] != eval_hist(&self.hist[i], roots[i]) {
-                return Err("qa scalar range product".into());
+        let total = |i: usize| (BODY / blocks) * (200 * t * D + 8 * t * t) + if i == 0 { 12 * K * t } else { 0 };
+        if self.joined && blocks == 4 {
+            let totals = (0..blocks).map(total).collect::<Vec<_>>();
+            pending.as_mut().ok_or("joined range needs state")?.counts =
+                CountRead::together(ch, &self.hist, &totals, &roots, &acc, prover)?;
+        } else {
+            for i in 0..blocks {
+                if self.d.counted {
+                    let n = total(i);
+                    let check = CountRead::reduce(
+                        ch,
+                        9700 + 32 * i as u32,
+                        &self.hist[i],
+                        false,
+                        n,
+                        roots[i],
+                        acc[i],
+                        prover,
+                    )?;
+                    pending.as_mut().ok_or("counted range needs state")?.counts.push(check);
+                } else if acc[i] != eval_hist(&self.hist[i], roots[i]) {
+                    return Err("qa scalar range product".into());
+                }
             }
         }
         columns::footprint("qa_ranges", 0);
         let ranges = timer.elapsed().as_nanos();
-        let occupied: Vec<usize> = (0..B).filter(|&i| self.m[i] != 0).collect();
-        let mut send: Vec<_> = occupied.iter().map(|&u| weighted[u]).collect();
-        exchange_extension_group::<F, E, _>(ch, site(6000, 0), &mut send)?;
-        let z: E = ext_challenge(ch, site(6000, 1))?;
-        let mut want = E::zero();
-        for (&u, &c) in occupied.iter().zip(&send) {
-            books[0].goal -= el(self.d.exp[u >> 4]) * c;
-            want += c * (z - el(u as i64)).inverse().ok_or("qa lookup pole")?;
-        }
+        let (z, want, bins, late) = if self.late {
+            #[cfg(test)]
+            if self.fault == "residue" {
+                weighted[0] += E::one();
+                weighted[1] -= E::one();
+            }
+            let (w, shift, z, value, root) = self.table_side(ch, &weighted)?;
+            books[0].goal -= value;
+            // F0950. The correction for maxima and E were fixed before
+            // this shift. Only the folded fraction leaves receive it.
+            for t in &mut tables {
+                t.add_shift(shift);
+            }
+            (
+                z,
+                root,
+                if prover {
+                    self.m.iter().filter(|&&v| v > 0).count()
+                } else {
+                    0
+                },
+                Some(w),
+            )
+        } else {
+            let occupied: Vec<usize> = (0..B).filter(|&i| self.m[i] != 0).collect();
+            let mut send: Vec<_> = occupied
+                .iter()
+                .map(|&u| if prover { weighted[u] } else { E::zero() })
+                .collect();
+            exchange_extension_group::<F, E, _>(ch, site(6000, 0), &mut send)?;
+            let z: E = ext_challenge(ch, site(6000, 1))?;
+            let mut want = E::zero();
+            for (&u, &c) in occupied.iter().zip(&send) {
+                books[0].goal -= el(self.d.exp[u >> 4]) * c;
+                want += c * (z - el(u as i64)).inverse().ok_or("qa lookup pole")?;
+            }
+            (z, Frac(want, E::one()), send.len(), None)
+        };
         let mut product = Frac(E::zero(), E::one());
         let stride = if packed {
             4
@@ -1055,17 +1143,19 @@ impl Context {
                 tables[j].authenticate(&self.layers[j], &mut books[j], &x, leaf, z, [coins[0], coins[1]]);
             }
         }
-        if self.d.counted {
-            let check = CountRead::reduce(ch, 9900, &self.m, true, BODY * 8 * t * t, z, product.1, prover)?;
-            pending
-                .as_mut()
-                .ok_or("counted fractions need state")?
-                .counts
-                .push(check);
-        } else if product.1 != eval_hist(&self.m, z) {
-            return Err("qa weighted lookup".into());
+        if !self.late {
+            if self.d.counted {
+                let check = CountRead::reduce(ch, 9900, &self.m, true, BODY * 8 * t * t, z, product.1, prover)?;
+                pending
+                    .as_mut()
+                    .ok_or("counted fractions need state")?
+                    .counts
+                    .push(check);
+            } else if product.1 != eval_hist(&self.m, z) {
+                return Err("qa weighted lookup".into());
+            }
         }
-        if product.1 == E::zero() || product.0 != product.1 * want {
+        if product.1 == E::zero() || want.1 == E::zero() || product.0 * want.1 != product.1 * want.0 {
             return Err("qa weighted lookup".into());
         }
         columns::footprint("qa_fractions", 0);
@@ -1094,31 +1184,48 @@ impl Context {
             gap_ns,
             lookup - ranges,
             timer.elapsed().as_nanos() - lookup,
-            send.len()
+            bins
         );
-        Ok((point, values, pending))
+        Ok((point, values, pending, late))
     }
-    pub(super) fn prove(mut self, dir: &Path, anchor: &[u8], s: &State) -> Result<(usize, [u8; 32], Option<RowCheck>)> {
+    pub(super) fn prove(
+        mut self,
+        dir: &Path,
+        anchor: &[u8],
+        s: &State,
+        prefix: &mut Openings<Produced>,
+    ) -> Result<(usize, [u8; 32], Option<RowCheck>)> {
         let mut ch = new_prover_channel(self.tag());
-        let (u, values, pending) = self.check(&mut ch, anchor, s)?;
+        let (u, values, pending, late) = self.check(&mut ch, anchor, s)?;
         columns::footprint("qa_reads", 0);
         self.layers.clear();
         let timer = Instant::now();
         let private = self.private.take().ok_or("missing qa witness")?;
         let red = ch.narg_string().to_vec();
-        let proof = open_group(
-            &self.judge,
-            &self.setup,
-            private,
-            None,
-            u,
-            values,
-            &digest(&[self.tag(), anchor, &red]),
-        )?;
+        let proof = if s.batch.is_some() {
+            prefix.push((private.group, (u, values)));
+            if let Some(w) = late {
+                prefix.push((w.source.ok_or("missing late source")?, w.read));
+            }
+            vec![]
+        } else {
+            open_group(
+                &self.judge,
+                &self.setup,
+                private,
+                None,
+                u,
+                values,
+                &digest(&[self.tag(), anchor, &red]),
+                vec![],
+            )?
+        };
         columns::footprint("qa_open", 0);
         fs::write(dir.join("qa"), &self.side)?;
         fs::write(dir.join("qa-products"), &red)?;
-        fs::write(dir.join("qa-opening"), &proof)?;
+        if s.batch.is_none() {
+            fs::write(dir.join("qa-opening"), &proof)?;
+        }
         eprintln!(
             "qa opening {} wire {} {} {}",
             timer.elapsed().as_nanos(),
@@ -1132,23 +1239,38 @@ impl Context {
             pending,
         ))
     }
-    pub(super) fn verify(&self, dir: &Path, anchor: &[u8], s: &State) -> Result<([u8; 32], Option<RowCheck>)> {
+    pub(super) fn verify(
+        &self,
+        dir: &Path,
+        anchor: &[u8],
+        s: &State,
+        prefix: &mut Openings<Vec<u8>>,
+    ) -> Result<([u8; 32], Option<RowCheck>)> {
         let red = bounded(&dir.join("qa-products"), 1 << 24)?;
-        let proof = bounded(&dir.join("qa-opening"), 1 << 22)?;
         let mut ch = new_verifier_channel(self.tag(), &red);
-        let (u, values, pending) = self.check(&mut ch, anchor, s)?;
+        let (u, values, pending, late) = self.check(&mut ch, anchor, s)?;
         ch.check_eof()?;
-        verify_group(
-            &self.judge,
-            &self.setup,
-            &self.com,
-            None,
-            u,
-            values,
-            &digest(&[self.tag(), anchor, &red]),
-            &proof,
-        )?;
-        eprintln!("verified 448 attention heads at one Akita point");
+        if s.batch.is_some() {
+            omitted(dir, "qa-opening")?;
+            prefix.push((self.com.clone(), (u, values)));
+            if let Some(w) = late {
+                prefix.push((w.com, w.read));
+            }
+        } else {
+            let proof = bounded(&dir.join("qa-opening"), 1 << 22)?;
+            verify_group(
+                &self.judge,
+                &self.setup,
+                &self.com,
+                None,
+                u,
+                values,
+                &digest(&[self.tag(), anchor, &red]),
+                &proof,
+                vec![],
+            )?;
+            eprintln!("verified 448 attention heads at one Akita point");
+        }
         Ok((digest(&[self.tag(), anchor, &red]), pending))
     }
 }
@@ -1163,8 +1285,17 @@ fn inconsistent_reads() -> Result<()> {
     let model = fs::read("model")?;
     let mut hints = fs::read("hints")?;
     let dir = Path::new(".");
-    let mut s = State::begin(Mode::Six, &model, &fs::read("request")?, &mut hints, dir, false, None)?
-        .ok_or("need AKITA_STATE=1")?;
+    let mut s = State::begin(
+        Mode::Six,
+        &model,
+        &fs::read("request")?,
+        &mut hints,
+        dir,
+        false,
+        None,
+        None,
+    )?
+    .ok_or("need AKITA_STATE=1")?;
     assert!(s.rows == 54 && s.table.is_none());
     let format = if std::env::var_os("AKITA_TEST_GROUPED").is_some() {
         Format::Grouped
@@ -1173,7 +1304,7 @@ fn inconsistent_reads() -> Result<()> {
     } else {
         Format::Interval
     };
-    let mut q = Context::begin(&model, &mut hints, s.rows, 64, dir, true, format, None, &[])?;
+    let mut q = Context::begin(&model, &mut hints, s.rows, 64, dir, true, format, None, &[], None)?;
     let mut ch = new_prover_channel(b"p54/test/qa-reads");
     public_bytes(&mut ch, site(0, 0), &q.side)?;
     let v = ext_challenges::<E, _>(&mut ch, site(0, 1), N_OPS + 26)?;
@@ -1231,6 +1362,13 @@ fn inconsistent_reads() -> Result<()> {
 #[ignore = "run alone with p54 raw hints and the matching rows, selected, counts, slots, packed or reciprocals catalog"]
 fn row_coupling() -> Result<()> {
     columns::pick(false, "")?;
+    let batch = if std::env::var("AKITA_QA").as_deref() == Ok("late") {
+        let cat = TrustedScheduleCatalog::<Signed<3>>::from_artifact_bytes(&fs::read("joint.akita")?, CHUNKS)?;
+        let row = cat.rows().next().ok_or("missing test schedule")?;
+        Batch::load(true, row.profiles())?
+    } else {
+        None
+    };
     let mut hints = fs::read("hints")?;
     let mut s = State::begin(
         Mode::Six,
@@ -1240,6 +1378,7 @@ fn row_coupling() -> Result<()> {
         Path::new("."),
         true,
         None,
+        batch.as_ref(),
     )?
     .ok_or("need states")?;
     assert!(s.norm_rows && s.linked() && s.rows == 54);
@@ -1262,12 +1401,28 @@ fn row_coupling() -> Result<()> {
     let check = |s: &State, q: &Context, name: &str| -> Result<()> {
         let anchor = digest(&[name.as_bytes(), &s.side, &q.side]);
         let mut a = new_prover_channel(q.tag());
-        let (_, _, rows) = q.check(&mut a, &anchor, s)?;
+        let (_, _, rows, _) = q.check(&mut a, &anchor, s)?;
         let bound = digest(&[q.tag(), &anchor, a.narg_string()]);
         s.check(&mut new_prover_channel(s.tag()), &bound, rows)?;
         Ok(())
     };
     check(&s, &q, "control")?;
+    if s.late {
+        // The first two bins have identical e. Recommit the incorrect
+        // table, generate a fresh proof and retain the correct key side.
+        q.fault = "residue";
+        let wrong = check(&s, &q, "same exponential").unwrap_err().to_string();
+        assert_eq!(wrong, "qa weighted lookup");
+        eprintln!("wrong weights with same exponential rejected by {wrong}");
+        q.fault = "";
+        let first = q.m.iter().position(|&v| v > 0).unwrap();
+        q.m[first] -= 1;
+        q.m[(first + 1) % B] += 1;
+        let wrong = check(&s, &q, "same total").unwrap_err().to_string();
+        assert_eq!(wrong, "qa weighted lookup");
+        eprintln!("wrong counts with same total rejected by {wrong}");
+        return Ok(());
+    }
     if s.reciprocals {
         // The correction histogram and all earlier range products are
         // identical after this change to the auxiliary scale alone.
@@ -1333,7 +1488,7 @@ fn row_coupling() -> Result<()> {
             w.swap(i, z);
             let anchor = digest(&[case.as_bytes(), &s.side, &q.side]);
             let mut a = new_prover_channel(q.tag());
-            let (_, _, rows) = q.check(&mut a, &anchor, &s)?;
+            let (_, _, rows, _) = q.check(&mut a, &anchor, &s)?;
             let bound = digest(&[q.tag(), &anchor, a.narg_string()]);
             let err = s
                 .check(&mut new_prover_channel(s.tag()), &bound, rows)
@@ -1355,7 +1510,7 @@ fn row_coupling() -> Result<()> {
             }
             let anchor = digest(&[what.as_bytes(), &s.side, &q.side]);
             let mut a = new_prover_channel(q.tag());
-            let (_, _, rows) = q.check(&mut a, &anchor, s)?;
+            let (_, _, rows, _) = q.check(&mut a, &anchor, s)?;
             let bound = digest(&[q.tag(), &anchor, a.narg_string()]);
             let err = s
                 .check(&mut new_prover_channel(s.tag()), &bound, rows)
@@ -1378,7 +1533,7 @@ fn row_coupling() -> Result<()> {
         // while leaving the original weighted claims in place.
         let anchor = digest(&[b"test/hidden-count-support", &s.side, &q.side]);
         let mut a = new_prover_channel(q.tag());
-        let (_, _, mut rows) = q.check(&mut a, &anchor, &s)?;
+        let (_, _, mut rows, _) = q.check(&mut a, &anchor, &s)?;
         let bound = digest(&[q.tag(), &anchor, a.narg_string()]);
         let support = &mut rows.as_mut().unwrap().counts.last_mut().unwrap().support;
         let i = q.m.iter().position(|&x| x > 1).unwrap();

@@ -18,25 +18,36 @@ def sha(file):
 
 
 def verify(exe, directory, row, name):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_")}
-    env.update(AKITA_QA=name if name in ("interval","weighted","linked","grouped","rows","selected","counts","slots","packed","reciprocals") else "1",
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_") or k in ("AKITA_PUBLIC_SETUP","AKITA_QA_READER","AKITA_DIGIT_READER","AKITA_PAGES")}
+    env.update(AKITA_QA=name if name in ("interval","weighted","linked","grouped","rows","selected","counts","slots","packed","reciprocals","batched","single","late","lateall","joined","split","wide","wideall") else "1",
                AKITA_STATE="1", AKITA_ATTN="host", AKITA_BASIS="shared",
                AKITA_PANELS=row["panel"], RAYON_NUM_THREADS="4", RUST_MIN_STACK="67108864")
     n = {"54": 16, "216": 18}.get(row["panel"], 20)
     fixed = ["model", "registered", "joint.akita", f"state-{n}.akita", f"qa-{n-1}.akita"]
-    supplied = [*fixed, "request", *FILES]
+    files = list(FILES)
+    if name in ("batched", "single", "late","lateall","joined","split","wide","wideall"):
+        env["AKITA_CHECK_ORDER"]="1"
+        fixed.pop()
+        files.remove("qa-opening")
+    if name in ("single","lateall","joined","wideall"):
+        files.remove("opening")
+    supplied = [*fixed, "request", *files]
     assert sorted(supplied) == sorted(f.name for f in directory.iterdir())
     assert all(f.is_file() and not f.is_symlink() for f in directory.iterdir())
-    for f in ["request", *FILES]:
+    for f in ["request", *files]:
         assert sha(directory / f) == row[f + "_sha256"], (directory, f)
-    assert sum((directory / f).stat().st_size for f in FILES) == int(row["packet_B"])
+    assert sum((directory / f).stat().st_size for f in files) == int(row["packet_B"])
     result = subprocess.run([exe, "verify", "six", "request"], env=env, cwd=directory,
                             capture_output=True, text=True)
     assert result.returncode == 0, (directory, result.stderr[-1000:])
     assert f"accepted {row['R']} greedy prediction(s), 28 layers, 151936 candidates each" in result.stdout
     assert "verified 448 attention heads" in result.stderr and "verified 57 normalized" in result.stderr
+    if "AKITA_CHECK_ORDER" in env:
+        groups = {"batched":3, "single":5, "late":4, "lateall":6,"joined":6, "split":4, "wide":4, "wideall":6}[name]
+        assert f"rejected point, evaluation and order for each of {groups} groups" in result.stderr
+        print("checked point, value and order for",groups,"groups", flush=True)
     print(name, row["case"], row["T"], row["R"], "accepted", flush=True)
-    return [name, row["case"], row["T"], row["R"], "accepted", *[sha(directory / f) for f in fixed]]
+    return [name, row["case"], row["T"], row["R"], "accepted", *[sha(directory / f) for f in fixed], *([] if len(fixed)==5 else [""])]
 
 
 def main():

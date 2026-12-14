@@ -20,7 +20,14 @@ stream = sys.argv[1:2] == ["--stream"]
 paired = "--six" in sys.argv[4:]
 compressed = paired or "--mlp" in sys.argv[4:]
 chat = stream or compressed or "--chat" in sys.argv[6:]
-limit = 32 if chat else 8
+bound = int(sys.argv[sys.argv.index("--panels")+1]) if "--panels" in sys.argv[4:] else 0
+if bound and (not paired or not stream or bound not in (54, 216, 1024)):
+    raise ValueError("panels require --stream, --six and a registered row capacity")
+limit = (bound-1).bit_length() if bound else 0
+limit = (1 << limit) if bound else (32 if chat else 8)
+reply_cap = {54: 24, 216: 96, 1024:128}.get(bound,12)
+panels = (bound+26)//27 if bound else 1
+lower = (28*42*bound + 149*9*reply_cap + 16383)//16384 if bound else 3
 if stream:
     work, request_path = map(Path, sys.argv[2:4])
     output = sys.stdout.buffer
@@ -49,7 +56,7 @@ T = P + R - 1
 if chat:
     if ids[-1] != 151645 or 151645 in ids[P:-1]:
         raise ValueError("expected the first generated stop at the end")
-    fits = T <= 30 and R <= 12
+    fits = T <= (bound or (27 if compressed else 30)) and R <= reply_cap
 else:
     fits = T <= 8 and L * T * 54 + R * 149 * 9 <= 2**14
 if P < 1 or R < 1 or not fits:
@@ -241,6 +248,11 @@ else:
     save("model", b"".join(constants))
 
 
+profile = stream and bound and "--attention-counts" in sys.argv[4:]
+if profile:
+    print("attention,layer,head,terms,live,qabs,kabs,vabs,score_bound,narrow_queries,den_max,narrow_av")
+
+
 def forward(ids, consume, cache=None, offset=0):
     hidden = vocab[ids].astype(np.int64)
     n = len(ids)
@@ -263,7 +275,15 @@ def forward(ids, consume, cache=None, offset=0):
             peak = np.where(mask, sc, -(2**62)).max(axis=1, keepdims=True)
             wt = np.where(mask, exp[((peak - sc) >> 20).clip(0, 4095)], 0)
             den = wt.sum(axis=1, keepdims=True)
-            num = wt @ v[:, h // 2]
+            if profile and cache is None:
+                qa = abs(q[:, h])
+                ka = abs(k[:, h // 2]).max(axis=0)
+                vmax = abs(v[:, h // 2]).max()
+                cap = (qa.max(axis=0) * ka).sum()
+                safe = ((qa * ka).sum(axis=1) < 2**31).sum()
+                print("attention", l, h, mask.sum(), (wt != 0).sum(), qa.max(), ka.max(), vmax,
+                      cap, safe, den.max(), (vmax * den < 2**31).sum(), sep=",", flush=True)
+            num = matrix(wt, v[:, h // 2].T) if bound else wt @ v[:, h // 2]
             assert den.min() > 0
             att[:, h] = (2 * num + den) // (2 * den)
         o = matrix(att.reshape(n, -1), m[3])
@@ -321,7 +341,28 @@ def encode(a):
     return bytes(out)
 
 
-reference = [[] for _ in range(L)]
+reference = [[hashlib.sha256(),hashlib.sha256()] if bound else [] for _ in range(L)]
+
+
+def retain(l, a, h):
+    if not bound:
+        reference[l].append((a, h))
+    else:
+        for digest, x in zip(reference[l], (a, h)):
+            digest.update(np.ascontiguousarray(x, "<i8"))
+
+
+def compare(l, a, h):
+    if bound:
+        for digest, x in zip(reference[l], (a, h)):
+            assert hashlib.sha256(np.ascontiguousarray(x, "<i8")).digest() == digest.digest()
+    else:
+        left, right = zip(*reference[l])
+        assert np.array_equal(a, np.vstack(left)) and np.array_equal(h, np.vstack(right))
+    reference[l].clear()
+
+
+
 outputs = []
 if control:
     # Ordinary autoregressive decoding. No response tokens are supplied here.
@@ -330,7 +371,7 @@ if control:
     cache = [None] * L
     for r in range(R):
         off = 0 if not r else len(ids) - 1
-        hidden = forward(ids[off:], lambda l, a, h: reference[l].append((a, h)), cache, off)
+        hidden = forward(ids[off:], retain, cache, off)
         head = scores(hidden[-1:])[0]
         y = rounded(head, 10)
         best = int(np.argmax(y))
@@ -355,8 +396,8 @@ if control:
 if not stream:
     save("request", struct.pack("<II", P, R) + pack(np.array(ids), "u4"))
 
-tables = GateTables(T, silu, paired) if compressed else None
-total = 6 if paired else 7 if compressed else 4 if chat else 1
+gates = [GateTables(max(1, min(27, T-27*j)), silu, paired) for j in range(panels)] if compressed else []
+total = lower + 3 * panels if paired else 7 if compressed else 4 if chat else 1
 with (
     io.BytesIO() if stream else (work / "hints").open("wb") as hints,
     io.BytesIO() if stream else (work / "digits.i8").open("wb") as witness,
@@ -413,19 +454,20 @@ with (
 
     def emit(l, a, hidden):
         if control:
-            left, right = zip(*reference[l])
-            assert np.array_equal(a, np.vstack(left)) and np.array_equal(hidden, np.vstack(right))
-            reference[l].clear()
-        if tables is not None:
-            tables.emit(l, a)
+            compare(l, a, hidden)
+        for j, table in enumerate(gates):
+            if 27*j < T:
+                table.emit(l, a[27*j:27*j+27])
         tops = [] if paired else None
         for c, row in enumerate(np.split(a, 12, axis=1)):
             shift = 16 if 5 <= c <= 7 else 10
-            if tables is None or c < 5 or c == 11:
+            if not gates or c < 5 or c == 11:
                 hints.write(encode(rounded(row, shift)))
             send_low(digits(row, shift, tops))
             if paired and c % 2:
-                tables.tops(l, c // 2, *tops)
+                for j, table in enumerate(gates):
+                    if 27*j < T:
+                        table.tops(l, c // 2, *(x[27*j:27*j+27] for x in tops))
                 tops.clear()
         print("layer", l, "hidden", hidden.min(), hidden.max(), sha(pack(hidden, "i4")), flush=True)
         if chat and not paired and l in (9, 19, 27):
@@ -474,17 +516,18 @@ with (
     live = (L * T * 54 + R * 149 * 9) * WIDTH
     if paired:
         live = (L * T * 42 + R * 149 * 9) * WIDTH
-        assert (completed << 24) + witness.tell() - base == live and live < 3 << 24
-        for i in range(completed, 3):
+        assert (completed << 24) + witness.tell() - base == live and live <= lower << 24
+        for i in range(completed, lower):
             send_chunk(i + 1)
     else:
         assert witness.tell() - base == (149 * R * 9 * WIDTH if chat else live)
         send_chunk(4 if chat else 1)
-    if tables is not None:
-        for t, table in enumerate(tables.data):
-            witness.write(table.tobytes())
-            send_chunk(total - 2 + t)
-        live += 28 * T * 3072 * tables.lanes
+    if gates:
+        for j, panel in enumerate(gates):
+            for t, table in enumerate(panel.data):
+                witness.write(table.tobytes())
+                send_chunk(total - 3 * (panels-j) + 1 + t)
+        live += 28 * T * 3072 * gates[0].lanes
     if stream:
         output.write(hints.getbuffer())
         output.flush()

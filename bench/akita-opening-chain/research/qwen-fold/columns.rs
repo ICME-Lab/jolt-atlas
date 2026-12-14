@@ -114,6 +114,24 @@ fn plan_range<C: CommitmentConfig>(
     })
 }
 
+fn panels() -> Result<()> {
+    let w = plan::<W>(NW, vec![])?;
+    let fixed = PrecommittedProducer::try_new(w.profile, W::committed_source_contract()?)?;
+    println!("positions,responses,d,h,groups,z,e,t,overhead,root,recursive_steps,recursive_outputs,partial_ext,setup_est,all_commitment_bytes,proof_est,catalog_bytes,shapes");
+    for (t, r) in [(27usize, 12usize), (54, 24), (216, 96), (1024, 128)] {
+        let d = (28 * 42 * t + 149 * 9 * r).div_ceil(16384);
+        let h = 3 * t.div_ceil(27);
+        match plan::<Cfg>(d + h, vec![fixed]) {
+            Ok(q) => {
+                fs::write(format!("panels-{t}.akita"), q.bytes)?;
+                println!("{t},{r},{d},{h},{}", q.costs);
+            }
+            Err(e) => eprintln!("unavailable {t} {e}"),
+        }
+    }
+    Ok(())
+}
+
 fn producers() -> Result<()> {
     use akita_params::sis::{rounded_up_collision_inf_norm, SisMatrixRole};
     let policy = policy_of::<Cfg>(CHUNKS);
@@ -285,6 +303,68 @@ const PIN: &str = "8ca46bb4becbfc8f6c2acf6171857db4d47e4008f5dabd6ee77e995600446
 
 // Chosen once at CLI dispatch. The verifier accepts only one exact
 // registration for this policy, including the joint catalog bytes.
+
+// A panel contains 27 token rows across all 28 layers. Only the
+// gate certificates are partitioned. Positions and W remain global.
+#[derive(Clone, Copy)]
+pub(super) struct Layout {
+    pub(super) positions: usize,
+    pub(super) replies: usize,
+    pub(super) d: usize,
+    pub(super) panels: usize,
+}
+impl Layout {
+    pub(super) fn width(self) -> usize {
+        self.d + 3 * self.panels
+    }
+    pub(super) fn long(self) -> bool {
+        self.panels > 1
+    }
+}
+static LAYOUT: std::sync::OnceLock<Layout> = std::sync::OnceLock::new();
+pub(super) fn layout() -> Layout {
+    LAYOUT.get().copied().unwrap_or(Layout {
+        positions: 27,
+        replies: 12,
+        d: 3,
+        panels: 1,
+    })
+}
+pub(super) fn long() -> bool {
+    layout().long()
+}
+
+fn select_panel(cap: &str) -> Result<&'static str> {
+    let (positions, replies, key) = match cap {
+        "54" => (
+            54usize,
+            24usize,
+            "d396fc2582ace417778cacaba739acd0da1f34d056ae86223f6ed0a7079e27d6",
+        ),
+        "216" => (
+            216usize,
+            96usize,
+            "cca897a879aed8d890525923b8d23de5789f395458925a964a5dd5d64ceda68d",
+        ),
+        "1024" => (
+            1024usize,
+            128usize,
+            "a81f420a1de211092a301923d5e258896391244392e0cd75a74bd5d9c0e5c901",
+        ),
+        _ => return Err("unknown AKITA_PANELS".into()),
+    };
+    let d = (28 * 42 * positions + 149 * 9 * replies).div_ceil(16384);
+    LAYOUT
+        .set(Layout {
+            positions,
+            replies,
+            d,
+            panels: positions.div_ceil(27),
+        })
+        .map_err(|_| "duplicate panel configuration")?;
+    Ok(key)
+}
+
 static RANGE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
 
 pub(super) fn source_bits() -> u32 {
@@ -301,6 +381,12 @@ pub(super) fn pick(pair: bool, default: &'static str) -> Result<&'static str> {
         _ => return Err("invalid AKITA_OPENING".into()),
     };
     RANGE.set((lo, hi)).map_err(|_| "duplicate opening policy")?;
+    if let Some(raw) = std::env::var_os("AKITA_PANELS") {
+        if pair || (lo, hi) != (3, 3) {
+            return Err("panels require six with the default opening".into());
+        }
+        return select_panel(raw.to_str().ok_or("invalid AKITA_PANELS")?);
+    }
     Ok(match (lo, hi, pair) {
         (3, 3, _) => default,
         (3, 5, false) => "11cc8278d227aaf85d83c5a35bd630fa4495f3d11c5c87f147e312b9a4e5d044",
@@ -318,7 +404,7 @@ pub(super) fn pick(pair: bool, default: &'static str) -> Result<&'static str> {
 }
 
 pub(super) fn compact(n: usize) -> bool {
-    matches!(n, SINGLE | TWO | SIX | DUO)
+    matches!(n, SINGLE | TWO | SIX | DUO) || (long() && n == NW + layout().width())
 }
 
 pub(super) fn make(pair: bool, width: usize) -> Result<()> {
@@ -470,6 +556,9 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
     let width = kind.width();
     let total = NW + width;
     let action = std::env::args().nth(1).ok_or("missing action")?;
+    if action == "panels" {
+        return panels();
+    }
     if action == "producers" {
         return producers();
     }
@@ -589,7 +678,17 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             .collect::<Result<Vec<_>>>()?;
         let hints = if stream {
             let mut v = vec![];
-            input.take(64 << 20).read_to_end(&mut v)?;
+            // Two bytes per embedding coordinate, up to six per bridge
+            // coordinate (including the escape), and one i32 per label.
+            let cap = if long() {
+                layout().positions * K * (2 + 6 * 6 * BODY) + 4 * layout().replies
+            } else {
+                64 << 20
+            };
+            input.take((cap + 1) as u64).read_to_end(&mut v)?;
+            if v.len() > cap {
+                return Err("oversized bridge input".into());
+            }
             v
         } else {
             if input.read(&mut [0])? != 0 {

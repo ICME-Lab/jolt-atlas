@@ -80,7 +80,7 @@ template <uint S, uint H, uint W, uint Threads, typename Word, typename Sum, uin
 inline void digit_rows(device const uchar *s0, device const uchar *s1, device const uchar *s2,
                        device const uchar *s3, device const uchar *s4, device const uchar *s5,
                        device const uchar *s6, constant uchar *off, device int2 *dst,
-                       uint terms, uint width, uint tile, uint tid, threadgroup Word *plane) {
+                       uint terms, uint width, uint start, uint tile, uint tid, threadgroup Word *plane) {
     device const uchar *src[7] = {s0,s1,s2,s3,s4,s5,s6};
     constexpr uint pitch = W/2, height = Threads/pitch, count = S/height;
     constexpr uint span = (1u<<24)/(S*Blocks);
@@ -113,7 +113,10 @@ inline void digit_rows(device const uchar *s0, device const uchar *s1, device co
     }
     for (uint j=0; j<count; ++j) {
         uint i = line+j*height;
-        dst[(((x/H)*S+i)*H + x%H)/2] = unpack_digit(total[j]);
+        uint outIndex=(((x/H)*S+i)*H+x%H)/2;
+        int2 part=unpack_digit(total[j]);
+        if (Blocks<16 && start!=0) part+=dst[outIndex];
+        dst[outIndex]=part;
     }
 }
 #define DIGIT(Name, S, H, W, T, Store, Acc, Blocks) \
@@ -121,10 +124,10 @@ kernel void Name(device const uchar *a [[buffer(0)]], device const uchar *b [[bu
                  device const uchar *c [[buffer(2)]], device const uchar *d [[buffer(3)]], \
                  device const uchar *e [[buffer(4)]], device const uchar *f [[buffer(5)]], \
                  device const uchar *g [[buffer(6)]], constant uchar *off [[buffer(7)]], \
-                 device int2 *dst [[buffer(8)]], constant uint &terms [[buffer(9)]], constant uint &width [[buffer(10)]], \
+                 device int2 *dst [[buffer(8)]], constant uint &terms [[buffer(9)]], constant uint &width [[buffer(10)]], constant uint &start [[buffer(11)]], \
                  uint tile [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]]) { \
     threadgroup Store plane[S*W]; \
-    digit_rows<S,H,W,T,Store,Acc,Blocks>(a,b,c,d,e,f,g,off,dst,terms,width,tile,tid,plane); \
+    digit_rows<S,H,W,T,Store,Acc,Blocks>(a,b,c,d,e,f,g,off,dst,terms,width,start,tile,tid,plane); \
 }
 DIGIT(single_one,64,16,16,256,char2,short2,16)
 DIGIT(single_tile,64,16,64,256,char2,short2,16)
@@ -144,3 +147,9 @@ DIGIT(narrow_pair,128,2,64,256,int,int,32)
 DIGIT(wide_one,128,8,8,256,char2,short2,32)
 DIGIT(wide_tile,128,8,64,256,char2,short2,32)
 DIGIT(wide_pair,128,8,64,256,int,int,32)
+DIGIT(panel_one,64,16,16,256,char2,short2,8)
+DIGIT(panel_tile,64,16,64,256,char2,short2,8)
+DIGIT(panel_pair,64,16,64,256,int,int,8)
+DIGIT(long_one,64,16,16,256,char2,short2,4)
+DIGIT(long_tile,64,16,64,256,char2,short2,4)
+DIGIT(long_pair,64,16,64,256,int,int,4)

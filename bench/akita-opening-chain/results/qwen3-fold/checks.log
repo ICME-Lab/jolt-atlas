@@ -437,3 +437,8 @@ six policies, two single and one joint opening each, native sparse responses and
 24 portable single and joint packets accepted, 120 mismatched policies rejected at registration
 108 measured openings for six policies, 32 measured single proofs for application variants, all match same-policy reference bytes
 I122 replay of all width/mode combinations with AKITA_MUTATE=1 passed 20 suites and rejected 3430 changed statements or packets.
+I124 compared 54, 216, 1024 positions to cached decoding, matched both Akita response vectors and every aligned partial, and reproduced all three packets byte for byte.
+Independent portable replay verified all 3, including 24 file digests, with two column swaps and two point changes rejected per case.
+54-position schedule accepted both original shorter cases with byte-identical hints and weight anchor, including unused panels.
+54-position verifier rejected 194 mutations. The fresh control matched, then the prover rejected changes to two low digits, a sign, a top pair and both kinds of unused space.
+I125 attention counts instrumentation preserved all three packed inputs and hints byte for byte.

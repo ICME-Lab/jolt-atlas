@@ -79,7 +79,7 @@ impl Mode {
     }
     fn width(self) -> usize {
         if self.paired() {
-            6
+            columns::layout().width()
         } else {
             7
         }
@@ -463,7 +463,7 @@ struct Check<const L: usize, const C: usize> {
     selector: basis::Selector,
     goal: E,
     tables: Vec<Table>,
-    gate: Option<mlp::Gate<L, C>>,
+    gates: Vec<mlp::Gate<L, C>>,
 }
 struct Table {
     a: Vec<E>,
@@ -495,14 +495,21 @@ fn inputs<const L: usize, const C: usize>(
             | Mode::Six
             | Mode::Duo
     );
+    let layout = columns::layout();
     let count = if kind.paired() {
-        3
+        layout.d
     } else if chat {
         4
     } else {
         1
     };
-    let row_bits = if chat { 5 } else { 3 };
+    let row_bits = if layout.long() {
+        layout.positions.next_power_of_two().ilog2() as usize
+    } else if chat {
+        5
+    } else {
+        3
+    };
     let capacity = 1 << row_bits;
     if model.len() != 267266 + capacity * 128
         || req.len() < 16
@@ -525,12 +532,14 @@ fn inputs<const L: usize, const C: usize>(
     if chat && (ids.last() != Some(&151645) || ids[2 + prompt..ids.len() - 1].contains(&151645)) {
         return Err("first generated stop".into());
     }
-    let fits = if chat {
+    let fits = if kind.paired() {
+        rows <= layout.positions && answer <= layout.replies
+    } else if chat {
         rows <= 30 && answer <= 12
     } else {
         BODY * rows * 54 + answer * HEAD_TILES * 9 <= PLANES
     };
-    if !fits || (compress && rows > 27) || data.len() < rows * K * 2 {
+    if !fits || (compress && rows > layout.positions) || data.len() < rows * K * 2 {
         return Err("witness capacity".into());
     }
     let ids = ids[2..].to_vec();
@@ -557,7 +566,11 @@ fn inputs<const L: usize, const C: usize>(
     let b = sc::equality(&ext_challenges::<E, _>(ch, site(0, 2), row_bits)?);
     let tau = ext_challenges::<E, _>(ch, site(0, 3), VARS)?;
     let key_count = N_OPS + answer + (if first.is_some() { 1 } else { rows }) + count + 1;
-    let all = ext_challenges::<E, _>(ch, site(0, 4), key_count + if compress { 9 * (L + 2) } else { 0 })?;
+    let all = ext_challenges::<E, _>(
+        ch,
+        site(0, 4),
+        key_count + if compress { layout.panels * 9 * (L + 2) } else { 0 },
+    )?;
     let (tags, more) = all.split_at(key_count);
     let a = sc::equality(&r);
     let (sel, h) = if first.is_some() {
@@ -570,7 +583,21 @@ fn inputs<const L: usize, const C: usize>(
     };
     let beta = &tags[tags.len() - count - 1..tags.len() - 1];
     let gamma = tags[tags.len() - 1];
-    let gate = compress.then(|| mlp::Gate::new(rows, &a, &b, &tau, tags, more));
+    let gates = more
+        .chunks_exact(9 * (L + 2))
+        .enumerate()
+        .map(|(j, panel_tags)| {
+            // Never restart b at the beginning of a panel. For unused
+            // panels the zero selector leaves only the gate checks.
+            let start = 27 * j;
+            let used = rows.saturating_sub(start).min(27);
+            if used == 0 {
+                mlp::Gate::new(1, &a, &[E::zero()], &tau, tags, panel_tags)
+            } else {
+                mlp::Gate::new(used, &a, &b[start..start + used], &tau, tags, panel_tags)
+            }
+        })
+        .collect();
     let tag = tags[N_OPS + answer];
     let mut goal = if let Some(f) = &first {
         tag * f.claim
@@ -758,7 +785,7 @@ fn inputs<const L: usize, const C: usize>(
             selector,
             goal,
             tables,
-            gate,
+            gates,
         },
         r,
     ))
@@ -1485,8 +1512,13 @@ fn reduce_layout<const L: usize, const C: usize>(
             );
         }
         clock.step("prefix_d", 0);
-        if let (Some(gate), Some(raw)) = (&mut z.gate, aux) {
-            gate.prepare(raw, &z.tables[0].tau, &mut prefix.mass)?
+        if let Some(raw) = aux {
+            if raw.len() != z.gates.len() * 3 {
+                return Err("panel input count".into());
+            }
+            for (gate, cells) in z.gates.iter_mut().zip(raw.as_chunks::<3>().0) {
+                gate.prepare(cells, &z.tables[0].tau, &mut prefix.mass)?
+            }
         }
         if let Some(dir) = std::env::var_os("AKITA_PROBE_DIR") {
             // Offline GPU differential test only, never passed to the verifier.
@@ -1539,9 +1571,11 @@ fn reduce_layout<const L: usize, const C: usize>(
         }
         clock.step("weights", j);
         if j < 18 {
-            if let (Some(gate), Some(raw)) = (&z.gate, aux) {
-                for (a, x) in msg.iter_mut().zip(gate.message(&u, w, raw, &reader)?) {
-                    *a += x
+            if let Some(raw) = aux {
+                for (gate, cells) in z.gates.iter().zip(raw.as_chunks::<3>().0) {
+                    for (a, x) in msg.iter_mut().zip(gate.message(&u, w, cells, &reader)?) {
+                        *a += x
+                    }
                 }
             }
         }
@@ -1577,15 +1611,17 @@ fn reduce_layout<const L: usize, const C: usize>(
             }
         }
         let w = common.as_deref().unwrap_or(&private_w);
-        if let Some(gate) = &mut z.gate {
+        if !z.gates.is_empty() {
             if j < 18 {
-                gate.advance(j, p, aux, &reader)
+                for (i, gate) in z.gates.iter_mut().enumerate() {
+                    gate.advance(j, p, aux.map(|s| &s[3 * i..3 * i + 3]), &reader)
+                }
             }
             if j == 9 {
-                gate.columns(ch, w, &mut xp, &mut goal, compact)?
+                mlp::Gate::columns(&mut z.gates, ch, w, &mut xp, &mut goal, compact)?
             }
             if j == 17 {
-                gate.retire(ch, &mut goal)?
+                mlp::Gate::retire(&mut z.gates, ch, &mut goal)?
             }
         }
         if let Some((_, ds)) = &witness {
@@ -1599,9 +1635,10 @@ fn reduce_layout<const L: usize, const C: usize>(
                         for (i, d) in ds.iter().enumerate() {
                             cache.save(k + i, &u, &d.data)?;
                         }
-                        let gate = z.gate.as_ref().ok_or("missing gate")?;
-                        for i in 0..3 {
-                            cache.save(k + count + i, &u, &gate.partial(i, j + 1))?;
+                        for (panel, gate) in z.gates.iter().enumerate() {
+                            for i in 0..3 {
+                                cache.save(k + count + 3 * panel + i, &u, &gate.partial(i, j + 1))?;
+                            }
                         }
                     }
                 } else {
@@ -1616,7 +1653,7 @@ fn reduce_layout<const L: usize, const C: usize>(
                             for (l, d) in ds.iter().enumerate() {
                                 cache.save(SHARDS + offset + l, &u, &d.data)?;
                             }
-                            let gate = z.gate.as_ref().ok_or("missing gate")?;
+                            let gate = z.gates.first().ok_or("missing gate")?;
                             let last = if kind == Mode::Pair && offset == 0 { 3 } else { 2 };
                             for tile in 0..last {
                                 cache.save(SHARDS + offset + 4 + tile, &u, &gate.partial(tile, 12))?;
@@ -1625,7 +1662,7 @@ fn reduce_layout<const L: usize, const C: usize>(
                         13 if kind != Mode::Pair || offset != 0 => cache.save(
                             SHARDS + offset + 6,
                             &u,
-                            &z.gate.as_ref().ok_or("missing gate")?.partial(2, 13),
+                            &z.gates.first().ok_or("missing gate")?.partial(2, 13),
                         )?,
                         _ => (),
                     }
@@ -1633,7 +1670,7 @@ fn reduce_layout<const L: usize, const C: usize>(
             }
             if j + 1 == reader.depth {
                 let folds = ds.iter().map(|d| d.data.capacity()).sum::<usize>()
-                    + z.gate.as_ref().map_or(0, mlp::Gate::capacity);
+                    + z.gates.iter().map(mlp::Gate::capacity).sum::<usize>();
                 let keys = (count + aux.map_or(0, |a| a.len())) * (1 << (VARS - 3)) * size_of::<Pack>();
                 eprintln!(
                     "digit depth {} packed {} expanded {} lookup {} bytes",
@@ -1736,7 +1773,7 @@ fn reduce_layout<const L: usize, const C: usize>(
     if goal != E::zero() {
         return Err("terminal identity".into());
     }
-    if let Some(gate) = z.gate {
+    for gate in z.gates {
         gate.bind(&u, &mut ends)
     }
     if matches!(kind, Mode::Aligned | Mode::Columns | Mode::Six) {

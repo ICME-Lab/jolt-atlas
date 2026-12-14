@@ -468,3 +468,34 @@ python3 "$here/compare.py" "$gpu" "$tmp/keys" "$tmp/cases" "$tmp/comparison.csv"
 ```
 
 計画は固定した版を使い、成立しない幅は標準エラーに記録する。producers.log の rebuilt 行は先頭2列が登録種別と幅、3列目以降は widths.csv と同じ。実行時にはカタログと登録を指紋に照合する。比較用のディレクトリと元の2件は同じファイルシステムに置く。桁はハードリンクで共有し、新しい証明を書いた後に基準の構成ごとにファイルを照合する。ホスト区間は ms で、最後の GPU 時間は開示区間の中に含まれる。
+
+## 54、216、1,024位置
+
+[公開データと計測結果](../../results/qwen3-fold/panels.csv)。54位置の証明は重みなしで再生できる。第2引数に登録済みの重みの絶対パスを渡すと他の2件の大きな公開中間値も再生成し、元のハッシュを確認する。検証器に渡すディレクトリから重みへのリンクを消してから検証する。実行ファイルも絶対パスを使う。
+
+```sh
+"$here/panels.sh" "$exe"
+PYTHON="$py" AKITA_MUTATE=1 "$here/panels.sh" "$exe" "$tmp/six-jp"
+```
+
+証明を作り直す場合は既存の six の登録、重み、GPU 用の鍵を共用する。py は NumPy と MLX などをインストールした Python。下の ck は Qwen3-0.6B のディレクトリ。モデルの位置回転を拡張し、従来の重みへのハードリンクを作るため six-jp と同じファイルシステムで実行する。研究用の既知の列を使う場合は panels.py の最後にバイナリの request の絶対パスを追加する。
+
+```sh
+mkdir "$tmp/panel-plans"
+(cd "$tmp/panel-plans" && "$exe" panels six >panels.csv)
+export PYTHONPATH="$here/../../../" RAYON_NUM_THREADS=4 RUST_MIN_STACK=67108864
+export AKITA_KEYS="$tmp/keys" AKITA_RESIDENT=1 AKITA_PHASES=1
+export AKITA_WEIGHT_FOLD=short AKITA_DIGIT_FOLD=packed AKITA_PARTIALS=reuse AKITA_BASIS=shared
+export AKITA_LOW=metal AKITA_GATE=metal AKITA_DIGIT_DEPTH=7 AKITA_ROW_SPLIT=7
+ulimit -s 65520
+for t in 54 216 1024; do
+  export AKITA_PANELS="$t"
+  "$py" "$here/panels.py" "$ck" "$tmp/six-jp" "$tmp/p$t" "$t"
+  (cd "$tmp/p$t" && cp "$tmp/panel-plans/panels-$t.akita" joint.akita &&
+    "$py" "$here/trace.py" --stream . request --six --panels "$t" --check >input.bin &&
+    /usr/bin/time -l "$gpu" stream six request <input.bin)
+done
+python3 "$here/panel-changes.py" "$gpu" "$tmp/p54"
+```
+
+AKITA_PANELS は計画の最大位置数。省略時は従来の27位置。許される応答長はそれぞれ24、96、128で、勝者の差の桁数など別の範囲条件も残る。各パネルの上限に合わせて領域を取る。登録済みの各計画とモデルは指紋を固定しており、同じ重みでも別の計画と混ぜられない。

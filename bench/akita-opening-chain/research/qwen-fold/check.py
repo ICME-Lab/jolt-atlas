@@ -1,5 +1,6 @@
 """Replay a valid full-response proof with a single changed file at a time."""
 
+import os
 import struct
 import subprocess
 import sys
@@ -9,7 +10,12 @@ from tempfile import TemporaryDirectory
 exe, source = (Path(p).resolve() for p in sys.argv[1:3])
 paired = sys.argv[3:4] in (["six"], ["duo"])
 bundle = sys.argv[3:4] in (["bundle"], ["duo"])
-nd = 6 if paired else 7
+bound = int(os.environ.get("AKITA_PANELS", 0))
+if bound:
+    assert paired and not bundle
+panels = (bound + 26) // 27 if bound else 1
+low = {54: 6, 216: 24, 1024: 84}[bound] if bound else 3 if paired else 4
+nd = low + 3 * panels
 pair = bundle or sys.argv[3:4] == ["pair"]
 slot = int(sys.argv[4]) if pair else None
 if pair:
@@ -148,21 +154,35 @@ with TemporaryDirectory() as d:
             # matrix values occur after the fourteenth round.
             offset = 16 * (prefix + 18 * 9 + 84 + nw - active)
             lanes = 21 if paired else 19
-            assert len(files["reduction"]) == 16 * (prefix + 24 * 9 + 84 + 9 * lanes + nw + nd - 3)
+            assert len(files["reduction"]) == 16 * (prefix + 24 * 9 + 84 + 9 * lanes * panels + nw + low)
             if paired:
                 for piece in range(9):
                     for lane in (19, 20):
                         flip(f"packed pair {piece} {lane}", "reduction", offset + 16 * (piece * lanes + lane))
-            for k in range(3):
+            for k in range(3 * panels):
                 if not compact:
                     flip(f"gate table {k}", "bits", base + (4 + k) * 256)
                 flip(f"gate value {k}", "reduction", offset + 16 * 3 * lanes * k)
             for j in [0, 40, 83]:
                 flip(f"down partial {j}", "reduction", 16 * (prefix + 10 * 9 + j))
-        for j in range(1, 3 if paired else 4):
+        for j in range(1, low):
             if not compact:
                 flip(f"additional commitment {j}", "bits", base + j * 256)
             flip(f"additional terminal {j}", "reduction", -16 * (j + 1))
+    if bound:
+        for j in range(27, p + r - 1, 27):
+            flip(f"embedding at panel boundary {j}", "hints", j * 2048)
+            flip(f"Q at panel boundary {j}", "hints", (p + r - 1 + j) * 2048)
+        for panel in range(1, panels):
+            start = offset + 16 * panel * 9 * lanes
+            for lane in (19, 20):
+                flip(f"panel {panel} final packed pair {lane}", "reduction", start + 16 * (8 * lanes + lane))
+        reject(
+            "extra end",
+            "request",
+            struct.pack("<II", p, r + 1) + files["request"][8:] + struct.pack("<I", 151645),
+        )
+        flip("last rotation", "model", 28 * 9216 + 4096 + 128 * (1 << (bound - 1).bit_length()) - 1)
     reject("negative ID", "request", files["request"][:-4] + b"\xff" * 4)
     for name, key, k in [
         ("schedule", schedule, 0),

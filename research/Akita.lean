@@ -62,3 +62,4 @@ import Akita.OpeningBasis
 import Akita.WideResponse
 import Akita.Panels
 import Akita.PanelFold
+import Akita.ExactAttention

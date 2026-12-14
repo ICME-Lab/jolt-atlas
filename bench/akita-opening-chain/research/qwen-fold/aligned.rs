@@ -18,6 +18,9 @@ mod sparse;
 type R<T> = Result<T, AkitaError>;
 type Part = SubringCoefficientPackingPartials<F>;
 fn tail(i: usize, groups: usize) -> usize {
+    if columns::long() {
+        return if i < columns::NW { 7 } else { 6 };
+    }
     if matches!(groups, columns::TWO | columns::DUO)
         || (groups == columns::SIX && columns::source_bits() > 3)
         || (matches!(groups, columns::SINGLE | columns::SIX) && i < columns::NW)
@@ -30,6 +33,16 @@ fn tail(i: usize, groups: usize) -> usize {
 
 // (packing bits, position bits). The last geometry depends on the catalog.
 fn split(i: usize, groups: usize) -> (usize, usize) {
+    if columns::long() && i >= columns::NW {
+        return (
+            4,
+            if columns::layout().positions == 1024 {
+                12
+            } else {
+                11
+            },
+        );
+    }
     if columns::compact(groups) {
         if i >= columns::NW && matches!(groups, columns::SIX | columns::DUO) {
             match (groups == columns::SIX, i < columns::SIX, columns::source_bits()) {
@@ -99,12 +112,19 @@ pub(super) fn digit(i: usize, groups: usize, slab: Arc<Slab>) -> super::Result<S
     } else {
         SHARDS
     };
-    let (width, active) = if matches!(groups, columns::SIX | columns::DUO) {
+    let (width, active) = if columns::long() {
+        (columns::layout().width(), 63)
+    } else if matches!(groups, columns::SIX | columns::DUO) {
         (6, 63)
     } else {
         (7, 57)
     };
-    if (i - nw) % width >= width - 3
+    let low = if columns::long() {
+        columns::layout().d
+    } else {
+        width - 3
+    };
+    if (i - nw) % width >= low
         && slab[active * (1 << 15)..]
             .iter()
             .any(|p| p.words() != [4 * 585; 2])
@@ -167,7 +187,7 @@ impl Cache {
         #[cfg(feature = "metal")]
         let packed = sparse::State::new(
             resident.is_some() && columns::compact(groups),
-            if matches!(groups, columns::TWO | columns::DUO) {
+            if !columns::long() && matches!(groups, columns::TWO | columns::DUO) {
                 3
             } else {
                 1

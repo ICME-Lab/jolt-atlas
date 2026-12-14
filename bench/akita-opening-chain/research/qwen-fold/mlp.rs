@@ -434,7 +434,7 @@ impl<const L: usize, const C: usize> Gate<L, C> {
     // Replace the W_down value in the gate equation and add a fresh
     // check on that same value to the next four weight rounds.
     pub(super) fn columns(
-        &mut self,
+        gates: &mut [Self],
         ch: &mut impl ProofChannel,
         w: &[E],
         xp: &mut [E],
@@ -451,17 +451,20 @@ impl<const L: usize, const C: usize> Gate<L, C> {
         for (i, x) in rho.into_iter().enumerate() {
             xp[index(i)] = x
         }
-        for piece in &mut self.pieces {
-            for (i, c) in piece.coeff.iter_mut().enumerate() {
-                let l = (piece.block * LINES + i) / self.rows;
-                c[0] *= self.a[0];
-                c[1] *= self.a[0];
-                c[3] *= self.eq[0];
-                if l < BODY {
-                    c[2] *= claimed[3 * l + piece.tile]
-                }
-                for x in &mut c[4..] {
-                    *x *= self.a[0];
+        // All panels depend on the same 84 values. Bind them once.
+        for gate in gates {
+            for piece in &mut gate.pieces {
+                for (i, c) in piece.coeff.iter_mut().enumerate() {
+                    let l = (piece.block * LINES + i) / gate.rows;
+                    c[0] *= gate.a[0];
+                    c[1] *= gate.a[0];
+                    c[3] *= gate.eq[0];
+                    if l < BODY {
+                        c[2] *= claimed[3 * l + piece.tile]
+                    }
+                    for x in &mut c[4..] {
+                        *x *= gate.a[0];
+                    }
                 }
             }
         }
@@ -469,15 +472,18 @@ impl<const L: usize, const C: usize> Gate<L, C> {
     }
 
     // Bind the active lanes in each table before the six remaining coordinates.
-    pub(super) fn retire(&mut self, ch: &mut impl ProofChannel, goal: &mut E) -> Result<()> {
-        self.claims = self
-            .pieces
+    pub(super) fn retire(gates: &mut [Self], ch: &mut impl ProofChannel, goal: &mut E) -> Result<()> {
+        let mut claims: Vec<E> = gates
             .iter()
+            .flat_map(|g| &g.pieces)
             .flat_map(|p| p.data.first().copied().unwrap_or([E::zero(); L]))
             .collect();
-        exchange_extension_group::<F, E, _>(ch, site(3, 2), &mut self.claims)?;
-        for (piece, values) in self.pieces.drain(..).zip(self.claims.as_chunks::<L>().0) {
-            *goal -= evaluate(values, piece.coeff[0], &piece.tag, &self.inv, &ALL[..L]);
+        exchange_extension_group::<F, E, _>(ch, site(3, 2), &mut claims)?;
+        for (gate, claim) in gates.iter_mut().zip(claims.chunks_exact(9 * L)) {
+            gate.claims = claim.to_vec();
+            for (piece, values) in gate.pieces.drain(..).zip(claim.as_chunks::<L>().0) {
+                *goal -= evaluate(values, piece.coeff[0], &piece.tag, &gate.inv, &ALL[..L]);
+            }
         }
         Ok(())
     }

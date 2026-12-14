@@ -71,7 +71,9 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [新しい登録と開示](../research/intents/I122-new-registration.md)で生じる配置の変更を検証する。証明生成、単独の検証、共同の両側の検証と測定で比較する。
 
 - [x] [位置の重みとゲートの分割](../research/intents/I123-panels.md)が全体の等式を保つ条件、境界をまたぐ相殺の反例と表の必要数を示す。
-- [ ] [長い因果列](../research/intents/I124-prefill.md)で位置と重みの共有を保ち、実モデルの全層と複数出力を独立に検証する。実測とサイズからの推定を分ける。
+- [x] [長い因果列](../research/intents/I124-prefill.md)で位置と重みの共有を保ち、実モデルの全層と複数出力を独立に検証する。実測とサイズからの推定を分ける。
+
+- [ ] [整数 Attention](../research/intents/I125-exact-attention.md)で、丸めを変えずに省ける項と GPU 上での費用、独立した検証器での費用を調べる。
 
 ### Testing Strategy
 

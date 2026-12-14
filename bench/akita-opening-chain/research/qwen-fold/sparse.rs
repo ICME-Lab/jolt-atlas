@@ -235,6 +235,10 @@ pub(super) fn digits<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPl
         return Err(bad("expected single packed digits"));
     };
     let (shape, h, width) = match (first.cache.slots.len(), first.i, D, positions) {
+        (n, columns::NW, 1024, 2048) if columns::long() && matches!(n - columns::NW, 12 | 48) => {
+            (6, 16, n - columns::NW)
+        }
+        (n, columns::NW, 1024, 4096) if columns::long() && n - columns::NW == 198 => (7, 16, 198),
         (columns::SINGLE, columns::NW, 1024, 1024) => (0, 16, 7),
         (columns::TWO, columns::NW, 1024, 1024) => (1, 8, 7),
         (columns::TWO, columns::SINGLE, 256, 4096) => (2, 2, 7),
@@ -274,7 +278,8 @@ pub(super) fn digits<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPl
     let mut out = vec![0i32; D * positions];
     let code = include_bytes!("sparse.metal");
     // The original Arc<Slab> owners remain live until the synchronous
-    // command completes. 32 blocks halve the output to 2^19.
+    // command completes. F472 justifies adding the unpacked groups of six
+    // in i32. The output length is determined by the pinned position count.
     let rc = unsafe {
         fold_digits(
             code.as_ptr(),

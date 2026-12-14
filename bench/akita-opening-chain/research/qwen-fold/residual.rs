@@ -1,3 +1,5 @@
+#[path = "qa.rs"]
+mod qa;
 use super::*;
 use rayon::prelude::*;
 use std::path::Path;
@@ -10,12 +12,22 @@ const B: usize = 65536;
 const TAG: &[u8] = b"atlas/qwen3-q10/57-norm-product-residual/s16/v1";
 type Coef = Signed<16>;
 
-fn catalog_pin(cat: &[u8]) -> String {
-    digest(&[TAG, cat]).iter().map(|b| format!("{b:02x}")).collect()
+fn catalog_pin(tag: &[u8], cat: &[u8]) -> String {
+    digest(&[tag, cat]).iter().map(|b| format!("{b:02x}")).collect()
 }
-pub(super) fn plans() -> Result<()> {
-    for n in [16, 18, 20] {
-        let request = GroupedGenerationRequest::new(PolynomialGroupLayout::new(n, GROUP), vec![]);
+pub(super) fn plans(attention: bool) -> Result<()> {
+    for height in [64usize, 256, 1024] {
+        let (n, width, label, tag) = if attention {
+            (
+                (height * 512).ilog2() as usize,
+                BODY * (120 + height / 16) / 4,
+                "qa",
+                qa::TAG,
+            )
+        } else {
+            ((height * K).ilog2() as usize, GROUP, "state", TAG)
+        };
+        let request = GroupedGenerationRequest::new(PolynomialGroupLayout::new(n, width), vec![]);
         let key = request.key();
         let def = policy_of::<Coef>(CHUNKS);
         let mut policy = def;
@@ -39,8 +51,14 @@ pub(super) fn plans() -> Result<()> {
             Coef::ring_challenge_config,
         )?;
         let bytes = TrustedScheduleCatalog::<Coef>::new(cat, CHUNKS)?.to_artifact_bytes()?;
-        fs::write(format!("state-{n}.akita"), &bytes)?;
-        println!("{} {} {} {:?}", n, catalog_pin(&bytes), bytes.len(), profile.blocks());
+        fs::write(format!("{label}-{n}.akita"), &bytes)?;
+        println!(
+            "{} {} {} {:?}",
+            n,
+            catalog_pin(tag, &bytes),
+            bytes.len(),
+            profile.blocks()
+        );
     }
     Ok(())
 }
@@ -233,6 +251,7 @@ pub(super) struct State {
     setup: akita_cpu_backend::AkitaProverSetup<F>,
     com: Vec<u8>,
     private: Option<Secret>,
+    table: Option<qa::Context>,
 }
 
 fn schedule(n: usize) -> Result<AkitaCommitmentScheme<Coef>> {
@@ -243,7 +262,7 @@ fn schedule(n: usize) -> Result<AkitaCommitmentScheme<Coef>> {
         _ => return Err("unsupported residual height".into()),
     };
     let bytes = bounded(Path::new(&format!("state-{n}.akita")), 1 << 18)?;
-    if catalog_pin(&bytes) != pin {
+    if catalog_pin(TAG, &bytes) != pin {
         return Err("residual catalog pin".into());
     }
     Ok(AkitaCommitmentScheme::<Coef>::new(
@@ -253,7 +272,13 @@ fn schedule(n: usize) -> Result<AkitaCommitmentScheme<Coef>> {
 pub(super) fn bind(orig: [u8; 32], s: &Option<State>) -> [u8; 32] {
     match s {
         None => orig,
-        Some(p) => digest(&[TAG, &orig, &p.side]),
+        Some(p) => {
+            let key = digest(&[TAG, &orig, &p.side]);
+            match &p.table {
+                Some(a) => digest(&[a.tag(), &key, &a.side]),
+                None => key,
+            }
+        }
     }
 }
 
@@ -268,9 +293,21 @@ impl State {
         dir: &Path,
         prove: bool,
     ) -> Result<Option<Self>> {
+        let (attention, bands) = match std::env::var("AKITA_QA").as_deref() {
+            Ok("1") => (true, false),
+            Ok("interval") => (true, true),
+            Ok("0") | Err(std::env::VarError::NotPresent) => (false, false),
+            _ => return Err("AKITA_QA expects 0, 1 or interval".into()),
+        };
         match std::env::var("AKITA_STATE").as_deref() {
             Ok("1") => (),
-            Ok("0") | Err(std::env::VarError::NotPresent) => return Ok(None),
+            Ok("0") | Err(std::env::VarError::NotPresent) => {
+                return if attention {
+                    Err("qa requires AKITA_STATE=1".into())
+                } else {
+                    Ok(None)
+                }
+            }
             _ => return Err("AKITA_STATE must be 0 or 1".into()),
         }
         if kind != Mode::Six || !columns::long() {
@@ -394,7 +431,13 @@ impl State {
             parse(mp, src)?;
             (src.to_vec(), None)
         };
+        let table = if attention {
+            Some(qa::Context::begin(model, hints, rows, height, dir, prove, bands)?)
+        } else {
+            None
+        };
         Ok(Some(Self {
+            table,
             bits,
             rows,
             start,
@@ -438,7 +481,19 @@ impl State {
         }
         exchange_extension_group::<F, E, _>(ch, site(80, 0), &mut v)?;
         self.stamp = v[0];
+        if let Some(qa) = &mut self.table {
+            v[0] += qa.initial(ch, &self.channel, &self.time, &self.weights)?;
+        }
         Ok(v[0])
+    }
+    pub(super) fn shared_qa(&self) -> bool {
+        self.table.is_some()
+    }
+    pub(super) fn attention(&mut self, l: usize, retained: &mut hold::Retained) -> Result<Vec<E>> {
+        self.table
+            .as_mut()
+            .ok_or("qa missing")?
+            .projected(l, &self.time, retained)
     }
     pub(super) fn final_rows(&self) -> &[i64] {
         &self.head[(self.start * K)..(self.rows * K)]
@@ -494,6 +549,9 @@ impl State {
         }
         self.ys = given;
         self.ys.resize(STAGES, E::zero());
+        if let Some(qa) = &mut self.table {
+            qa.lift(ch, &self.column, &self.weights, xp)?;
+        }
         Ok(())
     }
 }
@@ -513,8 +571,7 @@ fn leaf(step: &Step, z: E) -> Vec<E> {
     });
     out
 }
-fn tree(step: &Step, z: E) -> (Vec<Vec<E>>, E) {
-    let mut a = leaf(step, z);
+fn tree(mut a: Vec<E>) -> (Vec<Vec<E>>, E) {
     let mut layers = vec![];
     while a.len() > 1 {
         let next = if a.len() >= 16384 {
@@ -596,15 +653,21 @@ struct End {
     col: Vec<E>,
     time: Vec<E>,
 }
-fn product(ch: &mut impl ProofChannel, j: usize, n: usize, step: &Step, z: E) -> Result<(End, E)> {
-    let prover = !step.rows.is_empty();
-    let (mut layers, root) = if prover { tree(step, z) } else { (vec![], E::zero()) };
-    let first = 100 + (j as u32) * 32;
+fn product_tree(ch: &mut impl ProofChannel, first: u32, n: usize, leaves: Option<Vec<E>>) -> Result<(Vec<E>, E, E)> {
+    let prover = leaves.is_some();
+    if leaves.as_ref().is_some_and(|a| a.len() != 1 << n) {
+        return Err("bad product size".into());
+    }
+    let (mut layers, root) = if let Some(a) = leaves {
+        tree(a)
+    } else {
+        (vec![], E::zero())
+    };
     let mut r = [root];
     exchange_extension_group::<F, E, _>(ch, site(first, 0), &mut r)?;
     let mut claim = r[0];
     let mut x: Vec<E> = vec![];
-    for depth in 0..n + 2 {
+    for depth in 0..n {
         let stage = first + 1 + depth as u32;
         let mut parent = claim;
         let mut v = layers.pop().unwrap_or_default();
@@ -633,6 +696,16 @@ fn product(ch: &mut impl ProofChannel, j: usize, n: usize, step: &Step, z: E) ->
         y.insert(0, u);
         x = y;
     }
+    Ok((x, claim, r[0]))
+}
+
+fn product(ch: &mut impl ProofChannel, j: usize, n: usize, step: &Step, z: E) -> Result<(End, E)> {
+    let (x, claim, root) = product_tree(
+        ch,
+        100 + (j as u32) * 32,
+        n + 2,
+        (!step.rows.is_empty()).then(|| leaf(step, z)),
+    )?;
     Ok((
         End {
             claim,
@@ -640,7 +713,7 @@ fn product(ch: &mut impl ProofChannel, j: usize, n: usize, step: &Step, z: E) ->
             col: sc::equality(&x[2..12]),
             time: sc::equality(&x[12..]),
         },
-        r[0],
+        root,
     ))
 }
 
@@ -853,20 +926,15 @@ impl State {
         let mut ch = new_prover_channel(TAG);
         let (u, values) = self.check(&mut ch, anchor)?;
         let time = Instant::now();
-        let Secret { backend, group } = self.private.take().ok_or("missing state witness")?;
+        let private = self.private.take().ok_or("missing state witness")?;
         let red = ch.narg_string().to_vec();
-        let st = PolynomialGroupClaims::new(u, values, group.committed_group)?;
-        let selected = SelectedProverOpeningData::from_committed_claims::<Coef>(
-            OpeningClaims::from_groups(vec![st])?,
-            vec![group.private_handle],
-            self.judge.schedules(),
-        )?;
-        let proof = self.judge.batched_prove(
+        let proof = open_group(
+            &self.judge,
             &self.setup,
-            selected,
-            &backend,
+            private,
+            u,
+            values,
             &digest(&[TAG, anchor, &red]),
-            BasisMode::Lagrange,
         )?;
         fs::write(dir.join("state"), &self.side)?;
         fs::write(dir.join("products"), &red)?;
@@ -878,7 +946,12 @@ impl State {
             red.len(),
             proof.len()
         );
-        Ok(self.side.len() + red.len() + proof.len())
+        let mut length = self.side.len() + red.len() + proof.len();
+        if let Some(qa) = self.table.take() {
+            self.layers.clear();
+            length += qa.prove(dir, anchor, self)?;
+        }
+        Ok(length)
     }
     pub(super) fn verify(&self, dir: &Path, anchor: &[u8]) -> Result<()> {
         let red = bounded(&dir.join("products"), 1 << 22)?;
@@ -886,19 +959,56 @@ impl State {
         let mut ch = new_verifier_channel(TAG, &red);
         let (u, values) = self.check(&mut ch, anchor)?;
         ch.check_eof()?;
-        let row = self.judge.schedules().rows().next().ok_or("state plan")?;
-        let group = parse(row.profiles().final_group, &self.com)?;
-        let st = PolynomialGroupClaims::new(u, values, &group)?;
-        let statement = GroupBatchStatement::new(row.selection(), OpeningClaims::from_groups(vec![st])?)?;
-        let verifier = self.judge.verifier(self.judge.setup_verifier(&self.setup)?)?;
-        verifier.batched_verify(
-            &proof,
+        verify_group(
+            &self.judge,
+            &self.setup,
+            &self.com,
+            u,
+            values,
             &digest(&[TAG, anchor, &red]),
-            statement,
-            BasisMode::Lagrange,
-            SetupPolicy::Check(None),
+            &proof,
         )?;
         eprintln!("verified {} normalized states at one point", STAGES);
+        if let Some(qa) = &self.table {
+            qa.verify(dir, anchor, self)?;
+        }
         Ok(())
     }
+}
+
+fn open_group(
+    judge: &AkitaCommitmentScheme<Coef>,
+    setup: &akita_cpu_backend::AkitaProverSetup<F>,
+    private: Secret,
+    u: Vec<E>,
+    values: Vec<E>,
+    domain: &[u8; 32],
+) -> Result<Vec<u8>> {
+    let Secret { backend, group } = private;
+
+    let st = PolynomialGroupClaims::new(u, values, group.committed_group)?;
+    let selected = SelectedProverOpeningData::from_committed_claims::<Coef>(
+        OpeningClaims::from_groups(vec![st])?,
+        vec![group.private_handle],
+        judge.schedules(),
+    )?;
+    let proof = judge.batched_prove(setup, selected, &backend, domain, BasisMode::Lagrange)?;
+    Ok(proof)
+}
+fn verify_group(
+    judge: &AkitaCommitmentScheme<Coef>,
+    setup: &akita_cpu_backend::AkitaProverSetup<F>,
+    com: &[u8],
+    u: Vec<E>,
+    values: Vec<E>,
+    domain: &[u8; 32],
+    proof: &[u8],
+) -> Result<()> {
+    let row = judge.schedules().rows().next().ok_or("state plan")?;
+    let group = parse(row.profiles().final_group, com)?;
+    let st = PolynomialGroupClaims::new(u, values, &group)?;
+    let statement = GroupBatchStatement::new(row.selection(), OpeningClaims::from_groups(vec![st])?)?;
+    let verifier = judge.verifier(judge.setup_verifier(setup)?)?;
+    verifier.batched_verify(proof, domain, statement, BasisMode::Lagrange, SetupPolicy::Check(None))?;
+    Ok(())
 }

@@ -1,0 +1,750 @@
+//! I0150. One extra signed Akita group for 28 layers. All reader
+//! challenges follow the outer commitments. The only attention indices
+//! disclosed are the selected keys and sparse signed corrections.
+use super::*;
+include!("fraction.inc");
+#[path = "qa_interval.rs"]
+mod interval;
+#[path = "qa_reads.rs"]
+mod reads;
+use reads::{Book, Rect, Weighted};
+
+pub(super) const TAG: &[u8] = b"atlas/qwen3-q10/qa-winner/v1";
+const D: usize = 128;
+const Y: usize = 24;
+const A: usize = 48;
+const ROT: usize = 72;
+const V: usize = 96;
+const OUT: usize = 104;
+const U: usize = 120;
+const SHAPES: [(usize, usize); 3] = [(0, 128), (128, 64), (192, 8)];
+fn plan(n: usize) -> Result<AkitaCommitmentScheme<Coef>> {
+    let pin = match n {
+        15 => "9dd8c3afc7f0137067a608539ffe1ff6eafc7bbb3b3cf45b2367b0cac139a3ce",
+        17 => "b121378586db82b61b3b3054973d710e83ab51e8de3f13d229ab5959955e6418",
+        19 => "28fa095795a5ed6478265c594861c012a8be8df151f36c8b586ffc082d8578dd",
+        _ => return Err("unsupported attention height".into()),
+    };
+    let bytes = bounded(Path::new(&format!("qa-{n}.akita")), 1 << 18)?;
+    if catalog_pin(TAG, &bytes) != pin {
+        return Err("qa catalog pin".into());
+    }
+    Ok(AkitaCommitmentScheme::<Coef>::new(
+        TrustedScheduleCatalog::<Coef>::from_artifact_bytes(&bytes, CHUNKS)?,
+    ))
+}
+
+fn scale(s: i64) -> Result<i64> {
+    if !(0..=1 << 53).contains(&s) {
+        return Err("QK energy".into());
+    }
+    let h = (32 * s + 4295).isqrt();
+    Ok(((1 << 31) + h) / (2 * h))
+}
+fn plane(h: usize) -> usize {
+    if h < 24 {
+        h
+    } else {
+        V + h - 24
+    }
+}
+
+// At high positions move the known winner to the omitted diagonal,
+// even when it was already there. The other query of a GQA pair may
+// select a different winner.
+fn source(t: usize, r: usize, s: usize, p: &[usize]) -> (usize, usize) {
+    if s <= r {
+        return (r, s);
+    }
+    let i = t - 1 - r;
+    let j = t - 1 - s;
+    (i, if j == p[i] { i } else { j })
+}
+
+struct Data {
+    bands: bool,
+    trig: Vec<i64>,
+    exp: Vec<i64>,
+    t: usize,
+    rows: usize,
+}
+struct Layer {
+    gain: Vec<i64>,
+    bounds: Vec<interval::Window>,
+    energy: Vec<i64>,
+    sigma: Vec<i64>,
+    peak: Vec<usize>,
+    high: Vec<Vec<u32>>,
+    // Prover only. U uses query, mirror row, key in that order.
+    words: Vec<i16>,
+    rem: Vec<u16>,
+    slack: Vec<u16>,
+}
+impl Layer {
+    fn new(gain: Vec<i64>) -> Self {
+        Self {
+            gain,
+            bounds: vec![],
+            energy: vec![],
+            sigma: vec![],
+            peak: vec![],
+            high: vec![vec![]; U],
+            words: vec![],
+            rem: vec![],
+            slack: vec![],
+        }
+    }
+    fn data(&self, t: usize, j: usize) -> &[i16] {
+        &self.words[j * t * D..][..t * D]
+    }
+    fn keys(&self, t: usize, h: usize) -> &[usize] {
+        &self.peak[h * t..][..t]
+    }
+    fn full(&self, t: usize, j: usize) -> Vec<i32> {
+        let mut x: Vec<_> = self.data(t, j).iter().map(|&a| i32::from(a)).collect();
+        if j < U {
+            for &w in &self.high[j] {
+                x[idx(w)] += (val(w) as i32) << 16;
+            }
+        }
+        x
+    }
+    fn put(&mut self, t: usize, j: usize, i: usize, x: i64) -> Result<()> {
+        let short = x as i16;
+        let h = (x - i64::from(short)) >> 16;
+        if !(-127..=127).contains(&h) {
+            return Err("qa high coefficient".into());
+        }
+        self.words[j * t * D + i] = short;
+        if h != 0 {
+            self.high[j].push(((i as u32) << 8) | (h + 128) as u32)
+        }
+        Ok(())
+    }
+    fn write(&self, wire: &mut Vec<u8>) {
+        if self.bounds.is_empty() {
+            for s in &self.energy {
+                wire.extend_from_slice(&s.to_le_bytes())
+            }
+        } else {
+            interval::encode(self, wire)
+        }
+        for &p in &self.peak {
+            wire.extend_from_slice(&(p as u16).to_le_bytes())
+        }
+        for hi in &self.high {
+            wire.extend_from_slice(&(hi.len() as u32).to_le_bytes());
+            for &w in hi {
+                wire.extend_from_slice(&w.to_le_bytes())
+            }
+        }
+    }
+    fn read(&mut self, src: &mut &[u8], d: &Data) -> Result<()> {
+        let t = d.t;
+        if d.bands {
+            interval::parse(self, src, t)?
+        } else {
+            for _ in 0..24 * t {
+                let s = i64::from_le_bytes(pop(src)?);
+                self.sigma.push(scale(s)?);
+                self.energy.push(s);
+            }
+        }
+        for i in 0..16 * t {
+            let p = u16::from_le_bytes(pop(src)?) as usize;
+            if p > i % t || (i % t >= d.rows && p != 0) {
+                return Err("noncausal qa key".into());
+            }
+            self.peak.push(p);
+        }
+        for (j, row) in self.high.iter_mut().enumerate() {
+            let n = u32::from_le_bytes(pop(src)?) as usize;
+            if n > t * D || ((A..ROT).contains(&j) && n != 0) {
+                return Err("qa correction count".into());
+            }
+            for _ in 0..n {
+                let w = u32::from_le_bytes(pop(src)?);
+                if val(w) == 0
+                    || val(w).unsigned_abs() > 127
+                    || idx(w) >= t * D
+                    || row.last().is_some_and(|&v| idx(v) >= idx(w))
+                {
+                    return Err("noncanonical qa high".into());
+                }
+                row.push(w)
+            }
+        }
+        Ok(())
+    }
+
+    fn generate(&mut self, d: &Data, src: &mut &[u8], m: &mut [u32], hist: &mut [u32]) -> Result<()> {
+        let t = d.t;
+        let n = t * D;
+        self.words = vec![0; (U + t / 16) * n];
+        let a = (0..4).map(|_| bridge(src, 24, d.rows)).collect::<Result<Vec<_>>>()?;
+        let mut rotated = [vec![], vec![], vec![]];
+        self.energy = vec![0; 24 * t];
+        self.sigma = vec![scale(0)?; 24 * t];
+        for h in 0..32 {
+            let mut raw = Vec::with_capacity(d.rows * D);
+            for line in a[h / 8].chunks_exact(K) {
+                raw.extend_from_slice(&line[(h % 8) * D..][..D]);
+            }
+            for (i, &x) in raw.iter().enumerate() {
+                self.put(t, plane(h), i, x)?;
+            }
+            if h >= 24 {
+                continue;
+            }
+            let g = &self.gain[usize::from(h >= 16) * D..][..D];
+            let y = norm(&raw, g)?;
+            for i in 0..d.rows {
+                let s = raw[i * D..][..D].iter().map(|x| x * x).sum::<i64>();
+                self.energy[h * t + i] = s;
+                self.sigma[h * t + i] = scale(s)?;
+                let rot = rotate(&y[i * D..][..D], &d.trig, i)?;
+                for (c, &v) in rot.iter().enumerate() {
+                    let z = i * D + c;
+                    self.put(t, Y + h, z, y[z])?;
+                    self.put(t, ROT + h, z, v)?;
+                    let g = self.gain[usize::from(h >= 16) * D + c];
+                    let num = raw[z] * self.sigma[h * t + i] * g + (1 << 23);
+                    self.words[(A + h) * n + z] = (((num >> 8) & 65535) - H) as i16;
+                    hist[((num & 255) << 8) as usize] += 1;
+                    let k = i * 64 + c % 64;
+                    let trig = y[z] * d.trig[k] + y[z ^ 64] * d.trig[64 * t + k] * if c < 64 { -1 } else { 1 };
+                    hist[(((trig + 8) & 15) << 12) as usize] += 1;
+                }
+            }
+        }
+        hist[0] += (24 * (t - d.rows) * D) as u32;
+        hist[32768] += (24 * (t - d.rows) * D) as u32;
+        for (dst, (start, heads)) in rotated.iter_mut().zip([(ROT, 16), (ROT + 16, 8), (V, 8)]) {
+            let all: Vec<_> = (start..start + heads).map(|j| self.full(t, j)).collect();
+            for i in 0..d.rows {
+                for h in &all {
+                    dst.push(h[i * D..][..D].try_into()?)
+                }
+            }
+        }
+        let [q, k, v] = rotated;
+        let batch = attention::QueryBatch::new(q, k, v, &d.exp)?;
+        // Never round a score or mask a bad row to fit a lookup.
+        let outputs: Vec<_> = (0..16)
+            .into_par_iter()
+            .map(|h| {
+                let mut p = vec![0usize; t];
+                let mut gaps = vec![0i64; t * t / 2];
+                let mut o = vec![0; n];
+                let mut slack = vec![0u16; 2 * n];
+                for i in 0..d.rows {
+                    let out = &mut o[i * D..][..D];
+                    let den = batch.products(i * 16 + h, false, &mut [0i64; 1024], out, |peak, scores| {
+                        let key = scores.iter().position(|&q| q == peak).unwrap();
+                        p[i] = key;
+                        if i < t / 2 {
+                            for (j, &s) in scores.iter().enumerate() {
+                                gaps[i * t + j] = peak - s
+                            }
+                        } else {
+                            let r = t - 1 - i;
+                            for j in 0..i {
+                                let s = t - 1 - j;
+                                gaps[r * t + s] = peak - scores[if j == key { i } else { j }];
+                            }
+                        }
+                    });
+                    for (c, v) in out.iter_mut().enumerate() {
+                        let a = 2 * *v + den;
+                        *v = a.div_euclid(2 * den);
+                        let l = a - 2 * den * *v;
+                        slack[i * D + c] = u16::try_from(l).map_err(|_| "lower rounding slack")?;
+                        slack[n + i * D + c] = u16::try_from(2 * den - 1 - l).map_err(|_| "upper rounding slack")?;
+                    }
+                }
+                Ok::<_, &'static str>((p, gaps, o, slack))
+            })
+            .collect();
+        self.slack = vec![0; 32 * n];
+        for (h, output) in outputs.into_iter().enumerate() {
+            let (p, gaps, o, slack) = output?;
+            self.peak.extend(p);
+            for (i, x) in o.into_iter().enumerate() {
+                self.put(t, OUT + h, i, x)?;
+            }
+            self.slack[h * n..][..n].copy_from_slice(&slack[..n]);
+            self.slack[(16 + h) * n..][..n].copy_from_slice(&slack[n..]);
+            for x in slack {
+                hist[x as usize] += 1
+            }
+            for (j, gap) in gaps.into_iter().enumerate() {
+                let gap = u32::try_from(gap).map_err(|_| "attention gap exceeds 32 bits")?;
+                let u = (gap >> 16) as usize;
+                self.words[U * n + h * t * t / 2 + j] = (u as i64 - H) as i16;
+                self.rem.push(gap as u16);
+                hist[gap as u16 as usize] += 1;
+                m[u] += 1
+            }
+        }
+        for &x in &self.words[..U * n] {
+            hist[(i64::from(x) + H) as usize] += 1;
+        }
+        Ok(())
+    }
+    fn leaves(&self, d: &Data, start: usize, count: usize, z: E) -> Vec<E> {
+        let t = d.t;
+        let n = t * D;
+        let mut out = vec![E::zero(); n * count];
+        out.par_chunks_exact_mut(n).enumerate().for_each(|(k, dst)| {
+            let j = start + k;
+            match j {
+                0..96 | 176..200 => {
+                    let w = self.data(t, if j < 96 { j } else { j - 80 });
+                    for (r, &x) in dst.iter_mut().zip(w) {
+                        *r = z - el(i64::from(x) + H)
+                    }
+                }
+                96..120 => {
+                    let a = self.full(t, Y + j - 96);
+                    for (i, r) in dst.iter_mut().enumerate() {
+                        let k = (i / D) * 64 + i % 64;
+                        let v = i64::from(a[i]) * d.trig[k]
+                            + i64::from(a[i ^ 64]) * d.trig[64 * t + k] * if i % 128 < 64 { -1 } else { 1 };
+                        *r = z - el(((v + 8) & 15) << 12);
+                    }
+                }
+                120..144 => {
+                    let h = j - 120;
+                    for (i, (&x, r)) in self.data(t, h).iter().zip(dst).enumerate() {
+                        *r = z - el(low_byte(
+                            i32::from(x),
+                            self.sigma[h * t + i / D],
+                            self.gain[usize::from(h >= 16) * D + i % D],
+                        ) as i64);
+                    }
+                }
+                _ => {
+                    for (r, &x) in dst.iter_mut().zip(&self.slack[(j - 144) * n..]) {
+                        *r = z - el(i64::from(x))
+                    }
+                }
+            }
+        });
+        out
+    }
+}
+
+pub(super) struct Context {
+    d: Data,
+    layers: Vec<Layer>,
+    hist: Vec<Vec<u32>>,
+    m: Vec<u32>,
+    pub(super) side: Vec<u8>,
+    com: Vec<u8>,
+    private: Option<Secret>,
+    judge: AkitaCommitmentScheme<Coef>,
+    setup: akita_cpu_backend::AkitaProverSetup<F>,
+    raw: E,
+    output: Vec<E>,
+}
+impl Context {
+    pub(super) fn tag(&self) -> &'static [u8] {
+        if self.d.bands {
+            interval::DOMAIN
+        } else {
+            TAG
+        }
+    }
+    pub(super) fn begin(
+        model: &[u8],
+        hints: &mut Vec<u8>,
+        rows: usize,
+        t: usize,
+        dir: &Path,
+        prove: bool,
+        bands: bool,
+    ) -> Result<Self> {
+        let start = Instant::now();
+        let n = (4 * t * D).ilog2() as usize;
+        let poly = BODY * (U + t / 16) / 4;
+        let judge = plan(n)?;
+        let setup = judge.setup_prover(n, poly)?;
+        let profile = judge.schedules().rows().next().ok_or("qa plan")?.profiles().final_group;
+        let mut bytes = &model[BODY * 9216 + 4096..];
+        let d = Data {
+            bands,
+            t,
+            rows,
+            trig: take(&mut bytes, 1, t * D),
+            exp: take(&mut bytes, 1, 4096),
+        };
+        if d.trig.iter().any(|x| x.unsigned_abs() > 16)
+            || d.exp[0] != 127
+            || d.exp.iter().any(|&x| !(0..=127).contains(&x))
+        {
+            return Err("invalid qa tables".into());
+        }
+        let mut layers = vec![];
+        for l in 0..BODY {
+            let gain = take(&mut &model[l * 9216 + 4096..], 4, 256);
+            if gain.iter().any(|x| x.unsigned_abs() > 1 << 18) {
+                return Err("qa gain".into());
+            }
+            layers.push(Layer::new(gain));
+        }
+        let blocks = if t == 1024 { 4 } else { 1 };
+        let mut hist = vec![vec![0u32; B]; blocks];
+        let mut m = vec![0u32; B];
+        let mut side = if prove {
+            vec![]
+        } else {
+            bounded(&dir.join("qa"), 1 << 26)?
+        };
+        let (com, private) = if prove {
+            let mut src = &hints[2 * rows * K..];
+            for (l, a) in layers.iter_mut().enumerate() {
+                a.generate(&d, &mut src, &mut m, &mut hist[l * blocks / BODY])?;
+            }
+            if bands {
+                interval::fill(&mut layers, &mut hist, t)?;
+            }
+            let rest = src.to_vec();
+            hints.truncate(2 * rows * K);
+            hints.extend(rest);
+            for &count in hist.iter().flatten().chain(&m) {
+                side.extend_from_slice(&count.to_le_bytes())
+            }
+            for a in &layers {
+                a.write(&mut side)
+            }
+            let prepared = start.elapsed().as_nanos();
+            let backend = CpuBackend::new(setup.expanded.clone())?;
+            let polys = layers
+                .iter()
+                .flat_map(|a| a.words.chunks_exact(1 << n))
+                .map(|x| SignedBlockPoly::i16(x.to_vec(), n))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let group = backend.commit(
+                judge.schedules(),
+                &backend.import_source(polys)?,
+                GroupContext::explicit(&profile),
+            )?;
+            let bytes = coeff(&group.committed_group);
+            side.extend_from_slice(&bytes);
+            if side.len() > 1 << 26 {
+                return Err("qa side file limit".into());
+            }
+            eprintln!(
+                "qa prepare {} commit {} side {} reduced {}",
+                prepared,
+                start.elapsed().as_nanos() - prepared,
+                side.len(),
+                hints.len()
+            );
+            (bytes, Some(Secret { backend, group }))
+        } else {
+            let mut src = &side[..];
+            for x in hist.iter_mut().flatten().chain(&mut m) {
+                *x = u32::from_le_bytes(pop(&mut src)?)
+            }
+            for a in &mut layers {
+                a.read(&mut src, &d)?;
+            }
+            parse(profile, src)?;
+            (src.to_vec(), None)
+        };
+        let extra = if bands { 2 * interval::span(blocks, t) } else { 0 };
+        let count = |v: &[u32]| v.iter().map(|&x| x as usize).sum::<usize>();
+        if count(&m) != BODY * 8 * t * t
+            || hist
+                .iter()
+                .any(|v| count(v) != (BODY / blocks) * (200 * t * D + 8 * t * t) + extra)
+        {
+            return Err("bad qa multiplicities".into());
+        }
+        Ok(Self {
+            d,
+            layers,
+            hist,
+            m,
+            side,
+            com,
+            private,
+            judge,
+            setup,
+            raw: E::zero(),
+            output: vec![],
+        })
+    }
+    pub(super) fn initial(&mut self, ch: &mut impl ProofChannel, c: &[E], time: &[E], tags: &[E]) -> Result<E> {
+        let t = self.d.t;
+        let mut a = [E::zero()];
+        if self.private.is_some() {
+            a[0] = self
+                .layers
+                .par_iter()
+                .enumerate()
+                .map(|(l, s)| {
+                    let mut sum = E::zero();
+                    for h in 0..32 {
+                        let w = &c[h % 8 * D..][..D];
+                        let v = read(&s.full(t, plane(h)), time, w);
+                        sum += tags[l * 12 + h / 8] * v;
+                    }
+                    sum
+                })
+                .reduce(E::zero, |x, y| x + y);
+        }
+        exchange_extension_group::<F, E, _>(ch, site(80, 2), &mut a)?;
+        self.raw = a[0];
+        Ok(a[0])
+    }
+    pub(super) fn projected(&mut self, l: usize, time: &[E], retained: &mut hold::Retained) -> Result<Vec<E>> {
+        if self.private.is_none() {
+            return Ok(vec![E::zero(); 2 * K]);
+        }
+        let a = &self.layers[l];
+        let r = retained.project(time, self.d.rows, 2 * K, || {
+            let heads: Vec<_> = (OUT..U).map(|h| a.full(self.d.t, h)).collect();
+            let mut v = Vec::with_capacity(self.d.rows * 2 * K);
+            for i in 0..self.d.rows {
+                for h in &heads {
+                    v.extend(h[i * D..][..D].iter().copied().map(i64::from));
+                }
+            }
+            Ok(v)
+        })?;
+        self.output.extend_from_slice(&r);
+        Ok(r)
+    }
+    pub(super) fn lift(&mut self, ch: &mut impl ProofChannel, c: &[E], tags: &[E], xp: &mut [E]) -> Result<()> {
+        let mut x = if self.private.is_some() {
+            self.output.chunks_exact(K).map(|v| dot(c, v)).collect::<Vec<_>>()
+        } else {
+            vec![E::zero(); 2 * BODY]
+        };
+        if x.len() != 2 * BODY {
+            return Err("missing attention read".into());
+        }
+        exchange_extension_group::<F, E, _>(ch, site(80, 3), &mut x)?;
+        if self.private.is_none() {
+            for l in 0..BODY {
+                for h in 0..2 {
+                    xp[TILES * l + 4 + h] += tags[12 * l + 4] * x[2 * l + h]
+                }
+            }
+        }
+        self.output = x;
+        Ok(())
+    }
+}
+
+fn read(data: &[i32], time: &[E], col: &[E]) -> E {
+    data.chunks_exact(col.len()).zip(time).fold(E::zero(), |s, (x, &a)| {
+        s + a * x
+            .iter()
+            .zip(col)
+            .fold(E::zero(), |y, (&v, &b)| y + el(i64::from(v)) * b)
+    })
+}
+impl Context {
+    fn check(&self, ch: &mut impl ProofChannel, anchor: &[u8], s: &State) -> Result<(Vec<E>, Vec<E>)> {
+        public_bytes(ch, site(0, 0), anchor)?;
+        let timer = Instant::now();
+        let t = self.d.t;
+        let prover = self.private.is_some();
+        let blocks = self.hist.len();
+        let roots = ext_challenges::<E, _>(ch, site(0, 1), blocks)?;
+        let mut acc = vec![E::one(); blocks];
+        let mut books = vec![];
+        let mut tables = vec![];
+        let mut weighted = vec![E::zero(); B];
+        let mut gap_ns = 0;
+        for (j, l) in self.layers.iter().enumerate() {
+            let group = j * blocks / BODY;
+            let z = roots[group];
+            let mut book = Book::new(t);
+            let mut w = Weighted::new(t);
+            let st = 100 + 200 * j as u32;
+            for (k, (offset, count)) in SHAPES.into_iter().enumerate() {
+                let start = st + k as u32 * 32;
+                let leaves = prover.then(|| l.leaves(&self.d, offset, count, z));
+                let (x, claim, root) = product_tree(ch, start, (count * t * D).ilog2() as usize, leaves)?;
+                acc[group] *= root;
+                let mix = ext_challenge(ch, site(start + 30, 0))?;
+                book.range(&self.d, l, offset, &x, z - claim, mix, &mut w);
+            }
+            let rem = prover.then(|| l.rem.par_iter().map(|&x| z - el(i64::from(x))).collect::<Vec<_>>());
+            let (x, claim, root) = product_tree(ch, st + 96, (8 * t * t).ilog2() as usize, rem)?;
+            acc[group] *= root;
+            let clock = Instant::now();
+            Rect::new(t, &x).gap(ch, st + 128, l, &mut book, &x, z - claim)?;
+            gap_ns += clock.elapsed().as_nanos();
+            if prover {
+                w.bins(l, &mut weighted)
+            }
+            w.restore(l, &mut book, el(self.d.exp[0]));
+            books.push(book);
+            tables.push(w);
+        }
+        if self.d.bands {
+            interval::distances(self, ch, &roots, &mut acc, &mut books)?;
+        }
+        for i in 0..blocks {
+            if acc[i] != eval_hist(&self.hist[i], roots[i]) {
+                return Err("qa scalar range product".into());
+            }
+        }
+        let ranges = timer.elapsed().as_nanos();
+        let occupied: Vec<usize> = (0..B).filter(|&i| self.m[i] != 0).collect();
+        let mut send: Vec<_> = occupied.iter().map(|&u| weighted[u]).collect();
+        exchange_extension_group::<F, E, _>(ch, site(6000, 0), &mut send)?;
+        let z: E = ext_challenge(ch, site(6000, 1))?;
+        let mut want = E::zero();
+        for (&u, &c) in occupied.iter().zip(&send) {
+            books[0].goal -= el(self.d.exp[u >> 4]) * c;
+            want += c * (z - el(u as i64)).inverse().ok_or("qa lookup pole")?;
+        }
+        let mut product = Frac(E::zero(), E::one());
+        for (j, ((l, w), book)) in self.layers.iter().zip(&tables).zip(&mut books).enumerate() {
+            let st = 6100 + 64 * j as u32;
+            let v = prover.then(|| w.leaves(l, z));
+            let (x, leaf, root) = fraction_tree(ch, v, st, (8 * t * t).ilog2() as usize, false)?;
+            product = product.merge(root);
+            let coins = ext_challenges::<E, _>(ch, site(st + 32, 0), 2)?;
+            w.authenticate(l, book, &x, leaf, z, [coins[0], coins[1]]);
+        }
+        if product.1 != eval_hist(&self.m, z) || product.1 == E::zero() || product.0 != product.1 * want {
+            return Err("qa weighted lookup".into());
+        }
+        let lookup = timer.elapsed().as_nanos();
+        let k = ext_challenge(ch, site(8100, 0))?;
+        books[0].goal += k * self.raw;
+        for (j, (b, l)) in books.iter_mut().zip(&self.layers).enumerate() {
+            let coins = ext_challenges::<E, _>(
+                ch,
+                site(8100, j + 1),
+                if self.d.bands { 2 } else { 26 + t.ilog2() as usize },
+            )?;
+            b.model(l, j, s, self, k, &coins);
+        }
+        let out = reads::finish(ch, self, books)?;
+        eprintln!(
+            "qa ranges {} gap {} fractions {} reads {} bins {}",
+            ranges - gap_ns,
+            gap_ns,
+            lookup - ranges,
+            timer.elapsed().as_nanos() - lookup,
+            send.len()
+        );
+        Ok(out)
+    }
+    pub(super) fn prove(mut self, dir: &Path, anchor: &[u8], s: &State) -> Result<usize> {
+        let mut ch = new_prover_channel(self.tag());
+        let (u, values) = self.check(&mut ch, anchor, s)?;
+        self.layers.clear();
+        let timer = Instant::now();
+        let private = self.private.take().ok_or("missing qa witness")?;
+        let red = ch.narg_string().to_vec();
+        let proof = open_group(
+            &self.judge,
+            &self.setup,
+            private,
+            u,
+            values,
+            &digest(&[self.tag(), anchor, &red]),
+        )?;
+        fs::write(dir.join("qa"), &self.side)?;
+        fs::write(dir.join("qa-products"), &red)?;
+        fs::write(dir.join("qa-opening"), &proof)?;
+        eprintln!(
+            "qa opening {} wire {} {} {}",
+            timer.elapsed().as_nanos(),
+            self.side.len(),
+            red.len(),
+            proof.len()
+        );
+        Ok(self.side.len() + red.len() + proof.len())
+    }
+    pub(super) fn verify(&self, dir: &Path, anchor: &[u8], s: &State) -> Result<()> {
+        let red = bounded(&dir.join("qa-products"), 1 << 24)?;
+        let proof = bounded(&dir.join("qa-opening"), 1 << 22)?;
+        let mut ch = new_verifier_channel(self.tag(), &red);
+        let (u, values) = self.check(&mut ch, anchor, s)?;
+        ch.check_eof()?;
+        verify_group(
+            &self.judge,
+            &self.setup,
+            &self.com,
+            u,
+            values,
+            &digest(&[self.tag(), anchor, &red]),
+            &proof,
+        )?;
+        eprintln!("verified 448 attention heads at one Akita point");
+        Ok(())
+    }
+}
+
+// Exercise the equations with newly generated messages. Unlike changing a
+// finished packet, these failures cannot rely on an old opening or challenge.
+#[cfg(test)]
+#[test]
+#[ignore = "run alone in the p54 residual example with qa-15.akita"]
+fn inconsistent_reads() -> Result<()> {
+    columns::pick(false, "")?;
+    let model = fs::read("model")?;
+    let mut hints = fs::read("hints")?;
+    let dir = Path::new(".");
+    let mut s =
+        State::begin(Mode::Six, &model, &fs::read("request")?, &mut hints, dir, false)?.ok_or("need AKITA_STATE=1")?;
+    assert!(s.rows == 54 && s.table.is_none());
+    let mut q = Context::begin(&model, &mut hints, s.rows, 64, dir, true, true)?;
+    let mut ch = new_prover_channel(b"p54/test/qa-reads");
+    public_bytes(&mut ch, site(0, 0), &q.side)?;
+    let v = ext_challenges::<E, _>(&mut ch, site(0, 1), N_OPS + 26)?;
+    s.time = sc::equality(&v[..6]);
+    s.time[s.rows..].fill(E::zero());
+    s.column = sc::equality(&v[6..16]);
+    s.channel = sc::equality(&v[16..26]);
+    s.weights = v[26..].to_vec();
+    q.initial(&mut ch, &s.channel, &s.time, &s.weights)?;
+    let mut retained = hold::Retained::default();
+    for j in 0..BODY {
+        q.projected(j, &s.time, &mut retained)?;
+    }
+    q.lift(&mut ch, &s.column, &s.weights, &mut [])?;
+    let check = |ctx: &Context, role: &[u8]| {
+        let anchor = digest(&[role, &ctx.side]);
+        ctx.check(&mut new_prover_channel(ctx.tag()), &anchor, &s)
+    };
+    check(&q, b"control")?;
+    let reject = |ctx: &Context, name: &str, expected: &str| {
+        let error = check(ctx, name.as_bytes()).unwrap_err().to_string();
+        eprintln!("{name} rejected by {error}");
+        assert_eq!(error, expected);
+    };
+    q.raw += E::one();
+    reject(&q, "projection", "qa terminal equation");
+    q.raw -= E::one();
+    for (j, name) in [(0, "first output"), (BODY * 2 - 1, "last output")] {
+        q.output[j] += E::one();
+        reject(&q, name, "qa terminal equation");
+        q.output[j] -= E::one();
+    }
+    q.layers[0].peak[1] ^= 1;
+    reject(&q, "other causal key", "qa centered gap");
+    q.layers[0].peak[1] ^= 1;
+    let pos = q.layers[0]
+        .slack
+        .iter()
+        .position(|&v| v != q.layers[0].slack[0])
+        .unwrap();
+    q.layers[0].slack.swap(0, pos);
+    reject(&q, "permuted slacks", "qa terminal equation");
+    q.layers[0].slack.swap(0, pos);
+    q.m[0] -= 1;
+    q.m[1] += 1;
+    reject(&q, "quotient count", "qa weighted lookup");
+    Ok(())
+}

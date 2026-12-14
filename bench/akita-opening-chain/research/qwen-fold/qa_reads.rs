@@ -1,0 +1,663 @@
+//! Coefficients on the original time/channel axes. Only the prover
+//! materializes matrices of centered keys or a folded private table.
+use super::*;
+fn twice(x: E) -> E {
+    x + x
+}
+fn bits(t: usize) -> usize {
+    t.ilog2() as usize
+}
+pub(super) struct Rect {
+    b: Vec<E>,
+    a: Vec<E>,
+    g: Vec<E>,
+    mass: Vec<E>,
+}
+impl Rect {
+    pub(super) fn new(t: usize, x: &[E]) -> Self {
+        let k = bits(t);
+        let b = sc::equality(&x[..k]);
+        let a = sc::equality(&x[k..2 * k - 1]);
+        let g = sc::equality(&x[2 * k - 1..]);
+        let mut mass = vec![E::zero(); t];
+        let (mut lo, mut hi) = (E::zero(), E::zero());
+        for i in 0..t {
+            lo += b[i];
+            mass[i] = if i < t / 2 { a[i] * lo } else { a[t - 1 - i] * hi };
+            hi += b[t - 1 - i];
+        }
+        Self { a, b, g, mass }
+    }
+    fn delta(&self, i: usize, p: usize) -> E {
+        let t = self.b.len();
+        if i >= t / 2 && p != i {
+            self.a[t - 1 - i] * self.b[t - 1 - p]
+        } else {
+            E::zero()
+        }
+    }
+    // F0692, F0702 and F0703. The inclusive and exclusive suffixes
+    // need different update orders. A scatter can hit a key many times.
+    fn pull(&self, p: &[usize], u: &[E]) -> Vec<E> {
+        let t = p.len();
+        let mut v = vec![E::zero(); t];
+        let (mut lo, mut hi) = (E::zero(), E::zero());
+        for i in (0..t).rev() {
+            if i < t / 2 {
+                lo += self.a[i] * u[i]
+            }
+            let correction = u[i] * self.delta(i, p[i]);
+            v[i] += self.b[i] * lo + self.b[t - 1 - i] * hi + correction;
+            v[p[i]] -= correction;
+            if i >= t / 2 {
+                hi += self.a[t - 1 - i] * u[i]
+            }
+        }
+        v
+    }
+    fn centered(&self, p: &[usize], u: &[E]) -> Vec<E> {
+        let mut v = self.pull(p, u);
+        for (i, &key) in p.iter().enumerate() {
+            v[key] -= self.mass[i] * u[i]
+        }
+        for a in &mut v {
+            *a = -*a
+        }
+        v
+    }
+    // Two ordinary scans of K serve the two triangular halves.
+    fn arrays(&self, l: &Layer, h: usize) -> Vec<[E; 2]> {
+        let t = self.b.len();
+        let p = l.keys(t, h);
+        let q = l.full(t, ROT + h);
+        let k = l.full(t, ROT + 16 + h / 2);
+        let mut a = vec![[E::zero(); 2]; q.len()];
+        let mut lo = [E::zero(); D];
+        let mut hi = lo;
+        for i in 0..t {
+            let d = self.delta(i, p[i]);
+            for c in 0..D {
+                let j = i * D + c;
+                let key = el(i64::from(k[j]));
+                let peak = el(i64::from(k[p[i] * D + c]));
+                if i < t / 2 {
+                    lo[c] += self.b[i] * key;
+                }
+                let scan = if i < t / 2 {
+                    self.a[i] * lo[c]
+                } else {
+                    self.a[t - 1 - i] * hi[c]
+                };
+                a[j] = [el(i64::from(q[j])), self.mass[i] * peak - scan - d * (key - peak)];
+                hi[c] += self.b[t - 1 - i] * key;
+            }
+        }
+        a
+    }
+    pub(super) fn gap(
+        &self,
+        ch: &mut impl ProofChannel,
+        stage: u32,
+        l: &Layer,
+        book: &mut Book,
+        x: &[E],
+        r: E,
+    ) -> Result<()> {
+        let t = self.b.len();
+        let prover = !l.words.is_empty();
+        let mut z = [E::zero()];
+        if prover {
+            let mut val: Vec<_> = l.words[U * t * D..].iter().map(|&v| el(i64::from(v))).collect();
+            for &a in x {
+                fold(&mut val, a)
+            }
+            z[0] = val[0];
+        }
+        exchange_extension_group::<F, E, _>(ch, site(stage, 0), &mut z)?;
+        let mut claim = r + el(65536) * (z[0] + el(H));
+        let mut pairs: Vec<_> = if prover {
+            (0..16).into_par_iter().map(|h| self.arrays(l, h)).collect()
+        } else {
+            vec![]
+        };
+        let mut pt = vec![];
+        for k in 0..bits(t * D) {
+            let mut msg = pairs
+                .par_iter()
+                .enumerate()
+                .map(|(h, v)| {
+                    let mut m = [E::zero(); 2];
+                    for pair in v.chunks_exact(2) {
+                        let [a, b] = pair[0];
+                        let [c, d] = sample(pair[0], pair[1]);
+                        m[0] += a * b;
+                        m[1] += c * d;
+                    }
+                    m.map(|v| v * self.g[h])
+                })
+                .reduce(|| [E::zero(); 2], plus);
+            let a = sc::round(ch, stage, k + 1, &mut msg, &mut claim)?;
+            pt.push(a);
+            pairs.par_iter_mut().for_each(|v| {
+                let n = v.len() / 2;
+                for i in 0..n {
+                    v[i] = line(v[2 * i], v[2 * i + 1], a)
+                }
+                v.truncate(n)
+            });
+        }
+        let mut end = [E::zero(); 32];
+        for (pair, v) in end.chunks_exact_mut(2).zip(&pairs) {
+            pair.copy_from_slice(&v[0]);
+        }
+        exchange_extension_group::<F, E, _>(ch, site(stage, 50), &mut end)?;
+        if end
+            .chunks_exact(2)
+            .zip(&self.g)
+            .fold(E::zero(), |s, (pair, &a)| s + a * pair[0] * pair[1])
+            != claim
+        {
+            return Err("qa centered gap".into());
+        }
+        let mix = ext_challenges::<E, _>(ch, site(stage, 51), 33)?;
+        let c = sc::equality(&pt[..7]);
+        let w = sc::equality(&pt[7..]);
+        book.goal += dot(&mix[..32], &end) + mix[32] * z[0];
+        book.quotient(t, x, mix[32]);
+        for h in 0..16 {
+            book.add(ROT + h, mix[2 * h], &w, &c);
+            let key = self.centered(l.keys(t, h), &w);
+            book.add(ROT + 16 + h / 2, mix[2 * h + 1], &key, &c);
+        }
+        Ok(())
+    }
+}
+
+// s_i (V_j(x) - o_i(x)) + r_i is the common coefficient of one
+// exponential. No public denominator and no committed probability.
+pub(super) struct Weighted {
+    x: Vec<E>,
+    s: Vec<E>,
+    r: Vec<E>,
+    o: Vec<E>,
+    v: Vec<E>,
+}
+impl Weighted {
+    pub(super) fn new(t: usize) -> Self {
+        Self {
+            x: vec![],
+            s: vec![E::zero(); 16 * t],
+            r: vec![E::zero(); 16 * t],
+            o: vec![],
+            v: vec![],
+        }
+    }
+    fn bracket(&self, h: usize, i: usize, j: usize) -> E {
+        let t = self.s.len() / 16;
+        let k = h * t + i;
+        self.s[k] * (self.v[h / 2 * t + j] - self.o[k]) + self.r[k]
+    }
+    fn rows(&self, h: usize) -> (&[E], &[E]) {
+        let t = self.s.len() / 16;
+        (&self.s[h * t..][..t], &self.r[h * t..][..t])
+    }
+    pub(super) fn bins(&mut self, l: &Layer, hist: &mut [E]) {
+        let t = self.s.len() / 16;
+        let project = |j: usize| {
+            l.full(t, j)
+                .chunks_exact(D)
+                .map(|v| {
+                    v.iter()
+                        .zip(&self.x)
+                        .fold(E::zero(), |s, (&a, &b)| s + el(i64::from(a)) * b)
+                })
+                .collect::<Vec<_>>()
+        };
+        self.v = (V..OUT).flat_map(project).collect();
+        self.o = (OUT..U).flat_map(project).collect();
+        for (h, word) in l.words[U * t * D..].chunks_exact(t * t / 2).enumerate() {
+            for (k, &u) in word.iter().enumerate() {
+                let (i, j) = source(t, k / t, k % t, l.keys(t, h));
+                hist[(i64::from(u) + H) as usize] += self.bracket(h, i, j);
+            }
+        }
+    }
+    pub(super) fn leaves(&self, l: &Layer, z: E) -> Vec<Frac> {
+        let t = self.s.len() / 16;
+        l.words[U * t * D..]
+            .par_iter()
+            .enumerate()
+            .with_min_len(1024)
+            .map(|(k, &u)| {
+                let h = k / (t * t / 2);
+                let (i, j) = source(t, k / t % (t / 2), k % t, l.keys(t, h));
+                Frac(self.bracket(h, i, j), z - el(i64::from(u) + H))
+            })
+            .collect()
+    }
+    // Missing selected entries have fixed e(0). Feed their contribution
+    // to the exact same linear claim used by the range-tree leaves.
+    pub(super) fn restore(&self, l: &Layer, book: &mut Book, peak: E) {
+        let t = self.s.len() / 16;
+        for h in 0..16 {
+            let (s, r) = self.rows(h);
+            let mut v = vec![E::zero(); t];
+            let mut o = v.clone();
+            for i in t / 2..t {
+                v[l.keys(t, h)[i]] += s[i];
+                o[i] = s[i];
+                book.goal -= peak * r[i];
+            }
+            book.add(V + h / 2, peak, &v, &self.x);
+            book.add(OUT + h, -peak, &o, &self.x);
+        }
+    }
+    pub(super) fn authenticate(&self, l: &Layer, book: &mut Book, x: &[E], term: Frac, z: E, coins: [E; 2]) {
+        let [a, b] = coins;
+        let t = self.s.len() / 16;
+        let f = Rect::new(t, x);
+        book.quotient(t, x, b);
+        book.goal += a * term.0 + b * (z - term.1 - el(H));
+        for h in 0..16 {
+            let (s, r) = self.rows(h);
+            let k = a * f.g[h];
+            let val = f.pull(l.keys(t, h), s);
+            let out = s.iter().zip(&f.mass).map(|(&v, &u)| v * u).collect::<Vec<_>>();
+            book.goal -= k * dot(r, &f.mass);
+            book.add(V + h / 2, k, &val, &self.x);
+            book.add(OUT + h, -k, &out, &self.x);
+        }
+    }
+}
+
+struct Term {
+    time: Vec<E>,
+    col: Vec<E>,
+}
+impl Term {
+    fn at(&self, i: usize, c: usize) -> E {
+        self.time[i] * self.col[c]
+    }
+    fn advance(&mut self, p: E) {
+        if self.col.len() > 1 {
+            fold(&mut self.col, p)
+        } else {
+            fold(&mut self.time, p)
+        }
+    }
+}
+#[derive(Default)]
+struct Form {
+    lin: Vec<Term>,
+    square: Vec<E>,
+    rot: E,
+    folded: Vec<E>,
+}
+struct Packed {
+    weight: Vec<E>,
+    base: Term,
+}
+
+pub(super) struct Book {
+    pub(super) goal: E,
+    forms: Vec<Form>,
+    trig: Vec<E>,
+    packed: Vec<Packed>,
+}
+impl Book {
+    pub(super) fn new(t: usize) -> Self {
+        Self {
+            goal: E::zero(),
+            forms: (0..U + t / 16).map(|_| Form::default()).collect(),
+            trig: vec![],
+            packed: vec![],
+        }
+    }
+    fn add(&mut self, j: usize, k: E, time: &[E], col: &[E]) {
+        self.forms[j].lin.push(Term {
+            time: time.to_vec(),
+            col: col.iter().map(|&a| a * k).collect(),
+        });
+    }
+    // A flat U read shares one row and one channel vector across all
+    // quotient planes. The verifier never builds its T by T weights.
+    fn quotient(&mut self, t: usize, x: &[E], k: E) {
+        let n = bits(t * D);
+        self.packed.push(Packed {
+            weight: sc::equality(&x[n..]).into_iter().map(|v| v * k).collect(),
+            base: Term {
+                col: sc::equality(&x[..7]),
+                time: sc::equality(&x[7..n]),
+            },
+        })
+    }
+    pub(super) fn range(&mut self, d: &Data, l: &Layer, offset: usize, x: &[E], target: E, mix: E, w: &mut Weighted) {
+        let t = d.t;
+        let n = bits(t * D);
+        let c = sc::equality(&x[..7]);
+        let a = sc::equality(&x[7..n]);
+        self.goal += mix * target;
+        for (j, v) in sc::equality(&x[n..]).into_iter().enumerate() {
+            let weight = v * mix;
+            let j = j + offset;
+            match j {
+                0..96 | 176..200 => {
+                    let h = if j < 96 { j } else { j - 80 };
+                    let corr = l.high[h]
+                        .iter()
+                        .fold(E::zero(), |s, &e| s + el(val(e) << 16) * a[idx(e) / D] * c[idx(e) % D]);
+                    self.goal -= weight * (el(H) - corr);
+                    self.add(h, weight, &a, &c);
+                }
+                96..120 => {
+                    let h = j - 96;
+                    self.goal -= weight * el(32768);
+                    self.add(ROT + h, -weight * el(65536), &a, &c);
+                    // Transpose the signed half-turn on the coefficient
+                    // column. All 24 heads share this one public read.
+                    self.forms[Y + h].rot = weight * el(4096);
+                    if self.trig.is_empty() {
+                        self.trig.reserve(t * D);
+                        for (i, &u) in a.iter().enumerate() {
+                            for k in 0..D {
+                                let ix = i * 64 + k % 64;
+                                let sin = d.trig[ix + t * 64] * if k < 64 { 1 } else { -1 };
+                                self.trig.push(u * (c[k] * el(d.trig[ix]) + c[k ^ 64] * el(sin)));
+                            }
+                        }
+                    }
+                }
+                120..144 => {
+                    let h = j - 120;
+                    let sig = a
+                        .iter()
+                        .zip(&l.sigma[h * t..])
+                        .map(|(&u, &v)| u * el(v))
+                        .collect::<Vec<_>>();
+                    let gain = c
+                        .iter()
+                        .zip(&l.gain[usize::from(h >= 16) * D..])
+                        .map(|(&u, &v)| u * el(v))
+                        .collect::<Vec<_>>();
+                    self.add(h, weight * el(256), &sig, &gain);
+                    self.add(Y + h, -weight * el(1 << 32), &a, &c);
+                    self.add(A + h, -weight * el(65536), &a, &c);
+                }
+                _ => {
+                    let h = (j - 144) % 16;
+                    w.x = c.clone();
+                    for (i, &u) in a.iter().take(d.rows).enumerate() {
+                        let r = weight * u;
+                        w.r[h * t + i] += r;
+                        if j < 160 {
+                            w.s[h * t + i] += twice(r)
+                        } else {
+                            w.s[h * t + i] -= twice(r);
+                            self.goal += r;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pub(super) fn energy(&mut self, h: usize, w: E, target: E) {
+        self.forms[h].square.push(w);
+        self.goal += target
+    }
+    pub(super) fn model(&mut self, l: &Layer, j: usize, s: &State, q: &Context, k: E, coins: &[E]) {
+        let t = q.d.t;
+        for h in 0..32 {
+            self.add(
+                plane(h),
+                k * s.weights[12 * j + h / 8],
+                &s.time,
+                &s.channel[h % 8 * D..][..D],
+            );
+        }
+        for h in 0..16 {
+            self.add(OUT + h, coins[h / 8], &s.time, &s.column[h % 8 * D..][..D]);
+        }
+        self.goal += dot(&coins[..2], &q.output[2 * j..2 * j + 2]);
+        if q.d.bands {
+            return;
+        }
+        let a = sc::equality(&coins[26..]);
+        for h in 0..24 {
+            let f = &mut self.forms[h];
+            for (&u, &v) in a.iter().zip(&l.energy[h * t..]) {
+                let w = coins[2 + h] * u;
+                f.square.push(w);
+                self.goal += w * el(v);
+            }
+        }
+    }
+
+    // Product of one public term and one private table, plus the
+    // energy term on raw projections. Keep the first two rounds short.
+    fn message(&self, l: &Layer, t: usize, k: usize, eq: &[E]) -> [E; 3] {
+        let cols = (D >> k).max(1);
+        let mut msg = [E::zero(); 3];
+        for (j, f) in self.forms.iter().enumerate() {
+            let temp;
+            let v = if !f.folded.is_empty() {
+                &f.folded
+            } else {
+                let full = l.full(t, j);
+                temp = full
+                    .chunks_exact(eq.len())
+                    .map(|chunk| {
+                        if k == 0 {
+                            el(i64::from(chunk[0]))
+                        } else {
+                            chunk
+                                .iter()
+                                .zip(eq)
+                                .fold(E::zero(), |s, (&x, &y)| s + el(i64::from(x)) * y)
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                &temp
+            };
+            let at = |idx: usize| {
+                let (r, c) = (idx / cols, idx % cols);
+                if j >= U {
+                    return self
+                        .packed
+                        .iter()
+                        .fold(E::zero(), |s, b| s + b.weight[j - U] * b.base.at(r, c));
+                }
+                let init = if (Y..A).contains(&j) {
+                    f.rot * self.trig[idx]
+                } else {
+                    E::zero()
+                };
+                f.lin.iter().fold(init, |s, v| s + v.at(r, c))
+            };
+            for (i, pair) in v.chunks_exact(2).enumerate() {
+                let (a, b) = (pair[0], pair[1]);
+                let z = twice(b) - a;
+                let u = at(2 * i);
+                let v = at(2 * i + 1);
+                msg[0] += a * u;
+                msg[1] += z * (twice(v) - u);
+                if j < 24 {
+                    let p = f.square[2 * i / cols];
+                    let q = f.square[(2 * i + 1) / cols];
+                    msg[0] += a * a * p;
+                    msg[1] += z * z * (twice(q) - p);
+                    if cols == 1 {
+                        msg[2] += (q - p) * (b - a) * (b - a);
+                    }
+                }
+            }
+        }
+        msg
+    }
+    fn advance(&mut self, l: &Layer, t: usize, k: usize, eq: &[E], p: E) {
+        for (j, f) in self.forms.iter_mut().enumerate() {
+            if !f.folded.is_empty() {
+                fold(&mut f.folded, p);
+            } else if !l.words.is_empty() && k == if t >= 1024 { 2 } else { 0 } {
+                f.folded = l
+                    .full(t, j)
+                    .chunks_exact(eq.len())
+                    .map(|x| x.iter().zip(eq).fold(E::zero(), |s, (&a, &u)| s + el(i64::from(a)) * u))
+                    .collect();
+            }
+            for w in &mut f.lin {
+                w.advance(p)
+            }
+            if k >= 7 && !f.square.is_empty() {
+                fold(&mut f.square, p)
+            }
+        }
+        for f in &mut self.packed {
+            f.base.advance(p)
+        }
+        fold(&mut self.trig, p);
+    }
+    fn close(&self, l: &Layer, time: &[E], col: &[E], val: &mut [E], prover: bool) -> E {
+        let mut check = E::zero();
+        for (j, (f, v)) in self.forms.iter().zip(val).enumerate() {
+            let corr = if j >= U {
+                E::zero()
+            } else {
+                l.high[j].iter().fold(E::zero(), |s, &e| {
+                    s + el(self::val(e) << 16) * time[idx(e) / D] * col[idx(e) % D]
+                })
+            };
+            if prover {
+                *v = f.folded[0] - corr;
+            }
+            let x = *v + corr;
+            let mut a = f.lin.iter().fold(E::zero(), |s, b| s + b.at(0, 0));
+            if j >= U {
+                for u in &self.packed {
+                    a += u.weight[j - U] * u.base.at(0, 0)
+                }
+            }
+            if j < 24 {
+                a += f.square[0] * x
+            }
+            if (Y..A).contains(&j) {
+                a += f.rot * self.trig[0]
+            }
+            check += a * x;
+        }
+        check
+    }
+}
+
+pub(super) fn finish(ch: &mut impl ProofChannel, q: &Context, mut books: Vec<Book>) -> Result<(Vec<E>, Vec<E>)> {
+    let t = q.d.t;
+    let prover = q.private.is_some();
+    let mut claim = books.iter().fold(E::zero(), |s, b| s + b.goal);
+    let mut pt = vec![];
+    let mut eq = vec![E::one()];
+    for k in 0..bits(t * D) {
+        let mut msg = if prover {
+            books
+                .par_iter()
+                .zip(&q.layers)
+                .map(|(b, l)| b.message(l, t, k, &eq))
+                .reduce(|| [E::zero(); 3], plus)
+        } else {
+            [E::zero(); 3]
+        };
+        // Third finite difference is six times the leading coefficient.
+        // Linear times linear is quadratic even on the time axis.
+        if k >= 7 {
+            msg[2] = el(6) * msg[2] + el(3) * (msg[1] - (claim - msg[0])) + msg[0];
+        }
+        let p = sc::round(ch, 9000, k, &mut msg[..if k < 7 { 2 } else { 3 }], &mut claim)?;
+        pt.push(p);
+        if k <= 2 {
+            eq = sc::equality(&pt)
+        }
+        books
+            .par_iter_mut()
+            .zip(&q.layers)
+            .for_each(|(b, l)| b.advance(l, t, k, &eq, p));
+    }
+    let col = sc::equality(&pt[..7]);
+    let time = sc::equality(&pt[7..]);
+    let width = U + t / 16;
+    let mut val = vec![E::zero(); width * BODY];
+    let close = |v: &mut [E]| {
+        books
+            .iter()
+            .zip(&q.layers)
+            .zip(v.chunks_exact_mut(width))
+            .fold(E::zero(), |s, ((b, l), w)| s + b.close(l, &time, &col, w, prover))
+    };
+    if prover {
+        claim -= close(&mut val)
+    }
+    exchange_extension_group::<F, E, _>(ch, site(9001, 0), &mut val)?;
+    if !prover {
+        claim -= close(&mut val)
+    }
+    if claim != E::zero() {
+        return Err("qa terminal equation".into());
+    }
+    let high = ext_challenges::<E, _>(ch, site(9001, 1), 2)?;
+    let a = sc::equality(&high);
+    pt.extend(high);
+    Ok((pt, val.chunks_exact(4).map(|v| dot(&a, v)).collect()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // Exercise genuine non-base coordinates, nonuniform coefficients,
+    // repeated selections, diagonal winners, and simultaneous maxima.
+    fn e(i: usize) -> E {
+        E::new(scalar(i as i64 * 373 + 71), scalar(9277 - (i * i) as i64))
+    }
+    #[test]
+    fn mirrors_and_pulls() {
+        for t in [2usize, 4, 8, 64, 256, 1024] {
+            let x = (0..bits(8 * t * t)).map(e).collect::<Vec<_>>();
+            let f = Rect::new(t, &x);
+            let u = (0..t).map(|i| e(1 + i)).collect::<Vec<_>>();
+            let v = (0..t).map(|i| e(27 + i)).collect::<Vec<_>>();
+            for mode in 0..4 {
+                let p = (0..t)
+                    .map(|i| match mode {
+                        0 => 0,
+                        1 => i,
+                        2 => i / 4,
+                        _ => (19 * i + 41) % (i + 1),
+                    })
+                    .collect::<Vec<_>>();
+                let mut seen = vec![false; t * t];
+                let mut expected = vec![E::zero(); t];
+                let mut value = E::zero();
+                let mut gap = E::zero();
+                let mut mass = vec![E::zero(); t];
+                for r in 0..t / 2 {
+                    for s in 0..t {
+                        let (i, j) = source(t, r, s, &p);
+                        assert!(j <= i && !seen[i * t + j]);
+                        seen[i * t + j] = true;
+                        let a = f.a[r] * f.b[s];
+                        expected[j] += u[i] * a;
+                        value += u[i] * a * v[j];
+                        gap += u[i] * a * (v[p[i]] - v[j]);
+                        mass[i] += a;
+                    }
+                }
+                for i in 0..t {
+                    for j in 0..t {
+                        assert_eq!(seen[i * t + j], j <= i && (i < t / 2 || p[i] != j))
+                    }
+                }
+                assert_eq!(mass, f.mass);
+                let y = f.pull(&p, &u);
+                assert_eq!(expected, y);
+                assert_eq!(value, dot(&y, &v));
+                assert_eq!(gap, dot(&f.centered(&p, &u), &v));
+            }
+        }
+    }
+}

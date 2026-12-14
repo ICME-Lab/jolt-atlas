@@ -658,3 +658,7 @@ done
 ## Residual proof
 
 The [optional state group](../normal/README.md) opens 57 steps of normalization with the O and down updates on the same requests. The [shared-table audit](../../results/qa-review/README.md) compares this verifier's attention tensors with the earlier Q10 segment.
+
+## Shared attention proof
+
+[The shared group](../causal/README.md) binds all 448 attention heads to both of the model's read points. Use `AKITA_STATE=1` with `AKITA_QA=1` for public row energies or `AKITA_QA=interval` for checked norm intervals. The examples include a weight-free verifier, a 1,001-prediction request and the paired communication and memory measurements.

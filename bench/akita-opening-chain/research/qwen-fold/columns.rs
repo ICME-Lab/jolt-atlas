@@ -607,8 +607,8 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
     let width = kind.width();
     let total = NW + width;
     let action = std::env::args().nth(1).ok_or("missing action")?;
-    if action == "states" {
-        return residual::plans();
+    if action == "states" || action == "qa-plans" {
+        return residual::plans(action == "qa-plans");
     }
     if action == "panels" {
         return panels();
@@ -707,7 +707,9 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         } else {
             println!("verified first generated stop 151645");
         }
-        let extra = if state.is_some() {
+        let extra = if state.as_ref().is_some_and(residual::State::shared_qa) {
+            " plus one residual group and one shared attention group"
+        } else if state.is_some() {
             " plus one residual group"
         } else {
             ""

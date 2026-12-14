@@ -123,7 +123,10 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 
 - [x] [FlashProve の共有表](../research/intents/I0148-existing-qa.md)に関する既存の式、Lean の前提、実証明の二つの読み手の係数を照合し、Akita 向けに残る検査を区別する。
 
-- [ ] [Shared causal reads](../research/intents/I0149-causal-reads.md) should match the original Q10 tensors, cover every valid pair once, recover the original key and value reads and count prover storage and verifier work.
+- [x] [Shared causal reads](../research/intents/I0149-causal-reads.md) should match the original Q10 tensors, cover every valid pair once, recover the original key and value reads and count prover storage and verifier work.
+- [x] [Full shared attention](../research/intents/I0150-shared-attention.md) should remove public QKV and quadratic verifier replay, bind both model read points, check all arithmetic with Akita and compare the same real requests including malformed cases.
+- [x] [Public root intervals](../research/intents/I0151-root-interval.md) should recover the original integer multiplier, retain both distance checks and compare communication including the extra product reduction.
+- [ ] [Tree endpoint reuse](../research/intents/I0152-tree-endpoints.md) should preserve every challenge, message and opening in both trees, cover zero equality coordinates and measure prover work with identical inputs.
 
 ### Testing Strategy
 

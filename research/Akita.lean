@@ -83,3 +83,6 @@ import Akita.Quotient
 import Akita.Poles
 import Akita.Residue
 import Akita.Readback
+import Akita.Winner
+import Akita.RootInterval
+import Akita.TreeEndpoints

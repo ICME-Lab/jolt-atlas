@@ -9,7 +9,7 @@ mkdir "$dir"
 mkdir "$dir/src"
 sed "s|path = \"akita/|path = \"$akita/|" "$base/Cargo.toml" > "$dir/Cargo.toml"
 cp "$base/Cargo.lock" "$dir/"
-cp "$here"/main.rs "$here"/attention.rs "$here"/attention.metal "$here"/block.rs "$here"/trace.rs "$here"/cover.rs "$here"/response.rs "$here"/basis.rs "$here"/pair.rs "$here"/columns.rs "$here"/rotation.rs "$here"/mlp.rs "$here"/gates.rs "$here"/gate.metal "$here"/hold.rs "$here"/residual.rs "$here"/low.rs "$here"/range.metal "$here"/moments.metal "$here"/rows.rs "$here"/aligned.rs "$here"/inner.rs "$here"/inner.metal "$here"/rational.rs "$here"/rational.metal "$here"/resident.rs "$here"/sparse.rs "$here"/sparse.metal "$here"/projection.metal "$dir/src"
+cp "$here"/main.rs "$here"/attention.rs "$here"/attention.metal "$here"/block.rs "$here"/trace.rs "$here"/cover.rs "$here"/response.rs "$here"/basis.rs "$here"/pair.rs "$here"/columns.rs "$here"/rotation.rs "$here"/mlp.rs "$here"/gates.rs "$here"/gate.metal "$here"/hold.rs "$here"/residual.rs "$here"/qa.rs "$here"/qa_reads.rs "$here"/qa_interval.rs "$here"/../attention/fraction.inc "$here"/low.rs "$here"/range.metal "$here"/moments.metal "$here"/rows.rs "$here"/aligned.rs "$here"/inner.rs "$here"/inner.metal "$here"/rational.rs "$here"/rational.metal "$here"/resident.rs "$here"/sparse.rs "$here"/sparse.metal "$here"/projection.metal "$dir/src"
 printf '\n[features]\nmetal = []\naudit = ["akita-transcript/logging-transcript"]\n' >> "$dir/Cargo.toml"
 # Keep the existing equality, interpolation and protocol-channel implementation.
 sed '/^pub(super) enum Column/,$d;s/{Field, One,/{One,/' "$base/src/segment/sumcheck.rs" > "$dir/src/round.rs"

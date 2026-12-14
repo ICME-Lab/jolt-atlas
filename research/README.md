@@ -68,6 +68,9 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0147](intents/I0147-residual-product.md) combines residuals in one opening using high corrections for 57 stages and separated coefficients.
 - [I0148](intents/I0148-existing-qa.md) compares actual equations for FlashProve's shared tables with existing Akita reductions.
 - [I0149](intents/I0149-causal-reads.md) pairs causal rows and derives the key and value reads for a shared attention commitment.
+- [I0150](intents/I0150-shared-attention.md) connects both model projections to a common attention group and asks whether the winner and both rounding slacks can be evaluated without separate tables.
+- [I0151](intents/I0151-root-interval.md) studies recovering the exact normalization multiplier and a 16-bit interval from a single small public label.
+- [I0152](intents/I0152-tree-endpoints.md) checks which endpoint sums can be carried across scalar and fraction tree layers.
 
 ## Following an idea
 

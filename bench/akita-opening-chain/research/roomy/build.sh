@@ -28,7 +28,8 @@ sed -i.bak 's/include!("round.rs")/include!("round.rs.inc")/' "$dst/src/bin/shar
 bin=roomy
 if [[ ${AKITA_HEAD:-0} == 1 ]]; then
     bin=head
-    sed -i.bak -e 's/{Field, One,/{One,/' -e 's/atlas_roomy_w13/atlas_attention_s16/' -e '/^fn range_test(/,$d' "$dst/src/bin/shared.inc"
+    sed -i.bak -e 's/{Field, One,/{One,/' -e 's/atlas_state_s16/atlas_attention_s16/' -e '/^fn range_test(/,$d' "$dst/src/bin/shared.inc"
+    cp "$here/../attention/fraction.inc" "$dst/src/bin/fraction.inc"
     cp "$here/../attention/head.rs" "$dst/src/bin/head.rs"
 else
     cp "$here/roomy.rs" "$dst/src/bin/roomy.rs"

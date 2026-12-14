@@ -29,3 +29,7 @@ A query with rectangle weights aᵣ bₛ and tail weights dᵣ has the following
 Write Rᵢ=Σⱼ Cᵢⱼ and Bᵢⱼ=Rᵢ [pᵢ=j]−Cᵢⱼ. Then the contracted score gap is Σᵢ,c Qᵢc (BK)ᵢc. A quadratic sumcheck leaves an evaluation of Q and a linear read of K with row weights Bᵀu and channel weights v. The latter is a scatter to pᵢ of uᵢRᵢ, minus Cᵀu. Obtain Cᵀu by suffix sums on the two row ranges and the separate diagonal. A weighted read of values in the numerator uses the same Cᵀ on the value coefficients without the scatter. Aggregate queries sharing a KV head before the final opening.
 
 The verifier should require linear work in T per head to compute the public coefficient vectors. The prover still forms the original pairs. Count padding, independent openings, any extra reads and publicly disclosed indices before drawing conclusions about the full system.
+
+## Result
+
+[F0687–F0697](../Akita/Readback.lean) cover the packed causal reads. [The shared group](I0150-shared-attention.md) then uses an attained maximum to eliminate the high diagonal tail. Its [coefficient test](../../bench/akita-opening-chain/research/qwen-fold/qa_reads.rs) compares dense and factored products with repeated positions, including padded heights 64, 256 and 1,024. The weights use both coordinates of the extension field.

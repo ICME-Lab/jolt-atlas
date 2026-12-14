@@ -656,6 +656,7 @@ fn inputs<const L: usize, const C: usize>(
     if let Some(s) = state.as_deref_mut() {
         goal += ext(scalar(1024)) * s.initial(ch, &a, &b, tags)?;
     }
+    let qa = state.as_deref().is_some_and(residual::State::shared_qa);
     let mut u = 0;
     for l in 0..BODY {
         if chat && !kind.paired() && (l == 10 || l == 20) {
@@ -675,7 +676,7 @@ fn inputs<const L: usize, const C: usize>(
             } else {
                 24
             };
-            let omitted = (compress && (5..11).contains(&c)) || (state.is_some() && matches!(c, 4 | 11));
+            let omitted = (qa && c < 4) || (compress && (5..11).contains(&c)) || (state.is_some() && matches!(c, 4 | 11));
             let row = if omitted {
                 vec![]
             } else {
@@ -713,11 +714,15 @@ fn inputs<const L: usize, const C: usize>(
         };
         selector.input(&mut xp, l * TILES, &x, &tags[l * 12..l * 12 + 4]);
         let mut timer = columns::Clock::start();
-        let att = retained.project(&b, rows, 2 * K, || {
-            let v = attention::replay(&y, &gq, &gk, &trig, &exp)?;
-            timer.step("attention", l);
-            Ok(v)
-        })?;
+        let att = if qa {
+            state.as_deref_mut().unwrap().attention(l, &mut retained)?
+        } else {
+            retained.project(&b, rows, 2 * K, || {
+                let v = attention::replay(&y, &gq, &gk, &trig, &exp)?;
+                timer.step("attention", l);
+                Ok(v)
+            })?
+        };
         timer.step("attention_projection", l);
         for t in 0..2 {
             selector.input(

@@ -4,7 +4,7 @@ use super::*;
 use rayon::prelude::*;
 
 type Row = [i32; 128];
-struct QueryBatch {
+pub(super) struct QueryBatch {
     q: Vec<Row>,
     k: Vec<Row>,
     v: Vec<Row>,
@@ -24,7 +24,7 @@ fn rotated(x: &[i64], trig: &[i64], heads: usize) -> Result<Vec<Row>> {
 impl QueryBatch {
     // All entries in q, k, v have already passed signed 24-bit checks.
     // The exponent table belongs to the registered public instance.
-    fn new(q: Vec<Row>, k: Vec<Row>, v: Vec<Row>, exp: &[i64]) -> Result<Self> {
+    pub(super) fn new(q: Vec<Row>, k: Vec<Row>, v: Vec<Row>, exp: &[i64]) -> Result<Self> {
         if k.is_empty()
             || k.len() > 8 * 1024
             || !k.len().is_multiple_of(8)
@@ -68,54 +68,68 @@ impl QueryBatch {
     }
     // An exact independent fallback using integer dot products, contiguous
     // V rows and no table of scores shared between queries.
+    // The proof can observe the integer scores before the existing
+    // table lookup and consume the exact numerator before rounding.
+    pub(super) fn products(
+        &self,
+        j: usize,
+        wide: bool,
+        scores: &mut [i64],
+        result: &mut [i64],
+        observe: impl FnOnce(i64, &[i64]),
+    ) -> i64 {
+        let n = j / 16 + 1;
+        let h = j % 16 / 2;
+
+        let row = &mut scores[..n];
+        let x = &self.q[j];
+        if !wide && self.narrow[j] != 0 {
+            for (i, dot) in row.iter_mut().enumerate() {
+                *dot = i64::from(x.iter().zip(&self.k[i * 8 + h]).map(|(a, b)| a * b).sum::<i32>());
+            }
+        } else {
+            for (i, dot) in row.iter_mut().enumerate() {
+                *dot = x
+                    .iter()
+                    .zip(&self.k[i * 8 + h])
+                    .map(|(a, b)| i64::from(*a) * i64::from(*b))
+                    .sum();
+            }
+        }
+        let peak = *row.iter().max().unwrap();
+        observe(peak, row);
+        let mut den = 0i64;
+        for d in row.iter_mut() {
+            *d = i64::from(self.exp[((peak - *d) >> 20).min(4095) as usize]);
+            den += *d;
+        }
+        if !wide && den * i64::from(self.vmax[h]) <= i32::MAX as i64 {
+            let mut num = [0i32; 128];
+            for (i, &w) in row.iter().enumerate() {
+                if w != 0 {
+                    for (z, &a) in num.iter_mut().zip(&self.v[i * 8 + h]) {
+                        *z += (w as i32) * a;
+                    }
+                }
+            }
+            for (dst, z) in result.iter_mut().zip(num) {
+                *dst = i64::from(z);
+            }
+        } else {
+            for (i, &w) in row.iter().enumerate() {
+                if w != 0 {
+                    for (z, &a) in result.iter_mut().zip(&self.v[i * 8 + h]) {
+                        *z += w * i64::from(a);
+                    }
+                }
+            }
+        }
+        den
+    }
     fn host(&self, wide: bool) -> Vec<i64> {
         let mut out = vec![0; 128 * self.q.len()];
         out.par_chunks_exact_mut(128).enumerate().for_each(|(j, result)| {
-            let n = j / 16 + 1;
-            let h = j % 16 / 2;
-            let mut buf = [0i64; 1024];
-            let row = &mut buf[..n];
-            let x = &self.q[j];
-            if !wide && self.narrow[j] != 0 {
-                for (i, dot) in row.iter_mut().enumerate() {
-                    *dot = i64::from(x.iter().zip(&self.k[i * 8 + h]).map(|(a, b)| a * b).sum::<i32>());
-                }
-            } else {
-                for (i, dot) in row.iter_mut().enumerate() {
-                    *dot = x
-                        .iter()
-                        .zip(&self.k[i * 8 + h])
-                        .map(|(a, b)| i64::from(*a) * i64::from(*b))
-                        .sum();
-                }
-            }
-            let peak = *row.iter().max().unwrap();
-            let mut den = 0i64;
-            for d in row.iter_mut() {
-                *d = i64::from(self.exp[((peak - *d) >> 20).min(4095) as usize]);
-                den += *d;
-            }
-            if !wide && den * i64::from(self.vmax[h]) <= i32::MAX as i64 {
-                let mut num = [0i32; 128];
-                for (i, &w) in row.iter().enumerate() {
-                    if w != 0 {
-                        for (z, &a) in num.iter_mut().zip(&self.v[i * 8 + h]) {
-                            *z += (w as i32) * a;
-                        }
-                    }
-                }
-                for (dst, z) in result.iter_mut().zip(num) {
-                    *dst = i64::from(z);
-                }
-            } else {
-                for (i, &w) in row.iter().enumerate() {
-                    if w != 0 {
-                        for (z, &a) in result.iter_mut().zip(&self.v[i * 8 + h]) {
-                            *z += w * i64::from(a);
-                        }
-                    }
-                }
-            }
+            let den = self.products(j, wide, &mut [0i64; 1024], result, |_, _| {});
             for z in result {
                 *z = (2 * *z + den).div_euclid(2 * den);
             }
@@ -173,12 +187,7 @@ pub(super) fn replay(y: &[Vec<i64>], gq: &[i64], gk: &[i64], trig: &[i64], exp: 
     }
     let q = rotated(&norm(&concat_rows(&y[..2]), gq)?, trig, 16)?;
     let k = rotated(&norm(&y[2], gk)?, trig, 8)?;
-    let v = y[3]
-        .as_chunks::<128>()
-        .0
-        .iter()
-        .map(|x| x.map(|a| a as i32))
-        .collect();
+    let v = y[3].as_chunks::<128>().0.iter().map(|x| x.map(|a| a as i32)).collect();
     let batch = QueryBatch::new(q, k, v, exp)?;
     let out = match mode.as_str() {
         "host" => batch.host(false),

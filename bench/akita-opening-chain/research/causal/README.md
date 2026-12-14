@@ -1,0 +1,83 @@
+# Shared attention group for Qwen3-0.6B
+
+[The model contract](../../../../research/intents/I0001-goal.md) fixes deterministic integer inference. This experiment is for the Q10 panel procedure. It uses Akita for the model, digits, residual states and a new group covering the 448 attention heads together. It preserves the Q10 request and the greedy result, including the first stop or the chosen prefix rule. Equivalence to floating-point inference or to the different FlashProve reference model is not implied.
+
+## Verify public examples without model matrices
+
+Use an unmodified [Akita checkout](https://github.com/LayerZero-Labs/akita/tree/b2a2506e0f3b4f86321106d253c4a8521c434e99) at the absolute path `akita`, Rust 1.99.1 and Python 3.11 or newer. Start at the repository root. Use a fresh directory. Leave Python assertions enabled.
+
+```sh
+b="$PWD/bench/akita-opening-chain"
+here="$b/research/causal"
+fold="$b/research/qwen-fold"
+work=$(mktemp -d)
+export RAYON_NUM_THREADS=4 RUST_MIN_STACK=67108864
+"$fold/build.sh" "$akita" "$work/plain"
+exe="$work/plain/target/release/akita-fold-check"
+tar xf "$b/results/interval/public.tar.xz" -C "$work"
+python3 "$here/portable.py" "$exe" "$work"
+python3 "$here/check.py" "$exe" "$work/causal" "$work/causal" 1
+python3 "$here/check.py" "$exe" "$work/interval" "$work/interval" interval
+for name in causal interval
+do
+  cmp "$work/$name/rejections.csv" "$b/results/$name/rejections.csv"
+done
+```
+
+For the 1,001-token prefix, the direct invocation is
+
+```sh
+(cd "$work/interval/p1001/public" && AKITA_PANELS=prefix AKITA_STATE=1 AKITA_QA=interval AKITA_BASIS=shared AKITA_ATTN=host "$exe" verify six request)
+```
+
+The archive contains both p54 and p54-jp in each encoding, plus interval versions of wiki00, wiki23 and p1001. The latter has 24 prompt tokens, 1,001 predictions and 1,024 causal input positions. The two WikiText-2 windows each use 1,024 prompt tokens and predict one token. The archive includes the public model constants, registration, catalogs and request. A caller must pin its intended model and statement independently. The checks compare these files with the [saved digests](../../results/interval/portable.csv) and the separate packet digests below. The verifier needs no Metal driver, weight tiles, raw trace or inference runtime.
+
+## Relation and data layout
+
+The [prior-art review](../../../../research/intents/I0148-existing-qa.md) identifies the role of [FlashProve §11.3](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-3-attention-segment.md#L304-L349). Both the matrix checks and the local attention constraints read a common table. The [S13 comparison](../../results/qa-review/README.md) fixes the Q10 tensor convention independently of its encoding.
+
+- [I0149](../../../../research/intents/I0149-causal-reads.md) derives the transposed read for the two-axis reflection of the causal triangle. [I0150](../../../../research/intents/I0150-shared-attention.md) puts an attained maximum at the omitted entry of each long row, so its contribution has known weight 127. Any tied maximum suffices. Repeated key indices accumulate. Query heads 2h and 2h+1 share K and V at h.
+- [qa.rs](../qwen-fold/qa.rs) commits 120 planes of size T × 128 per layer and another T/16 for the quotient table, where T is the padded height. The first 120 are the raw, normalized, high remainder and rotated Q and K planes (24 each), V (8) and rounded attention output (16). Four planes share a polynomial. T of 64, 256 or 1,024 gives 868, 952 or 1,288 polynomials. The largest group represents 675,282,944 signed words or 1,350,565,888 bytes before any copies.
+- [The original model reader](../qwen-fold/response.rs) now requests the raw Q,K,V projection at the initial point and both inputs to the output projection after the column rounds. [qa_reads.rs](../qwen-fold/qa_reads.rs) combines these with the energy, rotation, centered-key and lookup checks and ends with one common Akita point. The verifier computes the causal coefficients with linear scans and scatter additions. It does not build the pair table. The prover still computes the pairs.
+- [The residual range product](../qwen-fold/residual.rs) also checks virtual scalar remainders and the output rounding slacks. Their terminal read determines the coefficients of a weighted quotient lookup. [The fraction tree](../attention/fraction.inc) checks both the sum and the denominator product. It is shared with [the single-head prototype](../attention/README.md). The scalar counts, quotient counts, correction indices, selected keys and commitments precede the model challenges. The weighted bin sums precede the lookup challenge.
+- [I0151](../../../../research/intents/I0151-root-interval.md) uses [root intervals](../qwen-fold/qa_interval.rs) in place of publishing exact Q and K row energies. Its separate domain preserves the matrix commitments and public model. Each label uses three bytes or the 0xffffff marker followed by five bytes. The verifier recovers the exact integer norm multiplier and checks two distances with an additional range tree per block. This does not change the residual norm encoding.
+
+The two new modes are opt-in. Both need `AKITA_STATE=1`. `AKITA_QA=1` selects the raw energies and `AKITA_QA=interval` selects the interval encoding. Omitting both flags restores the original public replay path. All three approaches are non-hiding. In particular the reduced packet still discloses embeddings, selected keys, normalization data, counts and nonzero high corrections. The circuit needs a gap below 2³², two slacks below 2¹⁶ and signed high corrections of magnitude at most 127. It rejects failures of those bounds. They are not proved for every possible Q10 request. At T=1,024, four blocks of seven layers keep each interval scalar product at 242,745,344 factors. The quotient product has 234,881,024. A single fixed-polynomial degree bound is insufficient to establish total security of the noninteractive proof.
+
+## Generate and check the comparison
+
+Prepare the same `root` as in the [residual experiments](../normal/README.md) together with pnext/wiki23. The original public hints are used only for the audit and cross-check. The paired measurements use macOS, Metal, Python with NumPy and the same four Rayon threads. The transport comparison also uses Python Blosc 1.11.4 with Zstd 1.5.6. Keep the working directories separate from any previous measurements.
+
+```sh
+AKITA_METAL=1 "$fold/build.sh" "$akita" "$work/metal"
+gpu="$work/metal/target/release/akita-fold-check"
+qa="$work/qa"
+short="$qa/short-label"
+mkdir -p "$qa/keys" "$short/keys" "$work/raw" "$work/labels"
+(cd "$qa/keys" && AKITA_PANELS=54 "$exe" states six && AKITA_PANELS=54 "$exe" qa-plans six)
+cp "$qa"/keys/*.akita "$short/keys/"
+python3 "$here/compare.py" "$gpu" "$root" "$qa" "$work/raw"
+python3 "$here/audit.py" "$root" "$qa" "$work/raw" p54 p54-jp p216 wiki00 p1024 p1001 pmax
+python3 "$here/compare.py" "$gpu" "$root" "$short" "$work/labels" interval p54 p54-jp p216 wiki00 wiki23 p1001 p1024 pmax
+python3 "$here/audit.py" "$root" "$short" "$work/labels" interval p54 p54-jp p216 wiki00 wiki23 p1001 p1024 pmax
+python3 "$here/transport.py" "$normal" "$qa" "$work/labels"
+```
+
+Here `normal` is the directory containing p54-1, p216-1 and the other I0147 public directories. The transport script checks SHA-256 after decompression. It uses [the earlier transport code](../attention/traffic.py) on hints, state and qa separately. It counts the other files at their full lengths. The uncompressed bytes are always what the transcript binds. The transport sizes exclude any application-level framing.
+
+The [raw](../../results/causal/compare.csv) and [interval](../../results/interval/compare.csv) measurements include all ten per-request files. They exclude the request, model constants, registration and catalogs as in [the controls](../../results/normal/compare.csv). The missing residual entry for wiki23 has no paired I0147 run. Each row uses fresh prover and verifier processes. Wall times and peak memory footprints come from macOS `/usr/bin/time -l`. Subphase times overlap the totals. These are single M3 Pro observations, with CPU attention proof generation and a partially Metal-accelerated model prover. They cannot establish a CUDA speedup.
+
+The independent NumPy checks enumerate full causal rows from the older raw hints. See [raw](../../results/causal/audit.csv) and [interval](../../results/interval/audit.csv) comparisons. Counts include dummy slots. The S13 hashes are available for p54 and p216 only. The matrix dot product check on raw hints complements the weight-free [portable verification](../../results/interval/portable.csv). Mutated-packet tests are listed for [raw](../../results/causal/rejections.csv) and [interval](../../results/interval/rejections.csv). Successful tests establish behavior on these inputs. They do not supply an extraction proof.
+
+## Check the algebra with fresh messages
+
+A separate test uses the original p54 residual hints from [the earlier archive](../../results/normal/public.tar.xz). It generates the range and lookup reductions again under a separate challenge input for each case. The [six inconsistent cases](../../results/interval/relations.log) exercise both model reads, a key change within the causal range, swapping two unequal slacks with the same histogram and moving one quotient count. It tests the reductions alone. The packet tests above cover the openings and the full verifier. Run this test by itself because the panel choice is process-wide.
+
+```sh
+mkdir "$work/earlier"
+tar xf "$b/results/normal/public.tar.xz" -C "$work/earlier"
+cp "$work/interval/p54/public/qa-15.akita" "$work/earlier/p54/"
+(cd "$work/plain" && cargo +1.99.1 test --locked --bin akita-fold-check --no-run)
+testbin=$(find "$work/plain/target/debug/deps" -type f -name 'akita_fold_check-*' -perm -111 | head -1)
+(cd "$work/earlier/p54" && AKITA_STATE=1 AKITA_QA=0 AKITA_PANELS=54 AKITA_BASIS=shared "$testbin" --ignored inconsistent_reads --nocapture)
+```

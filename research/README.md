@@ -75,6 +75,8 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0154](intents/I0154-weighted-rounds.md) uses FlashProve’s equality rounds and the preceding unmasked pair to reduce tree communication.
 - [I0155](intents/I0155-embedding-link.md) binds the first residual and the tied vocabulary to a single evaluation with tags for every padded position.
 - [I0156](intents/I0156-paired-trees.md) combines residual checks, pairs the last gap and range reads and evaluates the two child fractions of adjacent layers separately.
+- [I0157](intents/I0157-channel-defaults.md) tests whether persistent channel values reduce sparse corrections without changing a single integer or proof read.
+- [I0158](intents/I0158-key-fold.md) moves the first fraction fold onto projected values and contracts differences of short words in the original rectangle.
 
 ## Following an idea
 

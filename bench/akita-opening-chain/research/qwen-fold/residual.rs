@@ -248,6 +248,7 @@ pub(super) struct State {
     rows: usize,
     start: usize,
     embed: Embedding,
+    grouped: bool,
     layers: Vec<Step>,
     hist: Vec<u32>,
     side: Vec<u8>,
@@ -300,7 +301,9 @@ impl State {
     }
 
     fn tag(&self) -> &'static [u8] {
-        if self.linked() {
+        if self.grouped {
+            b"atlas/qwen3-q10/57-norm-product-residual/s16/grouped/v1"
+        } else if self.linked() {
             b"atlas/qwen3-q10/57-norm-product-residual/s16/linked/v1"
         } else if self.weighted() {
             b"atlas/qwen3-q10/57-norm-product-residual/s16/weighted/v1"
@@ -348,16 +351,18 @@ impl State {
         prove: bool,
     ) -> Result<Option<Self>> {
         let mode = std::env::var("AKITA_QA");
-        let linked = matches!(mode.as_deref(), Ok("linked"));
+        let grouped = matches!(mode.as_deref(), Ok("grouped"));
+        let linked = matches!(mode.as_deref(), Ok("linked")) || (grouped && !columns::certified());
         if linked && columns::certified() {
             return Err("cover needs the public input rows".into());
         }
         let format = match mode.as_deref() {
             Ok("1") => Some(qa::Format::Raw),
             Ok("interval") => Some(qa::Format::Interval),
+            Ok("grouped") => Some(qa::Format::Grouped),
             Ok("weighted" | "linked") => Some(qa::Format::Weighted),
             Ok("0") | Err(std::env::VarError::NotPresent) => None,
-            _ => return Err("AKITA_QA expects 0, 1, interval, weighted or linked".into()),
+            _ => return Err("AKITA_QA expects 0, 1, interval, weighted, linked or grouped".into()),
         };
         match std::env::var("AKITA_STATE").as_deref() {
             Ok("1") => (),
@@ -509,6 +514,7 @@ impl State {
             rows,
             start,
             embed,
+            grouped,
             layers,
             hist,
             side,
@@ -625,8 +631,8 @@ impl State {
 
 // Work on a single 4 x height x width extent. The product tree holds
 // only denominators. The verifier never allocates its rows or leaves.
-fn leaf(step: &Step) -> Vec<u16> {
-    let mut out = vec![0u16; 4 * step.rows.len()];
+fn fill_words(step: &Step, out: &mut [u16]) {
+    debug_assert_eq!(out.len(), 4 * step.rows.len());
     out.par_chunks_exact_mut(4 * K).enumerate().for_each(|(t, dst)| {
         for (c, a) in dst.chunks_exact_mut(4).enumerate() {
             let v = step.rows[t * K + c];
@@ -636,7 +642,6 @@ fn leaf(step: &Step) -> Vec<u16> {
             a[3] = low_byte(v[0], step.q[t], step.g[c]) as u16;
         }
     });
-    out
 }
 fn tree(mut a: Vec<E>) -> (Vec<Vec<E>>, E) {
     let mut layers = vec![];
@@ -673,6 +678,7 @@ include!("endpoints.inc");
 
 struct End {
     claim: E,
+    stages: Vec<E>,
     plane: [E; 4],
     col: Vec<E>,
     time: Vec<E>,
@@ -684,7 +690,7 @@ fn product_tree(
     z: E,
     leaves: Option<&[u16]>,
     weighted: bool,
-) -> Result<(Vec<E>, E, E)> {
+) -> Result<(Vec<E>, E, E, [E; 2])> {
     let prover = leaves.is_some();
     if n < 2 || leaves.is_some_and(|a| a.len() != 1 << n) {
         return Err("bad product size".into());
@@ -770,24 +776,34 @@ fn product_tree(
         y.insert(0, u);
         x = y;
     }
-    Ok((x, claim, r[0]))
+    Ok((x, claim, r[0], last))
 }
 
-fn product(ch: &mut impl ProofChannel, j: usize, n: usize, step: &Step, z: E, weighted: bool) -> Result<(End, E)> {
-    let (x, claim, root) = product_tree(
+fn product(ch: &mut impl ProofChannel, j: usize, n: usize, group: &[Step], z: E, weighted: bool) -> Result<(End, E)> {
+    let len = group.len();
+    debug_assert!(len.is_power_of_two());
+    let leaves = (!group[0].rows.is_empty()).then(|| {
+        let mut buf = vec![0u16; len << (n + 2)];
+        for (s, dst) in group.iter().zip(buf.chunks_exact_mut(1 << (n + 2))) {
+            fill_words(s, dst);
+        }
+        buf
+    });
+    let (x, claim, root, _) = product_tree(
         ch,
         100 + (j as u32) * 32,
-        n + 2,
+        n + 2 + len.ilog2() as usize,
         z,
-        (!step.rows.is_empty()).then(|| leaf(step)).as_deref(),
+        leaves.as_deref(),
         weighted,
     )?;
     Ok((
         End {
             claim,
+            stages: sc::equality(&x[n + 2..]),
             plane: sc::equality(&x[..2]).try_into().unwrap(),
             col: sc::equality(&x[2..12]),
-            time: sc::equality(&x[12..]),
+            time: sc::equality(&x[12..n + 2]),
         },
         root,
     ))
@@ -816,14 +832,13 @@ struct Forms {
     wires: Vec<Wires>,
 }
 impl Forms {
-    fn from(s: &State, j: usize, end: End, z: E, weight: E, coins: &[E]) -> (Self, E) {
+    fn from(s: &State, j: usize, end: &End, mix: E, weight: E, coins: &[E]) -> (Self, E) {
         let a = &s.layers[j];
         let [x, y, h, r] = end.plane;
-        let [mix, output, omega] = [coins[0], coins[1], coins[2]];
-        let base = end.claim;
+        let [output, omega] = [coins[1], coins[2]];
         let public =
             el(H) * (x + y + h) - x * a.corrections(0, &end.col, &end.time) - y * a.corrections(1, &end.col, &end.time);
-        let mut target = mix * (z - base - public) + output * s.ys[j];
+        let mut target = output * s.ys[j] - mix * public;
         let d = s.delta[j] * weight;
         // coins[3] is independent of the common stamp weight. It was
         // drawn and discarded in the public-embedding protocol.
@@ -946,7 +961,8 @@ impl State {
         let z = ext_challenge(ch, site(0, 1))?;
         let mut acc = E::one();
         let mut ends = vec![];
-        for (j, s) in self.layers.iter().enumerate() {
+        let width = if self.grouped { 4 } else { 1 };
+        for (j, s) in self.layers.chunks(width).enumerate() {
             let (e, x) = product(ch, j, self.bits, s, z, self.weighted())?;
             acc *= x;
             ends.push(e);
@@ -959,12 +975,20 @@ impl State {
         let weight = ext_challenge(ch, site(base, 0))?;
         let mut goal = weight * self.stamp;
         let mut forms = Vec::with_capacity(STAGES);
-        for (j, e) in ends.into_iter().enumerate() {
+        let mut common = E::zero();
+        for j in 0..STAGES {
+            let (e, i) = (&ends[j / width], j % width);
             let mut coins = ext_challenges::<E, _>(ch, site(base, j + 1), 4 + self.bits - 10)?;
             let eq = sc::equality(&coins[4..]);
             coins.truncate(4);
             coins.extend(eq);
-            let (a, s) = Forms::from(self, j, e, z, weight, &coins);
+            // One shifted read per tree. Only the stage coefficients
+            // depend on the new high coordinates (F0758).
+            if i == 0 {
+                common = coins[0];
+                goal += common * (z - e.claim);
+            }
+            let (a, s) = Forms::from(self, j, e, common * e.stages[i], weight, &coins);
             goal += s;
             forms.push(a)
         }
@@ -1121,6 +1145,44 @@ fn verify_group(
 
 // Rebuild state messages from the p54 trace. There is no old opening
 // whose failure could explain rejection of the inconsistent projection.
+#[cfg(test)]
+#[test]
+fn grouped_product_reads() -> Result<()> {
+    let tag = b"grouped/products/check";
+    let z = E::new(scalar(331), scalar(116));
+    for n in 2..=15usize {
+        let words = (0..1usize << n).map(|i| (i * 57 + 93) as u16).collect::<Vec<_>>();
+        let factors = words.iter().map(|&a| z - el(i64::from(a))).collect::<Vec<_>>();
+        let mut writer = new_prover_channel(tag);
+        let sent = product_tree(&mut writer, 9, n, z, Some(&words), true)?;
+        let bytes = writer.narg_string();
+        assert_eq!(bytes.len(), 16 * (n * n + 2));
+        let mut reader = new_verifier_channel(tag, bytes);
+        assert_eq!(product_tree(&mut reader, 9, n, z, None, true)?, sent);
+        reader.check_eof()?;
+        let (x, claim, root, children) = sent;
+        assert_eq!(root, factors.iter().fold(E::one(), |a, &v| a * v));
+        let rest = sc::equality(&x[1..]);
+        for i in 0..2 {
+            let sub = factors.iter().skip(i).step_by(2).copied().collect::<Vec<_>>();
+            assert_eq!(children[i], dot(&rest, &sub));
+        }
+        let low = sc::equality(&x[..n - 2]);
+        let high = sc::equality(&x[n - 2..]);
+        let expected = words
+            .chunks_exact(low.len())
+            .zip(high)
+            .fold(E::zero(), |s, (chunk, w)| {
+                s + w * chunk
+                    .iter()
+                    .zip(&low)
+                    .fold(E::zero(), |a, (&v, &u)| a + el(i64::from(v)) * u)
+            });
+        assert_eq!(z - claim, expected);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 #[test]
 #[ignore = "run alone with the p54 raw hints and both catalogs"]

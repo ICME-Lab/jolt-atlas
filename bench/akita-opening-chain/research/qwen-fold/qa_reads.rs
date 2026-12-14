@@ -222,17 +222,19 @@ impl Weighted {
             }
         }
     }
+    pub(super) fn fraction(&self, l: &Layer, z: E, k: usize) -> Frac {
+        let t = self.s.len() / 16;
+        let h = k / (t * t / 2);
+        let (i, j) = source(t, k / t % (t / 2), k % t, l.keys(t, h));
+        let u = l.words[U * t * D + k];
+        Frac(self.bracket(h, i, j), z - el(i64::from(u) + H))
+    }
     pub(super) fn leaves(&self, l: &Layer, z: E) -> Vec<Frac> {
         let t = self.s.len() / 16;
-        l.words[U * t * D..]
-            .par_iter()
-            .enumerate()
+        (0..8 * t * t)
+            .into_par_iter()
             .with_min_len(1024)
-            .map(|(k, &u)| {
-                let h = k / (t * t / 2);
-                let (i, j) = source(t, k / t % (t / 2), k % t, l.keys(t, h));
-                Frac(self.bracket(h, i, j), z - el(i64::from(u) + H))
-            })
+            .map(|k| self.fraction(l, z, k))
             .collect()
     }
     // Missing selected entries have fixed e(0). Feed their contribution

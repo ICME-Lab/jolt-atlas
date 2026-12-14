@@ -1,0 +1,11 @@
+wrong value rejected by residual terminal equation
+selected channel rejected by residual terminal equation
+padded row rejected by residual terminal equation
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 104.76s
+projection rejected by qa terminal equation
+first output rejected by qa terminal equation
+last output rejected by qa terminal equation
+other causal key rejected by qa centered gap
+permuted slacks rejected by qa terminal equation
+quotient count rejected by qa weighted lookup
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 234.61s

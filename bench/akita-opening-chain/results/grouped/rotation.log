@@ -1,0 +1,3 @@
+rotation jp groups 3 vars 24 table_bytes 18874368 commitments 768 opening 74525 verified rejected 6 sha3_256 a1a0ede5aec3f5da606607daf71b82d4959d136c07602b235e0c1b5c76169570
+rotation en groups 3 vars 24 table_bytes 18874368 commitments 768 opening 74356 verified rejected 6 sha3_256 1f3664450b388dbb1bc83768a22885a2b0d75bc9ed9ff72286f00f5f724ccb1a
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 19 filtered out; finished in 139.62s

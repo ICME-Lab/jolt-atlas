@@ -130,7 +130,9 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [Shared attention storage](../research/intents/I0153-shared-words.md) should retain the same low words for the application and Akita, cover centered reach and lifetime, and distinguish copy counts from measured process peaks.
 - [x] [Weighted tree rounds](../research/intents/I0154-weighted-rounds.md) should bind both transcripts independently, agree with the reference equality functional at every coordinate and count the unmasked endpoint savings separately.
 - [x] [Shared embedding projection](../research/intents/I0155-embedding-link.md) should replace the public input rows with one value attached to both the existing row-first and residual checks, cover padding and repeat verification without the model matrices.
-- [ ] [Grouped lookup trees](../research/intents/I0156-paired-trees.md) should preserve all three terminal readers, prove the scalar and fraction identities, compare predicted and measured savings and test whether the largest allocations suffice.
+- [x] [Grouped lookup trees](../research/intents/I0156-paired-trees.md) should preserve all three terminal readers, prove the scalar and fraction identities, compare predicted and measured savings and test whether the largest allocations suffice.
+- [x] [Signed high corrections](../research/intents/I0157-channel-defaults.md) should compare the original sparse lists, channel grouping and a majority default under identical integer bounds and reversible transport.
+- [ ] [First lookup fold](../research/intents/I0158-key-fold.md) should reuse the projected keys and small quotient differences at the same challenges while preserving every transmitted field, including the selected-key cases.
 
 ### Testing Strategy
 

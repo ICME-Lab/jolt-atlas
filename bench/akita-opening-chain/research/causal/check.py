@@ -10,7 +10,7 @@ import tempfile
 
 exe, root, out = map(lambda v: Path(v).resolve(), sys.argv[1:4])
 mode = sys.argv[4]
-assert mode in ("1", "interval", "weighted", "linked")
+assert mode in ("1", "interval", "weighted", "linked", "grouped")
 first, other = (root / name / "public" for name in ("p54","p54-jp"))
 env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_")}
 env.update(AKITA_STATE="1", AKITA_PANELS="54", AKITA_BASIS="shared", AKITA_ATTN="host",
@@ -55,7 +55,7 @@ for start,role in ((0,"range"), (4*65536,"quotient")):
         struct.pack_into("<I",buf,off,struct.unpack_from("<I",buf,off)[0]+delta)
     add("qa",role+"_count_unchanged",buf)
 
-if mode == "linked":
+if mode in ("linked", "grouped"):
     # The first 16 bytes are the shared scalar, followed by row-first samples.
     assert len(files["hints"]) == 17*4
     for off in [7, 15, 16]:
@@ -109,7 +109,8 @@ def check(d,name,label,opt,expected=False,state="1"):
     x=subprocess.run([exe,"verify","six","request"],env=dict(env,AKITA_QA=opt,AKITA_STATE=state),
                      cwd=d,capture_output=True,text=True)
     if expected:
-        assert x.returncode==0 and "verified 448 attention heads" in x.stderr and "accepted 17 greedy" in x.stdout
+        n, = struct.unpack_from("<I", (d/"request").read_bytes(), 4)
+        assert x.returncode==0 and "verified 448 attention heads" in x.stderr and f"accepted {n} greedy" in x.stdout
         return [name,label,"accepted",""]
     assert x.returncode==1 and "accepted " not in x.stdout and "panicked" not in x.stderr, (name,label,x)
     error=next(s[7:180] for s in x.stderr.splitlines() if s.startswith("Error: "))
@@ -124,10 +125,12 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
     tbl.writerow(check(d,"encoding","no_qa","0"))
     tbl.writerow(check(d,"encoding","no_state",mode,state="0"))
     tbl.writerow(check(d,"encoding","different_qa","interval" if mode=="1" else "1"))
-    if mode in ("weighted", "linked"):
+    if mode in ("weighted", "linked", "grouped"):
         tbl.writerow(check(d,"encoding","cubic","interval"))
-    if mode == "linked":
+    if mode in ("linked", "grouped"):
         tbl.writerow(check(d,"encoding","public_input","weighted"))
+    if mode == "grouped":
+        tbl.writerow(check(d,"encoding","ungrouped","linked"))
     for name,label,alt in tests:
         if alt is None:
             (d/name).unlink()
@@ -136,4 +139,41 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
         tbl.writerow(check(d,name,label,mode))
         (d/name).write_bytes(files[name])
     tbl.writerow(check(d,"restored","control",mode,True))
-    print(mode,"two accepted and",len(tests)+3+int(mode in ("weighted","linked"))+int(mode=="linked"),"rejected")
+    if mode == "grouped":
+        # Swapping the children preserves the immediate product or
+        # fraction merge. Later transcript and reader checks still apply.
+        d = shutil.copytree(root/"p1001"/"public",Path(tmp)/"large")
+        env["AKITA_PANELS"] = "prefix"
+        tbl.writerow(check(d, "p1001", "control", mode, True))
+        hist = struct.unpack_from("<65536I", (d/"qa").read_bytes(), 4*65536*4)
+        occupied = sum(x != 0 for x in hist)
+        scalar = lambda b: b*b+2
+        frac = 24*24+2*24+3
+        stride = 2*scalar(24)+1+2*17+32
+        tail = 28*stride
+        block = sum(map(scalar, [22,21,20]))
+        fractions = tail+4*block+4*scalar(19)+occupied
+        assert (d/"qa-products").stat().st_size == 16*(fractions+14*frac+2*7+3*10+28*184)
+
+        def swap(file, label, end, width):
+            raw = (d/file).read_bytes()
+            pos, n = 16*end, 16*width
+            a, b = raw[pos-2*n:pos-n], raw[pos-n:pos]
+            assert len(a) == len(b) == n and a != b
+            (d/file).write_bytes(raw[:pos-2*n]+b+a+raw[pos:])
+            tbl.writerow(check(d, file, label, mode))
+            (d/file).write_bytes(raw)
+
+        for i in (0,13):
+            swap("products", f"state_children_{i}", (i+1)*scalar(24), 1)
+            swap("qa-products", f"fraction_children_{i}", fractions+(i+1)*frac, 2)
+        for i in (0,27):
+            swap("qa-products", f"gap_children_{i}", i*stride+2*scalar(24), 1)
+        for i in (0,3):
+            swap("qa-products", f"tail_children_{i}", tail+i*block+scalar(22), 1)
+        tbl.writerow(check(d, "p1001", "restored", mode, True))
+
+with (out/"rejections.csv").open() as src:
+    rows = list(csv.DictReader(src))
+    print(mode, sum(r["result"]=="accepted" for r in rows), "accepted and",
+          sum(r["result"]=="rejected" for r in rows), "rejected")

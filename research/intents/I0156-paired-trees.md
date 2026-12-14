@@ -31,3 +31,7 @@ For a weighted tree of depth b the root, each child pair and all the equality me
 ## Formal scope
 
 [PairedTrees.lean](../Akita/PairedTrees.lean) proves the root identities for a shared binary shape, the ambiguity of inferring children from a root, componentwise projection and the high-coordinate read. F0757 applies when two discrepancies are fixed before a new random coefficient. The implementation must preserve the sampling order. F0760–F0763 cover unmasked wire costs, stored entries and domain sizes. The [axiom report](../../bench/akita-opening-chain/results/grouped/axioms.log) covers these identities. The error argument for a complete adaptive execution with all other reads remains separate.
+
+## Result
+
+[O0020](../observations/O0020-paired-trees.md) compares eight full requests, including two choices of output checks for a 1,001-position response. The uncompressed tree deltas match the formulas on each request. The longer fraction phase merits a separate investigation.

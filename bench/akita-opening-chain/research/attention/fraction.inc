@@ -1,5 +1,5 @@
 // A level of the fractional sum is a table of (numerator, denominator).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Frac(E, E);
 impl Frac {
     fn merge(self, b: Self) -> Self {
@@ -17,16 +17,32 @@ impl Frac {
 fn fraction_tree(
     ch: &mut impl ProofChannel,
     leaf: Option<Vec<Frac>>,
+    source: Option<&(dyn Fn(usize) -> [Frac; 2] + Sync)>,
     first: u32,
     depth_bits: usize,
     zero: bool,
     weighted: bool,
-) -> Result<(Vec<E>, Frac, Frac)> {
-    let prover = leaf.is_some();
+) -> Result<(Vec<E>, Frac, Frac, [Frac; 2])> {
+    if depth_bits < 2 || (source.is_some() && leaf.is_some()) {
+        return Err("bad fraction source".into());
+    }
+    let prover = leaf.is_some() || source.is_some();
     let mut levels = Vec::new();
     let mut root = [E::zero(); 2];
-    if let Some(mut a) = leaf {
-        if a.len() != 1 << depth_bits {
+    // Pair the two layers before storing any values. Only their parents
+    // and higher levels need to survive the top-down reductions.
+    let base = source.map(|at| {
+        (0..1usize << (depth_bits - 1))
+            .into_par_iter()
+            .with_min_len(1024)
+            .map(|i| {
+                let [a, b] = at(i);
+                a.merge(b)
+            })
+            .collect::<Vec<_>>()
+    });
+    if let Some(mut a) = base.or(leaf) {
+        if a.len() != 1 << (depth_bits - usize::from(source.is_some())) {
             return Err("bad tree size".into());
         }
         while a.len() > 1 {
@@ -58,7 +74,14 @@ fn fraction_tree(
         let delta = |a: Frac, b: Frac| Frac(b.0 - a.0, b.1 - a.1);
         for round in 0..depth {
             let prior = (round == 0).then(|| previous.map(|p| p.mix(rho)));
-            let msg = if prover {
+            let implicit = source.filter(|_| round == 0 && depth + 1 == depth_bits);
+            let msg = if let Some(at) = implicit {
+                tree_coeffs(&x, prefix, sum, prior, |i| {
+                    let [a, b] = at(2 * i);
+                    let [c, d] = at(2 * i + 1);
+                    [E::zero(), project(delta(a, c), delta(b, d))]
+                })
+            } else if prover {
                 tree_message(
                     &v,
                     &x[round..],
@@ -73,7 +96,20 @@ fn fraction_tree(
             };
             let a = msg.round(ch, stage, round + 1, weighted, x[round], prior, &mut sum)?;
             if prover {
-                fold_tree(&mut v, |l, r| l.line(r, a));
+                if let Some(at) = implicit {
+                    v = (0..1usize << (depth_bits - 2))
+                        .into_par_iter()
+                        .with_min_len(1024)
+                        .map(|i| {
+                            let [l, r] = at(2 * i);
+                            let [u, w] = at(2 * i + 1);
+                            [l.line(u, a), r.line(w, a)]
+                        })
+                        .collect::<Vec<_>>()
+                        .into_flattened();
+                } else {
+                    fold_tree(&mut v, |l, r| l.line(r, a));
+                }
                 if !weighted {
                     prefix *= a * x[round] + (E::one() - a) * (E::one() - x[round]);
                 }
@@ -98,7 +134,7 @@ fn fraction_tree(
         y.insert(0, a);
         x = y;
     }
-    Ok((x, claim, start))
+    Ok((x, claim, start, previous))
 }
 
 #[cfg(test)]
@@ -107,6 +143,47 @@ mod endpoint_tests {
 
     fn e(i: usize) -> E {
         E::new(scalar(301 * i as i64 + 1), scalar(147 - (i * i) as i64))
+    }
+
+    #[test]
+    fn paired_fraction_reads() {
+        let tag = b"paired/fractions/check";
+        for bits in 2..=14 {
+            let at = |i: usize| [Frac(e(4 * i + 1), e(4 * i + 2)), Frac(e(4 * i + 3), e(4 * i + 4))];
+            let n = 1usize << (bits - 1);
+            let full = (0..n).flat_map(at).collect::<Vec<_>>();
+            let unit = Frac(E::zero(), E::one());
+            let root = |lane| (0..n).fold(unit, |v, i| v.merge(at(i)[lane]));
+            let merged = root(0usize).merge(root(1usize));
+            for weighted in [false, true] {
+                let mut direct = new_prover_channel(tag);
+                let reference = fraction_tree(&mut direct, Some(full.clone()), None, 5, bits, false, weighted).unwrap();
+                let mut lazy = new_prover_channel(tag);
+                let actual = fraction_tree(&mut lazy, None, Some(&at), 5, bits, false, weighted).unwrap();
+                assert_eq!(reference, actual);
+                let bytes = lazy.narg_string();
+                assert_eq!(bytes, direct.narg_string());
+                let mut read = new_verifier_channel(tag, bytes);
+                assert_eq!(
+                    fraction_tree(&mut read, None, None, 5, bits, false, weighted).unwrap(),
+                    actual
+                );
+                read.check_eof().unwrap();
+                let (x, leaf, r, pair) = actual;
+                assert_eq!(r, merged);
+                let w = sc::equality(&x[1..]);
+                for j in 0..2 {
+                    let (mut a, mut b) = (E::zero(), E::zero());
+                    for (i, &v) in w.iter().enumerate() {
+                        let u = at(i)[j];
+                        a += v * u.0;
+                        b += v * u.1;
+                    }
+                    assert_eq!(pair[j], Frac(a, b));
+                }
+                assert_eq!(leaf, pair[0].line(pair[1], x[0]));
+            }
+        }
     }
 
     #[test]

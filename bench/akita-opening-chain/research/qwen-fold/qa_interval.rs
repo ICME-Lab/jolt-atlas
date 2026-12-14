@@ -114,7 +114,7 @@ pub(super) fn distances(
             a
         });
         let stage = 10000 + 32 * block as u32;
-        let (x, claim, root) = product_tree(
+        let (x, claim, root, _) = product_tree(
             ch,
             stage,
             (2 * half).ilog2() as usize,

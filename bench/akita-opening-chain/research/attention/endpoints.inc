@@ -71,34 +71,51 @@ fn tree_message<T: Sync>(
     endpoint: impl Fn(&T, &T) -> E + Sync,
     leading: impl Fn(&[T]) -> E + Sync,
 ) -> Quadratic {
+    debug_assert_eq!(v.len(), 2 << x.len());
+    let at = 2 * usize::from(x[0] == E::zero());
+    tree_coeffs(x, prefix, claim, prior, |i| {
+        let q = &v[4 * i..][..4];
+        let a = if prior.is_none() {
+            endpoint(&q[at], &q[at + 1])
+        } else {
+            E::zero()
+        };
+        [a, leading(q)]
+    })
+}
+
+// The first layer of a paired fraction tree regenerates its two
+// leaves per lane. The same suffix factorization applies as for slices.
+fn tree_coeffs(
+    x: &[E],
+    prefix: E,
+    claim: E,
+    prior: Option<[E; 2]>,
+    terms: impl Fn(usize) -> [E; 2] + Sync,
+) -> Quadratic {
     let low = x.len().min(9);
     let inner = sc::equality(&x[1..low]);
     let outer = sc::equality(&x[low..]);
-    let width = 4 * inner.len();
-    debug_assert_eq!(v.len(), width * outer.len());
-    let at = 2 * usize::from(x[0] == E::zero());
-    let group = |data: &[T], weight: E| {
+    let group = |block: usize| {
         let (mut a, mut c) = (E::zero(), E::zero());
-        for (q, &w) in data.chunks_exact(4).zip(&inner) {
+        for (j, &w) in inner.iter().enumerate() {
+            let [u, k] = terms(block * inner.len() + j);
             if prior.is_none() {
-                a += w * endpoint(&q[at], &q[at + 1]);
+                a += w * u;
             }
-            c += w * leading(q);
+            c += w * k;
         }
-        [a * weight, c * weight]
+        [a * outer[block], c * outer[block]]
     };
     let add = |a: [E; 2], b: [E; 2]| [a[0] + b[0], a[1] + b[1]];
     let [u, k] = if outer.len() >= 16 {
-        v.par_chunks_exact(width)
-            .zip(outer.par_iter())
+        (0..outer.len())
+            .into_par_iter()
             .with_min_len(4)
-            .map(|(block, &w)| group(block, w))
+            .map(group)
             .reduce(|| [E::zero(); 2], add)
     } else {
-        v.chunks_exact(width)
-            .zip(outer)
-            .map(|(block, w)| group(block, w))
-            .fold([E::zero(); 2], add)
+        (0..outer.len()).map(group).fold([E::zero(); 2], add)
     };
 
     let end = prefix * u;

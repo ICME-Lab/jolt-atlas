@@ -8,9 +8,9 @@ from portable import FILES, sha, verify
 
 exe, root, out = (Path(arg).resolve() for arg in sys.argv[1:4])
 scheme = sys.argv[4]
-assert scheme in ("weighted", "linked")
+assert scheme in ("weighted", "linked", "grouped")
 cases = {"p54", "p54-jp", "p1001"}
-if scheme == "linked":
+if scheme in ("linked", "grouped"):
     cases.add("wiki00")
 export = sys.argv[5:] == ["export"]
 with (out / "compare.csv").open() as src:
@@ -24,7 +24,7 @@ for name in sorted(rows if export else cases):
     records.append(verify(exe, here, rows[name], scheme))
     changed = {p.name for p in here.iterdir() if p.read_bytes() != (base / p.name).read_bytes()}
     common = {"state", "qa", "bits"}
-    if scheme == "linked":
+    if scheme in ("linked", "grouped") and rows[name]["panel"] != "cover":
         assert (base / "hints").read_bytes()[int(rows[name]["T"]) * 2048:] == (here / "hints").read_bytes()
     else:
         common.add("hints")

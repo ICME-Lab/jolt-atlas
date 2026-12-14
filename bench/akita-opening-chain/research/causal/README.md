@@ -176,3 +176,50 @@ AKITA_HOLD=full python3 "$here/compare.py" "$gpu" "$root" "$qa/linked" "$work/li
 python3 "$here/projection.py" "$qa/linked" "$work/link-data"
 python3 "$here/changes.py" "$exe" "$qa" "$work/link-data" linked export
 ```
+
+## Check the grouped trees
+
+[I0156](../../../../research/intents/I0156-paired-trees.md) uses `AKITA_QA=grouped` with the same catalogs and all existing Akita readers. It links the input as in I0155 except for the representative cover, which still needs the original public rows. Four residual stages occupy one scalar domain. The last eight output words per channel group share a reduction across layers within each histogram. At height 1,024, one range slice and the gap remainders alternate, giving distinct reads from the last two children. The fraction trees of layer pairs do the same at every supported height. Separate coefficients bind both coordinates for each layer. No coupling is inferred from the root alone.
+
+Use the [interval examples](../../results/interval/public.tar.xz) extracted above, plus [the grouped delta](../../results/grouped/delta.tar.xz) directly. Earlier deltas are optional and do not stack.
+
+```sh
+mkdir "$work/grouped"
+for name in p54 p54-jp p1001 wiki00
+do
+  cp -R "$work/interval/$name" "$work/grouped/"
+done
+tar xf "$b/results/grouped/delta.tar.xz" -C "$work"
+python3 "$here/changes.py" "$exe" "$work" "$b/results/grouped" grouped
+python3 "$here/check.py" "$exe" "$work/grouped" "$work/grouped" grouped
+cmp "$work/grouped/rejections.csv" "$b/results/grouped/rejections.csv"
+```
+
+[The packet checks](../../results/grouped/rejections.csv) include eight p1001 swaps preserving the last sibling product or fraction merge. This changes the rest of the transcript. For fresh messages use the p54 input test above with `AKITA_QA=grouped`, then the earlier `inconsistent_reads` command with both `AKITA_QA=0` and `AKITA_TEST_GROUPED=1`. [Isolated tests](../../results/grouped/tests.log) check both terminal children directly, including an independent dense projection. [The formula comparison](../../results/grouped/grouped.csv) counts tree savings and the size changes of all three openings. The [portable results](../../results/grouped/portable.csv) cover all eight requests.
+
+```sh
+mkdir "$qa/grouped"
+cp -R "$qa/keys" "$qa/grouped/"
+AKITA_HOLD=full python3 "$here/compare.py" "$gpu" "$root" "$qa/grouped" "$work/group-data" grouped p54 p54-jp p216 wiki00 p1001 wiki23 p1024 pmax
+python3 "$here/grouped.py" "$work/group-data"
+python3 "$here/changes.py" "$exe" "$qa" "$work/group-data" grouped export
+```
+
+## Measure channel grouping on verified packets
+
+[I0157](../../../../research/intents/I0157-channel-defaults.md) changes only how a verified side file can be stored or transferred. [channels.rs](channels.rs) is a fixture reader with assertions. The standalone verifier always uses the restored original bytes. The experiment also computes the corresponding algebraic projections in the Akita quadratic extension using two deterministic sets of weights, one zero on half the time rows. These are arithmetic checks separate from the proof transcript.
+
+The following uses the clean Rust build from the first section and the four grouped examples. Use a Python environment with NumPy and python-blosc. For all eight examples replace the second argument of channels.py with `"$qa/grouped"` from the previous section and omit the four names.
+
+```sh
+deps="$work/plain/target/release/deps"
+rustc +1.99.1 --edition 2021 -O -D warnings -L "dependency=$deps" \
+  --extern "jolt_field=$(ls "$deps"/libjolt_field-*.rlib)" \
+  --extern "akita_config=$(ls "$deps"/libakita_config-*.rlib)" \
+  "$here/channels.rs" -o "$work/channels"
+python3 "$here/channels.py" "$work/channels" "$work/grouped" "$work/channel-data" p54 p54-jp wiki00 p1001
+```
+
+[The full-packet comparison](../../results/channels/transport.csv) reports the sum of all ten files before and after the same shuffle codec. Only hints, state and qa are compressed. The [per-stream counters](../../results/channels/planes.csv) include encoding, restoration and both sets of probes in nanoseconds. Probe construction and file I/O are excluded. Each nominal projection multiplies once per active channel, once per exception class and once per nonzero default for a known total row weight. It still sums the weights at every exceptional position. The control multiplies twice per nonzero entry. The counts do not price different field operand widths or guarantee an end-to-end gain.
+
+Each high list begins with a little-endian 16-bit count of active channels. Each channel carries a 16-bit index, a default byte and a one-byte number of other values. An upper word h is represented by h+128. For each exception value send its byte and a 16-bit count n, then n sorted 16-bit row indices if 2n ≤ T/8, or a T-bit mask otherwise. Bit zero is the first row in each byte. Omitted channels are all zero. The majority variant explicitly lists zeros that supersede a nonzero default. All original channel indices and values are recovered before hashing.

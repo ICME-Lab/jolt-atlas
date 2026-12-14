@@ -68,11 +68,13 @@ pub(super) enum Format {
     Raw,
     Interval,
     Weighted,
+    Grouped,
 }
 
 struct Data {
     bands: bool,
     weighted: bool,
+    grouped: bool,
     trig: Vec<i64>,
     exp: Vec<i64>,
     t: usize,
@@ -364,7 +366,9 @@ impl Context {
         self.d.weighted
     }
     pub(super) fn tag(&self) -> &'static [u8] {
-        if self.d.weighted {
+        if self.d.grouped {
+            b"atlas/qwen3-q10/qa-winner/interval/grouped/v1"
+        } else if self.d.weighted {
             b"atlas/qwen3-q10/qa-winner/interval/weighted/v1"
         } else if self.d.bands {
             interval::DOMAIN
@@ -391,7 +395,8 @@ impl Context {
         let mut bytes = &model[BODY * 9216 + 4096..];
         let d = Data {
             bands,
-            weighted: format == Format::Weighted,
+            weighted: matches!(format, Format::Weighted | Format::Grouped),
+            grouped: format == Format::Grouped,
             t,
             rows,
             trig: take(&mut bytes, 1, t * D),
@@ -563,6 +568,59 @@ fn read(data: &[i32], time: &[E], col: &[E]) -> E {
     })
 }
 impl Context {
+    // Planes 192..200 contain only the last eight output words.
+    // Concatenate within a histogram and distribute the terminal read
+    // over its layers. A full tree holds at most 128 planes.
+    fn tails(
+        &self,
+        ch: &mut impl ProofChannel,
+        roots: &[E],
+        acc: &mut [E],
+        books: &mut [Book],
+        tables: &mut [Weighted],
+    ) -> Result<()> {
+        let t = self.d.t;
+        let block = BODY / roots.len();
+        let n = 8 * t * D;
+        let bits = n.ilog2() as usize;
+        for (h, &z) in roots.iter().enumerate() {
+            let mut j = h * block;
+            let end = j + block;
+            while j < end {
+                let extra = (end - j).min(16).ilog2() as usize;
+                let count = 1usize << extra;
+                let words = self.private.is_some().then(|| {
+                    let mut buf = vec![0u16; count * n];
+                    buf.par_chunks_exact_mut(n).enumerate().for_each(|(i, dst)| {
+                        let raw = &self.layers[j + i].words[(U - 8) * t * D..][..n];
+                        for (o, &v) in dst.iter_mut().zip(raw) {
+                            *o = (i64::from(v) + H) as u16;
+                        }
+                    });
+                    buf
+                });
+                let st = 11000 + 32 * j as u32;
+                let (x, claim, root, _) = product_tree(ch, st, bits + extra, z, words.as_deref(), true)?;
+                acc[h] *= root;
+                let mix: E = ext_challenge(ch, site(st + 30, 0))?;
+                books[j].goal += mix * (z - claim);
+                for (i, b) in sc::equality(&x[bits..]).into_iter().enumerate() {
+                    let k = j + i;
+                    books[k].range(
+                        &self.d,
+                        &self.layers[k],
+                        192,
+                        &x[..bits],
+                        E::zero(),
+                        mix * b,
+                        &mut tables[k],
+                    );
+                }
+                j += count;
+            }
+        }
+        Ok(())
+    }
     fn check(&self, ch: &mut impl ProofChannel, anchor: &[u8], s: &State) -> Result<(Vec<E>, Vec<E>)> {
         public_bytes(ch, site(0, 0), anchor)?;
         let timer = Instant::now();
@@ -581,26 +639,56 @@ impl Context {
             let mut book = Book::new(t);
             let mut w = Weighted::new(t);
             let st = 100 + 200 * j as u32;
+            let mut gap = None;
             for (k, (offset, count)) in SHAPES.into_iter().enumerate() {
+                if self.d.grouped && offset == 192 {
+                    continue;
+                }
                 let start = st + k as u32 * 32;
-                let leaves = prover.then(|| l.leaves(&self.d, offset, count));
-                let (x, claim, root) = product_tree(
+                let pair = self.d.grouped && offset == 128 && count * t * D == 8 * t * t;
+                let leaves = prover.then(|| {
+                    let words = l.leaves(&self.d, offset, count);
+                    if pair {
+                        words
+                            .par_iter()
+                            .zip(&l.rem)
+                            .map(|(&a, &b)| [a, b])
+                            .collect::<Vec<_>>()
+                            .into_flattened()
+                    } else {
+                        words
+                    }
+                });
+                let (x, claim, root, children) = product_tree(
                     ch,
                     start,
-                    (count * t * D).ilog2() as usize,
+                    (count * t * D).ilog2() as usize + usize::from(pair),
                     z,
                     leaves.as_deref(),
                     self.d.weighted,
                 )?;
                 acc[group] *= root;
                 let mix = ext_challenge(ch, site(start + 30, 0))?;
-                book.range(&self.d, l, offset, &x, z - claim, mix, &mut w);
+                if pair {
+                    // Each last child has its own read at the remaining
+                    // point. Their product alone would not bind them.
+                    book.range(&self.d, l, offset, &x[1..], z - children[0], mix, &mut w);
+                    gap = Some((x[1..].to_vec(), z - children[1]));
+                } else {
+                    book.range(&self.d, l, offset, &x, z - claim, mix, &mut w);
+                }
             }
-            let rem = prover.then_some(l.rem.as_slice());
-            let (x, claim, root) = product_tree(ch, st + 96, (8 * t * t).ilog2() as usize, z, rem, self.d.weighted)?;
-            acc[group] *= root;
+            let (x, target) = if let Some(end) = gap {
+                end
+            } else {
+                let rem = prover.then_some(l.rem.as_slice());
+                let (x, claim, root, _) =
+                    product_tree(ch, st + 96, (8 * t * t).ilog2() as usize, z, rem, self.d.weighted)?;
+                acc[group] *= root;
+                (x, z - claim)
+            };
             let clock = Instant::now();
-            Rect::new(t, &x).gap(ch, st + 128, l, &mut book, &x, z - claim)?;
+            Rect::new(t, &x).gap(ch, st + 128, l, &mut book, &x, target)?;
             gap_ns += clock.elapsed().as_nanos();
             if prover {
                 w.bins(l, &mut weighted)
@@ -608,6 +696,9 @@ impl Context {
             w.restore(l, &mut book, el(self.d.exp[0]));
             books.push(book);
             tables.push(w);
+        }
+        if self.d.grouped {
+            self.tails(ch, &roots, &mut acc, &mut books, &mut tables)?;
         }
         if self.d.bands {
             interval::distances(self, ch, &roots, &mut acc, &mut books)?;
@@ -628,13 +719,43 @@ impl Context {
             want += c * (z - el(u as i64)).inverse().ok_or("qa lookup pole")?;
         }
         let mut product = Frac(E::zero(), E::one());
-        for (j, ((l, w), book)) in self.layers.iter().zip(&tables).zip(&mut books).enumerate() {
+        let stride = if self.d.grouped { 2 } else { 1 };
+        let bits = (8 * t * t).ilog2() as usize;
+        for j in (0..BODY).step_by(stride) {
             let st = 6100 + 64 * j as u32;
-            let v = prover.then(|| w.leaves(l, z));
-            let (x, leaf, root) = fraction_tree(ch, v, st, (8 * t * t).ilog2() as usize, false, self.d.weighted)?;
-            product = product.merge(root);
-            let coins = ext_challenges::<E, _>(ch, site(st + 32, 0), 2)?;
-            w.authenticate(l, book, &x, leaf, z, [coins[0], coins[1]]);
+            if self.d.grouped {
+                let at = |i| {
+                    [
+                        tables[j].fraction(&self.layers[j], z, i),
+                        tables[j + 1].fraction(&self.layers[j + 1], z, i),
+                    ]
+                };
+                let source = if prover {
+                    Some(&at as &(dyn Fn(usize) -> [Frac; 2] + Sync))
+                } else {
+                    None
+                };
+                let (x, _, root, children) = fraction_tree(ch, None, source, st, bits + 1, false, true)?;
+                product = product.merge(root);
+                let coins = ext_challenges::<E, _>(ch, site(st + 32, 0), 4)?;
+                for i in 0..2 {
+                    let k = j + i;
+                    tables[k].authenticate(
+                        &self.layers[k],
+                        &mut books[k],
+                        &x[1..],
+                        children[i],
+                        z,
+                        [coins[2 * i], coins[2 * i + 1]],
+                    );
+                }
+            } else {
+                let v = prover.then(|| tables[j].leaves(&self.layers[j], z));
+                let (x, leaf, root, _) = fraction_tree(ch, v, None, st, bits, false, self.d.weighted)?;
+                product = product.merge(root);
+                let coins = ext_challenges::<E, _>(ch, site(st + 32, 0), 2)?;
+                tables[j].authenticate(&self.layers[j], &mut books[j], &x, leaf, z, [coins[0], coins[1]]);
+            }
         }
         if product.1 != eval_hist(&self.m, z) || product.1 == E::zero() || product.0 != product.1 * want {
             return Err("qa weighted lookup".into());
@@ -721,7 +842,9 @@ fn inconsistent_reads() -> Result<()> {
     let mut s =
         State::begin(Mode::Six, &model, &fs::read("request")?, &mut hints, dir, false)?.ok_or("need AKITA_STATE=1")?;
     assert!(s.rows == 54 && s.table.is_none());
-    let format = if std::env::var_os("AKITA_TEST_WEIGHTED").is_some() {
+    let format = if std::env::var_os("AKITA_TEST_GROUPED").is_some() {
+        Format::Grouped
+    } else if std::env::var_os("AKITA_TEST_WEIGHTED").is_some() {
         Format::Weighted
     } else {
         Format::Interval

@@ -107,6 +107,13 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0185](intents/I0185-saturated-gaps.md) asks whether the zero exponential tail can absorb the rare extra bit identified in [O0043](observations/O0043-score-bounds.md).
 - [O0044](observations/O0044-verifier-peaks.md) measures the interaction between setup pages and terminal digit coefficients.
 - [O0045](observations/O0045-combined-opening.md) isolates the bytes saved by combining openings across four matched designs.
+- [I0186](intents/I0186-cut-forest.md) tests a shared upper product proof and separately regenerated tiles on the original short words.
+- [I0187](intents/I0187-cut-fractions.md) applies the boundary to the seven input fraction sums without interpolating their ratios.
+- [I0188](intents/I0188-slot-axes.md) studies the effect of exchanging time and channel bits on the high-word directory. [O0046](observations/O0046-slot-axes.md) measures the remaining occupied slots.
+- [I0189](intents/I0189-slot-windows.md) splits each high channel into shorter windows. [O0047](observations/O0047-slot-windows.md) compares commitment widths, range depths and directory traffic.
+- [I0190](intents/I0190-quarter-proof.md) prices the shorter high slots in full proofs with separately planned Akita openings.
+- [O0048](observations/O0048-opening-peaks.md) compares three cyclic arrangements of the final openings and range trees.
+- [O0049](observations/O0049-gate-planes.md) motivates [I0191](intents/I0191-gate-projection.md) on replacing 7,182 MLP evaluations by a projection and a check in the remaining model rounds.
 
 ## Following an idea
 

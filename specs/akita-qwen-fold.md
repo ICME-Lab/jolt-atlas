@@ -158,6 +158,12 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [ ] [Upper slack words](../research/intents/I0183-slack-carries.md) should cover wider rounded rows while retaining the original directory length and authenticated remainder planes. Check overflow, capacity and the private trace encoding.
 - [x] [Score bounds](../research/intents/I0184-score-bounds.md) should separate a certificate for arbitrary raw signed inputs from an obstruction to the 32-bit format under the local hypotheses.
 - [ ] [Saturated gaps](../research/intents/I0185-saturated-gaps.md) should authenticate a sparse 33rd bit against the existing exponential lookup, including fresh wrong-shift tests and a full independent replay.
+- [ ] [The product tree cut](../research/intents/I0186-cut-forest.md) should preserve the four original comparisons, check both endpoints with public unit padding, bind local pairs before a new fold and test time, memory and packet cost against the ten-tree baseline.
+- [ ] [The fraction cut](../research/intents/I0187-cut-fractions.md) should bind both coordinates before mixing, preserve all lookup claims, reject modified endpoints and measure the additional scan on complete public examples.
+- [ ] [Channel and time digits](../research/intents/I0188-slot-axes.md) should preserve all addresses and factored projections. Compare occupancy and width against the original wide slots.
+- [ ] [Time windows](../research/intents/I0189-slot-windows.md) should preserve residual differences, scale reads and physical order. Include the public masks, compressed bytes and additional slot coefficients.
+- [ ] [Quarter slots](../research/intents/I0190-quarter-proof.md) should use the smaller pinned layouts, check exceptional carries and independent verification, and separate directory encoding from prover work.
+- [ ] [Gate projection](../research/intents/I0191-gate-projection.md) should reduce the gate totals at the existing low point, preserve all signed openings and independent replay, and test both interpolation and the degree bound.
 
 ### Testing Strategy
 

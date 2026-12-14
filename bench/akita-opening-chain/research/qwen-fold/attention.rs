@@ -21,6 +21,13 @@ fn rotated(x: &[i64], trig: &[i64], heads: usize) -> Result<Vec<Row>> {
         .map(|(i, a)| Ok(rotate(a, trig, i / heads)?.map(|z| z as i32)))
         .collect()
 }
+#[cfg(feature = "metal")]
+pub(super) struct Records {
+    pub(super) gaps: Vec<u32>,
+    pub(super) slacks: Vec<u32>,
+    pub(super) winners: Vec<u32>,
+}
+
 impl QueryBatch {
     // All entries in q, k, v have already passed signed 24-bit checks.
     // The exponent table belongs to the registered public instance.
@@ -139,6 +146,14 @@ impl QueryBatch {
 
     #[cfg(feature = "metal")]
     fn metal(&self, wide: bool) -> Result<Vec<i64>> {
+        Ok(self.dispatch(wide, 0)?.0)
+    }
+
+    #[cfg(feature = "metal")]
+    pub(super) fn dispatch(&self, wide: bool, height: usize) -> Result<(Vec<i64>, Records)> {
+        if height != 0 && (height < self.q.len() / 16 || height > 1024 || height % 2 != 0) {
+            return Err("invalid attention height".into());
+        }
         unsafe extern "C" {
             fn integer_attention(
                 src: *const u8,
@@ -152,12 +167,22 @@ impl QueryBatch {
                 out: *mut i32,
                 rows: u32,
                 wide: u32,
+                height: u32,
+                gaps: *mut u32,
+                slacks: *mut u32,
+                winners: *mut u32,
             ) -> i32;
         }
         let code = include_bytes!("attention.metal");
         let mut v = vec![i32::MIN; 128 * self.q.len()];
-        // The FFI copies the validated slices synchronously. Exactly one
-        // output is written per (causal row, query head, channel).
+        let mut records = Records {
+            gaps: vec![0; 8 * height * height],
+            slacks: vec![0; if height == 0 { 0 } else { v.len() }],
+            winners: vec![0; if height == 0 { 0 } else { self.q.len() }],
+        };
+        // SAFETY: The synchronous bridge writes one output and optional
+        // slack per channel, one winner per query and 8*T*T packed gaps.
+        // With zero height the three optional buffers are never accessed.
         if unsafe {
             integer_attention(
                 code.as_ptr(),
@@ -171,12 +196,21 @@ impl QueryBatch {
                 v.as_mut_ptr(),
                 (self.q.len() / 16) as u32,
                 u32::from(wide),
+                height as u32,
+                records.gaps.as_mut_ptr(),
+                records.slacks.as_mut_ptr(),
+                records.winners.as_mut_ptr(),
             )
         } != 0
         {
             return Err("integer attention execution".into());
         }
-        Ok(v.into_iter().map(i64::from).collect())
+        // A value past the end of the prefix signals an overflow in
+        // that threadgroup. Reject the entire capture before using it.
+        if records.winners.iter().enumerate().any(|(q, &p)| p as usize > q / 16) {
+            return Err("attention gap, slack or winner outside witness bounds".into());
+        }
+        Ok((v.into_iter().map(i64::from).collect(), records))
     }
 }
 
@@ -216,6 +250,108 @@ pub(super) fn replay(y: &[Vec<i64>], gq: &[i64], gk: &[i64], trig: &[i64], exp: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "metal")]
+    #[test]
+    fn packed_forward() -> Result<()> {
+        if std::env::var_os("AKITA_TEST_DEVICE").is_none() {
+            return Ok(());
+        }
+        // A partial rectangle and an exact one. Test first winners,
+        // the high-row swap, both halves of a SIMD boundary and
+        // negative outputs against an independent wide host replay.
+        for (t, rows) in [(64usize, 26usize), (64, 64), (256, 197)] {
+            let q = (0..16 * rows)
+                .map(|j| {
+                    let mut x = [0; 128];
+                    x[0] = match j % 4 {
+                        0 => 0,
+                        1 => 1 << 19,
+                        2 => -(1 << 20),
+                        _ => 1 << 20,
+                    };
+                    x
+                })
+                .collect();
+            let k = (0..8 * rows)
+                .map(|j| {
+                    let mut x = [0; 128];
+                    let row = j / 8;
+                    x[0] = if row == 2 || row == 132 {
+                        55
+                    } else {
+                        ((row * 7) % 13) as i32 - 6
+                    };
+                    x
+                })
+                .collect();
+            let v = (0..8 * rows)
+                .map(|j| std::array::from_fn(|c| ((j * 13 + 37 * c) % 2001) as i32 - 1000))
+                .collect();
+            let exp = (0..4096).map(|i| (127 - i).max(0)).collect::<Vec<i64>>();
+            let b = QueryBatch::new(q, k, v, &exp)?;
+            let mut gaps = vec![0u32; 8 * t * t];
+            let mut expected = vec![0; rows * 2048];
+            let mut slacks = vec![0; rows * 2048];
+            let mut winners = vec![0; rows * 16];
+            for j in 0..rows * 16 {
+                let (i, h) = (j / 16, j % 16);
+                let row = &mut expected[128 * j..][..128];
+                let den = b.products(j, true, &mut [0; 1024], row, |peak, scores| {
+                    let p = scores.iter().position(|&v| v == peak).unwrap();
+                    winners[j] = p as u32;
+                    // Enumerate actual keys instead of destination slots.
+                    for (key, &s) in scores.iter().enumerate() {
+                        if i >= t / 2 && key == p {
+                            continue;
+                        }
+                        let (r, c) = if i < t / 2 {
+                            (i, key)
+                        } else {
+                            (t - 1 - i, t - 1 - if key == i { p } else { key })
+                        };
+                        gaps[(h * t / 2 + r) * t + c] = (peak - s) as u32;
+                    }
+                });
+                for (c, v) in row.iter_mut().enumerate() {
+                    let a = 2 * *v + den;
+                    *v = a.div_euclid(2 * den);
+                    let lo = a.rem_euclid(2 * den);
+                    slacks[j * 128 + c] = (lo + 65536 * (2 * den - 1 - lo)) as u32;
+                }
+            }
+            for wide in [false, true] {
+                let (out, data) = b.dispatch(wide, t)?;
+                assert_eq!(out, expected);
+                assert_eq!(data.winners, winners);
+                assert_eq!(data.slacks, slacks);
+                assert_eq!(data.gaps, gaps);
+            }
+        }
+        // Only the gap overflows. The valid maximum gap must survive intact.
+        let mut exp = vec![0; 4096];
+        exp[0] = 127;
+        let mut q = vec![[0; 128]; 32];
+        q[16][0] = 1 << 21;
+        q[16][1] = 1;
+        let mut k = vec![[0; 128]; 16];
+        k[8][0] = 2048;
+        k[8][1] = -1;
+        let mut b = QueryBatch::new(q, k, vec![[0; 128]; 16], &exp)?;
+        let (_, p) = b.dispatch(false, 2)?;
+        assert_eq!(p.gaps[1], u32::MAX);
+        b.k[8][1] = 0;
+        assert!(b.dispatch(false, 2).is_err());
+        // Equal zero scores make H=127*517, above the 16-bit bound.
+        let rows = 517;
+        let b = QueryBatch::new(
+            vec![[0; 128]; 16 * rows],
+            vec![[0; 128]; 8 * rows],
+            vec![[0; 128]; 8 * rows],
+            &exp,
+        )?;
+        assert!(b.dispatch(false, 1024).is_err());
+        Ok(())
+    }
     #[test]
     fn large_and_tied() {
         // First KV head ties for all three keys. Its numerator passes

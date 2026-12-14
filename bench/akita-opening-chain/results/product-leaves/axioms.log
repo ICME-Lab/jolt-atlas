@@ -1,0 +1,12 @@
+'Akita.ProductLeaves.cancel' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductLeaves.shifted' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductLeaves.start' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductLeaves.slope' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductLeaves.leading' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductLeaves.messages' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductLeaves.finish' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductLeaves.restore' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductLeaves.small' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductLeaves.mixedBound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductLeaves.chunk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductLeaves.counts' does not depend on any axioms

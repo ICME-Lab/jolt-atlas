@@ -1,5 +1,6 @@
 #[path = "qa.rs"]
 mod qa;
+pub(super) use qa::Capture;
 #[path = "qa_source.rs"]
 mod shared;
 use super::*;
@@ -378,6 +379,7 @@ impl State {
         hints: &mut Vec<u8>,
         dir: &Path,
         prove: bool,
+        capture: Option<Capture>,
     ) -> Result<Option<Self>> {
         let mode = std::env::var("AKITA_QA");
         let grouped = matches!(mode.as_deref(), Ok("grouped"));
@@ -450,7 +452,7 @@ impl State {
                 s.generate(&x, &mut hist, &mut side)?;
                 s.check_change(layers.last())?;
                 if j + 1 < STAGES {
-                    if j % 2 == 0 {
+                    if j % 2 == 0 && capture.is_none() {
                         let before = src;
                         for _ in 0..4 {
                             bridge(&mut src, 24, rows)?;
@@ -522,7 +524,7 @@ impl State {
             (src.to_vec(), None)
         };
         let table = format
-            .map(|q| qa::Context::begin(model, hints, rows, height, dir, prove, q))
+            .map(|q| qa::Context::begin(model, hints, rows, height, dir, prove, q, capture))
             .transpose()?;
         let embed = if linked {
             if prove {
@@ -1341,6 +1343,7 @@ fn input_binding() -> Result<()> {
         &mut hints,
         Path::new("."),
         true,
+        None,
     )?
     .ok_or("need AKITA_STATE=1")?;
     assert!(s.linked() && s.rows == 54 && hints.len() == 17 * 4);

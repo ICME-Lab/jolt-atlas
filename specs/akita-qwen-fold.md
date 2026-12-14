@@ -137,7 +137,8 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [Early channel reduction](../research/intents/I0160-channel-cut.md) should keep energy squares separate, contract linear terms over time and rotary terms over heads, and restore every individual time vector at the same channel point.
 - [x] [Residual storage](../research/intents/I0161-state-words.md) should share all signed planes with Akita, preserve the corrected nonlinear reads and compare peak intervals and public files.
 - [x] [Quadratic channel window](../research/intents/I0162-energy-window.md) should reproduce the first three messages and the return to individual rows, include the signed bounds and charge the additional products and reads.
-- [ ] [Attention during prefill](../research/intents/I0163-prefill-witness.md) should preserve the same gap and slack checks, handle ties and padding, include tracing and peak memory, and match the existing verifier.
+- [x] [Attention during prefill](../research/intents/I0163-prefill-witness.md) should preserve the same gap and slack checks, handle ties and padding, include tracing and peak memory, and match the existing verifier.
+- [ ] [Range tree leaves](../research/intents/I0164-product-leaves.md) should handle the common shift, recover both original rounds and restore the same tables, with signed bounds and all costs included.
 
 ### Testing Strategy
 

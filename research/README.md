@@ -82,6 +82,7 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0161](intents/I0161-state-words.md) tests which residual reads can use the same signed planes as the Akita opening.
 - [I0162](intents/I0162-energy-window.md) uses a weighted matrix of products to delay binding both Q/K and residual channel variables.
 - [I0163](intents/I0163-prefill-witness.md) checks whether the causal prefill itself can supply the exact shared attention witness.
+- [I0164](intents/I0164-product-leaves.md) delays the shift of the 16-bit leaves through two weighted product rounds.
 
 ## Following an idea
 

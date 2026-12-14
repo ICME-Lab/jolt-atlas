@@ -317,3 +317,34 @@ python3 "$here/windows.py" "$work/after" "$work/after-data"
 ```
 
 [The table](../../results/energy-window/windows.csv) counts the 36 unique scalar products per block of eight and two weighted coordinates per coefficient, row and energy plane. This excludes the separate linear terms, contractions of the small matrices, restoration and later rounds. The logical byte counts cover the first live table of quadratic planes, excluding capacity, original inputs and linear terms outside the residual triple. At T=1,024 the old Q/K implementation already used three raw rounds. At T=64 and 256 it stored the result of one. `state_window_ns` and `state_reload_ns` are inside `new_forms_ns`. `qa_window_ns` and `qa_third_ns` are inside `new_reads_ns`. The third-round time includes other bindings in the same loop. Never add these subclocks to the inclusive clocks. The [phase comparison](../../results/energy-window/paired.csv) checks identical public files. [Independent replay](../../results/energy-window/replay.log) uses the earlier standalone verifier without model weights or Metal.
+
+## Capture the exact attention records during prefill
+
+The [grouped proof on Metal](../../../../research/intents/I0163-prefill-witness.md) records the first index attaining each maximum, the packed 32-bit gaps and both 16-bit rounding witnesses in [the attention kernel](../qwen-fold/attention.metal). The [host](../qwen-fold/qa.rs) consumes the rounded results in the model and emits the same short planes, corrections, counts and side data as the separate host replay. It skips the private QKV bridge. Raw trace dumps and the other formats still use the original replay path. All commitments and queries remain in their original order.
+
+Use the [two-build procedure](#repeat-the-projected-key-fold) with revision `82edd872d` as the reference and full retention in both builds. The new case directories must be fresh. To isolate the contribution and reproduce the retained projection check, run
+
+```sh
+python3 "$here/forward.py" "$work/before" "$work/after" "$work/after-data"
+mkdir "$work/check"
+AKITA_HOLD=check python3 "$here/repeat.py" "$gpu" "$root" "$work/check" "$work/check-data" "$work/after" grouped p54-jp p216 p1001 pmax
+```
+
+[The comparison](../../results/prefill-witness/forward.csv) gives the number of score cells and scalar multiplications in one pass. The reference computes these once during tracing and again during witness preparation. The new path eliminates the second pass. `qkv_bridge_B` is the difference between the sizes at the state and attention boundaries. `captured_hint_B` includes the remaining private embeddings, O, down and prediction fields just after the forward pass. The new per-layer return size counts the gap rectangle including padding, two slacks per real channel and one index per real query. Host storage and device storage can coexist at the copy. The output consumed by the model is common to both versions.
+
+`recorded_ns` includes normalization, rotation, dispatch and recording the original inputs and outputs inside the trace. The old `prepare_ns` includes host recomputation inside binding. Compare `trace_bind_ns` and the full process to charge both phases. The digit commitment and other stages still count in the process totals. The [phase and hash checks](../../results/prefill-witness/compare.csv), [file comparison](../../results/prefill-witness/paired.csv) and [old and new packet replay](../../results/prefill-witness/replay.log) use the same public verifier interface.
+
+[The Metal tests](../../results/prefill-witness/metal.log) require a device. The check below uses the bridge already compiled by `build.sh`. The [ordinary tests](../../results/prefill-witness/tests.log) use the plain build.
+
+```sh
+(cd "$work/metal" &&
+  CARGO_TARGET_DIR="$PWD/target" cargo +1.99.1 rustc --profile test --bin akita-fold-check --features metal --locked --jobs 3 --message-format=json -- \
+    -L "native=$PWD" -l static=resident -l framework=Foundation -l framework=Metal -l dylib=c++ -l dylib=objc > test.json &&
+  binary=$(python3 -c 'import json
+xs = [r["executable"] for r in map(json.loads, open("test.json")) if r.get("executable") and r["profile"]["test"] and r["target"]["name"]=="akita-fold-check"]
+assert len(xs) == 1
+print(xs[0])') &&
+  AKITA_TEST_DEVICE=1 "$binary" --test-threads 1)
+```
+
+The active GPU tests check real and padded rows, mirrored writes, the exact maximum representable gap, rejection beyond the gap and slack bounds, tied maxima and the wide integer fallback. [PrefillWitness](../../../../research/Akita/PrefillWitness.lean) covers the corresponding algebra. It does not formalize the Metal execution model.

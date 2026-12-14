@@ -19,3 +19,7 @@ Write H = 2N+Z−2Zo and J = 2Z−1−H for the same numerator N, denominator Z 
 ## Charge the earlier lifetimes
 
 At height 1,024 one layer has 8,388,608 gap words and 2,097,152 pairs of slacks. The GPU must not store an extra full square of scores. Include capture, host copies, histogram collection and the longer live interval through the vocabulary head and digit commitment in the end-to-end comparison. The original bridge bytes can disappear for QKV during this path. Keep independent replay on existing raw inputs. Compare all 16 files and inspect signed extrema, equal winners, overflow failures and the padded layouts.
+
+## Result
+
+[PrefillWitness](../Akita/PrefillWitness.lean) checks the access pattern, ties, signed division and the two packed words. The [implementation and reproduction steps](../../bench/akita-opening-chain/research/causal/README.md#capture-the-exact-attention-records-during-prefill) include the device tests and paired whole-process checks. [O0027](../observations/O0027-prefill-witness.md) reports the earlier live set, shorter combined pass and the change of peak interval. The raw proof and public statement stay fixed.

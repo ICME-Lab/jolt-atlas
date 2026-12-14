@@ -187,12 +187,11 @@ impl Layer {
         Ok(())
     }
 
-    fn generate(&mut self, d: &Data, src: &mut &[u8], m: &mut [u32], hist: &mut [u32]) -> Result<()> {
+    fn inputs(&mut self, d: &Data, a: &[Vec<i64>], hist: &mut [u32]) -> Result<attention::QueryBatch> {
         let t = d.t;
         let n = t * D;
         self.words = Arc::new(vec![0; (U + t / 16) * n]);
         let words = Arc::get_mut(&mut self.words).ok_or("qa layer already shared")?;
-        let a = (0..4).map(|_| bridge(src, 24, d.rows)).collect::<Result<Vec<_>>>()?;
         let mut rotated = [vec![], vec![], vec![]];
         self.energy = vec![0; 24 * t];
         self.sigma = vec![scale(0)?; 24 * t];
@@ -239,7 +238,13 @@ impl Layer {
             }
         }
         let [q, k, v] = rotated;
-        let batch = attention::QueryBatch::new(q, k, v, &d.exp)?;
+        attention::QueryBatch::new(q, k, v, &d.exp)
+    }
+    fn generate(&mut self, d: &Data, src: &mut &[u8], m: &mut [u32], hist: &mut [u32]) -> Result<()> {
+        let t = d.t;
+        let n = t * D;
+        let a = (0..4).map(|_| bridge(src, 24, d.rows)).collect::<Result<Vec<_>>>()?;
+        let batch = self.inputs(d, &a, hist)?;
         // Never round a score or mask a bad row to fit a lookup.
         let outputs: Vec<_> = (0..16)
             .into_par_iter()
@@ -346,6 +351,108 @@ impl Layer {
     }
 }
 
+// I0163. While the model is traced the existing exact attention
+// pass can fill the same private planes that the raw replay constructs.
+// No commitment or challenge moves into this phase.
+pub(in crate::response) struct Capture {
+    d: Data,
+    layers: Vec<Layer>,
+    hist: Vec<Vec<u32>>,
+    m: Vec<u32>,
+    filled: usize,
+}
+impl Capture {
+    fn new(model: &[u8], rows: usize, t: usize, format: Format) -> Result<Self> {
+        let bands = format != Format::Raw;
+        let mut bytes = &model[BODY * 9216 + 4096..];
+        let d = Data {
+            bands,
+            weighted: matches!(format, Format::Weighted | Format::Grouped),
+            grouped: format == Format::Grouped,
+            t,
+            rows,
+            trig: take(&mut bytes, 1, t * D),
+            exp: take(&mut bytes, 1, 4096),
+        };
+        if d.trig.iter().any(|x| x.unsigned_abs() > 16)
+            || d.exp[0] != 127
+            || d.exp.iter().any(|&x| !(0..=127).contains(&x))
+        {
+            return Err("invalid qa tables".into());
+        }
+        let mut layers = vec![];
+        for l in 0..BODY {
+            let gain = take(&mut &model[l * 9216 + 4096..], 4, 256);
+            if gain.iter().any(|x| x.unsigned_abs() > 1 << 18) {
+                return Err("qa gain".into());
+            }
+            layers.push(Layer::new(gain));
+        }
+        let blocks = if t == 1024 { 4 } else { 1 };
+        let hist = vec![vec![0u32; B]; blocks];
+        let m = vec![0u32; B];
+
+        Ok(Self {
+            d,
+            layers,
+            hist,
+            m,
+            filled: 0,
+        })
+    }
+
+    #[cfg(feature = "metal")]
+    pub(in crate::response) fn grouped(model: &[u8], rows: usize, t: usize) -> Result<Self> {
+        Self::new(model, rows, t, Format::Grouped)
+    }
+
+    #[cfg(feature = "metal")]
+    pub(in crate::response) fn step(&mut self, tiles: &[Vec<i64>]) -> Result<Vec<i64>> {
+        let t = self.d.t;
+        let n = t * D;
+        let a = &mut self.layers[self.filled];
+        let group = self.filled * self.hist.len() / BODY;
+        let hist = &mut self.hist[group];
+        let batch = a.inputs(&self.d, tiles, hist)?;
+        let (out, records) = batch.dispatch(false, t)?;
+        // Unwritten padded positions have zero slacks and select key zero.
+        let words = Arc::get_mut(&mut a.words).ok_or("qa layer already shared")?;
+        a.peak = vec![0; 16 * t];
+        a.slack = vec![0; 32 * n];
+        for i in 0..self.d.rows {
+            for h in 0..16 {
+                let query = i * 16 + h;
+                a.peak[h * t + i] = records.winners[query] as usize;
+                for c in 0..D {
+                    let k = i * D + c;
+                    let j = query * D + c;
+                    Layer::put(&mut words[(OUT + h) * n..], &mut a.high[OUT + h], k, out[j])?;
+                    let pair = records.slacks[j];
+                    a.slack[h * n + k] = pair as u16;
+                    a.slack[(16 + h) * n + k] = (pair >> 16) as u16;
+                }
+            }
+        }
+        for &v in &a.slack {
+            hist[v as usize] += 1
+        }
+        for &x in &words[..U * n] {
+            hist[(i64::from(x) + H) as usize] += 1
+        }
+        a.rem.reserve_exact(records.gaps.len());
+        for (dst, gap) in words[U * n..].iter_mut().zip(records.gaps) {
+            let u = (gap >> 16) as usize;
+            *dst = (u as i64 - H) as i16;
+            let lo = gap as u16;
+            a.rem.push(lo);
+            hist[lo as usize] += 1;
+            self.m[u] += 1;
+        }
+        self.filled += 1;
+        Ok(out)
+    }
+}
+
 pub(super) struct Context {
     d: Data,
     layers: Vec<Layer>,
@@ -382,6 +489,7 @@ impl Context {
         dir: &Path,
         prove: bool,
         format: Format,
+        capture: Option<Capture>,
     ) -> Result<Self> {
         let bands = format != Format::Raw;
         let start = Instant::now();
@@ -390,33 +498,22 @@ impl Context {
         let judge = plan(n)?;
         let setup = judge.setup_prover(n, poly)?;
         let profile = judge.schedules().rows().next().ok_or("qa plan")?.profiles().final_group;
-        let mut bytes = &model[BODY * 9216 + 4096..];
-        let d = Data {
-            bands,
-            weighted: matches!(format, Format::Weighted | Format::Grouped),
-            grouped: format == Format::Grouped,
-            t,
-            rows,
-            trig: take(&mut bytes, 1, t * D),
-            exp: take(&mut bytes, 1, 4096),
+        let traced = capture.is_some();
+        let Capture {
+            d,
+            mut layers,
+            mut hist,
+            mut m,
+            filled,
+        } = match capture {
+            None => Capture::new(model, rows, t, format)?,
+            Some(c) if prove && format == Format::Grouped && c.d.t == t && c.d.rows == rows => c,
+            _ => return Err("unexpected attention capture".into()),
         };
-        if d.trig.iter().any(|x| x.unsigned_abs() > 16)
-            || d.exp[0] != 127
-            || d.exp.iter().any(|&x| !(0..=127).contains(&x))
-        {
-            return Err("invalid qa tables".into());
+        if traced && filled != BODY {
+            return Err("incomplete attention capture".into());
         }
-        let mut layers = vec![];
-        for l in 0..BODY {
-            let gain = take(&mut &model[l * 9216 + 4096..], 4, 256);
-            if gain.iter().any(|x| x.unsigned_abs() > 1 << 18) {
-                return Err("qa gain".into());
-            }
-            layers.push(Layer::new(gain));
-        }
-        let blocks = if t == 1024 { 4 } else { 1 };
-        let mut hist = vec![vec![0u32; B]; blocks];
-        let mut m = vec![0u32; B];
+        let blocks = hist.len();
         let mut side = if prove {
             vec![]
         } else {
@@ -424,8 +521,10 @@ impl Context {
         };
         let (com, private) = if prove {
             let mut src = &hints[2 * rows * K..];
-            for (l, a) in layers.iter_mut().enumerate() {
-                a.generate(&d, &mut src, &mut m, &mut hist[l * blocks / BODY])?;
+            if !traced {
+                for (l, a) in layers.iter_mut().enumerate() {
+                    a.generate(&d, &mut src, &mut m, &mut hist[l * blocks / BODY])?;
+                }
             }
             if bands {
                 interval::fill(&mut layers, &mut hist, t)?;
@@ -836,8 +935,8 @@ fn inconsistent_reads() -> Result<()> {
     let model = fs::read("model")?;
     let mut hints = fs::read("hints")?;
     let dir = Path::new(".");
-    let mut s =
-        State::begin(Mode::Six, &model, &fs::read("request")?, &mut hints, dir, false)?.ok_or("need AKITA_STATE=1")?;
+    let mut s = State::begin(Mode::Six, &model, &fs::read("request")?, &mut hints, dir, false, None)?
+        .ok_or("need AKITA_STATE=1")?;
     assert!(s.rows == 54 && s.table.is_none());
     let format = if std::env::var_os("AKITA_TEST_GROUPED").is_some() {
         Format::Grouped
@@ -846,7 +945,7 @@ fn inconsistent_reads() -> Result<()> {
     } else {
         Format::Interval
     };
-    let mut q = Context::begin(&model, &mut hints, s.rows, 64, dir, true, format)?;
+    let mut q = Context::begin(&model, &mut hints, s.rows, 64, dir, true, format, None)?;
     let mut ch = new_prover_channel(b"p54/test/qa-reads");
     public_bytes(&mut ch, site(0, 0), &q.side)?;
     let v = ext_challenges::<E, _>(&mut ch, site(0, 1), N_OPS + 26)?;

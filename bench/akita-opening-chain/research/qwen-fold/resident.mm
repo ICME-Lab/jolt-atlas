@@ -558,7 +558,8 @@ extern "C" int gate_grid(const uint8_t *source, size_t len, const uint8_t *const
 extern "C" int integer_attention(const uint8_t *src, size_t len, const int32_t *q,
                                  const int32_t *k, const int32_t *v, const int32_t *exp,
                                  const int32_t *small, const int32_t *vmax, int32_t *out,
-                                 uint32_t rows, uint32_t wide) {
+                                 uint32_t rows, uint32_t wide, uint32_t height,
+                                 uint32_t *gaps, uint32_t *slacks, uint32_t *winners) {
     static mutex serial;
     lock_guard<mutex> hold(serial);
     static id<MTLCommandQueue> queue;
@@ -566,6 +567,8 @@ extern "C" int integer_attention(const uint8_t *src, size_t len, const int32_t *
     @autoreleasepool {
         try {
             if (!rows || rows>1024) throw runtime_error("integer attention length");
+            if (height && (height < rows || height > 1024 || (height & 1) || !gaps || !slacks || !winners))
+                throw runtime_error("invalid packed witness");
             if (!queue) {
                 if (!dev) dev=MTLCreateSystemDefaultDevice();
                 if (!dev || !dev.hasUnifiedMemory) throw runtime_error("unified Metal device required");
@@ -587,15 +590,25 @@ extern "C" int integer_attention(const uint8_t *src, size_t len, const int32_t *
                 return b;
             };
             auto result=buffer(rows*2048*sizeof(int32_t));
+            auto gap=buffer(height ? 8*height*height*sizeof(uint32_t) : 4);
+            auto slack=buffer(height ? rows*2048*sizeof(uint32_t) : 4);
+            auto winner=buffer(height ? rows*16*sizeof(uint32_t) : 4);
+            // Even in partial final blocks every absent mirrored row has zero gaps.
+            if (height>rows) memset(gap.contents,0,gap.length);
             auto cmd=[queue commandBuffer];
             if (!cmd) throw runtime_error("attention command");
             launch(cmd,att,@[copy(q,rows*2048),copy(k,rows*1024),copy(v,rows*1024),copy(exp,4096),
-                   copy(small,rows*16),copy(vmax,8),result],rows*2048,{wide,rows,0,0});
+                   copy(small,rows*16),copy(vmax,8),result,gap,slack,winner],rows*2048,{wide,rows,height,0});
             [cmd commit];
             [cmd waitUntilCompleted];
             if (cmd.status!=MTLCommandBufferStatusCompleted)
                 throw runtime_error("integer attention dispatch failed");
             memcpy(out,result.contents,result.length);
+            if (height) {
+                memcpy(gaps,gap.contents,gap.length);
+                memcpy(slacks,slack.contents,slack.length);
+                memcpy(winners,winner.contents,winner.length);
+            }
             return 0;
         } catch(const exception &error) {
             fprintf(stderr,"integer attention: %s\n",error.what());

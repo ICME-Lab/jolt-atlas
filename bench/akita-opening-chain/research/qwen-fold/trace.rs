@@ -295,7 +295,7 @@ fn add(hidden: &mut [i64], raw: &[i64], hints: &mut Vec<u8>) -> Result<()> {
     Ok(())
 }
 
-type Witness = (Vec<Arc<Slab>>, Vec<u8>, hold::Retained);
+type Witness = (Vec<Arc<Slab>>, Vec<u8>, hold::Retained, Option<residual::Capture>);
 
 pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witness> {
     let mut clock = columns::Clock::start();
@@ -330,7 +330,16 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
     let exp = take(&mut tables, 1, 4096);
     let silu = take(&mut tables, 2, 513);
     let mut hidden = Vec::with_capacity(n * K);
-    let mut hints = Vec::with_capacity((2 + 12 * BODY) * n * K + 4 * r);
+    // Keep the original private bridges when dumping a standalone trace.
+    let capture = std::env::var("AKITA_QA").as_deref() == Ok("grouped")
+        && std::env::var("AKITA_STATE").as_deref() == Ok("1")
+        && std::env::var("AKITA_ATTN").as_deref() == Ok("metal")
+        && std::env::var_os("AKITA_TRACE_DUMP").is_none();
+    let mut hints = Vec::with_capacity((2 + (if capture { 4 } else { 12 }) * BODY) * n * K + 4 * r);
+    let mut pending = capture
+        .then(|| residual::Capture::grouped(model, n, capacity))
+        .transpose()?;
+    let mut recorded = 0u128;
     for &id in &ids[..n] {
         for &v in embedding(store, id) {
             hidden.push(i64::from(v));
@@ -364,10 +373,19 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
                     z.push(checked((v + 512) >> 10, 24)?);
                 }
             }
-            bridge_bytes(&mut hints, &z);
+            if pending.is_none() {
+                bridge_bytes(&mut hints, &z);
+            }
             y.push(z);
         }
-        let attention = attention::replay(&y, &gq, &gk, &trig, &exp)?;
+        let attention = if let Some(prepared) = &mut pending {
+            let start = std::time::Instant::now();
+            let out = prepared.step(&y)?;
+            recorded += start.elapsed().as_nanos();
+            out
+        } else {
+            attention::replay(&y, &gq, &gk, &trig, &exp)?
+        };
         drop(y);
         let o = ops.run(&attention, 15 * l + 4, 2, K)?;
         retained.save(&attention, 2 * K)?;
@@ -495,7 +513,10 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
         f.flush()?;
     }
     retained.report();
-    Ok((witness.into_iter().map(Arc::new).collect(), hints, retained))
+    if pending.is_some() && std::env::var_os("AKITA_PHASES").is_some() {
+        eprintln!("qa forward {BODY} rows {n} recorded {recorded} bridge {}", hints.len());
+    }
+    Ok((witness.into_iter().map(Arc::new).collect(), hints, retained, pending))
 }
 
 // A supplied assignment is untrusted. The same integer bound and the same

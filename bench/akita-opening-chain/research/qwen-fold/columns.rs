@@ -664,7 +664,7 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         let bits = fs::read("bits")?;
         let mut hints = fs::read("hints")?;
         let dir = std::path::Path::new(".");
-        let mut state = residual::State::begin(kind, &model, &req, &mut hints, dir, false)?;
+        let mut state = residual::State::begin(kind, &model, &req, &mut hints, dir, false, None)?;
         let red = fs::read("reduction")?;
         let proof = fs::read("opening")?;
         let wg = parse(*mp, &anchor)?;
@@ -793,7 +793,7 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
     for (job, (dir, path)) in first.chain(rest).enumerate() {
         let req = fs::read(path)?;
         clock.step("request", job);
-        let (cells, mut hints, retained) = if infer {
+        let (cells, mut hints, retained, capture) = if infer {
             #[cfg(feature = "metal")]
             {
                 let store = cache
@@ -833,7 +833,7 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
                 }
                 fs::read(dir.join("hints"))?
             };
-            (cells, hints, hold::Retained::default())
+            (cells, hints, hold::Retained::default(), None)
         };
         clock.step(if infer { "trace" } else { "load_digits" }, job);
         let d = digits(&backend, cache.as_ref(), &cells, 0, total)?;
@@ -853,7 +853,7 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         if !(infer || stream) && std::env::var("AKITA_STATE").as_deref() == Ok("1") {
             return Err("residual prover needs fresh infer or stream".into());
         }
-        let mut state = residual::State::begin(kind, &model, &req, &mut hints, &dir, true)?;
+        let mut state = residual::State::begin(kind, &model, &req, &mut hints, &dir, true, capture)?;
         let bind = residual::bind(digest(&[tag, &cat, &model, &anchor, &req, &hints, &bits]), &state);
         let mut ch = new_prover_channel(tag);
         clock.step("bind", job);

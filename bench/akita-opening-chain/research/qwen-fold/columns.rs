@@ -135,14 +135,18 @@ fn sweep() -> Result<()> {
 pub(super) const NW: usize = 36;
 pub(super) const SINGLE: usize = NW + 7;
 pub(super) const TWO: usize = NW + 14;
+pub(super) const SIX: usize = NW + 6;
+pub(super) const DUO: usize = NW + 12;
+const SIX_TAG: &[u8] = b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/six/v1";
+const SIX_PIN: &str = "5189f4406c0e8e089d1a72cfbebeae90942072d3080314181be6a102f0b2415f";
 const TAG: &[u8] = b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/columns/v1";
 const PIN: &str = "8ca46bb4becbfc8f6c2acf6171857db4d47e4008f5dabd6ee77e995600446336";
 
 pub(super) fn compact(n: usize) -> bool {
-    n == SINGLE || n == TWO
+    matches!(n, SINGLE | TWO | SIX | DUO)
 }
 
-pub(super) fn make(pair: bool) -> Result<()> {
+pub(super) fn make(pair: bool, width: usize) -> Result<()> {
     let w = plan::<W>(NW, vec![])?;
     fs::write("matrix.akita", w.bytes)?;
     let mut prev = vec![PrecommittedProducer::try_new(
@@ -150,14 +154,14 @@ pub(super) fn make(pair: bool) -> Result<()> {
         W::committed_source_contract()?,
     )?];
     if pair {
-        let d = plan::<Cfg>(7, vec![])?;
+        let d = plan::<Cfg>(width, vec![])?;
         fs::write("digit.akita", d.bytes)?;
         prev.push(PrecommittedProducer::try_new(
             d.profile,
             Cfg::committed_source_contract()?,
         )?);
     }
-    let j = plan::<Cfg>(7, prev)?;
+    let j = plan::<Cfg>(width, prev)?;
     fs::write(if pair { "bundle.akita" } else { "joint.akita" }, j.bytes)?;
     println!("validated native groups {}", j.costs);
     Ok(())
@@ -261,26 +265,33 @@ pub(super) fn claims(values: &[(Vec<E>, E)]) -> Result<(Vec<E>, Vec<E>)> {
     Ok((key.clone(), values.iter().map(|v| v.1).collect()))
 }
 
-pub(crate) fn run() -> Result<()> {
+pub(crate) fn run(kind: Mode) -> Result<()> {
+    let (tag, pin) = if kind.paired() {
+        (SIX_TAG, SIX_PIN)
+    } else {
+        (TAG, PIN)
+    };
+    let width = kind.width();
+    let total = NW + width;
     let action = std::env::args().nth(1).ok_or("missing action")?;
     if action == "sweep" {
         return sweep();
     }
     if action == "plan" {
-        return make(false);
+        return make(false, width);
     }
     let reg = action == "register";
     let cat = fs::read("joint.akita")?;
     let model = fs::read("model")?;
     let anchor = if reg { vec![] } else { fs::read("registered")? };
-    if !reg && fingerprint(TAG, &cat, &model, &anchor) != PIN {
+    if !reg && fingerprint(tag, &cat, &model, &anchor) != pin {
         return Err("wrong model registration".into());
     }
     let scheme =
         AkitaCommitmentScheme::<Cfg>::new(TrustedScheduleCatalog::<Cfg>::from_artifact_bytes(&cat, CHUNKS)?);
     let row = scheme.schedules().rows().next().ok_or("schedule")?;
     let profiles = row.profiles();
-    let setup = scheme.setup_prover(VARS, SINGLE)?;
+    let setup = scheme.setup_prover(VARS, total)?;
     let mp = &profiles.precommitteds[0];
     let dp = &profiles.final_group;
     if action == "verify" {
@@ -291,11 +302,11 @@ pub(crate) fn run() -> Result<()> {
         let proof = fs::read("opening")?;
         let wg = parse(*mp, &anchor)?;
         let dg = parse(*dp, &bits)?;
-        let bind = digest(&[TAG, &cat, &model, &anchor, &req, &hints, &bits]);
-        let mut ch = new_verifier_channel(TAG, &red);
-        let ends = reduce_all(&mut ch, &bind, &model, &req, &hints, Mode::Columns, None)?;
+        let bind = digest(&[tag, &cat, &model, &anchor, &req, &hints, &bits]);
+        let mut ch = new_verifier_channel(tag, &red);
+        let ends = reduce_all(&mut ch, &bind, &model, &req, &hints, kind, None)?;
         ch.check_eof()?;
-        let domain = digest(&[TAG, &bind, &red]);
+        let domain = digest(&[tag, &bind, &red]);
         let verifier = scheme.verifier(scheme.setup_verifier(&setup)?)?;
         let verify = |v: &Evaluations| -> Result<()> {
             let (p, y) = claims(&v[..NW])?;
@@ -325,7 +336,7 @@ pub(crate) fn run() -> Result<()> {
             eprintln!("rejected both column swaps and both inconsistent points");
         }
         println!("verified first generated stop 151645");
-        println!("accepted {} greedy prediction(s), {BODY} layers, {VOCAB} candidates each, 43 evaluations in two Akita groups",u32::from_le_bytes(req[4..8].try_into()?));
+        println!("accepted {} greedy prediction(s), {BODY} layers, {VOCAB} candidates each, {total} evaluations in two Akita groups",u32::from_le_bytes(req[4..8].try_into()?));
         return Ok(());
     }
     if !matches!(action.as_str(), "register" | "prove" | "stream") {
@@ -333,7 +344,7 @@ pub(crate) fn run() -> Result<()> {
     }
     let wc = TrustedScheduleCatalog::<W>::from_artifact_bytes(&fs::read("matrix.akita")?, CHUNKS)?;
     let backend = CpuBackend::<F, E>::new(setup.expanded.clone())?;
-    let cache = aligned::Cache::new(!reg, SINGLE)?;
+    let cache = aligned::Cache::new(!reg, total)?;
     let w = weights(&backend, cache.as_ref())?;
     let weights = backend.commit(&wc, &w, GroupContext::explicit(mp))?;
     drop(w);
@@ -343,7 +354,7 @@ pub(crate) fn run() -> Result<()> {
         println!(
             "columns registration {} bytes model {}",
             got.len(),
-            fingerprint(TAG, &cat, &model, &got)
+            fingerprint(tag, &cat, &model, &got)
         );
         return Ok(());
     }
@@ -368,7 +379,7 @@ pub(crate) fn run() -> Result<()> {
         } else {
             Box::new(fs::File::open(dir.join("digits.i8"))?)
         };
-        let cells = (0..7)
+        let cells = (0..width)
             .map(|_| Slab::load(&mut input, stream))
             .collect::<Result<Vec<_>>>()?;
         let hints = if stream {
@@ -381,19 +392,19 @@ pub(crate) fn run() -> Result<()> {
             }
             fs::read(dir.join("hints"))?
         };
-        let d = digits(&backend, cache.as_ref(), &cells, 0, SINGLE)?;
+        let d = digits(&backend, cache.as_ref(), &cells, 0, total)?;
         let dg = backend.commit(scheme.schedules(), &d, GroupContext::explicit(dp))?;
         drop(d);
         let bits = coeff(&dg.committed_group);
-        let bind = digest(&[TAG, &cat, &model, &anchor, &req, &hints, &bits]);
-        let mut ch = new_prover_channel(TAG);
+        let bind = digest(&[tag, &cat, &model, &anchor, &req, &hints, &bits]);
+        let mut ch = new_prover_channel(tag);
         let ends = reduce_all(
             &mut ch,
             &bind,
             &model,
             &req,
             &hints,
-            Mode::Columns,
+            kind,
             Some(Raw {
                 ready: true,
                 cells: &cells,
@@ -404,7 +415,7 @@ pub(crate) fn run() -> Result<()> {
             }),
         )?;
         let red = ch.narg_string().to_vec();
-        let domain = digest(&[TAG, &bind, &red]);
+        let domain = digest(&[tag, &bind, &red]);
         let (p, y) = claims(&ends[..NW])?;
         let (u, z) = claims(&ends[NW..])?;
         let groups = vec![

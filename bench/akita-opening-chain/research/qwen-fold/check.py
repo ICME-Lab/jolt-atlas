@@ -7,7 +7,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 exe, source = (Path(p).resolve() for p in sys.argv[1:3])
-bundle = sys.argv[3:4] == ["bundle"]
+paired = sys.argv[3:4] in (["six"], ["duo"])
+bundle = sys.argv[3:4] in (["bundle"], ["duo"])
+nd = 6 if paired else 7
 pair = bundle or sys.argv[3:4] == ["pair"]
 slot = int(sys.argv[4]) if pair else None
 if pair:
@@ -31,7 +33,7 @@ with TemporaryDirectory() as d:
     }
     if pair:
         files["branch"] = (source / "branch").read_bytes()
-        assert len(files["branch"]) == 1072
+        assert len(files["branch"]) == 800 + (10 + nd) * 16
     for key, b in files.items():
         (d / key).write_bytes(b)
 
@@ -39,12 +41,15 @@ with TemporaryDirectory() as d:
 
     if len(sys.argv) == 4:
         assert (sys.argv[3] in ("rows", "aligned") and kind == "mlp") or (
-            sys.argv[3] == "columns" and kind == "response"
+            sys.argv[3] in ("six", "columns") and kind == "response"
         )
         kind = sys.argv[3]
 
-    assert (kind in ("pair", "bundle")) == pair and (kind == "bundle") == bundle
-    compact = kind in ("columns", "bundle")
+    if paired and bundle:
+        assert kind == "bundle"
+        kind = "duo"
+    assert (kind in ("pair", "bundle", "duo")) == pair and (kind in ("bundle", "duo")) == bundle
+    compact = kind in ("columns", "bundle", "six", "duo")
 
     def run(at=slot):
         return subprocess.run(
@@ -92,7 +97,7 @@ with TemporaryDirectory() as d:
             flip(f"sibling hash {j}", "branch", 32 * j)
         for j in range(10):
             flip(f"peer suffix {j}", "branch", 800 + 16 * j)
-        for j in range(7):
+        for j in range(nd):
             flip(f"peer evaluation {j}", "branch", 960 + 16 * j)
         for j in range(width // 256):
             flip(f"peer commitment {j}", "bits", (1 - slot) * width + 256 * j)
@@ -123,12 +128,12 @@ with TemporaryDirectory() as d:
             files["request"][:-4] + bytes(4),
             "first generated stop",
         )
-        if kind in ("mlp", "rows", "aligned", "pair", "columns", "bundle"):
+        if kind in ("mlp", "rows", "aligned", "pair", "columns", "bundle", "six", "duo"):
             nw = 36 if compact else 38
             ids = struct.unpack("<" + "I" * (p + r), files["request"][8:])
             active = len({i // 16384 for i in ids[:-1]})
             prefix = 0
-            if kind in ("rows", "aligned", "pair", "columns", "bundle"):
+            if kind in ("rows", "aligned", "pair", "columns", "bundle", "six", "duo"):
                 prefix = 20
                 active = 0
                 for j in range(20):
@@ -142,14 +147,19 @@ with TemporaryDirectory() as d:
             # Ten rounds, then 84 provisional W_down values. The ordinary
             # matrix values occur after the fourteenth round.
             offset = 16 * (prefix + 18 * 9 + 84 + nw - active)
-            assert len(files["reduction"]) == 16 * (prefix + 24 * 9 + 84 + 171 + nw + 4)
+            lanes = 21 if paired else 19
+            assert len(files["reduction"]) == 16 * (prefix + 24 * 9 + 84 + 9 * lanes + nw + nd - 3)
+            if paired:
+                for piece in range(9):
+                    for lane in (19, 20):
+                        flip(f"packed pair {piece} {lane}", "reduction", offset + 16 * (piece * lanes + lane))
             for k in range(3):
                 if not compact:
                     flip(f"gate table {k}", "bits", base + (4 + k) * 256)
-                flip(f"gate value {k}", "reduction", offset + 16 * 57 * k)
+                flip(f"gate value {k}", "reduction", offset + 16 * 3 * lanes * k)
             for j in [0, 40, 83]:
                 flip(f"down partial {j}", "reduction", 16 * (prefix + 10 * 9 + j))
-        for j in range(1, 4):
+        for j in range(1, 3 if paired else 4):
             if not compact:
                 flip(f"additional commitment {j}", "bits", base + j * 256)
             flip(f"additional terminal {j}", "reduction", -16 * (j + 1))
@@ -169,7 +179,7 @@ with TemporaryDirectory() as d:
             "main reduction",
             "reduction",
             320
-            if kind in ("rows", "aligned", "pair", "columns", "bundle")
+            if kind in ("rows", "aligned", "pair", "columns", "bundle", "six", "duo")
             else (-32 if kind == "response" else -80),
         ),
         ("digit opening value", "reduction", -16),

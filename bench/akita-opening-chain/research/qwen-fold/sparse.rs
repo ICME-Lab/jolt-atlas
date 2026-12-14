@@ -211,6 +211,7 @@ pub(super) fn digits<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPl
             offsets: *const u8,
             out: *mut i32,
             shape: u32,
+            width: u32,
             terms: u32,
             mode: u32,
         ) -> i32;
@@ -233,20 +234,23 @@ pub(super) fn digits<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPl
     else {
         return Err(bad("expected single packed digits"));
     };
-    let (shape, h) = match (first.cache.slots.len(), first.i, D, positions) {
-        (columns::SINGLE, columns::NW, 1024, 1024) => (0, 16),
-        (columns::TWO, columns::NW, 1024, 1024) => (1, 8),
-        (columns::TWO, columns::SINGLE, 256, 4096) => (2, 2),
+    let (shape, h, width) = match (first.cache.slots.len(), first.i, D, positions) {
+        (columns::SINGLE, columns::NW, 1024, 1024) => (0, 16, 7),
+        (columns::TWO, columns::NW, 1024, 1024) => (1, 8, 7),
+        (columns::TWO, columns::SINGLE, 256, 4096) => (2, 2, 7),
+        (columns::SIX, columns::NW, 1024, 1024) => (0, 16, 6),
+        (columns::DUO, columns::NW, 1024, 1024) => (1, 8, 6),
+        (columns::DUO, columns::SIX, 512, 2048) => (3, 4, 6),
         _ => return Err(bad("unknown digit shape")),
     };
     if !(3..=16).contains(&log_basis)
-        || src.0.len() != 7
+        || src.0.len() != width
         || plan.validate_uniform_batch(src.0.iter().map(|_| 16))? != 16
-        || challenges.len() != 112
+        || challenges.len() != width * 16
     {
         return Err(bad("unexpected digit batch"));
     }
-    let mut slabs = Vec::with_capacity(7);
+    let mut slabs = Vec::with_capacity(width);
     for (k, s) in src.0.iter().enumerate() {
         if s.i != first.i + k || !Arc::ptr_eq(&first.cache, &s.cache) || s.base.is_none() {
             return Err(bad("unexpected digit buffer order"));
@@ -265,7 +269,7 @@ pub(super) fn digits<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPl
     let mut out = vec![0i32; 1 << 20];
     let code = include_bytes!("sparse.metal");
     // The original Arc<Slab> owners remain live until the synchronous
-    // command completes. All three shapes have 2^20 output coefficients.
+    // command completes. All shapes have 2^20 output coefficients.
     let rc = unsafe {
         fold_digits(
             code.as_ptr(),
@@ -274,6 +278,7 @@ pub(super) fn digits<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPl
             off.as_ptr(),
             out.as_mut_ptr(),
             shape,
+            width as u32,
             terms as u32,
             mode,
         )
@@ -284,10 +289,10 @@ pub(super) fn digits<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPl
     state.calls.fetch_add(1, Ordering::Relaxed);
     state
         .seen
-        .fetch_or(if shape == 2 { 2 } else { 1 }, Ordering::Relaxed);
+        .fetch_or(if shape >= 2 { 2 } else { 1 }, Ordering::Relaxed);
     eprintln!(
         "digit Fold shape {shape} basis {log_basis} terms {terms} bound {} coefficients {}",
-        112 * 4 * (31 + 2 * (terms - 31)),
+        width * 16 * 4 * (31 + 2 * (terms - 31)),
         out.len()
     );
     Ok(CpuFoldResponses::sparse(

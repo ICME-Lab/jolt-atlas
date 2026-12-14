@@ -352,3 +352,44 @@ python3 "$here/pair.py" "$gpu" "$tmp/bundle" "$tmp/keys" "$tmp/col-jp" "$tmp/col
 上の `prove columns` と `prove bundle` で `AKITA_RESIDENT=1` と一緒に `AKITA_DIGIT_FOLD=bench` を指定する。既定の `stock` は標準 Akita の処理。`direct` は1位置、`tile` は幅64、`packed` は幅64で隣接する2個を32ビットで加算する。`check` は幅64の結果と標準を比較する。`bench` は3方式と標準を照合する。最初の位置からの順に桁を保持し、Metal にページ境界で共有する。
 
 標準エラーの `digit-fold,` 行はデバイス、配置（単独0、同時の左1、右2）、項数、試行、順序、幅、方式、GPU ミリ秒。[3方式の比較](../../results/qwen3-fold/digit-fold3.csv)には入力名を加えた。試行 −1 は予熱で中央値から除く。[先の2方式](../../results/qwen3-fold/digit-fold2.csv)では幅64だけがタイルで、それ以外は1位置。両方の測定条件を [I114](../../../../research/intents/I114-packed-response.md) に記した。
+
+## 最上位桁を分けた6枚
+
+[I115](../../../../research/intents/I115-paired-limbs.md) では既存の `columns` のモデル登録と重みマスクを再利用する。新しいドメインとカタログで検証する。以下の `--check` は逐次生成を行い、全位置での因果的な一括計算との一致を調べる。ファイル生成モードでは `trace.py` の `--mlp` を `--six` に置き換える。桁表を保管しない場合は次のパイプも使える。
+
+```sh
+mkdir "$tmp/live-six"
+cp "$tmp/col-jp"/model "$tmp/col-jp"/registered "$tmp/live-six/"
+(cd "$tmp/live-six" && "$exe" plan six &&
+  python3 "$here/trace.py" --stream "$tmp/col-jp" "$tmp/col-jp/request" --six --check |
+  AKITA_RESIDENT=1 AKITA_KEYS="$tmp/keys" AKITA_PARTIALS=check AKITA_WEIGHT_FOLD=check \
+  AKITA_DIGIT_FOLD=bench "$gpu" stream six "$tmp/col-jp/request" &&
+  "$exe" verify six "$tmp/col-jp/request")
+```
+
+2件を一緒に開く場合は各依頼で `digits.i8` を作る。後述の `six-jp` と `six-en` の中に未圧縮の重みを置くのは、登録と不正な証人を使う試験のためである。
+
+```sh
+for n in jp en; do
+  d="$tmp/six-$n"
+  python3 "$here/trace.py" "$Q" "$d" "$exporter" --request "$tmp/col-$n/request" --six --check
+  python3 "$here/equivalent.py" "$tmp/col-$n" "$d"
+  (cd "$d" && "$exe" plan six && AKITA_KEYS="$tmp/keys" "$exe" register six)
+done
+export AKITA_KEYS="$tmp/keys" AKITA_RESIDENT=1 AKITA_PARTIALS=check
+export AKITA_WEIGHT_FOLD=check AKITA_DIGIT_FOLD=bench AKITA_ROW_SPLIT=7 AKITA_DIGIT_DEPTH=7
+(cd "$tmp/six-jp" && "$gpu" prove six request "$tmp/six-en")
+mkdir "$tmp/duo"
+cp "$tmp/six-jp/model" "$tmp/six-jp/registered" "$tmp/duo"
+(cd "$tmp/duo" && "$exe" plan duo && "$gpu" prove duo "$tmp/six-jp" "$tmp/six-en")
+python3 "$here/check.py" "$exe" "$tmp/six-jp" six
+python3 "$here/check.py" "$exe" "$tmp/six-en" six
+python3 "$here/check.py" "$exe" "$tmp/duo/left" duo 0
+python3 "$here/check.py" "$exe" "$tmp/duo/right" duo 1
+AKITA_WEIGHT_FOLD=short AKITA_DIGIT_FOLD=packed AKITA_PARTIALS=reuse \
+  python3 "$here/false.py" "$gpu" "$tmp/six-jp" six
+python3 "$here/pair.py" "$gpu" "$tmp/duo" "$tmp/keys" "$tmp/six-jp" "$tmp/six-en" duo
+unset AKITA_KEYS AKITA_RESIDENT AKITA_PARTIALS AKITA_WEIGHT_FOLD AKITA_DIGIT_FOLD AKITA_ROW_SPLIT AKITA_DIGIT_DEPTH
+```
+
+[検証材料の差分](../../results/qwen3-fold/six.tar.xz)にはカタログ、帰着、桁のコミットメント、開示、2件での経路が入る。依頼とモデル登録、補助値は元と同一である。`replay.sh` が検証側のファイルを復元する。配置3の測定値は `duo` の右の列である。

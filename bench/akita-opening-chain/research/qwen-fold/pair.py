@@ -9,9 +9,9 @@ from tempfile import TemporaryDirectory
 
 exe, ref, keys, jp, en = (Path(p).resolve() for p in sys.argv[1:6])
 kind = sys.argv[6] if len(sys.argv) > 6 else "pair"
-assert kind in ("pair", "bundle")
-schedule = kind + ".akita"
-count = 50 if kind == "bundle" else 52
+assert kind in ("pair", "bundle", "duo")
+schedule = "pair.akita" if kind == "pair" else "bundle.akita"
+count = {"pair": 52, "bundle": 50, "duo": 48}[kind]
 sides = ["left", "right"]
 
 with TemporaryDirectory(dir=keys.parent) as tmp:
@@ -29,7 +29,8 @@ with TemporaryDirectory(dir=keys.parent) as tmp:
             AKITA_DIGIT_DEPTH=str(depth),
             AKITA_ROW_SPLIT=str(split),
         )
-        if kind == "bundle":
+        if kind in ("duo", "bundle"):
+            env["AKITA_DIGIT_FOLD"] = "stock" if label == "replay" else "packed"
             env["AKITA_WEIGHT_FOLD"] = "stock" if label == "replay" else "short"
         if dense:
             env.pop("AKITA_KEYS", None)

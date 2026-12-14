@@ -17,7 +17,8 @@ from tokenizers import Tokenizer
 
 L, WIDTH, V = 28, 1024, 151936
 stream = sys.argv[1:2] == ["--stream"]
-compressed = "--mlp" in sys.argv[4:]
+paired = "--six" in sys.argv[4:]
+compressed = paired or "--mlp" in sys.argv[4:]
 chat = stream or compressed or "--chat" in sys.argv[6:]
 limit = 32 if chat else 8
 if stream:
@@ -53,7 +54,7 @@ else:
     fits = T <= 8 and L * T * 54 + R * 149 * 9 <= 2**14
 if P < 1 or R < 1 or not fits:
     raise ValueError("request exceeds the selected catalog")
-control = not known or "--check" in sys.argv[6:]
+control = not known or "--check" in sys.argv[4 if stream else 6:]
 
 
 def pack(a, t):
@@ -285,7 +286,7 @@ def scores(last):
 
 
 # Direct words for the signed-digit Akita table. No raw products reach the verifier.
-def digits(a, shift):
+def digits(a, shift, tops=None):
     if shift:
         z = a + (1 << (shift - 1))
         blocks = [((z >> k) & 7) - 4 for k in range(0, shift - 1, 3)] + [((z >> (shift - 1)) & 1) - 1]
@@ -298,6 +299,8 @@ def digits(a, shift):
     else:
         assert a.min() >= 0 and a.max() < 1 << 27
         blocks = [((a >> k) & 7) - 4 for k in range(0, 27, 3)]
+    if tops is not None:
+        tops.append(blocks.pop().astype(np.int8))
     return pack(np.stack(blocks, axis=1), "i1")
 
 
@@ -338,7 +341,7 @@ if control:
             len(ids) - 1,
             "id",
             best,
-            repr(tok.decode([best])),
+            "" if stream else repr(tok.decode([best])),
             "score",
             y[best],
             "ties",
@@ -348,12 +351,12 @@ if control:
         outputs.append(head)
         ids.append(best)
     assert expected is None or ids == expected
-    print("prompt", ids[:P], "response", ids[P:], repr(tok.decode(ids[P:])), flush=True)
+    print("prompt", ids[:P], "response", ids[P:], "" if stream else repr(tok.decode(ids[P:])), flush=True)
 if not stream:
     save("request", struct.pack("<II", P, R) + pack(np.array(ids), "u4"))
 
-tables = GateTables(T, silu) if compressed else None
-total = 7 if compressed else 4 if chat else 1
+tables = GateTables(T, silu, paired) if compressed else None
+total = 6 if paired else 7 if compressed else 4 if chat else 1
 with (
     io.BytesIO() if stream else (work / "hints").open("wb") as hints,
     io.BytesIO() if stream else (work / "digits.i8").open("wb") as witness,
@@ -390,6 +393,22 @@ with (
         base = witness.tell()
         print("emitted table", index, "padding", padding, flush=True)
 
+    completed = 0
+
+    def send_low(data):
+        global completed
+        if not paired:
+            witness.write(data)
+            return
+        # A layer or a vocabulary tile can cross the end of a table.
+        left = (1 << 24) - (witness.tell() - base)
+        if len(data) >= left:
+            witness.write(data[:left])
+            completed += 1
+            send_chunk(completed)
+            data = data[left:]
+        witness.write(data)
+
     hints.write(pack(vocab[ids[:-1]], "i2"))
 
     def emit(l, a, hidden):
@@ -399,13 +418,17 @@ with (
             reference[l].clear()
         if tables is not None:
             tables.emit(l, a)
+        tops = [] if paired else None
         for c, row in enumerate(np.split(a, 12, axis=1)):
             shift = 16 if 5 <= c <= 7 else 10
             if tables is None or c < 5 or c == 11:
                 hints.write(encode(rounded(row, shift)))
-            witness.write(digits(row, shift))
+            send_low(digits(row, shift, tops))
+            if paired and c % 2:
+                tables.tops(l, c // 2, *tops)
+                tops.clear()
         print("layer", l, "hidden", hidden.min(), hidden.max(), sha(pack(hidden, "i4")), flush=True)
-        if chat and l in (9, 19, 27):
+        if chat and not paired and l in (9, 19, 27):
             send_chunk(l // 10 + 1)
 
     # Write the proof's exact signed cells during the masked pass. Discard
@@ -447,15 +470,21 @@ with (
     assert gap.min() >= 0 and gap.max() < 1 << 27
     pad = np.pad(gap, ((0, 0), (0, 149 * 1024 - V)), constant_values=4 * ((1 << 27) - 1) // 7)
     for tile in np.split(pad, 149, axis=1):
-        witness.write(digits(tile, 0))
+        send_low(digits(tile, 0))
     live = (L * T * 54 + R * 149 * 9) * WIDTH
-    assert witness.tell() - base == (149 * R * 9 * WIDTH if chat else live)
-    send_chunk(4 if chat else 1)
+    if paired:
+        live = (L * T * 42 + R * 149 * 9) * WIDTH
+        assert (completed << 24) + witness.tell() - base == live and live < 3 << 24
+        for i in range(completed, 3):
+            send_chunk(i + 1)
+    else:
+        assert witness.tell() - base == (149 * R * 9 * WIDTH if chat else live)
+        send_chunk(4 if chat else 1)
     if tables is not None:
         for t, table in enumerate(tables.data):
             witness.write(table.tobytes())
-            send_chunk(5 + t)
-        live += 28 * T * 3072 * 19
+            send_chunk(total - 2 + t)
+        live += 28 * T * 3072 * tables.lanes
     if stream:
         output.write(hints.getbuffer())
         output.flush()

@@ -12,7 +12,11 @@ const PIN: &str = "bd2faec61cfc3e74dd72ba76e2954f0266489c5d9fd2ed91ae9abb3adad83
 const BUNDLE: &[u8] = b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/bundle/v1";
 const BUNDLE_PIN: &str = "1e2ec9507c6b0e5f2e9a518ae671a3e1597f6848440dd91b8026cb8560a9c8f9";
 const PATH_BYTES: usize = 25 * 32;
-const SIDE_BYTES: usize = PATH_BYTES + 17 * 16;
+const DUO: &[u8] = b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/duo/v1";
+const DUO_PIN: &str = "7cd716e05dc4713c2b88a982c748b2fdfe3e2a010feff5fa1bf2a3103e156336";
+fn side_bytes(width: usize) -> usize {
+    PATH_BYTES + (10 + width) * 16
+}
 type Hash = [u8; 32];
 type Wire = (Sender<Hash>, Receiver<Hash>);
 type A<T> = std::result::Result<T, AkitaError>;
@@ -137,8 +141,14 @@ fn append_peer(nw: usize, branch: &mut Vec<u8>, other: &Evaluations) {
         }
     }
 }
-fn statement(nw: usize, slot: usize, mut local: Evaluations, branch: &[u8]) -> Result<Evaluations> {
-    if branch.len() != SIDE_BYTES || local.len() != nw + 7 {
+fn statement(
+    nw: usize,
+    width: usize,
+    slot: usize,
+    mut local: Evaluations,
+    branch: &[u8],
+) -> Result<Evaluations> {
+    if branch.len() != side_bytes(width) || local.len() != nw + width {
         return Err("pair shape".into());
     }
     let tail = branch[PATH_BYTES..].as_chunks::<8>().0;
@@ -158,24 +168,24 @@ fn statement(nw: usize, slot: usize, mut local: Evaluations, branch: &[u8]) -> R
     }
     let peer = [&u[..14], &values[..10]].concat();
     let peer_claims = values[10..].iter().map(|v| (peer.clone(), *v));
-    let start = if slot == 0 { nw + 7 } else { nw };
+    let start = if slot == 0 { nw + width } else { nw };
     local.splice(start..start, peer_claims);
     for (i, (p, _)) in local.iter_mut().enumerate() {
-        *p = aligned::permute(i, p, nw + 14);
+        *p = aligned::permute(i, p, nw + 2 * width);
     }
     Ok(local)
 }
 
 // Each evaluation vector uses the public order of its committed columns.
-fn group_points(v: Evaluations, nw: usize) -> Result<Vec<(Vec<E>, Vec<E>)>> {
-    if v.len() != nw + 14 {
+fn group_points(v: Evaluations, nw: usize, width: usize) -> Result<Vec<(Vec<E>, Vec<E>)>> {
+    if v.len() != nw + 2 * width {
         return Err("paired evaluations".into());
     }
     if nw == columns::NW {
         Ok(vec![
             columns::claims(&v[..nw])?,
-            columns::claims(&v[nw..nw + 7])?,
-            columns::claims(&v[nw + 7..])?,
+            columns::claims(&v[nw..nw + width])?,
+            columns::claims(&v[nw + width..])?,
         ])
     } else {
         Ok(v.into_iter().map(|(p, y)| (p, vec![y])).collect())
@@ -195,20 +205,23 @@ struct Client {
 }
 
 pub(super) fn run(kind: Mode) -> Result<()> {
-    let compact = kind == Mode::Bundle;
-    let (session, pin, catalog_file, nw, anchors) = if compact {
+    let compact = matches!(kind, Mode::Bundle | Mode::Duo);
+    let width = kind.width();
+    let (session, pin, catalog_file, nw, anchors) = if kind.paired() {
+        (DUO, DUO_PIN, "bundle.akita", columns::NW, 1)
+    } else if compact {
         (BUNDLE, BUNDLE_PIN, "bundle.akita", columns::NW, 1)
     } else {
         (SESSION, PIN, "pair.akita", SHARDS, SHARDS)
     };
-    let total = nw + 14;
+    let total = nw + 2 * width;
     let bind = |slot: usize, req: &[u8], hints: &[u8], bits: &[u8]| {
         digest(&[session, pin.as_bytes(), &[slot as u8], req, hints, bits])
     };
     let args: Vec<_> = std::env::args().collect();
     if args[1] == "plan" {
         return if compact {
-            columns::make(true)
+            columns::make(true, width)
         } else {
             plan(14, catalog_file)
         };
@@ -239,7 +252,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
         let hints = fs::read("hints")?;
         let red = fs::read("reduction")?;
         let branch = fs::read("branch")?;
-        if branch.len() != SIDE_BYTES {
+        if branch.len() != side_bytes(width) {
             return Err("branch length".into());
         }
         let mut ch = Linked::new(
@@ -260,7 +273,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
         )?;
         let root = ch.finish()?;
         ch.local.check_eof()?;
-        let claims = group_points(statement(nw, slot, local, &branch)?, nw)?
+        let claims = group_points(statement(nw, width, slot, local, &branch)?, nw, width)?
             .into_iter()
             .zip(&groups)
             .map(|((p, y), g)| PolynomialGroupClaims::new(p, y, g))
@@ -321,7 +334,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
     for (slot, dir) in args[3..].iter().enumerate() {
         let dir = Path::new(dir);
         let mut input = fs::File::open(dir.join("digits.i8"))?;
-        let cells = (0..7)
+        let cells = (0..width)
             .map(|_| Slab::load(&mut input, false))
             .collect::<Result<Vec<_>>>()?;
         let count = if compact { 1 } else { 7 };
@@ -333,7 +346,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
                 (&dc, &profiles.precommitteds[k])
             };
             let src = if compact {
-                columns::digits(&backend, Some(&cache), &cells, 7 * slot, total)?
+                columns::digits(&backend, Some(&cache), &cells, width * slot, total)?
             } else {
                 let poly = aligned::digit(k, total, cell.clone())?;
                 aligned::import(&backend, poly, k, Some(&cache))?
@@ -361,7 +374,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
             cells: &c.cells,
             cache: Some(&cache),
             shared: Some(&shared),
-            offset: slot * 7,
+            offset: slot * width,
             retain: &mut |_, _| Err("unexpected second registration".into()),
         };
         let ends = reduce_all(
@@ -396,11 +409,11 @@ pub(super) fn run(kind: Mode) -> Result<()> {
     }
     append_peer(nw, &mut x.path, &y.ends);
     append_peer(nw, &mut y.path, &x.ends);
-    let evals = statement(nw, 0, x.ends, &x.path)?;
-    if evals != statement(nw, 1, y.ends, &y.path)? {
+    let evals = statement(nw, width, 0, x.ends, &x.path)?;
+    if evals != statement(nw, width, 1, y.ends, &y.path)? {
         return Err("pair views disagree".into());
     }
-    let claims = group_points(evals, nw)?
+    let claims = group_points(evals, nw, width)?
         .into_iter()
         .zip(groups)
         .map(|((p, y), g)| PolynomialGroupClaims::new(p, y, g))

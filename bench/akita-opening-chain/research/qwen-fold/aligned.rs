@@ -18,7 +18,9 @@ mod sparse;
 type R<T> = Result<T, AkitaError>;
 type Part = SubringCoefficientPackingPartials<F>;
 fn tail(i: usize, groups: usize) -> usize {
-    if groups == columns::TWO || (groups == columns::SINGLE && i < columns::NW) {
+    if matches!(groups, columns::TWO | columns::DUO)
+        || (matches!(groups, columns::SINGLE | columns::SIX) && i < columns::NW)
+    {
         7
     } else {
         6
@@ -28,8 +30,11 @@ fn tail(i: usize, groups: usize) -> usize {
 // (packing bits, position bits). The last geometry depends on the catalog.
 fn split(i: usize, groups: usize) -> (usize, usize) {
     if columns::compact(groups) {
-        if groups == columns::SINGLE || i < columns::NW {
+        if matches!(groups, columns::SINGLE | columns::SIX) || i < columns::NW {
             return (4, 10);
+        }
+        if groups == columns::DUO {
+            return if i < columns::SIX { (3, 10) } else { (2, 11) };
         }
         return if i < columns::SINGLE { (3, 10) } else { (1, 12) };
     }
@@ -84,7 +89,16 @@ pub(super) fn digit(i: usize, groups: usize, slab: Arc<Slab>) -> super::Result<S
     } else {
         SHARDS
     };
-    if (i - nw) % 7 >= 4 && slab[57 * (1 << 15)..].iter().any(|p| p.words() != [4 * 585; 2]) {
+    let (width, active) = if matches!(groups, columns::SIX | columns::DUO) {
+        (6, 63)
+    } else {
+        (7, 57)
+    };
+    if (i - nw) % width >= width - 3
+        && slab[active * (1 << 15)..]
+            .iter()
+            .any(|p| p.words() != [4 * 585; 2])
+    {
         return Err("unused gate lanes".into());
     }
     Ok(SignedBlockPoly::decoded_i8(
@@ -143,7 +157,11 @@ impl Cache {
         #[cfg(feature = "metal")]
         let packed = sparse::State::new(
             resident.is_some() && columns::compact(groups),
-            if groups == columns::TWO { 3 } else { 1 },
+            if matches!(groups, columns::TWO | columns::DUO) {
+                3
+            } else {
+                1
+            },
         )?;
         #[cfg(not(feature = "metal"))]
         if ["AKITA_WEIGHT_FOLD", "AKITA_DIGIT_FOLD"]

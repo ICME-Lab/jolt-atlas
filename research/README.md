@@ -39,3 +39,4 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [2回の丸めを保って中間の商を省く条件](intents/I110-rotation.md)をガウス整数の整除性から導いた。実際の3枚の桁表を開く試験と、これから必要な推論との対応の証明を分けている。
 - [同一点の複数の列をまとめた2群の開示](intents/I111-columns.md)で重みと桁の配置を調べた。[負巡回積の16ビット加算](intents/I112-lanes.md)は重みの実測した上限とシフトの制約を利用する。[依頼ごとの検証ができる3群の開示](intents/I113-bundle.md)は重みの処理を2件で1回にする。
 - [短い桁のまま応答を計算する方法](intents/I114-packed-response.md)で負巡回積の符号を保ち、2個の応答を同時に加算した。単独と2件同時の全ての開示を照合した。
+- [ゲートの空きへ2値の桁を移す方法](intents/I115-paired-limbs.md)で実際の28層と全応答の検査を6枚の表に収めた。[段階別の費用](intents/I116-profile.md)を調べ、[数値項だけを先行縮約する条件](intents/I117-low-projection.md)を求める。

@@ -45,16 +45,20 @@ def encode(g, u, table):
 
 
 class GateTables:
-    def __init__(self, rows, table):
+    def __init__(self, rows, table, paired=False):
         if rows > 27:
             raise ValueError("at most 27 rows in this schedule")
         self.rows = rows
         self.table = table
         self.data = np.zeros((3, 64, 256, 1024), np.int8)
-        # Zero input is itself a valid code. Seven unused planes are zero.
+        # The last unused planes are physically zero. Every active piece
+        # is initialized with a valid code, even beyond the last token.
+        self.lanes = 21 if paired else 19
         x = np.zeros(1, np.int64)
         for piece in range(3):
-            self.data[:, piece * 19 : (piece + 1) * 19] = encode(x, x, table)[:, None, :]
+            start = piece * self.lanes
+            self.data[:, start : start + 19] = encode(x, x, table)[:, None, :]
+            self.data[:, start + 19 : start + self.lanes] = -1
 
     def emit(self, layer, raw):
         g = (raw[:, 5 * 1024 : 8 * 1024] + 32768) >> 16
@@ -64,7 +68,13 @@ class GateTables:
             packed = encode(g[:, segment], u[:, segment], self.table)
             for i in range(self.rows):
                 piece, slot = divmod(layer * self.rows + i, 256)
-                self.data[tile, piece * 19 : (piece + 1) * 19, slot] = packed[:, i]
+                start = piece * self.lanes
+                self.data[tile, start : start + 19, slot] = packed[:, i]
+
+    def tops(self, layer, pair, x, y):
+        tile, lane = divmod(pair, 2)
+        piece, slot = divmod(layer * self.rows + np.arange(self.rows), 256)
+        self.data[tile, piece * 21 + 19 + lane, slot] = x + 2 * y - 1
 
 
 def check(table):

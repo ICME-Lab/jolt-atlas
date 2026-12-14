@@ -20,9 +20,9 @@ ids = np.frombuffer(req[8:], "<u4")
 rows = p + r - 1
 h = (root / "hints").read_bytes()
 d = (root / "digits.i8").read_bytes()
-kind = {1: "response", 4: "chat", 7: "mlp"}[len(d) >> 24]
+kind = {1: "response", 4: "chat", 6: "six", 7: "mlp"}[len(d) >> 24]
 if len(sys.argv) == 4:
-    assert sys.argv[3] in ("rows", "aligned", "columns") and kind == "mlp"
+    assert (sys.argv[3] in ("rows", "aligned", "columns") and kind == "mlp") or sys.argv[3] == kind == "six"
     kind = sys.argv[3]
 n = 151936
 with TemporaryDirectory(dir=root) as tmp:
@@ -30,10 +30,10 @@ with TemporaryDirectory(dir=root) as tmp:
     for name in ["matrix.akita", "joint.akita", "registered", "model"] + [f"w{i:02}.i16" for i in range(38)]:
         os.link(root / name, out / name)
 
-    if kind not in ("response", "columns"):
+    if kind not in ("response", "columns", "six"):
         os.link(root / "digit.akita", out / "digit.akita")
 
-    def reject(label, request, hints, digits):
+    def reject(label, request, hints, digits, reason="terminal identity"):
         (out / "request").write_bytes(request)
         (out / "hints").write_bytes(hints)
         (out / "digits.i8").write_bytes(digits)
@@ -42,13 +42,13 @@ with TemporaryDirectory(dir=root) as tmp:
         )
         if (
             res.returncode != 1
-            or not res.stderr.rstrip().endswith('Error: "terminal identity"')
+            or not res.stderr.rstrip().endswith(f'Error: "{reason}"')
             or (out / "opening").exists()
         ):
             raise RuntimeError((label, res.returncode, res.stdout, res.stderr))
-        print("fresh rejection at the terminal identity", label, flush=True)
+        print("fresh rejection", reason, label, flush=True)
 
-    if kind in ("rows", "aligned", "columns"):
+    if kind in ("rows", "aligned", "columns", "six"):
         # Change only an input ID. The rest of the trace is the honest
         # execution for the original embedding. Test both block boundaries.
         for shift in [0, 7, 10]:
@@ -59,14 +59,42 @@ with TemporaryDirectory(dir=root) as tmp:
             struct.pack_into("<I", alt, index, old ^ (1 << shift))
             reject(f"input selection bit {shift}", alt, h, d)
         (out / "request").write_bytes(req)
-    if kind in ("mlp", "rows", "aligned", "columns"):
-        cells = np.frombuffer(d, np.int8, offset=4 << 24).reshape(3, 64, 256, 1024)
+    if kind in ("mlp", "rows", "aligned", "columns", "six"):
+        start = (3 if kind == "six" else 4) << 24
+        if kind == "six":
+            # Change one binary limb at a time without leaving the four-symbol alphabet.
+            # The pairs include both shift sizes, and the last row of layer 27.
+            for tile, pair, bit, row in (
+                (0, 0, 0, 0),
+                (1, 0, 1, min(256, 28 * rows - 1)),
+                (1, 1, 0, min(512, 28 * rows - 1)),
+                (2, 1, 1, 28 * rows - 1),
+            ):
+                piece, pos = divmod(row, 256)
+                index = start + (tile << 24) + ((21 * piece + 19 + pair) << 18) + pos * 1024
+                alt = bytearray(d)
+                alt[index] ^= (1 << bit)
+                assert -4 <= struct.unpack_from("b", alt, index)[0] < 0
+                reject(f"high limb {4*tile+2*pair+bit} row {row}", req, h, alt)
+            alt = bytearray(d)
+            alt[start + (19 << 18)] = 0
+            reject("quaternary overflow inside octal", req, h, alt, "gate alphabet")
+            alt = bytearray(d)
+            alt[start + (63 << 18)] = 1
+            reject("unused gate lane", req, h, alt, "unused gate lanes")
+            alt = bytearray(d)
+            alt[28*42*rows*1024] ^= 1
+            reject("first head limb in dense layout", req, h, alt)
+            alt = bytearray(d)
+            alt[start-1] = 1
+            reject("dense low padding", req, h, alt)
+        cells = np.frombuffer(d, np.int8, offset=start).reshape(3, 64, 256, 1024)
         # Perturb one redundant distance without changing G, A or J.
         g = cells[0, :19, 0].astype(np.int64) + 4
         j = int(np.flatnonzero(g[1] < 4)[0])
         for name, slot in [("gate complementary distance", 5), ("gate integer carry", 16)]:
             alt = bytearray(d)
-            index = (4 << 24) + (slot << 18) + j
+            index = start + (slot << 18) + j
             alt[index] ^= 1
             reject(name, req, h, alt)
         # Both spellings of zero have exactly the same decoded values.
@@ -74,7 +102,7 @@ with TemporaryDirectory(dir=root) as tmp:
         zeros = (g[1] == 0) & (g[2] == 0) & (g[3] == 0) & (g[4] == 0)
         j = int(np.flatnonzero(zeros)[0])
         alt = bytearray(d)
-        alt[(4 << 24) + j] ^= 1
+        alt[start + j] ^= 1
         (out / "digits.i8").write_bytes(alt)
         subprocess.run([exe, "prove", kind, "request"], cwd=out, check=True)
         subprocess.run([exe, "verify", kind, "request"], cwd=out, check=True)

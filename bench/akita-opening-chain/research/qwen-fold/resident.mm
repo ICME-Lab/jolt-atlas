@@ -180,13 +180,13 @@ extern "C" int fold_weights(const uint8_t *code, size_t len, const int16_t *cons
 // before doubled terms. Each trial uses exactly the same transcript.
 extern "C" int fold_digits(const uint8_t *code, size_t len, const uint8_t *const *slabs,
                            const uint8_t *offsets, int32_t *out, uint32_t shape,
-                           uint32_t terms, uint32_t mode) {
+                           uint32_t width, uint32_t terms, uint32_t mode) {
     static id<MTLCommandQueue> queue;
     static id<MTLLibrary> library;
-    static Pipeline pipes[3][3];
+    static Pipeline pipes[4][3];
     @autoreleasepool {
         try {
-            if (mode>3 || shape>2 || (shape==0 ? (terms!=41 && terms!=42) : terms!=31))
+            if (mode>3 || shape>3 || (width!=6 && width!=7) || (shape==0 ? (terms!=41 && terms!=42) : terms!=31))
                 throw runtime_error("invalid digit geometry");
             NSError *error=nil;
             if (!library) {
@@ -199,7 +199,8 @@ extern "C" int fold_digits(const uint8_t *code, size_t len, const uint8_t *const
                 if (!queue) throw runtime_error("digit queue");
             }
             NSString *names[][3]={{@"single_one",@"single_tile",@"single_pair"},{@"left_one",@"left_tile",@"left_pair"},
-                                  {@"right_one",@"right_tile",@"right_pair"}};
+                                  {@"right_one",@"right_tile",@"right_pair"},
+                                  {@"duo_one",@"duo_tile",@"duo_pair"}};
             for (unsigned k=0; k<3; ++k) {
                 if (!pipes[shape][k]) {
                     auto fun=[library newFunctionWithName:names[shape][k]];
@@ -208,7 +209,7 @@ extern "C" int fold_digits(const uint8_t *code, size_t len, const uint8_t *const
                 }
             }
             Buffer input[7];
-            for (int i=0;i<7;++i) {
+            for (unsigned i=0;i<width;++i) {
                 auto ptr=const_cast<uint8_t *>(slabs[i]);
                 if (reinterpret_cast<uintptr_t>(ptr)%getpagesize())
                     throw runtime_error("unaligned digit source");
@@ -217,7 +218,7 @@ extern "C" int fold_digits(const uint8_t *code, size_t len, const uint8_t *const
                 if (!input[i] || input[i].contents!=ptr)
                     throw runtime_error("cannot share packed digits");
             }
-            auto off=buffer(112*terms);
+            auto off=buffer(width*16*terms);
             memcpy(off.contents,offsets,off.length);
             auto result=buffer((1u<<20)*sizeof(*out));
             bool first=true;
@@ -226,7 +227,7 @@ extern "C" int fold_digits(const uint8_t *code, size_t len, const uint8_t *const
             for (int trial=mode==3 ? -1:0;trial<(mode==3 ? 6:1);++trial) {
                 for (unsigned j=0;j<(mode==3?3u:1u);++j) {
                     unsigned m=mode==3 ? orders[max(0,trial)][j]:mode;
-                    unsigned h=shape==0 ? 16:(shape==1 ? 8:2);
+                    unsigned h=shape==0 ? 16:(shape==1 ? 8:(shape==2 ? 2:4));
                     unsigned w=m ? 64:h;
                     unsigned span=shape==0 ? 16384:8192;
                     unsigned threads=w==2?128:256;
@@ -237,10 +238,11 @@ extern "C" int fold_digits(const uint8_t *code, size_t len, const uint8_t *const
                         if (pipe.maxTotalThreadsPerThreadgroup<threads)
                             throw runtime_error("insufficient digit workgroup size");
                         [enc setComputePipelineState:pipe];
-                        for (unsigned i=0;i<7;++i) [enc setBuffer:input[i] offset:0 atIndex:i];
+                        for (unsigned i=0;i<7;++i) [enc setBuffer:input[i%width] offset:0 atIndex:i];
                         [enc setBuffer:off offset:0 atIndex:7];
                         [enc setBuffer:result offset:0 atIndex:8];
                         [enc setBytes:&terms length:sizeof(terms) atIndex:9];
+                        [enc setBytes:&width length:sizeof(width) atIndex:10];
                         [enc dispatchThreadgroups:MTLSizeMake(span/w,1,1) threadsPerThreadgroup:MTLSizeMake(threads,1,1)];
                         [enc endEncoding];
                         [cmd commit];

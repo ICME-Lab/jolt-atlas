@@ -66,6 +66,20 @@ pub(super) enum Mode {
     Pair,
     Bundle,
     Columns,
+    Six,
+    Duo,
+}
+impl Mode {
+    fn paired(self) -> bool {
+        matches!(self, Self::Six | Self::Duo)
+    }
+    fn width(self) -> usize {
+        if self.paired() {
+            6
+        } else {
+            7
+        }
+    }
 }
 fn plan(count: usize, path: &str) -> Result<()> {
     let m = catalog::<W>(vec![], "matrix.akita", VARS)?;
@@ -114,8 +128,8 @@ fn parse_groups(
 pub(super) fn run(kind: Mode) -> Result<()> {
     let chat = kind != Mode::Short;
     let domain: &[u8] = match kind {
-        Mode::Pair | Mode::Bundle => return pair::run(kind),
-        Mode::Columns => return columns::run(),
+        Mode::Pair | Mode::Bundle | Mode::Duo => return pair::run(kind),
+        Mode::Columns | Mode::Six => return columns::run(kind),
         Mode::Short => DOMAIN,
         Mode::Chat => CHAT,
         Mode::Aligned => b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/aligned/v1",
@@ -125,8 +139,8 @@ pub(super) fn run(kind: Mode) -> Result<()> {
     let count = match kind {
         Mode::Short => 1,
         Mode::Chat => 4,
-        Mode::Pair | Mode::Bundle => 14,
-        Mode::Mlp | Mode::Rows | Mode::Aligned | Mode::Columns => 7,
+        Mode::Pair | Mode::Bundle | Mode::Columns | Mode::Six | Mode::Duo => unreachable!(),
+        Mode::Mlp | Mode::Rows | Mode::Aligned => 7,
     };
     let mode = std::env::args().nth(1).ok_or("missing action")?;
     if mode == "plan" {
@@ -435,7 +449,7 @@ const BIAS: i64 = 4 * ((1 << 27) - 1) / 7;
 const AREA: usize = TILES * K;
 const PLANES: usize = 1 << (VARS - 10);
 
-struct Check {
+struct Check<const L: usize, const C: usize> {
     projected: Vec<E>,
     ids: Vec<usize>,
     a: Vec<E>,
@@ -444,7 +458,7 @@ struct Check {
     xp: Vec<E>,
     goal: E,
     tables: Vec<Table>,
-    gate: Option<mlp::Gate>,
+    gate: Option<mlp::Gate<L, C>>,
 }
 struct Table {
     a: Vec<E>,
@@ -456,20 +470,33 @@ struct Table {
     tau: Vec<E>,
 }
 
-fn inputs(
+fn inputs<const L: usize, const C: usize>(
     ch: &mut impl ProofChannel,
     model: &[u8],
     req: &[u8],
     mut data: &[u8],
     kind: Mode,
     witness: Option<&mut Raw<'_>>,
-) -> Result<(Check, Vec<E>)> {
+) -> Result<(Check<L, C>, Vec<E>)> {
     let chat = kind != Mode::Short;
     let compress = matches!(
         kind,
-        Mode::Mlp | Mode::Rows | Mode::Aligned | Mode::Pair | Mode::Bundle | Mode::Columns
+        Mode::Mlp
+            | Mode::Rows
+            | Mode::Aligned
+            | Mode::Pair
+            | Mode::Bundle
+            | Mode::Columns
+            | Mode::Six
+            | Mode::Duo
     );
-    let count = if chat { 4 } else { 1 };
+    let count = if kind.paired() {
+        3
+    } else if chat {
+        4
+    } else {
+        1
+    };
     let row_bits = if chat { 5 } else { 3 };
     let capacity = 1 << row_bits;
     if model.len() != 267266 + capacity * 128
@@ -511,7 +538,7 @@ fn inputs(
     let mut hidden = take(&mut data, 2, rows * K);
     let first = if matches!(
         kind,
-        Mode::Rows | Mode::Aligned | Mode::Pair | Mode::Bundle | Mode::Columns
+        Mode::Rows | Mode::Aligned | Mode::Pair | Mode::Bundle | Mode::Columns | Mode::Six | Mode::Duo
     ) {
         Some(rows::first(ch, &ids[..rows], &hidden, witness)?)
     } else {
@@ -525,7 +552,7 @@ fn inputs(
     let b = sc::equality(&ext_challenges::<E, _>(ch, site(0, 2), row_bits)?);
     let tau = ext_challenges::<E, _>(ch, site(0, 3), VARS)?;
     let key_count = N_OPS + answer + (if first.is_some() { 1 } else { rows }) + count + 1;
-    let all = ext_challenges::<E, _>(ch, site(0, 4), key_count + if compress { mlp::TAGS } else { 0 })?;
+    let all = ext_challenges::<E, _>(ch, site(0, 4), key_count + if compress { 9 * (L + 2) } else { 0 })?;
     let (tags, more) = all.split_at(key_count);
     let a = sc::equality(&r);
     let (sel, h) = if first.is_some() {
@@ -558,7 +585,7 @@ fn inputs(
         }
     };
     for l in 0..BODY {
-        if chat && (l == 10 || l == 20) {
+        if chat && !kind.paired() && (l == 10 || l == 20) {
             u = l / 10 * PLANES;
         }
         let gi = take(&mut gains, 4, K);
@@ -592,7 +619,9 @@ fn inputs(
                         .fold(E::zero(), |acc, (&y, &p)| acc + p * ext(scalar(y)));
                     goal += w * ext(scalar(1 << shift)) * z;
                 }
-                for j in 0..n {
+                // The signed high limb in the dense layout contributes
+                // the same tagged 512 or 32768 factor through the gate.
+                for j in 0..n - usize::from(kind.paired()) {
                     lo[u] = -w * ext(scalar(1 << (3 * j)));
                     if j + 1 == n {
                         offsets[u] = gamma
@@ -640,7 +669,7 @@ fn inputs(
     if data.len() != answer * 4 {
         return Err("winner bytes".into());
     }
-    if chat {
+    if chat && !kind.paired() {
         u = 3 * PLANES;
     }
     let wins = take(&mut data, 4, answer);
@@ -679,7 +708,13 @@ fn inputs(
     }
     debug_assert_eq!(
         u,
-        (if chat { 3 * PLANES } else { BODY * rows * 54 }) + answer * HEAD_TILES * 9
+        (if kind.paired() {
+            BODY * rows * 42
+        } else if chat {
+            3 * PLANES
+        } else {
+            BODY * rows * 54
+        }) + answer * HEAD_TILES * 9
     );
     let projected = if let Some(f) = first {
         f.bind(&mut xp, &a, tag);
@@ -1300,10 +1335,26 @@ fn reduce_all(
     req: &[u8],
     hints: &[u8],
     kind: Mode,
+    digits: Option<Raw<'_>>,
+) -> Result<Evaluations> {
+    if kind.paired() {
+        reduce_layout::<21, 8>(ch, bind, model, req, hints, kind, digits)
+    } else {
+        reduce_layout::<19, 4>(ch, bind, model, req, hints, kind, digits)
+    }
+}
+
+fn reduce_layout<const L: usize, const C: usize>(
+    ch: &mut impl ProofChannel,
+    bind: &[u8],
+    model: &[u8],
+    req: &[u8],
+    hints: &[u8],
+    kind: Mode,
     mut digits: Option<Raw<'_>>,
 ) -> Result<Evaluations> {
     public_bytes(ch, site(0, 0), bind)?;
-    let (mut z, r) = inputs(ch, model, req, hints, kind, digits.as_mut())?;
+    let (mut z, r) = inputs::<L, C>(ch, model, req, hints, kind, digits.as_mut())?;
     let count = z.tables.len();
     let mut goal = z.goal;
     let mut xp = std::mem::take(&mut z.xp);
@@ -1312,7 +1363,7 @@ fn reduce_all(
         .iter()
         .map(|id| BODY + *id / AREA)
         .collect::<BTreeSet<_>>();
-    let compact = matches!(kind, Mode::Columns | Mode::Bundle);
+    let compact = matches!(kind, Mode::Columns | Mode::Bundle | Mode::Six | Mode::Duo);
     let nw = if compact { columns::NW } else { SHARDS };
     if compact && !active.is_empty() {
         return Err("separate embedding not allowed".into());
@@ -1326,7 +1377,7 @@ fn reduce_all(
     let (mut private_w, mut e, mut witness) = if let Some(mut src) = digits {
         let (w, e) = if matches!(
             kind,
-            Mode::Rows | Mode::Aligned | Mode::Pair | Mode::Bundle | Mode::Columns
+            Mode::Rows | Mode::Aligned | Mode::Pair | Mode::Bundle | Mode::Columns | Mode::Six | Mode::Duo
         ) {
             (std::mem::take(&mut z.projected), vec![])
         } else {
@@ -1462,7 +1513,7 @@ fn reduce_all(
                         }
                         let gate = z.gate.as_ref().ok_or("missing gate")?;
                         for i in 0..3 {
-                            cache.save(k + 4 + i, &u, &gate.partial(i, j + 1))?;
+                            cache.save(k + count + i, &u, &gate.partial(i, j + 1))?;
                         }
                     }
                 } else {
@@ -1599,9 +1650,9 @@ fn reduce_all(
     if let Some(gate) = z.gate {
         gate.bind(&u, &mut ends)
     }
-    if kind == Mode::Aligned || kind == Mode::Columns {
+    if matches!(kind, Mode::Aligned | Mode::Columns | Mode::Six) {
         for (i, (point, _)) in ends.iter_mut().enumerate() {
-            *point = aligned::permute(i, point, nw + 7);
+            *point = aligned::permute(i, point, nw + kind.width());
         }
     }
     Ok(ends)

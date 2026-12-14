@@ -3,15 +3,16 @@
 use super::*;
 use rayon::prelude::*;
 
-const LANES: usize = 19;
+// The original layout keeps 19 lanes and four coefficients. The dense
+// layout pairs signed top limbs in lanes 19 and 20 with four more weights.
 const LINES: usize = 256;
 const EACH: usize = K * LINES;
-const NT: usize = LANES + 2;
-pub(super) const TAGS: usize = 9 * NT;
-const ALL: [usize; LANES] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
-const NARROW: [usize; 5] = [0, 1, 2, 13, 15];
-type Values = [E; LANES];
-type Coeff = [E; 4]; // gate, up, down/16, local equation selector
+const ALL: [usize; 21] = [
+    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
+];
+const NARROW: [usize; 7] = [0, 1, 2, 13, 15, 19, 20];
+type Values<const L: usize> = [E; L];
+type Coeff<const C: usize> = [E; C];
 
 fn e(v: i64) -> E {
     ext(scalar(v))
@@ -25,12 +26,19 @@ fn range(j: usize, x: E) -> E {
     match j {
         0 | 2 | 15 => x * (x - E::one()),
         1 => x * (x - E::one()) * (x - e(2)) * (x - e(3)) * (x - e(4)),
-        13 => x * (x - E::one()) * (x - e(2)) * (x - e(3)),
+        13 | 19 | 20 => x * (x - E::one()) * (x - e(2)) * (x - e(3)),
         _ => range_test(x - e(4)),
     }
 }
 
-fn evaluate(v: &Values, [g, u, d, h]: Coeff, tag: &[E; NT], inv: &[E; 3], ranges: &[usize]) -> E {
+fn evaluate<const L: usize, const C: usize>(
+    v: &Values<L>,
+    c: Coeff<C>,
+    tag: &[E],
+    inv: &[E; 3],
+    ranges: &[usize],
+) -> E {
+    let [g, u, d, h] = [c[0], c[1], c[2], c[3]];
     // Keys (k,j) select one of ten rows. Evaluate all charts in the
     // common Newton basis at a possibly non-Boolean sumcheck point.
     let [s, k, j] = [v[0], v[1], v[2]];
@@ -64,28 +72,35 @@ fn evaluate(v: &Values, [g, u, d, h]: Coeff, tag: &[E; NT], inv: &[E; 3], ranges
     let short = (E::one() - s) * (low + a) - delta;
     let up = octal(&v[7..14]) - e(1 << 19);
     let rem = octal(&v[14..16]) - e(8);
-    let carry = octal(&v[16..]) - e(64);
+    let carry = octal(&v[16..19]) - e(64);
     let span = (E::one() - t) * (a + b) - width;
     let congruence = short * (v[7] + e(8) * v[8]) - rem - e(16) * carry;
-    let mut checks = tag[LANES] * span + tag[LANES + 1] * congruence;
+    let mut checks = tag[L] * span + tag[L + 1] * congruence;
     for &i in ranges {
         checks += tag[i] * range(i, v[i])
     }
-    g * gate + u * up + d * (act * up - rem) + h * checks
+    let mut sum = g * gate + u * up + d * (act * up - rem) + h * checks;
+    // The cubic is inside the round polynomial, not a decomposition of
+    // the opened value. Its second coefficient already contains B - 2A.
+    for (j, &q) in v[19..].iter().enumerate() {
+        let y = q * (q - E::one()) * (e(7) - q - q) * inv[1] - E::one();
+        sum += c[4 + 2 * j] * (q - e(3)) + c[5 + 2 * j] * y;
+    }
+    sum
 }
 
-struct Piece {
+struct Piece<const L: usize, const C: usize> {
     tile: usize,
     block: usize,
-    coeff: Vec<Coeff>,
-    tag: [E; NT],
-    data: Vec<Values>,
+    coeff: Vec<Coeff<C>>,
+    tag: Vec<E>,
+    data: Vec<Values<L>>,
 }
-impl Piece {
-    fn read(&self, raw: &[Arc<Slab>], idx: usize, reader: &Reader) -> Values {
+impl<const L: usize, const C: usize> Piece<L, C> {
+    fn read(&self, raw: &[Arc<Slab>], idx: usize, reader: &Reader) -> Values<L> {
         if self.data.is_empty() {
             let bytes = &raw[self.tile];
-            std::array::from_fn(|k| reader.read(&bytes[(self.block * LANES + k) * (EACH / 8)..], idx) + e(4))
+            std::array::from_fn(|k| reader.read(&bytes[(self.block * L + k) * (EACH / 8)..], idx) + e(4))
         } else {
             self.data[idx]
         }
@@ -121,11 +136,11 @@ fn fold_rows<const N: usize>(v: &mut Vec<[E; N]>, p: E) {
 fn down(l: usize, tile: usize) -> usize {
     l * TILES + 12 + tile
 }
-pub(super) struct Gate {
+pub(super) struct Gate<const L: usize, const C: usize> {
     rows: usize,
     a: Vec<E>,
     eq: Vec<E>,
-    pieces: Vec<Piece>,
+    pieces: Vec<Piece<L, C>>,
     inv: [E; 3],
     claims: Vec<E>,
     hist: Hist,
@@ -185,7 +200,7 @@ impl Hist {
     }
 }
 
-impl Gate {
+impl<const L: usize, const C: usize> Gate<L, C> {
     pub(super) fn prepare(&mut self, raw: &[Arc<Slab>], tau: &[E], octal: &mut [E]) -> Result<()> {
         let weights = sc::equality(&tau[2..18]);
         self.hist = Hist {
@@ -193,15 +208,15 @@ impl Gate {
             mass: [2usize, 4, 5].map(|n| vec![E::zero(); n.pow(4) / 2]),
         };
         for p in &self.pieces {
-            for j in 0..LANES {
+            for j in 0..L {
                 let (n, which) = match j {
                     0 | 2 | 15 => (2usize, 0),
-                    13 => (4, 1),
+                    13 | 19 | 20 => (4, 1),
                     1 => (5, 2),
                     _ => (8, 3),
                 };
                 let mut local = vec![E::zero(); n.pow(4) / 2];
-                let start = (p.block * LANES + j) * (EACH / 8);
+                let start = (p.block * L + j) * (EACH / 8);
                 let lane = &raw[p.tile][start..start + EACH / 8];
                 for (i, k) in lane.iter().flat_map(|p| p.words()).enumerate() {
                     let key = if n == 8 {
@@ -231,12 +246,12 @@ impl Gate {
         }
         Ok(())
     }
-    // Signed partials of each of the 57 planes, in lane-major order.
-    // The seven unused planes are zero in the registered layout.
+    // Signed partials of each of the active planes, in lane-major order.
+    // Unused planes are zero in the registered layout.
     pub(super) fn partial(&self, tile: usize, depth: usize) -> Vec<E> {
         let mut v = Vec::with_capacity(1 << (VARS - depth));
         for piece in &self.pieces[tile * 3..tile * 3 + 3] {
-            for j in 0..LANES {
+            for j in 0..L {
                 v.extend(piece.data.iter().map(|x| x[j] - e(4)));
             }
         }
@@ -244,7 +259,7 @@ impl Gate {
         v
     }
     pub(super) fn capacity(&self) -> usize {
-        self.pieces.iter().map(|p| p.data.capacity() * LANES).sum()
+        self.pieces.iter().map(|p| p.data.capacity() * L).sum()
     }
     pub(super) fn new(rows: usize, a: &[E], b: &[E], tau: &[E], matrix: &[E], tags: &[E]) -> Self {
         let factors = sc::equality(&tau[10..18]);
@@ -256,24 +271,31 @@ impl Gate {
                 for (i, &h) in factors.iter().enumerate() {
                     let index = LINES * block + i;
                     let (l, s) = (index / rows, index % rows);
-                    if l >= BODY {
-                        coeff.push([E::zero(), E::zero(), E::zero(), h]);
-                    } else {
+                    let mut c = [E::zero(); C];
+                    c[3] = h;
+                    if l < BODY {
                         let base = l * 12;
-                        coeff.push([
-                            -e(65536) * matrix[base + 5 + tile] * b[s],
-                            -e(1024) * matrix[base + 8 + tile] * b[s],
-                            scale * matrix[base + 11] * b[s],
-                            h,
-                        ]);
+                        c[0] = -e(65536) * matrix[base + 5 + tile] * b[s];
+                        c[1] = -e(1024) * matrix[base + 8 + tile] * b[s];
+                        c[2] = scale * matrix[base + 11] * b[s];
+                        let top = |i: usize| {
+                            let power = if (5..8).contains(&i) { 32768 } else { 512 };
+                            -e(power) * matrix[base + i] * b[s]
+                        };
+                        for (j, pair) in c[4..].as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                            let i = 4 * tile + 2 * j;
+                            pair[0] = top(i);
+                            pair[1] = top(i + 1) - pair[0] - pair[0];
+                        }
                     }
+                    coeff.push(c);
                 }
-                let start = pieces.len() * NT;
+                let start = pieces.len() * (L + 2);
                 pieces.push(Piece {
                     tile,
                     block,
                     coeff,
-                    tag: tags[start..start + NT].try_into().unwrap(),
+                    tag: tags[start..start + L + 2].to_vec(),
                     data: vec![],
                 })
             }
@@ -289,24 +311,23 @@ impl Gate {
         }
     }
 
-    fn coefficients(&self, piece: &Piece, round: usize, idx: usize, w: &[E]) -> Coeff {
+    fn coefficients(&self, piece: &Piece<L, C>, round: usize, idx: usize, w: &[E]) -> Coeff<C> {
         if round >= 10 {
             return piece.coeff[idx];
         }
         let width = 1 << (10 - round);
         let (i, col) = (idx / width, idx % width);
         let l = (piece.block * LINES + i) / self.rows;
-        let [g, u, d, h] = piece.coeff[i];
-        [
-            g * self.a[col],
-            u * self.a[col],
-            if l < BODY {
-                d * w[down(l, piece.tile) * width + col]
-            } else {
-                E::zero()
-            },
-            h * self.eq[col],
-        ]
+        let mut c = piece.coeff[i];
+        for (j, x) in c.iter_mut().enumerate() {
+            *x *= match j {
+                2 if l < BODY => w[down(l, piece.tile) * width + col],
+                2 => E::zero(),
+                3 => self.eq[col],
+                _ => self.a[col],
+            }
+        }
+        c
     }
 
     pub(super) fn message(&self, point: &[E], w: &[E], raw: &[Arc<Slab>], reader: &Reader) -> [E; 9] {
@@ -315,9 +336,9 @@ impl Gate {
         let ranges: &[usize] = if round < 2 {
             &[]
         } else if grouped {
-            &NARROW
+            &NARROW[..L - 14]
         } else {
-            &ALL
+            &ALL[..L]
         };
         let mut msg = self
             .pieces
@@ -327,10 +348,10 @@ impl Gate {
                 for i in 0..(EACH >> (round + 1)) {
                     let mut v = piece.read(raw, 2 * i, reader);
                     let next = piece.read(raw, 2 * i + 1, reader);
-                    let dv: Values = std::array::from_fn(|k| next[k] - v[k]);
+                    let dv: Values<L> = std::array::from_fn(|k| next[k] - v[k]);
                     let mut c = self.coefficients(piece, round, 2 * i, w);
                     let right = self.coefficients(piece, round, 2 * i + 1, w);
-                    let dc: Coeff = std::array::from_fn(|k| right[k] - c[k]);
+                    let dc: Coeff<C> = std::array::from_fn(|k| right[k] - c[k]);
                     // Only 0 and 2..9 are sent. The sum fixes the sample at one.
                     result[0] += evaluate(&v, c, &piece.tag, &self.inv, ranges);
                     v = next;
@@ -365,11 +386,11 @@ impl Gate {
                 .map(|[a, b]| *a + *b)
                 .collect::<Vec<_>>();
             for piece in &self.pieces {
-                for lane in ALL {
+                for &lane in &ALL[..L] {
                     if NARROW.contains(&lane) {
                         continue;
                     }
-                    let start = (piece.block * LANES + lane) * (EACH / 8);
+                    let start = (piece.block * L + lane) * (EACH / 8);
                     let cells = &raw[piece.tile][start..start + EACH / 8];
                     for (line, coeff) in cells.as_chunks::<{ K / 8 }>().0.iter().zip(&piece.coeff) {
                         let scale = coeff[3] * piece.tag[lane];
@@ -423,36 +444,39 @@ impl Gate {
             xp[index(i)] = x
         }
         for piece in &mut self.pieces {
-            for (i, [g, u, d, h]) in piece.coeff.iter_mut().enumerate() {
+            for (i, c) in piece.coeff.iter_mut().enumerate() {
                 let l = (piece.block * LINES + i) / self.rows;
-                *g *= self.a[0];
-                *u *= self.a[0];
-                *h *= self.eq[0];
+                c[0] *= self.a[0];
+                c[1] *= self.a[0];
+                c[3] *= self.eq[0];
                 if l < BODY {
-                    *d *= claimed[3 * l + piece.tile]
+                    c[2] *= claimed[3 * l + piece.tile]
+                }
+                for x in &mut c[4..] {
+                    *x *= self.a[0];
                 }
             }
         }
         Ok(())
     }
 
-    // Bind the 57 lanes in each table before the six remaining coordinates.
+    // Bind the active lanes in each table before the six remaining coordinates.
     pub(super) fn retire(&mut self, ch: &mut impl ProofChannel, goal: &mut E) -> Result<()> {
         self.claims = self
             .pieces
             .iter()
-            .flat_map(|p| p.data.first().copied().unwrap_or([E::zero(); LANES]))
+            .flat_map(|p| p.data.first().copied().unwrap_or([E::zero(); L]))
             .collect();
         exchange_extension_group::<F, E, _>(ch, site(3, 2), &mut self.claims)?;
-        for (piece, values) in self.pieces.drain(..).zip(self.claims.as_chunks::<LANES>().0) {
-            *goal -= evaluate(values, piece.coeff[0], &piece.tag, &self.inv, &ALL);
+        for (piece, values) in self.pieces.drain(..).zip(self.claims.as_chunks::<L>().0) {
+            *goal -= evaluate(values, piece.coeff[0], &piece.tag, &self.inv, &ALL[..L]);
         }
         Ok(())
     }
 
     pub(super) fn bind(&self, u: &[E], ends: &mut Evaluations) {
         let eq = sc::equality(&u[18..]);
-        for values in self.claims.as_chunks::<{ 3 * LANES }>().0 {
+        for values in self.claims.chunks_exact(3 * L) {
             let value = eq
                 .iter()
                 .zip(values)

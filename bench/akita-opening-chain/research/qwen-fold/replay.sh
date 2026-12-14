@@ -85,3 +85,21 @@ for n in jp en; do
   echo "bundle-$n"
   python3 "$here/check.py" "$exe" "$dir/bundle-$n" bundle "$slot"
 done
+# Dense low limbs, quaternary high limbs inside each gate table.
+shasum -a 256 -c six.sha256
+tar -xf six.tar.xz -C "$dir"
+for n in jp en; do
+  slot=0
+  if [ "$n" = en ]; then slot=1; fi
+  for f in request hints model registered; do
+    cp "$dir/columns-$n/$f" "$dir/six-$n/"
+    cp "$dir/columns-$n/$f" "$dir/duo-$n/"
+  done
+  cp "$dir/six-common/joint.akita" "$dir/six-$n/"
+  for f in bundle.akita bits opening; do cp "$dir/duo-common/$f" "$dir/duo-$n/"; done
+  echo "six-$n"
+  (cd "$dir/six-$n" && AKITA_CHECK_ORDER=1 "$exe" verify six request)
+  python3 "$here/check.py" "$exe" "$dir/six-$n" six
+  echo "duo-$n"
+  python3 "$here/check.py" "$exe" "$dir/duo-$n" duo "$slot"
+done

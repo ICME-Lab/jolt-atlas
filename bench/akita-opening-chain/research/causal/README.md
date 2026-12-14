@@ -81,3 +81,13 @@ cp "$work/interval/p54/public/qa-15.akita" "$work/earlier/p54/"
 testbin=$(find "$work/plain/target/debug/deps" -type f -name 'akita_fold_check-*' -perm -111 | head -1)
 (cd "$work/earlier/p54" && AKITA_STATE=1 AKITA_QA=0 AKITA_PANELS=54 AKITA_BASIS=shared "$testbin" --ignored inconsistent_reads --nocapture)
 ```
+
+## Repeat an endpoint or storage comparison
+
+Use the same Q10 inputs, executable build options and old interval work directory `short`, including its keys and per-case logs. The [I0152 test](../../../../research/intents/I0152-tree-endpoints.md) uses the earlier interval build at revision b620a3e7f as the control. To compare a later implementation set the last directory argument to the corresponding earlier work directory. Give each new run a fresh working and results directory.
+
+```sh
+python3 "$here/repeat.py" "$gpu" "$root" "$work/new" "$work/result" "$short" p54 p216 wiki00 p1001
+```
+
+The [paired table](../../results/endpoints/paired.csv) measures process time, peak footprint and prover phases. It uses the same inputs and four Rayon workers as the original runs. The [full record](../../results/endpoints/compare.csv) contains the packet digests and the independent verification results. The script requires equality of the entire public directory as well as equality of the proof digests with the stored interval results. Timings compare isolated runs across versions, without randomization. Interpret short-run fluctuations cautiously.

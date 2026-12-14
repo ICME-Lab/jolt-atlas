@@ -44,48 +44,35 @@ fn fraction_tree(
     }
     let start = Frac(root[0], root[1]);
     let mut claim = start;
+    let mut previous = [start; 2];
     let mut x: Vec<E> = vec![];
     for depth in 0..depth_bits {
         let stage = first + 1 + depth as u32;
         let rho = ext_challenge(ch, site(stage, 0))?;
         let mut sum = claim.mix(rho);
         let mut v = levels.pop().unwrap_or_default();
-        let mut eq = if prover { sc::equality(&x) } else { vec![] };
+        let mut prefix = E::one();
         let mut y = Vec::new();
+        let project = |a: Frac, b: Frac| a.0 * b.1 + a.1 * (b.0 + rho * b.1);
+        let delta = |a: Frac, b: Frac| Frac(b.0 - a.0, b.1 - a.1);
         for round in 0..depth {
-            let mut msg = [E::zero(); 3];
-            if prover {
-                msg = v
-                    .par_chunks_exact(4)
-                    .zip(eq.par_chunks_exact(2))
-                    .fold(
-                        || [E::zero(); 3],
-                        |mut a, (s, b)| {
-                            let (mut l, mut r, mut e) = (s[0], s[1], b[0]);
-                            let delta = |l: Frac, r: Frac| Frac(r.0 - l.0, r.1 - l.1);
-                            let (dl, dr, de) = (delta(l, s[2]), delta(r, s[3]), b[1] - b[0]);
-                            for u in 0..=3 {
-                                if u != 1 {
-                                    a[if u == 0 { 0 } else { u - 1 }] += e * l.merge(r).mix(rho);
-                                }
-                                l = Frac(l.0 + dl.0, l.1 + dl.1);
-                                r = Frac(r.0 + dr.0, r.1 + dr.1);
-                                e += de;
-                            }
-                            a
-                        },
-                    )
-                    .reduce(|| [E::zero(); 3], |a, b| std::array::from_fn(|t| a[t] + b[t]))
-            }
+            let mut msg = if prover {
+                tree_message(
+                    &v,
+                    &x[round..],
+                    prefix,
+                    sum,
+                    (round == 0).then(|| previous.map(|p| p.mix(rho))),
+                    |a, b| project(*a, *b),
+                    |d| project(delta(d[0], d[2]), delta(d[1], d[3])),
+                )
+            } else {
+                [E::zero(); 3]
+            };
             let a = sc::round(ch, stage, round + 1, &mut msg, &mut sum)?;
             if prover {
-                let n = v.len() / 2;
-                for i in 0..n / 2 {
-                    v[2 * i] = v[4 * i].line(v[4 * i + 2], a);
-                    v[2 * i + 1] = v[4 * i + 1].line(v[4 * i + 3], a);
-                }
-                v.truncate(n);
-                fold(&mut eq, a);
+                fold_tree(&mut v, |l, r| l.line(r, a));
+                prefix *= a * x[round] + (E::one() - a) * (E::one() - x[round]);
             }
             y.push(a)
         }
@@ -101,9 +88,62 @@ fn fraction_tree(
             return Err("fraction tree terminal".into());
         }
         let a = ext_challenge(ch, site(stage, depth + 2))?;
+        previous = [left, right];
         claim = left.line(right, a);
         y.insert(0, a);
         x = y;
     }
     Ok((x, claim, start))
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::*;
+
+    fn e(i: usize) -> E {
+        E::new(scalar(301 * i as i64 + 1), scalar(147 - (i * i) as i64))
+    }
+
+    #[test]
+    fn endpoints_and_singular_coordinates() {
+        for log in [1, 7, 10, 13, 14] {
+            let mut x = (1..=log).map(e).collect::<Vec<_>>();
+            let w = sc::equality(&x[1..]);
+            let q = (0..4 * w.len())
+                .map(|j| Frac(e(2 * j + 10), e(2 * j + 11)))
+                .collect::<Vec<_>>();
+            let rho = e(333);
+            let dense = |t| {
+                q.chunks_exact(4).zip(&w).fold(E::zero(), |s, (v, &a)| {
+                    s + a * v[0].line(v[2], t).merge(v[1].line(v[3], t)).mix(rho)
+                })
+            };
+            let y = [0, 1, 2, 3].map(|i| dense(el(i)));
+            for (u, prefix) in [
+                (E::zero(), e(42)),
+                (E::one(), e(43)),
+                (e(67), E::zero()),
+                (e(69), e(71)),
+            ] {
+                x[0] = u;
+                let z = [0, 1, 2, 3].map(|k| {
+                    let t = el(k as i64);
+                    prefix * ((E::one() - u) * (E::one() - t) + u * t) * y[k]
+                });
+                for prior in [None, Some([y[0], y[1]])] {
+                    let diff = |a: Frac, b: Frac| Frac(b.0 - a.0, b.1 - a.1);
+                    let got = tree_message(
+                        &q,
+                        &x,
+                        prefix,
+                        z[0] + z[1],
+                        prior,
+                        |a, b| a.merge(*b).mix(rho),
+                        |d| diff(d[0], d[2]).merge(diff(d[1], d[3])).mix(rho),
+                    );
+                    assert_eq!(got, [z[0], z[2], z[3]]);
+                }
+            }
+        }
+    }
 }

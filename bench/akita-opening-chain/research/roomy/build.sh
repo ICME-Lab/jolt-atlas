@@ -29,6 +29,7 @@ bin=roomy
 if [[ ${AKITA_HEAD:-0} == 1 ]]; then
     bin=head
     sed -i.bak -e 's/{Field, One,/{One,/' -e 's/atlas_state_s16/atlas_attention_s16/' -e '/^fn range_test(/,$d' "$dst/src/bin/shared.inc"
+    cp "$here/../attention/endpoints.inc" "$dst/src/bin/endpoints.inc"
     cp "$here/../attention/fraction.inc" "$dst/src/bin/fraction.inc"
     cp "$here/../attention/head.rs" "$dst/src/bin/head.rs"
 else

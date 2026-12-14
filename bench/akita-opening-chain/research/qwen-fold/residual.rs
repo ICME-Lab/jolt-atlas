@@ -558,15 +558,15 @@ impl State {
 
 // Work on a single 4 x height x width extent. The product tree holds
 // only denominators. The verifier never allocates its rows or leaves.
-fn leaf(step: &Step, z: E) -> Vec<E> {
-    let mut out = vec![E::zero(); 4 * step.rows.len()];
+fn leaf(step: &Step) -> Vec<u16> {
+    let mut out = vec![0u16; 4 * step.rows.len()];
     out.par_chunks_exact_mut(4 * K).enumerate().for_each(|(t, dst)| {
         for (c, a) in dst.chunks_exact_mut(4).enumerate() {
             let v = step.rows[t * K + c];
             for j in 0..3 {
-                a[j] = z - el(word(v[j]) as i64)
+                a[j] = word(v[j]) as u16
             }
-            a[3] = z - el(low_byte(v[0], step.q[t], step.g[c]) as i64);
+            a[3] = low_byte(v[0], step.q[t], step.g[c]) as u16;
         }
     });
     out
@@ -602,50 +602,7 @@ fn eval_hist(hist: &[u32], z: E) -> E {
 fn plus<const M: usize>(a: [E; M], b: [E; M]) -> [E; M] {
     std::array::from_fn(|k| a[k] + b[k])
 }
-fn gkr_message(v: &[E], x: &[E], prefix: E) -> [E; 3] {
-    let eq = sc::equality(&x[1..]);
-    let [a, b, c] = v
-        .par_chunks_exact(4)
-        .with_min_len(1536)
-        .zip(eq.par_iter())
-        .fold(
-            || [E::zero(); 3],
-            |mut s, (d, &w)| {
-                s[0] += w * (d[0] * d[1]);
-                s[1] += w * (d[2] * d[3]);
-                s[2] += w * ((d[2] - d[0]) * (d[3] - d[1]));
-                s
-            },
-        )
-        .reduce(|| [E::zero(); 3], plus);
-    let e0 = E::one() - x[0];
-    let slope = x[0] - e0;
-    let d = b - a;
-    let c2 = c + c;
-    [
-        prefix * e0 * a,
-        prefix * (x[0] + slope) * (b + d + c2),
-        prefix * (x[0] + slope + slope) * (b + d + d + c2 + c2 + c2),
-    ]
-}
-fn next_pairs(v: &mut Vec<E>, p: E) {
-    let l = v.len() / 2;
-    if l >= 16384 {
-        let out: Vec<E> = v
-            .par_chunks_exact(4)
-            .with_min_len(1024)
-            .map(|x| [x[0] + p * (x[2] - x[0]), x[1] + p * (x[3] - x[1])])
-            .collect::<Vec<_>>()
-            .into_flattened();
-        *v = out
-    } else {
-        for i in 0..l / 2 {
-            v[2 * i] = v[4 * i] + p * (v[4 * i + 2] - v[4 * i]);
-            v[2 * i + 1] = v[4 * i + 1] + p * (v[4 * i + 3] - v[4 * i + 1])
-        }
-        v.truncate(l)
-    }
-}
+include!("endpoints.inc");
 
 struct End {
     claim: E,
@@ -653,13 +610,30 @@ struct End {
     col: Vec<E>,
     time: Vec<E>,
 }
-fn product_tree(ch: &mut impl ProofChannel, first: u32, n: usize, leaves: Option<Vec<E>>) -> Result<(Vec<E>, E, E)> {
+fn product_tree(
+    ch: &mut impl ProofChannel,
+    first: u32,
+    n: usize,
+    z: E,
+    leaves: Option<&[u16]>,
+) -> Result<(Vec<E>, E, E)> {
     let prover = leaves.is_some();
-    if leaves.as_ref().is_some_and(|a| a.len() != 1 << n) {
+    if n < 2 || leaves.is_some_and(|a| a.len() != 1 << n) {
         return Err("bad product size".into());
     }
+    // Do not materialize the N extension-field leaves. The first stored
+    // layer is already half as long, and the raw words can be borrowed.
     let (mut layers, root) = if let Some(a) = leaves {
-        tree(a)
+        let zz = z * z;
+        tree(
+            a.par_chunks_exact(2)
+                .with_min_len(1024)
+                .map(|p| {
+                    let (a, b) = (i64::from(p[0]), i64::from(p[1]));
+                    zz - z * el(a + b) + el(a * b)
+                })
+                .collect(),
+        )
     } else {
         (vec![], E::zero())
     };
@@ -667,6 +641,7 @@ fn product_tree(ch: &mut impl ProofChannel, first: u32, n: usize, leaves: Option
     exchange_extension_group::<F, E, _>(ch, site(first, 0), &mut r)?;
     let mut claim = r[0];
     let mut x: Vec<E> = vec![];
+    let mut last = [E::zero(); 2];
     for depth in 0..n {
         let stage = first + 1 + depth as u32;
         let mut parent = claim;
@@ -674,14 +649,41 @@ fn product_tree(ch: &mut impl ProofChannel, first: u32, n: usize, leaves: Option
         let mut y = vec![];
         let mut prefix = E::one();
         for k in 0..depth {
-            let mut msg = if prover {
-                gkr_message(&v, &x[k..], prefix)
+            let raw = (k == 0 && depth + 1 == n).then_some(leaves).flatten();
+            let mut msg = if let Some(words) = raw {
+                tree_message(
+                    words,
+                    &x,
+                    prefix,
+                    parent,
+                    Some(last),
+                    |_, _| unreachable!("both endpoints are known"),
+                    |d| el((i64::from(d[0]) - i64::from(d[2])) * (i64::from(d[1]) - i64::from(d[3]))),
+                )
+            } else if prover {
+                tree_message(
+                    &v,
+                    &x[k..],
+                    prefix,
+                    parent,
+                    (k == 0).then_some(last),
+                    |a, b| *a * *b,
+                    |d| (d[2] - d[0]) * (d[3] - d[1]),
+                )
             } else {
                 [E::zero(); 3]
             };
             let p = sc::round(ch, stage, k, &mut msg, &mut parent)?;
-            if prover {
-                next_pairs(&mut v, p)
+            if let Some(words) = raw {
+                let line = |a: u16, b: u16| z - el(i64::from(a)) + p * el(i64::from(a) - i64::from(b));
+                v = words
+                    .par_chunks_exact(4)
+                    .with_min_len(1024)
+                    .map(|d| [line(d[0], d[2]), line(d[1], d[3])])
+                    .collect::<Vec<_>>()
+                    .into_flattened();
+            } else if prover {
+                fold_tree(&mut v, |a, b| a + p * (b - a))
             }
             prefix *= p * x[k] + (E::one() - p) * (E::one() - x[k]);
             y.push(p);
@@ -693,6 +695,7 @@ fn product_tree(ch: &mut impl ProofChannel, first: u32, n: usize, leaves: Option
         }
         let u = ext_challenge(ch, site(stage, depth + 1))?;
         claim = pair[0] + u * (pair[1] - pair[0]);
+        last = pair;
         y.insert(0, u);
         x = y;
     }
@@ -704,7 +707,8 @@ fn product(ch: &mut impl ProofChannel, j: usize, n: usize, step: &Step, z: E) ->
         ch,
         100 + (j as u32) * 32,
         n + 2,
-        (!step.rows.is_empty()).then(|| leaf(step, z)),
+        z,
+        (!step.rows.is_empty()).then(|| leaf(step)).as_deref(),
     )?;
     Ok((
         End {

@@ -344,6 +344,7 @@ impl Points {
     }
 }
 
+include!("endpoints.inc");
 include!("fraction.inc");
 fn leaves(f: &Fixed, pt: &Points, cols: &[Vec<i16>], r: &[u16], z: E, mu: E) -> Vec<Frac> {
     let mut a = vec![Frac(E::zero(), E::one()); N * 32];

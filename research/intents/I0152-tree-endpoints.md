@@ -30,3 +30,13 @@ In a later round let p be the equality prefix and x the current equality coordin
 ## Test
 
 Check the bilinear identities, the carried pair against a dense fold, zero coordinates, zero prefixes, signed integer bounds and the two equality splits. Compare full packets and the older single-head example byte for byte. Time both trees on the same requests. Track each new buffer and any additional reads, including during Fold, separately from arithmetic counts. This optimization targets the prover. It does not address the quantity of public data.
+
+## Arithmetic and storage
+
+[The endpoint lemmas](../Akita/TreeEndpoints.lean) give both projected identities, the two choices of endpoint, the signed word bound and the exact count. At a layer with d≥1 sumcheck rounds, the first scan has 2^(d−1) groups of four values. The original sums use three gate evaluations per group over 2^d−1 groups. The new sums use one for the first scan and two for all the rest. This removes 3·2^(d−1)−1 evaluations. Over N=2^b leaves the savings are 3N/2−b−2. This counts bilinear gate evaluations inside the sums only. It excludes the first tree construction, the equality multiplications, the intermediate folds and evaluation of the reconstructed messages.
+
+The [counts](../../bench/akita-opening-chain/results/endpoints/counts.csv) use 57 scalar trees of 4096T leaves each for the residual proof. Each attention layer has scalar trees of 16384T, 8192T, 1024T and 8T² leaves and a fraction tree of 8T² leaves. Add 2048T scalar leaves in one interval tree at smaller capacities or four equal interval trees at T=1,024. At each scalar bottom layer keep 16-bit keys and store the first products using z²−(u+v)z+uv. Only after the first challenge is the folded half written in the extension field. This changes the largest scalar leaf array from 256 MiB to 32 MiB. Fraction numerators are already extended.
+
+[The same helper](../../bench/akita-opening-chain/research/attention/endpoints.inc) evaluates the unchanged messages for both trees. The range phase includes setup and the weighted bin calculation. The ratio of evaluation counts alone is not a speedup prediction.
+
+The [four paired replays](../observations/O0016-tree-cost.md) reproduced all files byte for byte. Shorter tree phases did not always imply a lower overall peak.

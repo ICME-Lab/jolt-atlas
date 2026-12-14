@@ -103,18 +103,18 @@ pub(super) fn distances(
         let z = roots[block];
         let l = &q.layers[len * block..][..len];
         let leaves = q.private.is_some().then(|| {
-            let mut a = vec![z; 2 * half];
+            let mut a = vec![0u16; 2 * half];
             for (j, layer) in l.iter().enumerate() {
                 for (i, (&s, b)) in layer.energy.iter().zip(&layer.bounds).enumerate() {
                     let k = 24 * t * j + i;
-                    a[k] -= el(s - b.left);
-                    a[half + k] -= el(b.right - s);
+                    a[k] = u16::try_from(s - b.left).expect("checked lower distance");
+                    a[half + k] = u16::try_from(b.right - s).expect("checked upper distance");
                 }
             }
             a
         });
         let stage = 10000 + 32 * block as u32;
-        let (x, claim, root) = product_tree(ch, stage, (2 * half).ilog2() as usize, leaves)?;
+        let (x, claim, root) = product_tree(ch, stage, (2 * half).ilog2() as usize, z, leaves.as_deref())?;
         acc[block] *= root;
         let mix: E = ext_challenge(ch, site(stage + 30, 0))?;
         books[len * block].goal += mix * (z - claim);

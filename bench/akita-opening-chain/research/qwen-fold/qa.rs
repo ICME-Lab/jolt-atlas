@@ -291,17 +291,17 @@ impl Layer {
         }
         Ok(())
     }
-    fn leaves(&self, d: &Data, start: usize, count: usize, z: E) -> Vec<E> {
+    fn leaves(&self, d: &Data, start: usize, count: usize) -> Vec<u16> {
         let t = d.t;
         let n = t * D;
-        let mut out = vec![E::zero(); n * count];
+        let mut out = vec![0u16; n * count];
         out.par_chunks_exact_mut(n).enumerate().for_each(|(k, dst)| {
             let j = start + k;
             match j {
                 0..96 | 176..200 => {
                     let w = self.data(t, if j < 96 { j } else { j - 80 });
                     for (r, &x) in dst.iter_mut().zip(w) {
-                        *r = z - el(i64::from(x) + H)
+                        *r = (i64::from(x) + H) as u16
                     }
                 }
                 96..120 => {
@@ -310,22 +310,22 @@ impl Layer {
                         let k = (i / D) * 64 + i % 64;
                         let v = i64::from(a[i]) * d.trig[k]
                             + i64::from(a[i ^ 64]) * d.trig[64 * t + k] * if i % 128 < 64 { -1 } else { 1 };
-                        *r = z - el(((v + 8) & 15) << 12);
+                        *r = (((v + 8) & 15) << 12) as u16;
                     }
                 }
                 120..144 => {
                     let h = j - 120;
                     for (i, (&x, r)) in self.data(t, h).iter().zip(dst).enumerate() {
-                        *r = z - el(low_byte(
+                        *r = low_byte(
                             i32::from(x),
                             self.sigma[h * t + i / D],
                             self.gain[usize::from(h >= 16) * D + i % D],
-                        ) as i64);
+                        ) as u16;
                     }
                 }
                 _ => {
                     for (r, &x) in dst.iter_mut().zip(&self.slack[(j - 144) * n..]) {
-                        *r = z - el(i64::from(x))
+                        *r = x
                     }
                 }
             }
@@ -568,14 +568,14 @@ impl Context {
             let st = 100 + 200 * j as u32;
             for (k, (offset, count)) in SHAPES.into_iter().enumerate() {
                 let start = st + k as u32 * 32;
-                let leaves = prover.then(|| l.leaves(&self.d, offset, count, z));
-                let (x, claim, root) = product_tree(ch, start, (count * t * D).ilog2() as usize, leaves)?;
+                let leaves = prover.then(|| l.leaves(&self.d, offset, count));
+                let (x, claim, root) = product_tree(ch, start, (count * t * D).ilog2() as usize, z, leaves.as_deref())?;
                 acc[group] *= root;
                 let mix = ext_challenge(ch, site(start + 30, 0))?;
                 book.range(&self.d, l, offset, &x, z - claim, mix, &mut w);
             }
-            let rem = prover.then(|| l.rem.par_iter().map(|&x| z - el(i64::from(x))).collect::<Vec<_>>());
-            let (x, claim, root) = product_tree(ch, st + 96, (8 * t * t).ilog2() as usize, rem)?;
+            let rem = prover.then_some(l.rem.as_slice());
+            let (x, claim, root) = product_tree(ch, st + 96, (8 * t * t).ilog2() as usize, z, rem)?;
             acc[group] *= root;
             let clock = Instant::now();
             Rect::new(t, &x).gap(ch, st + 128, l, &mut book, &x, z - claim)?;

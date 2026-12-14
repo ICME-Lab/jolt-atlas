@@ -20,7 +20,7 @@ ids = np.frombuffer(req[8:], "<u4")
 rows = p + r - 1
 h = (root / "hints").read_bytes()
 d = (root / "digits.i8").read_bytes()
-kind = "chat" if len(d) == 4 << 24 else "response"
+kind = {1: "response", 4: "chat", 7: "mlp"}[len(d) >> 24]
 n = 151936
 with TemporaryDirectory(dir=root) as tmp:
     out = Path(tmp)
@@ -29,7 +29,7 @@ with TemporaryDirectory(dir=root) as tmp:
     ]:
         os.link(root / name, out / name)
 
-    if kind == "chat":
+    if kind != "response":
         os.link(root / "digit.akita", out / "digit.akita")
 
     def reject(label, request, hints, digits):
@@ -47,6 +47,28 @@ with TemporaryDirectory(dir=root) as tmp:
             raise RuntimeError((label, res.returncode, res.stdout, res.stderr))
         print("fresh rejection at the terminal identity", label, flush=True)
 
+    if kind == "mlp":
+        cells = np.frombuffer(d, np.int8, offset=4 << 24).reshape(3, 64, 256, 1024)
+        # Perturb one redundant distance without changing G, A or J.
+        g = cells[0, :19, 0].astype(np.int64) + 4
+        j = int(np.flatnonzero(g[1] < 4)[0])
+        for name, slot in [("gate complementary distance", 5), ("gate integer carry", 16)]:
+            alt = bytearray(d)
+            index = (4 << 24) + (slot << 18) + j
+            alt[index] ^= 1
+            reject(name, req, h, alt)
+        # Both spellings of zero have exactly the same decoded values.
+        # Prove this distinct but valid witness from scratch.
+        zeros = (g[1] == 0) & (g[2] == 0) & (g[3] == 0) & (g[4] == 0)
+        j = int(np.flatnonzero(zeros)[0])
+        alt = bytearray(d)
+        alt[(4 << 24) + j] ^= 1
+        (out / "digits.i8").write_bytes(alt)
+        subprocess.run([exe, "prove", kind, "request"], cwd=out, check=True)
+        subprocess.run([exe, "verify", kind, "request"], cwd=out, check=True)
+        assert (out / "bits").read_bytes() != (root / "bits").read_bytes()
+        print("accepted a different witness for the same zero gate", flush=True)
+        sys.exit(0)
     # Leave every bridge and every layer claim unchanged. Only the selected
     # input row in the tied table is now wrong.
     alt = bytearray(req)
@@ -56,7 +78,7 @@ with TemporaryDirectory(dir=root) as tmp:
     # Raise the claimed top score by one Q10 unit. Increment every true gap
     # accordingly. Every candidate relation and nonnegativity still holds.
     # Only the extra read of the selected gap enforces the real winner.
-    at = (3 << 24) if kind == "chat" else 28 * 54 * rows * 1024
+    at = (3 << 24) if kind != "response" else 28 * 54 * rows * 1024
     stop = at + 149 * r * 9 * 1024
     a = np.frombuffer(d[at:stop], np.int8).reshape(149, r, 9, 1024).copy()
     wins = np.frombuffer(h[-4 * r :], "<i4").copy()
@@ -71,7 +93,7 @@ with TemporaryDirectory(dir=root) as tmp:
         a[:, -1, j, :] = ((gaps.reshape(149, 1024) >> (3 * j)) & 7) - 4
     reject("inflated maximum", req, h[: -4 * r] + wins.tobytes(), d[:at] + a.tobytes() + d[stop:])
 
-    if kind == "chat":
+    if kind != "response":
         # These cells are in range and do not enter any linear relation.
         # Opposite errors would cancel under a plain sum of the tails.
         pair = bytearray(d)

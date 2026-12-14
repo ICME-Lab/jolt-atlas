@@ -25,7 +25,7 @@ with TemporaryDirectory() as d:
     for key, b in files.items():
         (d / key).write_bytes(b)
 
-    kind = "chat" if len(files["bits"]) > 256 else "response"
+    kind = {256: "response", 1024: "chat", 1792: "mlp"}[len(files["bits"])]
 
     def run():
         return subprocess.run(
@@ -60,7 +60,7 @@ with TemporaryDirectory() as d:
     for i in range(p + r):
         flip(f"prompt {i + 1}" if i < p else f"label {i - p + 1}", "request", 8 + i * 4)
     reject("boundary", "request", struct.pack("<II", p + 1, r - 1) + files["request"][8:])
-    if kind == "chat":
+    if kind != "response":
         early = bytearray(files["request"])
         struct.pack_into("<I", early, 8 + 4 * p, 151645)
         reject("early end in response", "request", early, "first generated stop")
@@ -70,6 +70,18 @@ with TemporaryDirectory() as d:
             files["request"][:-4] + bytes(4),
             "first generated stop",
         )
+        if kind == "mlp":
+            ids = struct.unpack("<" + "I" * (p + r), files["request"][8:])
+            active = len({i // 16384 for i in ids[:-1]})
+            # Ten rounds, then 84 provisional W_down values. The ordinary
+            # matrix values occur after the fourteenth round.
+            offset = 16 * (18 * 9 + 84 + 38 - active)
+            assert len(files["reduction"]) == 16 * (24 * 9 + 84 + 171 + 38 + 4)
+            for k in range(3):
+                flip(f"gate table {k}", "bits", (4 + k) * 256)
+                flip(f"gate value {k}", "reduction", offset + 16 * 57 * k)
+            for j in [0, 40, 83]:
+                flip(f"down partial {j}", "reduction", 16 * (10 * 9 + j))
         for j in range(1, 4):
             flip(f"additional commitment {j}", "bits", j * 256)
             flip(f"additional terminal {j}", "reduction", -16 * (j + 1))
@@ -85,7 +97,7 @@ with TemporaryDirectory() as d:
         ("last down", "hints", -4 * r - 2),
         ("digits", "bits", 0),
         ("sumcheck", "reduction", 0),
-        ("active opening value", "reduction", -80 if kind == "chat" else -32),
+        ("active opening value", "reduction", -32 if kind == "response" else -80),
         ("digit opening value", "reduction", -16),
         ("opening", "opening", 0),
     ]:

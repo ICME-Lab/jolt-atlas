@@ -14,12 +14,15 @@ from pathlib import Path
 import numpy as np
 from tokenizers import Tokenizer
 
+from gate import GateTables
+
 L, WIDTH, V = 28, 1024, 151936
 stream = sys.argv[1:2] == ["--stream"]
-chat = stream or "--chat" in sys.argv[6:]
+compressed = "--mlp" in sys.argv[4:]
+chat = stream or compressed or "--chat" in sys.argv[6:]
 limit = 32 if chat else 8
 if stream:
-    work, request_path = map(Path, sys.argv[2:])
+    work, request_path = map(Path, sys.argv[2:4])
     output = sys.stdout.buffer
     sys.stdout = sys.stderr
 else:
@@ -350,7 +353,8 @@ if control:
 if not stream:
     save("request", struct.pack("<II", P, R) + pack(np.array(ids), "u4"))
 
-total = 4 if chat else 1
+tables = GateTables(T, silu) if compressed else None
+total = 7 if compressed else 4 if chat else 1
 with (
     io.BytesIO() if stream else (work / "hints").open("wb") as hints,
     io.BytesIO() if stream else (work / "digits.i8").open("wb") as witness,
@@ -377,9 +381,12 @@ with (
             left, right = zip(*reference[l])
             assert np.array_equal(a, np.vstack(left)) and np.array_equal(hidden, np.vstack(right))
             reference[l].clear()
+        if tables is not None:
+            tables.emit(l, a)
         for c, row in enumerate(np.split(a, 12, axis=1)):
             shift = 16 if 5 <= c <= 7 else 10
-            hints.write(encode(rounded(row, shift)))
+            if tables is None or c < 5 or c == 11:
+                hints.write(encode(rounded(row, shift)))
             witness.write(digits(row, shift))
         print("layer", l, "hidden", hidden.min(), hidden.max(), sha(pack(hidden, "i4")), flush=True)
         if chat and l in (9, 19, 27):
@@ -427,7 +434,12 @@ with (
         witness.write(digits(tile, 0))
     live = (L * T * 54 + R * 149 * 9) * WIDTH
     assert witness.tell() - base == (149 * R * 9 * WIDTH if chat else live)
-    send_chunk(total)
+    send_chunk(4 if chat else 1)
+    if tables is not None:
+        for t, table in enumerate(tables.data):
+            witness.write(table.tobytes())
+            send_chunk(5 + t)
+        live += 28 * T * 3072 * 19
     if stream:
         output.write(hints.getbuffer())
         output.flush()

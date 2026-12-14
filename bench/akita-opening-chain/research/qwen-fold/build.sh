@@ -9,7 +9,7 @@ mkdir "$dir"
 mkdir "$dir/src"
 sed "s|path = \"akita/|path = \"$akita/|" "$base/Cargo.toml" > "$dir/Cargo.toml"
 cp "$base/Cargo.lock" "$dir/"
-cp "$here"/main.rs "$here"/block.rs "$here"/response.rs "$dir/src"
+cp "$here"/main.rs "$here"/block.rs "$here"/response.rs "$here"/mlp.rs "$dir/src"
 # Keep the existing equality, interpolation and protocol-channel implementation.
 sed '/^pub(super) enum Column/,$d;s/{Field, One,/{One,/' "$base/src/segment/sumcheck.rs" > "$dir/src/round.rs"
 cd "$dir"

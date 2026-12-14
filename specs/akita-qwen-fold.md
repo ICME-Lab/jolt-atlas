@@ -44,6 +44,7 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] 28層の英語と日本語で、逐次生成と既知の応答の一括処理を全射影と全語彙の内積で照合する。語彙の入力と出力を同じ登録に拘束し、検証者が先に決めた応答の全 ID を検査する。
 - [x] 同じ登録と同じ桁容量で独立の1位置証明を作る。証明の全バイトと追加計算を比較する。
 - [x] 既知のチャット応答を最初の EOS まで検証する。第10、20、28層と語彙射影の直後に別々の桁表をコミットし、4表の点を共有する。[停止条件](../research/intents/I090-stop.md)と[同時実行の境界](../research/intents/I091-stream.md)に従い、保存時とストリーム時の証明を比較する。
+- [x] 同じ2件からゲートと up の中間値を外し、[量子化の整数条件](../research/intents/I093-product.md)と[追加する表の条件](../research/intents/I094-mlp.md)を検査する。符号付き桁の追加、帰着、開示と、減る通信と検証作業を両方記録する。
 
 ### Testing Strategy
 

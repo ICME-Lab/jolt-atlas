@@ -34,3 +34,6 @@ import Akita.Causal
 import Akita.RoundedRows
 import Akita.WordFold
 import Akita.Stopped
+import Akita.Gate
+import Akita.GateFold
+import Akita.Alphabet

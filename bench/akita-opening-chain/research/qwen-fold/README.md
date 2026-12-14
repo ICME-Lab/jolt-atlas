@@ -133,6 +133,24 @@ for f in hints bits reduction opening; do cmp "$chat/$f" "$pipe/$f"; done
 
 各16 MiBの4表を10層、10層、8層、語彙射影ごとに渡す。表を受け取り次第 Akita がコミットし、最後に補助値を受け取ってから乱数を引く。保存済みの Trace とオンライン桁ファイルは不要。Fold のためにプロセス内の桁は保持する。隠せる時間やピークメモリは計測していない。詳しくは[停止の条件](../../../../research/intents/I090-stop.md)と[桁の分割](../../../../research/intents/I091-stream.md)を参照。
 
+## ゲートと up の補助値を外す
+
+同じ入力から `mlp` を再生成する。入力行は T≤27、応答は R≤12。各ゲートは符号付き14ビット、up は符号付き20ビットの範囲で扱う。次のコマンドは先に用意した `$tmp/input` を使う。
+
+```sh
+work="$tmp/mlp"
+python3 "$here/trace.py" "$Q" "$work" "$exporter" --request "$tmp/input" --mlp --check
+python3 "$here/gate.py" "$work/model"
+(cd "$work" && "$exe" plan mlp && "$exe" register mlp &&
+ "$exe" prove mlp request && "$exe" verify mlp "$tmp/input")
+python3 "$here/check.py" "$exe" "$work"
+python3 "$here/false.py" "$exe" "$work"
+```
+
+`gate.py` は全16,548通りの合法な符号と、積の下位1,059,072通りを照合する。`false.py` は桁表から作り直す。異なる符号が同じゲート値を表してよい場合も検査する。
+
+[ゲートの整数条件](../../../../research/intents/I093-product.md)と[帰着](../../../../research/intents/I094-mlp.md)を使う。down の入力はゲートの表から計算し、gate と up を検証者に渡さない。検証者は Attention などの計算と、他の射影の丸め済み出力の読込みを引き続き行う。追加した3表の桁は48 MiB。通信、登録と開示の費用は [summary.csv](../../results/qwen3-fold/summary.csv) の `mlp-jp` と `mlp-en` を参照。
+
 ## 数式と未確定の点
 
 [位置と因果性](../../../../research/intents/I084-causal.md)、[同点と差](../../../../research/intents/I085-greedy.md)、[全層の帰着](../../../../research/intents/I086-joint.md)、[短い桁の Fold](../../../../research/intents/I088-word-fold.md)、[全体費用](../../../../research/intents/I089-whole-cost.md)。[対話型算術の評価](../../../../research/intents/I081-tagged.md)は、先に誤差表が固定され、最終開示が正しいという条件付きである。Fiat–Shamir、Akita の仮定、登録の真正性、実装全体まで含めた安全性を Lean で証明したわけではない。

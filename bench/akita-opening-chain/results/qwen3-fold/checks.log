@@ -102,3 +102,28 @@ input [151644, 872, 198, 131888, 106114, 15322, 11319, 151645, 198, 151644, 7709
 input [151644, 872, 198, 3838, 374, 220, 17, 10, 18, 30, 151645, 198, 151644, 77091, 198, 151667, 271, 151668, 271] expected [17, 488, 220, 18, 284, 220, 20, 13, 151645] cached [17, 488, 220, 18, 284, 220, 20, 13, 151645] joint [17, 488, 220, 18, 284, 220, 20, 13, 151645] different 0 0 total 1367424 rounded_SHA256 0a1a7265ba34c6097ba6ee4801811dcb6091c444495d3aed11a9ecb2dd90ded2
 BF16 [151644, 872, 198, 131888, 106114, 15322, 11319, 151645, 198, 151644, 77091, 198, 151667, 271, 151668, 271] given same prefixes [131888, 106114, 15322, 5373, 334, 118983, 22697, 334, 37541, 1773, 151645] generated [131888, 106114, 15322, 5373, 334, 118983, 22697, 334, 37541, 1773, 151645] same winners 11 11
 BF16 [151644, 872, 198, 3838, 374, 220, 17, 10, 18, 30, 151645, 198, 151644, 77091, 198, 151667, 271, 151668, 271] given same prefixes [17, 488, 220, 18, 284, 220, 20, 13, 151645] generated [17, 488, 220, 18, 284, 220, 20, 13, 151645] same winners 9 9
+legal gate codes 16548 gates 16384 low products 1059072 carry range -16 256
+mlp-jp proof 9145452 saved 8941465 sha256(hints + bits + reduction + opening) 7bf7d4da241990ee48d9cc74e9a0604814b3eb576b7e9a726c201f3b0ca7f4c7
+mlp-en proof 9497709 saved 9285258 sha256(hints + bits + reduction + opening) b7f58b4415a56013d31c397df6ada1d6fd239521b9191daa9f3d18359f6bb5b4
+mlp.tar.xz 15105076 4b6f75ca1b967aec00814eafbad24520339a87f21ab8d5657e03533356764738
+verified first generated stop 151645
+accepted 11 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 45 openings
+rejected 81 changed statements or packets
+verified first generated stop 151645
+accepted 9 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 45 openings
+rejected 80 changed statements or packets
+fresh rejection at the terminal identity gate complementary distance
+fresh rejection at the terminal identity gate integer carry
+committed table 1
+committed table 2
+committed table 3
+committed table 4
+committed table 5
+committed table 6
+committed table 7
+joint reduction passed, opening 45 groups
+commitment 1792 reduction 8208 opening 76347 core 86347 bridges 9059096 proof bytes 9145443
+verified first generated stop 151645
+accepted 11 greedy prediction(s), 28 layers, 151936 candidates each, one Akita batch of 45 openings
+accepted a different witness for the same zero gate
+packets, chats and mlp archives, 16 cases passed, rejected 379 changed statements or packets

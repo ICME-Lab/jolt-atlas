@@ -29,4 +29,5 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [固定重みと低ビットの制限](intents/I052-reachable.md)から[28群の費用](intents/I077-mixed-cost.md)まで。実データで観測した範囲を全入力に対する保証と区別する。
 - [第1層と反復 ID](intents/I080-block.md)から[複数位置での Attention](intents/I082-positions.md)へ進む。次の層にも同じ ID の共有が通用するとは限らない。
 - [生成後の一括検証](intents/I084-causal.md)、[貪欲生成の条件](intents/I085-greedy.md)、[全層と語彙表](intents/I086-joint.md)、[低ビットの Fold](intents/I088-word-fold.md)、[費用と限界](intents/I089-whole-cost.md)は同じ実験を異なる角度から扱う。
+- [最初の終了記号](intents/I090-stop.md)と[逐次コミット](intents/I091-stream.md)を境界条件に、[ゲートの整数条件](intents/I093-product.md)、[補助値を省く帰着](intents/I094-mlp.md)、[異なる値域を含む Fold](intents/I095-reflection.md)を調べる。
 - [独立検証の手順とデータ](../bench/akita-opening-chain/research/qwen-fold/README.md)は Lean の外で実行できる。実装による検査は Fact に数えない。

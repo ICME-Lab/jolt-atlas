@@ -28,3 +28,9 @@ for mode in chatjp chaten; do
   echo "$mode"
   python3 "$here/check.py" "$exe" "$dir/$mode"
 done
+shasum -a 256 -c mlp.sha256
+tar -xf mlp.tar.xz -C "$dir"
+for mode in mlp-jp mlp-en; do
+  echo "$mode"
+  python3 "$here/check.py" "$exe" "$dir/$mode"
+done

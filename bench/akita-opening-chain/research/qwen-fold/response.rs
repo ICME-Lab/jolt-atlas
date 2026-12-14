@@ -1,5 +1,7 @@
 //! A short greedy continuation, with tied embeddings.
 //! The verifier selects the public request and a model registration.
+#[path = "mlp.rs"]
+mod mlp;
 use super::*;
 use akita_pcs::custom_source::SignedBlockPoly;
 use std::io::Read;
@@ -37,9 +39,24 @@ fn fingerprint(domain: &[u8], cat: &[u8], model: &[u8], reg: &[u8]) -> String {
     let h = digest(&[domain, b"model", cat, model, reg]);
     h.iter().map(|x| format!("{x:02x}")).collect()
 }
-pub(super) fn run(chat: bool) -> Result<()> {
-    let domain = if chat { CHAT } else { DOMAIN };
-    let count = if chat { 4 } else { 1 };
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Mode {
+    Short,
+    Chat,
+    Mlp,
+}
+pub(super) fn run(kind: Mode) -> Result<()> {
+    let chat = kind != Mode::Short;
+    let domain: &[u8] = match kind {
+        Mode::Short => DOMAIN,
+        Mode::Chat => CHAT,
+        Mode::Mlp => b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/v1",
+    };
+    let count = match kind {
+        Mode::Short => 1,
+        Mode::Chat => 4,
+        Mode::Mlp => 7,
+    };
     let mode = std::env::args().nth(1).ok_or("missing action")?;
     if mode == "plan" {
         let m = catalog::<W>(vec![], "matrix.akita", VARS)?;
@@ -68,7 +85,9 @@ pub(super) fn run(chat: bool) -> Result<()> {
     };
     let streaming = chat && mode == "stream";
     let reg = if register { vec![] } else { fs::read("registered")? };
-    let pin = if chat {
+    let pin = if kind == Mode::Mlp {
+        "9a28d16a667c2cc555541f0a93236e77174b41cadc699e5b36d83d7acb37a528"
+    } else if chat {
         "001035f9bd7f9724c8013a423c8709fa087bcb8570c3dcaa9356d2cb1dc49619"
     } else {
         "6ec9339ea83aacd3d219b2ce287d522b84758bd0b2d5e80da89c2e65637f9873"
@@ -171,7 +190,7 @@ pub(super) fn run(chat: bool) -> Result<()> {
             &model,
             &req,
             &hints,
-            chat,
+            kind,
             Some(Raw {
                 cells: &digits,
                 retain: &mut retain,
@@ -224,7 +243,7 @@ pub(super) fn run(chat: bool) -> Result<()> {
     let v = scheme.verifier(scheme.setup_verifier(&setup)?)?;
     let bind = digest(&[domain, &cat, &model, &reg, &req, &hints, &bits]);
     let mut ch = new_verifier_channel(domain, &red);
-    let ends = reduce_all(&mut ch, &bind, &model, &req, &hints, chat, None)?;
+    let ends = reduce_all(&mut ch, &bind, &model, &req, &hints, kind, None)?;
     ch.check_eof()?;
     let domain = digest(&[domain, &bind, &red]);
     if reg.len() != SHARDS * 256 {
@@ -349,6 +368,7 @@ struct Check {
     xp: Vec<E>,
     goal: E,
     tables: Vec<Table>,
+    gate: Option<mlp::Gate>,
 }
 struct Table {
     a: Vec<E>,
@@ -365,8 +385,10 @@ fn inputs(
     model: &[u8],
     req: &[u8],
     mut data: &[u8],
-    chat: bool,
+    kind: Mode,
 ) -> Result<(Check, Vec<E>)> {
+    let chat = kind != Mode::Short;
+    let compress = kind == Mode::Mlp;
     let count = if chat { 4 } else { 1 };
     let row_bits = if chat { 5 } else { 3 };
     let capacity = 1 << row_bits;
@@ -396,7 +418,7 @@ fn inputs(
     } else {
         BODY * rows * 54 + answer * HEAD_TILES * 9 <= PLANES
     };
-    if !fits || data.len() < rows * K * 2 {
+    if !fits || (compress && rows > 27) || data.len() < rows * K * 2 {
         return Err("witness capacity".into());
     }
     let ids = ids[2..].to_vec();
@@ -409,12 +431,15 @@ fn inputs(
     let r = ext_challenges::<E, _>(ch, site(0, 1), 10)?;
     let b = sc::equality(&ext_challenges::<E, _>(ch, site(0, 2), row_bits)?);
     let tau = ext_challenges::<E, _>(ch, site(0, 3), VARS)?;
-    let tags = ext_challenges::<E, _>(ch, site(0, 4), N_OPS + answer + rows + count + 1)?;
+    let key_count = N_OPS + answer + rows + count + 1;
+    let all = ext_challenges::<E, _>(ch, site(0, 4), key_count + if compress { mlp::TAGS } else { 0 })?;
+    let (tags, more) = all.split_at(key_count);
     let a = sc::equality(&r);
     let h = sc::equality(&ext_challenges::<E, _>(ch, site(0, 5), 10)?);
     let sel = tags[N_OPS + answer..N_OPS + answer + rows].to_vec();
     let beta = &tags[tags.len() - count - 1..tags.len() - 1];
     let gamma = tags[tags.len() - 1];
+    let gate = compress.then(|| mlp::Gate::new(rows, &a, &b, &tau, tags, more));
     let mut hidden = take(&mut data, 2, rows * K);
     let mut goal = dot(&weighted(&hidden, &sel, K), &h);
     let mut xp = vec![E::zero(); SHARDS * AREA];
@@ -447,15 +472,23 @@ fn inputs(
             } else {
                 24
             };
-            let row = bridge(&mut data, width, rows)?;
+            let omitted = compress && (5..11).contains(&c);
+            let row = if omitted {
+                vec![]
+            } else {
+                bridge(&mut data, width, rows)?
+            };
             let (n, shift, bias) = if gate { (6, 16, 18724) } else { (4, 10, 292) };
-            for (s, ys) in row.as_chunks::<K>().0.iter().enumerate() {
-                let w = tags[l * 12 + c] * b[s];
-                let z = ys
-                    .iter()
-                    .zip(&a)
-                    .fold(E::zero(), |acc, (&y, &p)| acc + p * ext(scalar(y)));
-                goal += w * (ext(scalar(1 << shift)) * z + ext(scalar(bias)));
+            for (s, &mass) in b.iter().take(rows).enumerate() {
+                let w = tags[l * 12 + c] * mass;
+                goal += w * ext(scalar(bias));
+                if !omitted {
+                    let z = row[s * K..(s + 1) * K]
+                        .iter()
+                        .zip(&a)
+                        .fold(E::zero(), |acc, (&y, &p)| acc + p * ext(scalar(y)));
+                    goal += w * ext(scalar(1 << shift)) * z;
+                }
                 for j in 0..n {
                     lo[u] = -w * ext(scalar(1 << (3 * j)));
                     if j + 1 == n {
@@ -483,17 +516,19 @@ fn inputs(
         for t in 0..6 {
             tile(l, 6 + t, &post, tags[12 * l + 5 + t])
         }
-        let mut gated = vec![0; rows * 3 * K];
-        for t in 0..3 {
-            for i in 0..rows * K {
-                let g = y[5 + t][i];
-                let f = silu[(g.clamp(-256, 256) + 256) as usize] + (g - 256).max(0);
-                gated[(i / K * 3 + t) * K + i % K] = checked((f * y[8 + t][i] + 8) >> 4, 30)?;
+        if !compress {
+            let mut gated = vec![0; rows * 3 * K];
+            for t in 0..3 {
+                for i in 0..rows * K {
+                    let g = y[5 + t][i];
+                    let f = silu[(g.clamp(-256, 256) + 256) as usize] + (g - 256).max(0);
+                    gated[(i / K * 3 + t) * K + i % K] = checked((f * y[8 + t][i] + 8) >> 4, 30)?;
+                }
             }
-        }
-        let down = weighted(&gated, &b, 3 * K);
-        for t in 0..3 {
-            tile(l, 12 + t, &down[t * K..], tags[12 * l + 11])
+            let down = weighted(&gated, &b, 3 * K);
+            for t in 0..3 {
+                tile(l, 12 + t, &down[t * K..], tags[12 * l + 11])
+            }
         }
         for (v, &d) in hidden.iter_mut().zip(&y[11]) {
             *v = checked(*v + d, 24)?
@@ -572,6 +607,7 @@ fn inputs(
             xp,
             goal,
             tables,
+            gate,
         },
         r,
     ))
@@ -880,11 +916,11 @@ fn reduce_all(
     model: &[u8],
     req: &[u8],
     hints: &[u8],
-    chat: bool,
+    kind: Mode,
     digits: Option<Raw<'_>>,
 ) -> Result<Evaluations> {
     public_bytes(ch, site(0, 0), bind)?;
-    let (mut z, r) = inputs(ch, model, req, hints, chat)?;
+    let (mut z, r) = inputs(ch, model, req, hints, kind)?;
     let count = z.tables.len();
     let mut goal = z.goal;
     let mut xp = std::mem::take(&mut z.xp);
@@ -894,6 +930,7 @@ fn reduce_all(
         .map(|id| BODY + *id / AREA)
         .collect::<BTreeSet<_>>();
     let ordinary = (0..SHARDS).filter(|l| !active.contains(l)).collect::<Vec<_>>();
+    let aux = digits.as_ref().map(|d| &d.cells[count..]);
     let (mut w, mut e, mut witness) = if let Some(mut src) = digits {
         let (w, e) = contract(&z.ids, &z.sel, &z.a, &mut src)?;
         let folds = src
@@ -936,6 +973,13 @@ fn reduce_all(
                 }
             }
         }
+        if j < 18 {
+            if let (Some(gate), Some(raw)) = (&z.gate, aux) {
+                for (a, x) in msg.iter_mut().zip(gate.message(j, &w, raw)) {
+                    *a += x
+                }
+            }
+        }
         let p = high_round(ch, j, &mut msg, &mut goal)?;
         u.push(p);
         if j < 14 {
@@ -949,6 +993,17 @@ fn reduce_all(
             fold(&mut e, p);
             for (d, table) in ds.iter_mut().zip(&z.tables) {
                 d.advance(table, &u)
+            }
+        }
+        if let Some(gate) = &mut z.gate {
+            if j < 18 {
+                gate.advance(j, p, aux)
+            }
+            if j == 9 {
+                gate.columns(ch, &w, &mut xp, &mut goal)?
+            }
+            if j == 17 {
+                gate.retire(ch, &mut goal)?
             }
         }
         if j == 9 {
@@ -1025,6 +1080,9 @@ fn reduce_all(
     }
     if goal != E::zero() {
         return Err("terminal identity".into());
+    }
+    if let Some(gate) = z.gate {
+        gate.bind(&u, &mut ends)
     }
     Ok(ends)
 }

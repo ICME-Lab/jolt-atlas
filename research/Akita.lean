@@ -22,3 +22,7 @@ import Akita.HalfTree
 import Akita.RowCheck
 import Akita.PairGrid
 import Akita.PairAcc
+import Akita.BitCells
+import Akita.BitFold
+import Akita.BitCount
+import Akita.Scaled

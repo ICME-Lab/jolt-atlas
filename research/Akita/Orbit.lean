@@ -21,7 +21,9 @@ def support (c : Ω → Slot ↪ Pos) (u : Ω) := univ.image (c u)
 
 def active (w : Pos → ℤ) := univ.filter fun i => w i ≠ 0
 
-def Good (w : Pos → ℤ) := (∀ i, |w i| ≤ 1) ∧ (active w).card ≤ 8
+def Bounded (m : ℕ) (w : Pos → ℤ) := (∀ i, |w i| ≤ 1) ∧ (active w).card ≤ m
+
+def Good := Bounded 8
 
 def block (c : Ω → Slot ↪ Pos) (w : Pos → ℤ) (u : Draw Ω) : ℤ :=
   ∑ i, if u.2 i then w (c u.1 i) else -w (c u.1 i)
@@ -77,6 +79,21 @@ private theorem inter (c : Ω → Slot ↪ Pos) (w : Pos → ℤ) (u : Ω) :
     exact ⟨i,h,rfl⟩
 
 /--
+id: F088
+from: [I063, I066, F073]
+
+A double count of active positions against the family of supports.
+-/
+theorem incidence (c : Ω → Slot ↪ Pos) (w : Pos → ℤ) :
+    (∀ u, hits c w u ≤ (active w).card) ∧
+    (∑ u, hits c w u) = ∑ j ∈ active w, #{u | j ∈ support c u} := by
+  refine ⟨fun u => by rw [inter]; exact card_filter_le _ _, ?_⟩
+  calc
+    _ = ∑ u, ∑ j ∈ active w, if j ∈ support c u then 1 else 0 := by
+      simp only [sum_boole, Nat.cast_id, inter]
+    _ = _ := by rw [sum_comm]; simp only [sum_boole, Nat.cast_id]
+
+/--
 id: F073
 from: [I062, I063, F072]
 
@@ -86,12 +103,8 @@ number hit by one challenge is at most three.
 theorem hit_count (c : Ω → Slot ↪ Pos) (inj : Function.Injective (support c))
     (large : 2^98 ≤ Fintype.card Ω) (w : Pos → ℤ) (hw : Good w) :
     (∀ u, hits c w u ≤ 8) ∧ (∑ u, hits c w u) ≤ 3 * Fintype.card Ω := by
-  refine ⟨fun u => by rw [inter]; exact (card_filter_le _ _).trans hw.2, ?_⟩
-  have e : (∑ u, hits c w u) = ∑ j ∈ active w, #{u | j ∈ support c u} := by
-    calc
-      _ = ∑ u, ∑ j ∈ active w, if j ∈ support c u then 1 else 0 := by
-        simp only [sum_boole, Nat.cast_id, inter]
-      _ = _ := by rw [sum_comm]; simp only [sum_boole, Nat.cast_id]
+  obtain ⟨point, e⟩ := incidence c w
+  refine ⟨fun u => (point u).trans hw.2, ?_⟩
   have b : 8 * (∑ u, hits c w u) ≤ 8 * (3 * Fintype.card Ω) := by
     rw [e, mul_sum]
     refine (sum_le_sum fun j _ => inclusion c inj large j).trans ?_
@@ -99,29 +112,36 @@ theorem hit_count (c : Ω → Slot ↪ Pos) (inj : Function.Injective (support c
     exact Nat.mul_le_mul_right _ hw.2
   omega
 
-private theorem tilt {I : Type} [Fintype I] (f : I → ℤ) :
-    (5/4 : ℚ)^(∑ i, f i) = ∏ i, (5/4 : ℚ)^(f i) := by
+private theorem tilt (r : ℚ) (hr : 0 < r) {I : Type} [Fintype I] (f : I → ℤ) :
+    r^(∑ i, f i) = ∏ i, r^(f i) := by
   classical
-  suffices ∀ s : Finset I, (5/4 : ℚ)^(∑ i ∈ s, f i) = ∏ i ∈ s, (5/4 : ℚ)^(f i) from this univ
+  suffices ∀ s : Finset I, r^(∑ i ∈ s, f i) = ∏ i ∈ s, r^(f i) from this univ
   intro s
   induction s using Finset.induction_on with
   | empty => simp
   | @insert a s ha ih =>
-    rw [sum_insert ha, prod_insert ha, zpow_add₀ (by norm_num : (5/4:ℚ) ≠ 0), ih]
+    rw [sum_insert ha, prod_insert ha, zpow_add₀ hr.ne', ih]
 
 omit [Fintype Ω] in
-private theorem conditional (c : Ω → Slot ↪ Pos) (w : Pos → ℤ) (hw : Good w) (u : Ω) :
-    (∑ s : Signs, (5/4 : ℚ)^(block c w (u,s))) =
-      (Fintype.card Signs : ℚ) * (41/40:ℚ)^(hits c w u) := by
-  let f (i : Slot) (b : Bool) := (5/4 : ℚ)^(if b then w (c u i) else -w (c u i))
-  have each (i : Slot) : (∑ b, f i b) = 2 * if w (c u i) ≠ 0 then 41/40 else 1 := by
-    have small := abs_le.mp (hw.1 (c u i))
+/--
+id: F089
+from: [I063, I066, F074]
+
+Conditional signed moment for any positive rational tilt and unit contributions.
+-/
+theorem conditional (r : ℚ) (hr : 0 < r) (c : Ω → Slot ↪ Pos) (w : Pos → ℤ) (hw : ∀ i, |w i| ≤ 1)
+    (u : Ω) :
+    (∑ s : Signs, r^(block c w (u,s))) =
+      (Fintype.card Signs : ℚ) * ((r+r⁻¹)/2)^(hits c w u) := by
+  let f (i : Slot) (b : Bool) := r^(if b then w (c u i) else -w (c u i))
+  have each (i : Slot) : (∑ b, f i b) = 2 * if w (c u i) ≠ 0 then (r+r⁻¹)/2 else 1 := by
+    have small := abs_le.mp (hw (c u i))
     have h : w (c u i) = -1 ∨ w (c u i) = 0 ∨ w (c u i) = 1 := by omega
-    rcases h with h|h|h <;> norm_num [f,h]
+    rcases h with h|h|h <;> simp [f,h] <;> ring
   calc
     _ = ∏ i, ∑ b, f i b := by
       rw [Fintype.prod_sum (κ := fun _ => Bool) f]
-      exact sum_congr rfl fun s _ => tilt _
+      exact sum_congr rfl fun s _ => tilt r hr _
     _ = _ := by
       simp only [each, prod_mul_distrib, prod_const, card_univ]
       rw [prod_ite, prod_const, prod_const_one, mul_one]
@@ -142,7 +162,8 @@ theorem block_moment (c : Ω → Slot ↪ Pos) (inj : Function.Injective (suppor
     interval_cases k <;> norm_num
   have avg : (∑ u, (hits c w u : ℚ)) ≤ 3 * (Fintype.card Ω : ℚ) := by exact_mod_cast mean
   rw [Fintype.sum_prod_type]
-  simp only [conditional c w hw, ← mul_sum]
+  have t : ((5/4:ℚ) + (5/4:ℚ)⁻¹)/2 = 41/40 := by norm_num
+  simp only [conditional (5/4) (by norm_num) c w hw.1, t, ← mul_sum]
   calc
     _ ≤ (Fintype.card Signs : ℚ) * ∑ u, (1 + 11/400 * (hits c w u : ℚ)) :=
       mul_le_mul_of_nonneg_left (sum_le_sum fun u _ => chord _ (point u)) (by positivity)
@@ -157,30 +178,33 @@ variable {B J : Type} [Fintype B] [DecidableEq B] [Fintype J]
 def total (c : Ω → Slot ↪ Pos) (w : B → Pos → ℤ) (u : B → Draw Ω) :=
   ∑ b, block c (w b) (u b)
 
-private theorem sum_moment (c : Ω → Slot ↪ Pos) (inj : Function.Injective (support c))
-    (large : 2^98 ≤ Fintype.card Ω) (w : B → Pos → ℤ) (hw : ∀ b, Good (w b))
+private theorem sum_moment (c : Ω → Slot ↪ Pos) (m : ℕ) (r μ : ℚ) (hr : 1 ≤ r) (hμ : 1 ≤ μ)
+    (moment : ∀ v, Bounded m v →
+      (∑ u : Draw Ω, r^(block c v u)) ≤ (Fintype.card (Draw Ω) : ℚ) * μ)
+    (w : B → Pos → ℤ) (hw : ∀ b, Bounded m (w b))
     (S : Finset B) (size : S.card ≤ 256) (off : ∀ b ∉ S, w b = 0) :
-    (∑ u : B → Draw Ω, (5/4 : ℚ)^(total c w u)) ≤
-      (Fintype.card (B → Draw Ω) : ℚ) * (433/400)^256 := by
-  let f (b : B) (u : Draw Ω) := (5/4:ℚ)^(block c (w b) u)
+    (∑ u : B → Draw Ω, r^(total c w u)) ≤
+      (Fintype.card (B → Draw Ω) : ℚ) * μ^256 := by
+  have pos : 0 < r := lt_of_lt_of_le zero_lt_one hr
+  let f (b : B) (u : Draw Ω) := r^(block c (w b) u)
   have per (b : B) : (∑ u, f b u) ≤
-      (Fintype.card (Draw Ω) : ℚ) * (if b ∈ S then 433/400 else 1) := by
+      (Fintype.card (Draw Ω) : ℚ) * (if b ∈ S then μ else 1) := by
     by_cases hb : b ∈ S
     · rw [if_pos hb]
-      exact block_moment c inj large _ (hw b)
+      exact moment _ (hw b)
     · simp [f, block, off b hb, hb]
   calc
     _ = ∏ b, ∑ u, f b u := by
       rw [Fintype.prod_sum (κ := fun _ => Draw Ω) f]
-      exact sum_congr rfl fun u _ => tilt _
-    _ ≤ ∏ b, (Fintype.card (Draw Ω) : ℚ) * (if b ∈ S then 433/400 else 1) := by
+      exact sum_congr rfl fun u _ => tilt r pos _
+    _ ≤ ∏ b, (Fintype.card (Draw Ω) : ℚ) * (if b ∈ S then μ else 1) := by
       apply prod_le_prod _ (fun b _ => per b)
       exact fun b _ => sum_nonneg fun u _ => by unfold f; positivity
-    _ = (Fintype.card (B → Draw Ω) : ℚ) * (433/400)^S.card := by
+    _ = (Fintype.card (B → Draw Ω) : ℚ) * μ^S.card := by
       rw [prod_mul_distrib, prod_const, card_univ, prod_ite, prod_const,
         prod_const_one, mul_one, Fintype.card_fun, Nat.cast_pow]
       simp only [filter_mem_eq_inter, univ_inter]
-    _ ≤ _ := mul_le_mul_of_nonneg_left (pow_le_pow_right₀ (by norm_num) size) (by positivity)
+    _ ≤ _ := mul_le_mul_of_nonneg_left (pow_le_pow_right₀ hμ size) (by positivity)
 
 omit [Fintype Ω] [DecidableEq B] in
 private theorem neg (c : Ω → Slot ↪ Pos) (w : B → Pos → ℤ) (u : B → Draw Ω) :
@@ -192,6 +216,52 @@ private theorem neg (c : Ω → Slot ↪ Pos) (w : B → Pos → ℤ) (u : B →
   unfold block
   rw [← sum_neg_distrib]
   exact sum_congr rfl fun i _ => by simp [apply_ite Neg.neg]
+
+/--
+id: F090
+from: [I050, I066, F075]
+
+Propagate a block moment to a two-sided bound on all output coordinates.
+-/
+theorem joint_of_moment (c : Ω → Slot ↪ Pos) (m : ℕ) (r μ : ℚ) (hr : 1 ≤ r) (hμ : 1 ≤ μ)
+    (moment : ∀ v, Bounded m v →
+      (∑ u : Draw Ω, r^(block c v u)) ≤ (Fintype.card (Draw Ω) : ℚ) * μ)
+    (w : J → B → Pos → ℤ) (hw : ∀ j b, Bounded m (w j b))
+    (S : J → Finset B) (size : ∀ j, (S j).card ≤ 256) (off : ∀ j b, b ∉ S j → w j b = 0)
+    (L : ℕ) (bad : Finset (B → Draw Ω))
+    (hit : ∀ u ∈ bad, ∃ j, (L : ℤ) ≤ |total c (w j) u|) :
+    (bad.card : ℚ) * r^L ≤ (Fintype.card J : ℚ) *
+      (2 * ((Fintype.card (B → Draw Ω) : ℚ) * μ^256)) := by
+  have pos : 0 < r := lt_of_lt_of_le zero_lt_one hr
+  let f (j : J) (u : B → Draw Ω) := r^(total c (w j) u) + r^(total c (-(w j)) u)
+  have step (u) (hu : u ∈ bad) : r^L ≤ ∑ j, f j u := by
+    obtain ⟨j,hj⟩ := hit u hu
+    apply le_trans _ (single_le_sum (f := fun i => f i u) (fun _ _ => by unfold f; positivity)
+      (mem_univ j))
+    dsimp only [f]
+    rw [neg, ← zpow_natCast]
+    rcases le_abs.mp hj with h|h
+    · exact le_add_of_le_of_nonneg (zpow_le_zpow_right₀ hr h) (by positivity)
+    · exact le_add_of_nonneg_of_le (by positivity) (zpow_le_zpow_right₀ hr h)
+  have each (j : J) : (∑ u, f j u) ≤
+      2 * ((Fintype.card (B → Draw Ω) : ℚ) * μ^256) := by
+    unfold f
+    rw [sum_add_distrib, two_mul]
+    apply add_le_add (sum_moment c m r μ hr hμ moment _ (hw j) _ (size j) (off j))
+    apply sum_moment c m r μ hr hμ moment _ _ _ (size j)
+    · intro b hb
+      simp [off j b hb]
+    · intro b
+      simpa only [Bounded, active, Pi.neg_apply, abs_neg, ne_eq, neg_eq_zero] using hw j b
+  calc
+    _ = ∑ _ ∈ bad, r^L := by rw [sum_const, nsmul_eq_mul]
+    _ ≤ ∑ u ∈ bad, ∑ j, f j u := sum_le_sum step
+    _ ≤ ∑ u, ∑ j, f j u := sum_le_sum_of_subset_of_nonneg (subset_univ _)
+      fun _ _ _ => sum_nonneg fun _ _ => by unfold f; positivity
+    _ = ∑ j, ∑ u, f j u := sum_comm
+    _ ≤ ∑ _ : J, 2 * ((Fintype.card (B → Draw Ω) : ℚ) * μ^256) :=
+      sum_le_sum fun j _ => each j
+    _ = _ := by rw [sum_const, card_univ, nsmul_eq_mul]
 
 /--
 id: F075
@@ -207,35 +277,8 @@ theorem joint (c : Ω → Slot ↪ Pos) (inj : Function.Injective (support c))
     (hit : ∀ u ∈ bad, ∃ j, (L : ℤ) ≤ |total c (w j) u|) :
     (bad.card : ℚ) * (5/4)^L ≤ (Fintype.card J : ℚ) *
       (2 * ((Fintype.card (B → Draw Ω) : ℚ) * (433/400)^256)) := by
-  let f (j : J) (u : B → Draw Ω) := (5/4:ℚ)^(total c (w j) u) + (5/4:ℚ)^(total c (-(w j)) u)
-  have step (u) (hu : u ∈ bad) : (5/4:ℚ)^L ≤ ∑ j, f j u := by
-    obtain ⟨j,hj⟩ := hit u hu
-    apply le_trans _ (single_le_sum (f := fun i => f i u) (fun _ _ => by unfold f; positivity)
-      (mem_univ j))
-    dsimp only [f]
-    rw [neg, ← zpow_natCast]
-    rcases le_abs.mp hj with h|h
-    · exact le_add_of_le_of_nonneg (zpow_le_zpow_right₀ (by norm_num) h) (by positivity)
-    · exact le_add_of_nonneg_of_le (by positivity) (zpow_le_zpow_right₀ (by norm_num) h)
-  have each (j : J) : (∑ u, f j u) ≤
-      2 * ((Fintype.card (B → Draw Ω) : ℚ) * (433/400)^256) := by
-    unfold f
-    rw [sum_add_distrib, two_mul]
-    apply add_le_add (sum_moment c inj large _ (hw j) _ (size j) (off j))
-    apply sum_moment c inj large _ _ _ (size j)
-    · intro b hb
-      simp [off j b hb]
-    · intro b
-      simpa only [Good, active, Pi.neg_apply, abs_neg, ne_eq, neg_eq_zero] using hw j b
-  calc
-    _ = ∑ _ ∈ bad, (5/4:ℚ)^L := by rw [sum_const, nsmul_eq_mul]
-    _ ≤ ∑ u ∈ bad, ∑ j, f j u := sum_le_sum step
-    _ ≤ ∑ u, ∑ j, f j u := sum_le_sum_of_subset_of_nonneg (subset_univ _)
-      fun _ _ _ => sum_nonneg fun _ _ => by unfold f; positivity
-    _ = ∑ j, ∑ u, f j u := sum_comm
-    _ ≤ ∑ _ : J, 2 * ((Fintype.card (B → Draw Ω) : ℚ) * (433/400)^256) :=
-      sum_le_sum fun j _ => each j
-    _ = _ := by rw [sum_const, card_univ, nsmul_eq_mul]
+  exact joint_of_moment c 8 (5/4) (433/400) (by norm_num) (by norm_num)
+    (block_moment c inj large) w hw S size off L bad hit
 
 /--
 id: F076

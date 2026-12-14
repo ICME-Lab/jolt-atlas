@@ -93,6 +93,9 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0172](intents/I0172-late-residues.md) tests a single late table for all weighted quotients and memberships, with no quotient support or bit panel.
 - [I0173](intents/I0173-verifier-setup.md) tests the exact public setup required at each independent verification step.
 - [I0174](intents/I0174-terminal-weights.md) evaluates separable and rotary verifier coefficients only at the terminal.
+- [I0175](intents/I0175-multiple-roots.md) keeps independent histogram shifts and packs several roots into shared reductions.
+- [O0038](observations/O0038-terminal-weights.md) motivates [I0176](intents/I0176-public-pages.md) on verifying direct setup contributions in bounded memory.
+- [The digit peak](observations/O0039-digit-peak.md) motivates [I0177](intents/I0177-terminal-digits.md) on terminal coefficient evaluation by binary carries.
 
 ## Following an idea
 

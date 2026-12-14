@@ -106,3 +106,6 @@ import Akita.PackedForest
 import Akita.Reciprocals
 import Akita.LateResidues
 import Akita.TerminalWeights
+import Akita.MultipleRoots
+import Akita.PublicPages
+import Akita.TerminalDigits

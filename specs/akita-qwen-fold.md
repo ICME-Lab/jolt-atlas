@@ -147,9 +147,11 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [Residual normalization](../research/intents/I0170-reciprocals.md) should bind the exact root and scale in the spare row and high capacities, account for the later query and check that public energies disappear.
 - [ ] [The grouped opening](../research/intents/I0171-one-root.md) should retain the ordering, profiles and distinct points of every local group. Check separate, three-group and full-batch cost including the lifetimes of private witnesses.
 - [ ] [The late table](../research/intents/I0172-late-residues.md) should bind the unshifted exponential query before the pole, retain membership even for zero weights, and price the net cost including its final group.
-- [ ] [Verifier setup](../research/intents/I0173-verifier-setup.md) should compare every setup element with the upstream schedule-specific object and measure actual verifier memory with unchanged proof files.
-- [ ] [Terminal coefficients](../research/intents/I0174-terminal-weights.md) should preserve both coefficient axes and the paired rotation, check reference folds, and measure the change in verifier time and footprint.
+- [x] [Verifier setup](../research/intents/I0173-verifier-setup.md) should compare every setup element with the upstream schedule-specific object and measure actual verifier memory with unchanged proof files.
+- [x] [Terminal coefficients](../research/intents/I0174-terminal-weights.md) should preserve both coefficient axes and the paired rotation, check reference folds, and measure the change in verifier time and footprint.
 - [ ] [Joining histogram roots](../research/intents/I0175-multiple-roots.md) should preserve all per-block shifts and products while sharing the smaller trees and count panels. Check the predicted lengths, reference coefficients, terminal weights and an independently verified full request.
+- [ ] [Public setup pages](../research/intents/I0176-public-pages.md) should replay the same seven direct queries from the pinned seed with compression and terminal setup checked locally. Compare all obligations and account for added regeneration and factor storage.
+- [ ] [Digit coefficients](../research/intents/I0177-terminal-digits.md) should be recoverable at the final point from public tags and short octal runs. Test split words, global time, sparse winner tags, the representative cover and padding against the original tables.
 
 ### Testing Strategy
 

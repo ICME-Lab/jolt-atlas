@@ -60,3 +60,5 @@ import Akita.SmallGrid
 import Akita.WeightBasis
 import Akita.OpeningBasis
 import Akita.WideResponse
+import Akita.Panels
+import Akita.PanelFold

@@ -38,8 +38,8 @@ for file, names in [(sys.argv[1], ["jp", "en"]), (sys.argv[2], ["duo"])]:
         ident = re.sub(r"\{.*?\}", "", m[1]).lstrip(":")
         ms = round(float(m[2]) * units[m[3]], 7)
         if not ident:
-            assert level == 6 and all(len(items[k]) == 7 for k in ("relation", "stage1", "stage2", "commit"))
-            for i in range(7):
+            assert level >= 0 and all(len(items[k]) == level + 1 for k in ("relation", "stage1", "stage2", "commit"))
+            for i in range(level + 1):
                 writer.writerow([names[seen], i, ms if i == 0 else ""] + [dict(q).get(i,"") for q in items.values()])
             seen += 1
             items = {k: [] for k in spans.values()}
@@ -49,6 +49,6 @@ for file, names in [(sys.argv[1], ["jp", "en"]), (sys.argv[2], ["duo"])]:
             if name == "relation":
                 level += 1
             i = level + int(ident.startswith(relation + ":"))
-            assert 0 <= i <= 6 and i not in dict(items[name]), (name, i)
+            assert 0 <= i <= level + 1 and i not in dict(items[name]), (name, i)
             items[name].append((i, ms))
     assert seen == len(names)

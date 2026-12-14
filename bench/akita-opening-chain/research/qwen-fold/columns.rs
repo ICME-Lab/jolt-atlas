@@ -6,14 +6,24 @@ struct Plan {
     profile: GroupCommitPhaseParams,
     bytes: Vec<u8>,
     costs: String,
+    roles: String,
+    bases: String,
 }
 
 fn plan<C: CommitmentConfig>(n: usize, prev: Vec<PrecommittedProducer>) -> Result<Plan> {
+    plan_range::<C>(n, prev, (3, 3))
+}
+
+fn plan_range<C: CommitmentConfig>(
+    n: usize,
+    prev: Vec<PrecommittedProducer>,
+    bounds: (u32, u32),
+) -> Result<Plan> {
     let req = GroupedGenerationRequest::new(PolynomialGroupLayout::new(VARS, n), prev);
     let key = req.key();
     let def = policy_of::<C>(CHUNKS);
     let mut policy = def;
-    policy.opening_basis_range.1 = 3;
+    policy.opening_basis_range = bounds;
     let p = akita_planner::find_schedule(
         &key,
         C::committed_source_contract()?,
@@ -67,6 +77,25 @@ fn plan<C: CommitmentConfig>(n: usize, prev: Vec<PrecommittedProducer>) -> Resul
         final_group: profile,
         precommitteds: key.precommitteds.clone(),
     };
+    let bases = std::iter::once(root)
+        .chain(p.schedule.recursive_folds.iter())
+        .map(|step| step.params.witness_log_basis().to_string())
+        .collect::<Vec<_>>()
+        .join("|");
+    let roles = root
+        .params
+        .groups()
+        .iter()
+        .map(|g| {
+            format!(
+                "{}/{}/{}",
+                g.log_basis_inner(),
+                g.log_basis_outer(),
+                g.log_basis_open()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("|");
     let cat = ValidatedScheduleCatalog::try_new(
         C::schedule_family_name(),
         [(all, p.schedule)],
@@ -80,7 +109,119 @@ fn plan<C: CommitmentConfig>(n: usize, prev: Vec<PrecommittedProducer>) -> Resul
         profile,
         bytes,
         costs,
+        bases,
+        roles,
     })
+}
+
+fn producers() -> Result<()> {
+    use akita_params::sis::{rounded_up_collision_inf_norm, SisMatrixRole};
+    let policy = policy_of::<Cfg>(CHUNKS);
+    println!(
+        "bits,source,ring_a,ring_b,declared_a,declared_b,price3,price4,price5,price6,shapes_io,standalone_root"
+    );
+    for b in 3..=6 {
+        let out = |label: &str, p: &Plan| -> Result<()> {
+            let a = &p.profile.inner.matrix;
+            let outer = &p.profile.outer.matrix;
+            let dim = outer.ring_dimension();
+            let prices = (3..=6)
+                .map(|bits| {
+                    rounded_up_collision_inf_norm(
+                        policy.sis_security_policy,
+                        policy.sis_modulus_profile,
+                        SisMatrixRole::Outer,
+                        dim,
+                        bits,
+                    )
+                    .map(|n| n.to_string())
+                    .unwrap_or_default()
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            fs::write(format!("producer-{label}-{b}.akita"), &p.bytes)?;
+            println!(
+                "{b},{label},{},{dim},{},{},{prices},{},{}",
+                a.ring_dimension(),
+                a.coeff_linf_bound().ok_or("A profile")?,
+                outer.coeff_linf_bound(),
+                p.roles,
+                p.costs.split(',').nth(5).ok_or("root")?
+            );
+            Ok(())
+        };
+        let w = plan_range::<W>(NW, vec![], (b, b));
+        let d = plan_range::<Cfg>(6, vec![], (b, b));
+        if let Ok(p) = &w {
+            out("w", p)?;
+        } else if let Err(e) = &w {
+            eprintln!("W unavailable {b} {e}");
+        }
+        if let Ok(p) = &d {
+            out("d", p)?;
+        } else if let Err(e) = &d {
+            eprintln!("D unavailable {b} {e}");
+        }
+        if b == 3 {
+            continue;
+        }
+        if let Ok(p) = &w {
+            let mut prev = vec![PrecommittedProducer::try_new(
+                p.profile,
+                W::committed_source_contract()?,
+            )?];
+            for jobs in [1, 2] {
+                if jobs == 2 {
+                    let Ok(q) = &d else {
+                        continue;
+                    };
+                    prev.push(PrecommittedProducer::try_new(
+                        q.profile,
+                        Cfg::committed_source_contract()?,
+                    )?);
+                }
+                match plan_range::<Cfg>(6, prev.clone(), (b, b)) {
+                    Ok(v) => {
+                        fs::write(format!("rebuilt-{b}-{jobs}.akita"), &v.bytes)?;
+                        eprintln!("rebuilt,{b},{jobs},{},{},{}", v.bases, v.roles, v.costs);
+                    }
+                    Err(e) => eprintln!("rebuilt unavailable {b},{jobs} {e}"),
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// The source catalogs stay pinned to the existing three-bit plans.
+// Bounds apply to the joint opening plan alone. The normal validator
+// always receives the unmodified config policy.
+fn widths() -> Result<()> {
+    let weight = plan::<W>(NW, vec![])?;
+    let digit = plan::<Cfg>(6, vec![])?;
+    println!("min_bits,max_bits,requests,bases,shapes_io,groups,z,e,t,overhead,root,recursive_steps,recursive_outputs,partial_ext,setup_est,all_commitment_bytes,proof_est,catalog_bytes,shapes");
+    for (lo, hi) in [(3, 3), (4, 4), (5, 5), (6, 6), (3, 4), (3, 5), (3, 6)] {
+        for n in [1, 2] {
+            let mut prev = vec![PrecommittedProducer::try_new(
+                weight.profile,
+                W::committed_source_contract()?,
+            )?];
+            if n == 2 {
+                prev.push(PrecommittedProducer::try_new(
+                    digit.profile,
+                    Cfg::committed_source_contract()?,
+                )?)
+            }
+            match plan_range::<Cfg>(6, prev, (lo, hi)) {
+                Ok(p) => {
+                    fs::write(format!("opening-{lo}-{hi}-{n}.akita"), p.bytes)?;
+                    println!("{lo},{hi},{n},{},{},{}", p.bases, p.roles, p.costs);
+                }
+                Err(err) => eprintln!("unavailable {lo},{hi},{n} {err}"),
+            }
+        }
+    }
+    Ok(())
 }
 
 fn partition(n: usize, cap: usize) -> Vec<usize> {
@@ -142,26 +283,61 @@ const SIX_PIN: &str = "5189f4406c0e8e089d1a72cfbebeae90942072d3080314181be6a102f
 const TAG: &[u8] = b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/columns/v1";
 const PIN: &str = "8ca46bb4becbfc8f6c2acf6171857db4d47e4008f5dabd6ee77e995600446336";
 
+// Chosen once at CLI dispatch. The verifier accepts only one exact
+// registration for this policy, including the joint catalog bytes.
+static RANGE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
+
+pub(super) fn source_bits() -> u32 {
+    RANGE.get().map_or(3, |r| r.0)
+}
+pub(super) fn pick(pair: bool, default: &'static str) -> Result<&'static str> {
+    let (lo, hi) = match std::env::var("AKITA_OPENING").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("3") => (3, 3),
+        Ok("tail5") => (3, 5),
+        Ok("tail6") => (3, 6),
+        Ok("4") => (4, 4),
+        Ok("5") => (5, 5),
+        Ok("6") => (6, 6),
+        _ => return Err("invalid AKITA_OPENING".into()),
+    };
+    RANGE.set((lo, hi)).map_err(|_| "duplicate opening policy")?;
+    Ok(match (lo, hi, pair) {
+        (3, 3, _) => default,
+        (3, 5, false) => "11cc8278d227aaf85d83c5a35bd630fa4495f3d11c5c87f147e312b9a4e5d044",
+        (3, 5, true) => "356ae6ae8084964a2e3589e6ba2e9ff1344d43506c1a488dd9d10ca3ec817930",
+        (3, 6, false) => "1757bbd445c7c461df42e7e1214ae1356b8d2f3c64191185c5829cb2b54949f4",
+        (3, 6, true) => "4e80c83a7873f98f6f976752d5e90a51b5fb7af906f2f37d89142f22d4ffecbe",
+        (4, 4, false) => "85098973d7dc648db7bea8fb47beff42b4f7f509698b2e37e196ceb62883a86b",
+        (4, 4, true) => "425ef6f3d8141275e03e481079e1e31fb9c5b2318cacea3b508c4ee47b944611",
+        (5, 5, false) => "b0820d047e404596872e337491b2e27498f7142a90dfc49014cc98df3371b59b",
+        (5, 5, true) => "db3032c0ccd07f1d27ccf3b7decae2c022dcc2d7ab99ab4ad3c19488253feb02",
+        (6, 6, false) => "1adb2f1d6c69dc32760099aab11abf024843106ea7d08f5f0e19ae50633ecf42",
+        (6, 6, true) => "bef956d7d6f78c84355cecc98f4b8363e8d10531889d1a07d09eb94c7cf19c77",
+        _ => return Err("unregistered opening policy".into()),
+    })
+}
+
 pub(super) fn compact(n: usize) -> bool {
     matches!(n, SINGLE | TWO | SIX | DUO)
 }
 
 pub(super) fn make(pair: bool, width: usize) -> Result<()> {
-    let w = plan::<W>(NW, vec![])?;
+    let &(lo, hi) = RANGE.get().unwrap_or(&(3, 3));
+    let w = plan_range::<W>(NW, vec![], (lo, lo))?;
     fs::write("matrix.akita", w.bytes)?;
     let mut prev = vec![PrecommittedProducer::try_new(
         w.profile,
         W::committed_source_contract()?,
     )?];
     if pair {
-        let d = plan::<Cfg>(width, vec![])?;
+        let d = plan_range::<Cfg>(width, vec![], (lo, lo))?;
         fs::write("digit.akita", d.bytes)?;
         prev.push(PrecommittedProducer::try_new(
             d.profile,
             Cfg::committed_source_contract()?,
         )?);
     }
-    let j = plan::<Cfg>(width, prev)?;
+    let j = plan_range::<Cfg>(width, prev, (lo, hi))?;
     fs::write(if pair { "bundle.akita" } else { "joint.akita" }, j.bytes)?;
     println!("validated native groups {}", j.costs);
     Ok(())
@@ -287,13 +463,19 @@ impl Clock {
 pub(crate) fn run(kind: Mode) -> Result<()> {
     let mut clock = Clock::start();
     let (tag, pin) = if kind.paired() {
-        (SIX_TAG, SIX_PIN)
+        (SIX_TAG, pick(false, SIX_PIN)?)
     } else {
         (TAG, PIN)
     };
     let width = kind.width();
     let total = NW + width;
     let action = std::env::args().nth(1).ok_or("missing action")?;
+    if action == "producers" {
+        return producers();
+    }
+    if action == "widths" {
+        return widths();
+    }
     if action == "sweep" {
         return sweep();
     }

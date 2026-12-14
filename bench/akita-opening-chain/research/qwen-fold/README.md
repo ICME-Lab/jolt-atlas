@@ -453,3 +453,18 @@ python3 "$here/opening.py" "$tmp/single.log" "$tmp/joint.log" > "$tmp/opening.cs
 ```
 
 [記録の読み方](../../../../research/intents/I120-opening.md) に各列の包含関係を示した。親と子を二重に数えない。
+
+## 桁幅の比較
+
+[3〜6ビットの開示計画](../../../../research/intents/I121-opening-basis.md) と [個別に固定した登録の検証](../../../../research/intents/I122-new-registration.md)。指定は `six` と `duo` が読む。元の設定は `AKITA_OPENING=3`。後半の幅を広げる `tail5`、`tail6` は重みの登録を維持する。`4`、`5`、`6` は登録も開示も指定した幅で計画する。推論の整数と証人の3ビット桁は全て同じ。カタログを含む指紋は各構成で異なる。
+
+検証専用の追加5構成は `"$here/widths.sh" "$exe"` で確認する。全ファイルの変更試験には先頭に `AKITA_MUTATE=1` を付ける。上の検証用アーカイブから公開する値とモデル定数を再利用する。追加アーカイブには重みを含めていない。
+
+```sh
+mkdir "$tmp/plans"
+(cd "$tmp/plans" && "$exe" widths six >widths.csv 2>widths.log && "$exe" producers six >producers.csv 2>producers.log)
+python3 "$here/widths.py" "$gpu" "$tmp/keys" "$tmp/plans" "$tmp/cases" "$tmp/six-jp" "$tmp/six-en"
+python3 "$here/compare.py" "$gpu" "$tmp/keys" "$tmp/cases" "$tmp/comparison.csv"
+```
+
+計画は固定した版を使い、成立しない幅は標準エラーに記録する。producers.log の rebuilt 行は先頭2列が登録種別と幅、3列目以降は widths.csv と同じ。実行時にはカタログと登録を指紋に照合する。比較用のディレクトリと元の2件は同じファイルシステムに置く。桁はハードリンクで共有し、新しい証明を書いた後に基準の構成ごとにファイルを照合する。ホスト区間は ms で、最後の GPU 時間は開示区間の中に含まれる。

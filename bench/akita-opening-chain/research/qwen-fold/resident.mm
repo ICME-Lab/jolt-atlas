@@ -183,10 +183,10 @@ extern "C" int fold_digits(const uint8_t *code, size_t len, const uint8_t *const
                            uint32_t width, uint32_t terms, uint32_t mode) {
     static id<MTLCommandQueue> queue;
     static id<MTLLibrary> library;
-    static Pipeline pipes[4][3];
+    static Pipeline pipes[6][3];
     @autoreleasepool {
         try {
-            if (mode>3 || shape>3 || (width!=6 && width!=7) || (shape==0 ? (terms!=41 && terms!=42) : terms!=31))
+            if (mode>3 || shape>5 || (shape>=4 && width!=6) || (width!=6 && width!=7) || (shape==0 ? (terms!=41 && terms!=42) : terms!=31))
                 throw runtime_error("invalid digit geometry");
             NSError *error=nil;
             if (!library) {
@@ -200,7 +200,9 @@ extern "C" int fold_digits(const uint8_t *code, size_t len, const uint8_t *const
             }
             NSString *names[][3]={{@"single_one",@"single_tile",@"single_pair"},{@"left_one",@"left_tile",@"left_pair"},
                                   {@"right_one",@"right_tile",@"right_pair"},
-                                  {@"duo_one",@"duo_tile",@"duo_pair"}};
+                                  {@"duo_one",@"duo_tile",@"duo_pair"},
+                                  {@"narrow_one",@"narrow_tile",@"narrow_pair"},
+                                  {@"wide_one",@"wide_tile",@"wide_pair"}};
             for (unsigned k=0; k<3; ++k) {
                 if (!pipes[shape][k]) {
                     auto fun=[library newFunctionWithName:names[shape][k]];
@@ -218,18 +220,20 @@ extern "C" int fold_digits(const uint8_t *code, size_t len, const uint8_t *const
                 if (!input[i] || input[i].contents!=ptr)
                     throw runtime_error("cannot share packed digits");
             }
-            auto off=buffer(width*16*terms);
+            const unsigned blocks=shape>=4 ? 32:16;
+            auto off=buffer(width*blocks*terms);
             memcpy(off.contents,offsets,off.length);
-            auto result=buffer((1u<<20)*sizeof(*out));
+            auto result=buffer(((1u<<24)/blocks)*sizeof(*out));
             bool first=true;
             constexpr unsigned orders[][3]={{0,1,2},{0,2,1},{1,0,2},{2,1,0},{1,2,0},{2,0,1}};
             const char *methods[]={"position","tile","packed"};
             for (int trial=mode==3 ? -1:0;trial<(mode==3 ? 6:1);++trial) {
                 for (unsigned j=0;j<(mode==3?3u:1u);++j) {
                     unsigned m=mode==3 ? orders[max(0,trial)][j]:mode;
-                    unsigned h=shape==0 ? 16:(shape==1 ? 8:(shape==2 ? 2:4));
+                    constexpr unsigned strides[]={16,8,2,4,2,8};
+                    unsigned h=strides[shape];
                     unsigned w=m ? 64:h;
-                    unsigned span=shape==0 ? 16384:8192;
+                    unsigned span=(1u<<24)/blocks/(shape==0 ? 64:128);
                     unsigned threads=w==2?128:256;
                     @autoreleasepool {
                         auto cmd=[queue commandBuffer];

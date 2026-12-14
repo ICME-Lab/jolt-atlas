@@ -19,6 +19,7 @@ type R<T> = Result<T, AkitaError>;
 type Part = SubringCoefficientPackingPartials<F>;
 fn tail(i: usize, groups: usize) -> usize {
     if matches!(groups, columns::TWO | columns::DUO)
+        || (groups == columns::SIX && columns::source_bits() > 3)
         || (matches!(groups, columns::SINGLE | columns::SIX) && i < columns::NW)
     {
         7
@@ -30,6 +31,15 @@ fn tail(i: usize, groups: usize) -> usize {
 // (packing bits, position bits). The last geometry depends on the catalog.
 fn split(i: usize, groups: usize) -> (usize, usize) {
     if columns::compact(groups) {
+        if i >= columns::NW && matches!(groups, columns::SIX | columns::DUO) {
+            match (groups == columns::SIX, i < columns::SIX, columns::source_bits()) {
+                (true, _, 4 | 6) | (false, false, 4) => return (1, 11),
+                (true, _, 5) => return (2, 11),
+                (false, true, 4 | 5) => return (3, 9),
+                (false, false, 5) | (false, _, 6) => return (3, 10),
+                _ => {}
+            }
+        }
         if matches!(groups, columns::SINGLE | columns::SIX) || i < columns::NW {
             return (4, 10);
         }

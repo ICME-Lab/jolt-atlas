@@ -76,20 +76,20 @@ inline int2 unpack_digit(int v) {
     int y=(v+32768)>>16;
     return int2(v-65536*y,y);
 }
-template <uint S, uint H, uint W, uint Threads, typename Word, typename Sum>
+template <uint S, uint H, uint W, uint Threads, typename Word, typename Sum, uint Blocks>
 inline void digit_rows(device const uchar *s0, device const uchar *s1, device const uchar *s2,
                        device const uchar *s3, device const uchar *s4, device const uchar *s5,
                        device const uchar *s6, constant uchar *off, device int2 *dst,
                        uint terms, uint width, uint tile, uint tid, threadgroup Word *plane) {
     device const uchar *src[7] = {s0,s1,s2,s3,s4,s5,s6};
     constexpr uint pitch = W/2, height = Threads/pitch, count = S/height;
-    constexpr uint span = (1u<<20)/S;
+    constexpr uint span = (1u<<24)/(S*Blocks);
     uint pair = tid % pitch, line = tid / pitch;
     uint x = tile*W+2*pair;
     Sum total[count];
     for (uint j=0; j<count; ++j) total[j]=Sum(0);
     for (uint c=0; c<width; ++c) {
-        for (uint b=0; b<16; ++b) {
+        for (uint b=0; b<Blocks; ++b) {
             for (uint j=0; j<count; ++j) {
                 uint i = line+j*height;
                 uint cell = (b*S+i)*span+x;
@@ -101,7 +101,7 @@ inline void digit_rows(device const uchar *s0, device const uchar *s1, device co
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);
             for (uint t=0; t<terms; ++t) {
-                uint base = line+off[(c*16+b)*terms+t];
+                uint base = line+off[(c*Blocks+b)*terms+t];
                 for (uint j=0; j<count; ++j) {
                     uint k = (base+j*height)&(2*S-1);
                     Sum v=Sum(plane[k*pitch+pair]);
@@ -116,7 +116,7 @@ inline void digit_rows(device const uchar *s0, device const uchar *s1, device co
         dst[(((x/H)*S+i)*H + x%H)/2] = unpack_digit(total[j]);
     }
 }
-#define DIGIT(Name, S, H, W, T, Store, Acc) \
+#define DIGIT(Name, S, H, W, T, Store, Acc, Blocks) \
 kernel void Name(device const uchar *a [[buffer(0)]], device const uchar *b [[buffer(1)]], \
                  device const uchar *c [[buffer(2)]], device const uchar *d [[buffer(3)]], \
                  device const uchar *e [[buffer(4)]], device const uchar *f [[buffer(5)]], \
@@ -124,17 +124,23 @@ kernel void Name(device const uchar *a [[buffer(0)]], device const uchar *b [[bu
                  device int2 *dst [[buffer(8)]], constant uint &terms [[buffer(9)]], constant uint &width [[buffer(10)]], \
                  uint tile [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]]) { \
     threadgroup Store plane[S*W]; \
-    digit_rows<S,H,W,T,Store,Acc>(a,b,c,d,e,f,g,off,dst,terms,width,tile,tid,plane); \
+    digit_rows<S,H,W,T,Store,Acc,Blocks>(a,b,c,d,e,f,g,off,dst,terms,width,tile,tid,plane); \
 }
-DIGIT(single_one,64,16,16,256,char2,short2)
-DIGIT(single_tile,64,16,64,256,char2,short2)
-DIGIT(left_one,128,8,8,256,char2,short2)
-DIGIT(left_tile,128,8,64,256,char2,short2)
-DIGIT(right_one,128,2,2,128,char2,short2)
-DIGIT(right_tile,128,2,64,256,char2,short2)
-DIGIT(single_pair,64,16,64,256,int,int)
-DIGIT(left_pair,128,8,64,256,int,int)
-DIGIT(right_pair,128,2,64,256,int,int)
-DIGIT(duo_one,128,4,4,256,char2,short2)
-DIGIT(duo_tile,128,4,64,256,char2,short2)
-DIGIT(duo_pair,128,4,64,256,int,int)
+DIGIT(single_one,64,16,16,256,char2,short2,16)
+DIGIT(single_tile,64,16,64,256,char2,short2,16)
+DIGIT(left_one,128,8,8,256,char2,short2,16)
+DIGIT(left_tile,128,8,64,256,char2,short2,16)
+DIGIT(right_one,128,2,2,128,char2,short2,16)
+DIGIT(right_tile,128,2,64,256,char2,short2,16)
+DIGIT(single_pair,64,16,64,256,int,int,16)
+DIGIT(left_pair,128,8,64,256,int,int,16)
+DIGIT(right_pair,128,2,64,256,int,int,16)
+DIGIT(duo_one,128,4,4,256,char2,short2,16)
+DIGIT(duo_tile,128,4,64,256,char2,short2,16)
+DIGIT(duo_pair,128,4,64,256,int,int,16)
+DIGIT(narrow_one,128,2,2,128,char2,short2,32)
+DIGIT(narrow_tile,128,2,64,256,char2,short2,32)
+DIGIT(narrow_pair,128,2,64,256,int,int,32)
+DIGIT(wide_one,128,8,8,256,char2,short2,32)
+DIGIT(wide_tile,128,8,64,256,char2,short2,32)
+DIGIT(wide_pair,128,8,64,256,int,int,32)

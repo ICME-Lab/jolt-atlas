@@ -208,7 +208,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
     let compact = matches!(kind, Mode::Bundle | Mode::Duo);
     let width = kind.width();
     let (session, pin, catalog_file, nw, anchors) = if kind.paired() {
-        (DUO, DUO_PIN, "bundle.akita", columns::NW, 1)
+        (DUO, columns::pick(true, DUO_PIN)?, "bundle.akita", columns::NW, 1)
     } else if compact {
         (BUNDLE, BUNDLE_PIN, "bundle.akita", columns::NW, 1)
     } else {
@@ -331,6 +331,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
     }
     let mut bits = vec![];
     let mut clients = vec![];
+    let mut clock = columns::Clock::start();
     for (slot, dir) in args[3..].iter().enumerate() {
         let dir = Path::new(dir);
         let mut input = fs::File::open(dir.join("digits.i8"))?;
@@ -365,6 +366,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
             cells,
         });
     }
+    clock.step("both_inputs", 0);
     let shared = rows::Shared::new(compact);
     let reduce = |slot: usize, wire: Wire| -> Result<View> {
         let c = &clients[slot];
@@ -407,6 +409,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
     if x.root != y.root || x.ends[..nw] != y.ends[..nw] {
         return Err("shared weights or root disagree".into());
     }
+    clock.step("both_applications", 0);
     append_peer(nw, &mut x.path, &y.ends);
     append_peer(nw, &mut y.path, &x.ends);
     let evals = statement(nw, width, 0, x.ends, &x.path)?;
@@ -423,8 +426,10 @@ pub(super) fn run(kind: Mode) -> Result<()> {
         handles,
         scheme.schedules(),
     )?;
+    clock.step("claims", 0);
     let pcs = scheme.batched_prove(&setup, sel, &backend, &x.root, BasisMode::Lagrange)?;
     cache.finish()?;
+    clock.step("opening", 0);
     for (slot, (path, red)) in [(x.path, x.red), (y.path, y.red)].into_iter().enumerate() {
         let dir = Path::new(if slot == 0 { "left" } else { "right" });
         fs::create_dir_all(dir)?;
@@ -446,5 +451,6 @@ pub(super) fn run(kind: Mode) -> Result<()> {
         println!("slot {slot} both commitments {} reduction {} branch {} opening {} core {core} bridges {} proof bytes {}",
           bits.len(),red.len(),path.len(),pcs.len(),client.hints.len(),core+client.hints.len());
     }
+    clock.step("write", 0);
     Ok(())
 }

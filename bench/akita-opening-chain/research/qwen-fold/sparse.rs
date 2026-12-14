@@ -241,12 +241,17 @@ pub(super) fn digits<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPl
         (columns::SIX, columns::NW, 1024, 1024) => (0, 16, 6),
         (columns::DUO, columns::NW, 1024, 1024) => (1, 8, 6),
         (columns::DUO, columns::SIX, 512, 2048) => (3, 4, 6),
+        (columns::SIX, columns::NW, 256, 2048) | (columns::DUO, columns::SIX, 256, 2048) => (4, 2, 6),
+        (columns::DUO, columns::NW, 1024, 512) => (5, 8, 6),
+        (columns::SIX, columns::NW, 512, 2048) => (3, 4, 6),
+        (columns::DUO, columns::SIX, 1024, 1024) => (1, 8, 6),
         _ => return Err(bad("unknown digit shape")),
     };
+    let blocks = (1 << 24) / (D * positions);
     if !(3..=16).contains(&log_basis)
         || src.0.len() != width
-        || plan.validate_uniform_batch(src.0.iter().map(|_| 16))? != 16
-        || challenges.len() != width * 16
+        || plan.validate_uniform_batch(src.0.iter().map(|_| blocks))? != blocks
+        || challenges.len() != width * blocks
     {
         return Err(bad("unexpected digit batch"));
     }
@@ -266,10 +271,10 @@ pub(super) fn digits<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPl
         slabs.push(addr);
     }
     let (off, terms) = digit_offsets::<D>(challenges, h)?;
-    let mut out = vec![0i32; 1 << 20];
+    let mut out = vec![0i32; D * positions];
     let code = include_bytes!("sparse.metal");
     // The original Arc<Slab> owners remain live until the synchronous
-    // command completes. All shapes have 2^20 output coefficients.
+    // command completes. 32 blocks halve the output to 2^19.
     let rc = unsafe {
         fold_digits(
             code.as_ptr(),
@@ -289,10 +294,10 @@ pub(super) fn digits<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPl
     state.calls.fetch_add(1, Ordering::Relaxed);
     state
         .seen
-        .fetch_or(if shape >= 2 { 2 } else { 1 }, Ordering::Relaxed);
+        .fetch_or(if first.i == columns::NW { 1 } else { 2 }, Ordering::Relaxed);
     eprintln!(
         "digit Fold shape {shape} basis {log_basis} terms {terms} bound {} coefficients {}",
-        width * 16 * 4 * (31 + 2 * (terms - 31)),
+        width * blocks * 4 * (31 + 2 * (terms - 31)),
         out.len()
     );
     Ok(CpuFoldResponses::sparse(

@@ -67,8 +67,11 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [ゲートの第1ラウンドの整数格子](../research/intents/I118-small-grid.md)と無限遠での係数を検証する。乱数を引いた後と処理を分け、証明と独立検証で照合する。
 - [x] [入力を共有する重み検査](../research/intents/I119-weight-basis.md)の成立条件と限界を確かめる。既存の2次式を使う対照と比べ、Akita で必要な値、証明と独立検証を照合する。
 - [x] [Akita 開示の各段](../research/intents/I120-opening.md)を実際の重みと桁で集計し、元の LLM の構造を利用できる費用と区別する。
-- [ ] [アプリケーションと開示の桁幅を分ける](../research/intents/I121-opening-basis.md)条件を検証する。同じ重みと証人で公式の計画が許す形状と実費を比較する。
-- [ ] [新しい登録と開示](../research/intents/I122-new-registration.md)で生じる配置の変更を検証する。証明生成、単独の検証、共同の両側の検証と測定で比較する。
+- [x] [アプリケーションと開示の桁幅を分ける](../research/intents/I121-opening-basis.md)条件を検証する。同じ重みと証人で公式の計画が許す形状と実費を比較する。
+- [x] [新しい登録と開示](../research/intents/I122-new-registration.md)で生じる配置の変更を検証する。証明生成、単独の検証、共同の両側の検証と測定で比較する。
+
+- [x] [位置の重みとゲートの分割](../research/intents/I123-panels.md)が全体の等式を保つ条件、境界をまたぐ相殺の反例と表の必要数を示す。
+- [ ] [長い因果列](../research/intents/I124-prefill.md)で位置と重みの共有を保ち、実モデルの全層と複数出力を独立に検証する。実測とサイズからの推定を分ける。
 
 ### Testing Strategy
 

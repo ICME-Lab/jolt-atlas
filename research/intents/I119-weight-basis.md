@@ -46,3 +46,16 @@ M3 Pro で [I118](I118-small-grid.md) のゲートと [I117](I117-low-projection
 [各区間](../../bench/akita-opening-chain/results/qwen3-fold/basis-phases.csv)と
 [各ラウンド](../../bench/akita-opening-chain/results/qwen3-fold/basis-rounds.csv)と
 [検証者の計測](../../bench/akita-opening-chain/results/qwen3-fold/basis-verifier.csv)を保存した。単独と共同の14ラウンド全9点と608個の復元値を対照に照合した。4個の検証用パケットは元の検証器で受理され、36回の計測でも証明はバイト単位で元と一致した。
+
+## 同一実行ファイルでの対照
+
+[開示の詳細記録を外した比較](../../bench/akita-opening-chain/results/qwen3-fold/width-times.csv)の application。重みの常駐、短いシフト加算、桁のペア、深さ7、3ビットの開示は全て同じ。実行順を替え、4回ずつ日本語、英語の順に処理した。合計32件で証明の全バイトが元と一致した。
+
+|方式|登録後の日本語 ms|英語 ms|ピーク B|
+|---|---:|---:|---:|
+|initial、I116 の6枚|6634.346|6542.291|1,579,357,056|
+|stock、D と H を GPU で処理|1659.955|1544.834|1,603,818,560|
+|quadratic、さらに重みを3係数で評価|1558.965|1467.897|1,602,745,216|
+|shared、さらに入力を共有|1552.170|1448.071|1,606,554,496|
+
+各列は中央値。全ての改善を合わせて4.27倍と4.52倍になり、ピークの中央値は1.72%増えた。主な効果は D と H の処理から得た。重みの入力共有を追加した区間の小さな差だけから普遍的な加速を結論しない。計測条件は [I122](I122-new-registration.md) と同じ。

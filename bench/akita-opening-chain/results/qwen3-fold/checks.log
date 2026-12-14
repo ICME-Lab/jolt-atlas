@@ -433,3 +433,7 @@ shared selectors 114 roles, JP 497 edges, EN 489, 14 rounds at 9 points and all 
 shared 4 byte-identical single and joint packets accepted by previous portable verifier, 36 instrumented proofs matched
 isolated verification with eight files and no model weights, 24 accepted cases
 official Akita host spans for two single openings and one joint opening, all four sides verified
+six policies, two single and one joint opening each, native sparse responses and aligned partials matched
+24 portable single and joint packets accepted, 120 mismatched policies rejected at registration
+108 measured openings for six policies, 32 measured single proofs for application variants, all match same-policy reference bytes
+I122 replay of all width/mode combinations with AKITA_MUTATE=1 passed 20 suites and rejected 3430 changed statements or packets.

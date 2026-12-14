@@ -10,8 +10,8 @@ def high (x : ℤ) := (x+32768)/65536
 def low (x : ℤ) := x - 65536*high x
 
 /--
-id: F624
-from: [I141]
+id: F0624
+from: [I0141]
 
 A signed 24-bit activation has a centered low word and a high part in the closed interval from minus to plus 128.
 -/
@@ -23,8 +23,8 @@ theorem split (x : ℤ) (h : -8388608 ≤ x ∧ x < 8388608) :
   omega
 
 /--
-id: F625
-from: [I141, F624]
+id: F0625
+from: [I0141, F0624]
 
 The high part can reach both endpoints, which precludes storing every high part in a signed byte.
 -/
@@ -32,8 +32,8 @@ theorem edge :
     high 8388607 = 128 ∧ high (-8388608) = -128 ∧ low 8388607 = -1 := by decide
 
 /--
-id: F626
-from: [I141, F624]
+id: F0626
+from: [I0141, F0624]
 
 Adding 128 to the correction and storing it together with the within-matrix index fits in thirty bits and is injectively decodable.
 -/
@@ -46,8 +46,8 @@ theorem address (i : ℕ) (x : ℤ) (hi : i < 2097152)
   omega
 
 /--
-id: F627
-from: [I141, F479, F624]
+id: F0627
+from: [I0141, F0479, F0624]
 
 Every partial product sum of a centered low word with one unsigned challenge limb fits in a signed 64-bit lane.
 -/
@@ -66,8 +66,8 @@ theorem lane (s : Finset I) (n : s.card ≤ 1024) (x r : I → ℤ)
     _ ≤ _ := by rw [sum_const,nsmul_eq_mul]; omega
 
 /--
-id: F628
-from: [I141, F627]
+id: F0628
+from: [I0141, F0627]
 
 Two signed lane sums may be recombined in a signed 128-bit word before reducing modulo the field.
 -/
@@ -80,8 +80,8 @@ theorem recombine (a b : ℤ) (ha : |a| ≤ 144115188042301440)
   omega
 
 /--
-id: F629
-from: [I141, F624]
+id: F0629
+from: [I0141, F0624]
 
 The original dot product is the pair of low limb sums and a sparse sum over just the high corrections.
 -/
@@ -101,8 +101,8 @@ theorem project (s : Finset I) (x r : I → ℤ) :
     ring
 
 /--
-id: F630
-from: [I141, F624]
+id: F0630
+from: [I0141, F0624]
 
 High corrections may be applied after reduction against the actual extension-field coefficients.
 -/
@@ -121,8 +121,8 @@ theorem field {F : Type*} [Field F] (s : Finset I) (x : I → ℤ) (r : I → F)
     simp
 
 /--
-id: F631
-from: [I141]
+id: F0631
+from: [I0141]
 
 The strict switch to dense signed words controls payload independently of the data distribution.
 -/
@@ -130,8 +130,8 @@ theorem bytes (n t : ℕ) :
     2*n+4*t < 4*n ↔ 2*t < n := by omega
 
 /--
-id: F632
-from: [I141]
+id: F0632
+from: [I0141]
 
 Counts at 1024 positions for causal QK and the dense low words of the two retention choices.
 -/

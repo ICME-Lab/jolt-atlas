@@ -11,8 +11,8 @@ open Finset
 def body (n z u : ℕ) := z + n*u
 
 /--
-id: F356
-from: [I111, I077]
+id: F0356
+from: [I0111, I0077]
 
 Combining two batches with fixed parameters removes one response.
 -/
@@ -22,8 +22,8 @@ theorem merged (m n z u : ℕ) :
   omega
 
 /--
-id: F357
-from: [I111, F356]
+id: F0357
+from: [I0111, F0356]
 
 New parameters can also change both terms in the cost.
 -/
@@ -32,8 +32,8 @@ theorem repriced (m z z' u u' : ℕ) :
   simp [body,Nat.mul_add]
 
 /--
-id: F358
-from: [I111, F356]
+id: F0358
+from: [I0111, F0356]
 
 Doubling positions and halving blocks at fixed digit widths.
 -/
@@ -41,8 +41,8 @@ theorem double (z u : ℕ) :
     2*z + u ≤ z + 2*u ↔ z ≤ u := by omega
 
 /--
-id: F359
-from: [I111, F358]
+id: F0359
+from: [I0111, F0358]
 
 If the two terms are within a factor of two, scaling either axis\nby any integer factor of at least two cannot improve this model.
 -/
@@ -67,8 +67,8 @@ def pack (i : ℕ) := if i < 448 then 15*(i/16)+i%16 else i-28
 def unpack (t : ℕ) := if t < 420 then 16*(t/15)+t%15 else t+28
 
 /--
-id: F360
-from: [I111, F294]
+id: F0360
+from: [I0111, F0294]
 
 Every real tile in the padded proof has a unique compact position.
 -/
@@ -78,8 +78,8 @@ theorem into (i : ℕ) (hi : realTile i) : pack i < 569 ∧ unpack (pack i) = i 
   split_ifs <;> omega
 
 /--
-id: F361
-from: [I111, F360]
+id: F0361
+from: [I0111, F0360]
 
 All positions of the compact prefix are covered.
 -/
@@ -89,8 +89,8 @@ theorem back (t : ℕ) (ht : t < 569) :
   split_ifs <;> omega
 
 /--
-id: F362
-from: [I111, F360]
+id: F0362
+from: [I0111, F0360]
 
 All three provisional down projections of each layer are retained.
 -/
@@ -100,8 +100,8 @@ theorem down (l j : ℕ) (hl : l < 28) (hj : j < 3) :
   split_ifs <;> omega
 
 /--
-id: F363
-from: [I111, F360]
+id: F0363
+from: [I0111, F0360]
 
 The last vocabulary tile has only 384 live rows.
 -/
@@ -114,8 +114,8 @@ theorem embedding (id : ℕ) (h : id < 151936) :
 variable {A : Type*} [CommRing A]
 
 /--
-id: F364
-from: [I111, F360, F361]
+id: F0364
+from: [I0111, F0360, F0361]
 
 After the tenth column round, the padded inner product and the\ncompact one agree when unused tiles have weight zero.
 -/
@@ -141,8 +141,8 @@ theorem reindex (w a : ℕ → A) (h : ∀ i < 608, ¬ realTile i → w i = 0) :
     rw [(into i (mem_filter.mp hi).2).2]
 
 /--
-id: F365
-from: [I111, F364]
+id: F0365
+from: [I0111, F0364]
 
 Give the seven unused tile slots in the last polynomial zero weight.
 -/
@@ -157,8 +157,8 @@ theorem extend (f : ℕ → A) (h : ∀ t, 569 ≤ t → t < 576 → f t = 0) :
 def offset (t r c : ℕ) := (t/2)*2097152 + 2048*r + 1024*(t%2) + c
 
 /--
-id: F366
-from: [I111, F363]
+id: F0366
+from: [I0111, F0363]
 
 Within the physical prefix, the row, column and compact tile\ncan all be recovered from the interleaved address.
 -/
@@ -178,8 +178,8 @@ theorem address (t r c : ℕ) (ht : t < 569) (hr : r < 1024) (hc : c < 1024)
   omega
 
 /--
-id: F367
-from: [I111, F288, F290]
+id: F0367
+from: [I0111, F0288, F0290]
 
 Keep each tail coordinate. Contracting rows then columns gives\nthe same value as contracting inside the A ring first.
 -/
@@ -191,8 +191,8 @@ theorem retained {R C : Type*} [Fintype R] [Fintype C]
   exact sum_congr rfl fun _ _ => sum_congr rfl fun _ _ => by ring
 
 /--
-id: F368
-from: [I111, F292]
+id: F0368
+from: [I0111, F0292]
 
 A sum of two values alone does not bind their order.
 -/
@@ -201,8 +201,8 @@ theorem ordered (x y : A) (h : x ≠ y) :
   simp [add_comm,h]
 
 /--
-id: F369
-from: [I111, F293, F365, F366]
+id: F0369
+from: [I0111, F0293, F0365, F0366]
 
 Counts for the chosen catalog, independent of its security validation.
 -/

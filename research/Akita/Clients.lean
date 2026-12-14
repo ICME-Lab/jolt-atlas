@@ -14,8 +14,8 @@ def order (right : Bool) (own peer : D) : D × D :=
   if right then (peer,own) else (own,peer)
 
 /--
-id: F299
-from: [I017, I106]
+id: F0299
+from: [I0017, I0106]
 
 Both views supply the same ordered pair. The owner's slot
 always contains the locally computed object, regardless of its peer.
@@ -32,8 +32,8 @@ def chain (h : T × D × D → T) (init : T) : List (D × D) → T
   | v::vs => h (chain h init vs,v)
 
 /--
-id: F300
-from: [I106, F299]
+id: F0300
+from: [I0106, F0299]
 
 A different sequence with the same number of steps and final
 root gives a concrete collision in the compression map. This
@@ -56,8 +56,8 @@ theorem clash (h : T × D × D → T) (init : T) (x y : List (D × D))
 
 omit [Field F] in
 /--
-id: F301
-from: [I106, F289, F299]
+id: F0301
+from: [I0106, F0289, F0299]
 
 Both clients reconstruct the same root claims without
 transmitting the other client's first fourteen coordinates.
@@ -74,16 +74,16 @@ theorem restore (r u s t : List F) (w : List F) (x y : List F)
   simp [order,ulen,rlen,cut]
 
 /--
-id: F302
-from: [I106, F175]
+id: F0302
+from: [I0106, F0175]
 
 The shortcut of checking only the sum of local errors is invalid.
 -/
 theorem cancellation : (1:F) + (-1) = 0 ∧ (1:F) ≠ 0 := by simp
 
 /--
-id: F303
-from: [I106, F178]
+id: F0303
+from: [I0106, F0178]
 
 Knowing the next challenge before sending the polynomial
 permits an arbitrary false difference at the sum. A quadratic is
@@ -102,8 +102,8 @@ theorem early (r δ : F) :
 variable {n d : ℕ} [Fintype F] [DecidableEq F]
 
 /--
-id: F304
-from: [I106, F178]
+id: F0304
+from: [I0106, F0178]
 
 A union bound for different adaptive trees driven by the very
 same random tape. No independence of their error events is needed.
@@ -119,8 +119,8 @@ theorem either (a b : Play F d n) :
   exact (Nat.add_le_add (adaptive a) (adaptive b)).trans (le_of_eq (by ring))
 
 /--
-id: F305
-from: [I106, F258, F304]
+id: F0305
+from: [I0106, F0258, F0304]
 
 With the stated per-request assumptions the elementary bound
 for any false acceptance is under 2^-119, but does not give 2^-120.
@@ -130,8 +130,8 @@ theorem bound :
     e < 1/2^120 ∧ 1/2^120 < 2*e ∧ 2*e < 1/2^119 := by norm_num
 
 /--
-id: F306
-from: [I106, F293, F301]
+id: F0306
+from: [I0106, F0293, F0301]
 
 Native precommitted groups, transient coordinates, opening
 payload beyond the local packet, and the two first successors.

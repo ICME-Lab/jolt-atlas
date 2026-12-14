@@ -13,8 +13,8 @@ variable {I J K : Type*} [Fintype I] [Fintype J] [Fintype K]
 def mix (t a b : A) := a+(b-a)*t
 
 /--
-id: F202
-from: [I088, F180]
+id: F0202
+from: [I0088, F0180]
 
 The remaining ordered sum is determined by its two endpoint
 values and a single product of differences.
@@ -26,8 +26,8 @@ theorem quadratic (t x y a b : A) :
   ring
 
 /--
-id: F203
-from: [I068, I088]
+id: F0203
+from: [I0068, I0088]
 
 Reflecting an entire word, including every signed cell, commutes
 with any affine fold. A single-cell sign change need not commute.
@@ -38,8 +38,8 @@ theorem reflect (t x y : A) :
   ring
 
 /--
-id: F204
-from: [I088, F166, F203]
+id: F0204
+from: [I0088, F0166, F0203]
 
 A range calculation may forget which of the two reflected words
 occurred. This is valid at non-Boolean challenge points too.
@@ -50,8 +50,8 @@ theorem reflect_test (x : A) :
   simp only [Octal.test,h]
 
 /--
-id: F205
-from: [I088, F204]
+id: F0205
+from: [I0088, F0204]
 
 The quotient by reflection does not suffice for a signed read.
 Folding the two range images before evaluating the image also fails.
@@ -63,8 +63,8 @@ theorem premature_image :
   norm_num [mix]
 
 /--
-id: F206
-from: [I088, F069, F204]
+id: F0206
+from: [I0088, F0069, F0204]
 
 A whole class may use either reflected representative without
 any assumption on injectivity of the challenge-dependent fold.
@@ -81,8 +81,8 @@ theorem histogram [DecidableEq K] (key : I → K) (w x : I → A) (rep : K → A
   · rw [e,reflect_test]
 
 /--
-id: F207
-from: [I088, F206]
+id: F0207
+from: [I0088, F0206]
 
 First-round pair weights are marginals of the four-cell weights.
 The high bit of the two-bit prefix uses the original selector, not a
@@ -100,8 +100,8 @@ def matrix (d l : I → J → A) (q : I → A) (a b : J) : A :=
   ∑ i, d i a * (l i b + q i * d i b)
 
 /--
-id: F208
-from: [I088, F180]
+id: F0208
+from: [I0088, F0180]
 
 For every fold vector, the same signed matrix supplies the entire
 linear read and the penalty term. q may vary between words.
@@ -119,8 +119,8 @@ theorem signed (d l : I → J → A) (q : I → A) (v : J → A) :
 
 omit [Fintype J] in
 /--
-id: F209
-from: [I088, F208]
+id: F0209
+from: [I0088, F0208]
 
 Rank-one column reads, offsets and sparse winner reads leave
 four short sums and a weighted Gram matrix when J has four elements.
@@ -135,8 +135,8 @@ theorem decompose (d extra : I → J → A) (u z q : I → A) (a : J → A) (j k
   ring
 
 /--
-id: F210
-from: [I088, F206, F207, F208]
+id: F0210
+from: [I0088, F0206, F0207, F0208]
 
 Through degree nine, count evaluations of the eight-root polynomial
 alone. This excludes histogram building and all other protocol costs.

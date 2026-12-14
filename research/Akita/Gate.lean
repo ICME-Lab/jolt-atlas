@@ -35,8 +35,8 @@ def shortAct (s c a : ℤ) := (1-s)*(lower c%16 + a) - defect (lower c)
 
 set_option maxHeartbeats 1200000 in
 /--
-id: F217
-from: [I092, F166]
+id: F0217
+from: [I0092, F0166]
 
 The eight inner intervals use two octal pairs as complementary distances.
 The two outer intervals overlap, but every decoding stays inside the
@@ -49,8 +49,8 @@ theorem intervals (s c a b : ℤ) (h : ok s c a b) :
   interval_cases c <;> norm_num [span,mag,lower,defect] at sum ⊢ <;> split_ifs <;> omega
 
 /--
-id: F218
-from: [I092, I093, F217]
+id: F0218
+from: [I0092, I0093, F0217]
 
 Both projections of the same seven cells have their intended integer
 meaning. Only the short activation is needed for the carry check.
@@ -102,8 +102,8 @@ private theorem cover (s x : ℤ) (hs : s = 0 ∨ s = 1) (lo : 0 ≤ x) (hi : x 
   · exact ⟨9,(x-4096-s)%64,(x-4096-s)/64,by norm_num [ok,mag,lower]; omega⟩
 
 /--
-id: F219
-from: [I092, F217]
+id: F0219
+from: [I0092, F0217]
 
 Coverage is over every signed 14-bit gate, without sampling.
 -/
@@ -116,8 +116,8 @@ theorem coverage (g : ℤ) (h : -8192 ≤ g ∧ g < 8192) :
     exact ⟨1,c,a,b,v,by unfold decoded; rw [e]; ring⟩
 
 /--
-id: F220
-from: [I092, F166, F219]
+id: F0220
+from: [I0092, F0166, F0219]
 
 A sign, a five-way key, a branch bit and four ordinary octal digits
 suffice. All seven are stored after subtracting four.
@@ -132,8 +132,8 @@ theorem cells (s c a b : ℤ) (h : ok s c a b) :
   refine ⟨by omega,by omega,by omega,by omega,by omega,?_,?_⟩ <;> intros <;> omega
 
 /--
-id: F221
-from: [I093, F058]
+id: F0221
+from: [I0093, F0058]
 
 A field equality on a three-cell carry is an integer equality.
 The other two cells store the centered low four bits.
@@ -148,8 +148,8 @@ theorem lift (a u z t : ℤ) (ha : -4 ≤ a ∧ a ≤ 78) (hu : 0 ≤ u ∧ u < 
     omega
 
 /--
-id: F222
-from: [I093, F218]
+id: F0222
+from: [I0093, F0218]
 
 The low activation and carry bounds are sufficient for every legal
 encoding and every signed 20-bit up value.
@@ -165,8 +165,8 @@ theorem carryFits (s c a b u : ℤ) (h : ok s c a b) (hu : 0 ≤ u ∧ u < 64) :
   omega
 
 /--
-id: F223
-from: [I093, F221]
+id: F0223
+from: [I0093, F0221]
 
 Small congruences ensure that division means actual integer rounding.
 This is the only use of the three-cell carry.
@@ -181,8 +181,8 @@ theorem rounding (A a U u z t : ℤ) (ha : 16 ∣ A-a) (hu : 16 ∣ U-u)
   omega
 
 /--
-id: F224
-from: [I093, F218, F223]
+id: F0224
+from: [I0093, F0218, F0223]
 
 The activation times any signed 20-bit operand automatically meets
 the signed 30-bit bound after the Q4 division.
@@ -198,8 +198,8 @@ theorem autoBound (g u : ℤ) (hg : -8192 ≤ g ∧ g < 8192)
   omega
 
 /--
-id: F225
-from: [I087, I093]
+id: F0225
+from: [I0087, I0093]
 
 A claimed remainder in range is not sufficient by itself. A field
 solution can represent a noninteger quotient even at a zero product.

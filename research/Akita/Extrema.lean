@@ -7,8 +7,8 @@ namespace Akita.Extrema
 def mask := (0x249249:ℕ)
 
 /--
-id: F583
-from: [I136]
+id: F0583
+from: [I0136]
 
 The low bits of a complemented horizontal OR mark exactly the lanes with digit minus four.
 -/
@@ -29,8 +29,8 @@ theorem zeroLane (x : ℕ) (i : Fin 8) :
   rw [Nat.add_comm 1, Nat.add_comm 2]
 
 /--
-id: F584
-from: [I136]
+id: F0584
+from: [I0136]
 
 The low bits of a horizontal AND mark exactly the lanes with digit three.
 -/
@@ -52,8 +52,8 @@ theorem topLane (x : ℕ) (i : Fin 8) :
 def unpack (x : ℕ) : ℤ := (x % 8 : ℕ) - (4 : ℤ)
 
 /--
-id: F585
-from: [I136]
+id: F0585
+from: [I0136]
 
 Every physical three-bit word decodes within the same interval regardless of its neighbors.
 -/
@@ -64,8 +64,8 @@ theorem short (x : ℕ) :
   omega
 
 /--
-id: F586
-from: [I136, F583, F584, F585]
+id: F0586
+from: [I0136, F0583, F0584, F0585]
 
 After both extremes are observed a surjective reindexing cannot alter the exact reach.
 -/
@@ -86,8 +86,8 @@ theorem exactReach {I J : Type*} (a : I → ℕ) (π : J → I) (onto : Function
     omega
 
 /--
-id: F587
-from: [I136, F585]
+id: F0587
+from: [I0136, F0585]
 
 Seeing just the lower endpoint is insufficient to determine the upper reach.
 -/
@@ -97,8 +97,8 @@ theorem noUpper :
   exact ⟨fun _ => 0,fun j => if j then 7 else 0, by decide⟩
 
 /--
-id: F588
-from: [I136]
+id: F0588
+from: [I0136]
 
 The first ordinary low gate digit is offset by three planes and the probe counts are in three-byte words.
 -/

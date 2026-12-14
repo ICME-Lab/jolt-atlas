@@ -18,8 +18,8 @@ noncomputable def mixed (d : F) (e : Row n → F) : MvPolynomial (Fin (n+1)) F :
   C d + X 0 * ∑ i, C (e i) * ∏ k : Fin n, if i k then X k.succ else 1 - X k.succ
 
 /--
-id: F114
-from: [I069, I070, F113]
+id: F0114
+from: [I0069, I0070, F0113]
 
 A constant range violation can cancel a false read for every row point
 if the additional scalar is omitted.
@@ -34,8 +34,8 @@ theorem cancellation (a : F) (r : Fin n → F) :
   rw [← mul_sum, h, mul_one, neg_add_cancel]
 
 /--
-id: F115
-from: [I070, F112]
+id: F0115
+from: [I0070, F0112]
 
 The mixed polynomial evaluates to the actual scalar identity.
 -/
@@ -44,8 +44,8 @@ theorem evaluate (d : F) (e : Row n → F) (r : Fin (n+1) → F) :
   simp [mixed, eqWeight, map_prod, apply_ite (eval r)]
 
 /--
-id: F171
-from: [I070, I081, F115]
+id: F0171
+from: [I0070, I0081, F0115]
 
 At a Boolean evaluation point exactly the indicated row remains.
 -/
@@ -61,8 +61,8 @@ theorem corner (i j : Row n) :
     cases hi : i k <;> cases hj : j k <;> simp [hi,hj] at hk ⊢
 
 /--
-id: F116
-from: [I070, F114, F115]
+id: F0116
+from: [I0070, F0114, F0115]
 
 Any wrong row or wrong scalar gives a nonzero polynomial.
 -/
@@ -82,8 +82,8 @@ theorem nonzero (d : F) (e : Row n → F) (bad : d ≠ 0 ∨ ∃ i, e i ≠ 0) :
     exact hj (by simpa using h.symm)
 
 /--
-id: F117
-from: [I070, F115]
+id: F0117
+from: [I0070, F0115]
 
 A dimension-n equality selector and one fresh scalar cost degree n+1.
 -/
@@ -107,8 +107,8 @@ theorem degree (d : F) (e : Row n → F) : (mixed d e).totalDegree ≤ n+1 := by
     _ = n := by simp
 
 /--
-id: F118
-from: [I070, F116, F117]
+id: F0118
+from: [I0070, F0116, F0117]
 
 An exact bound on the fraction of mixed scalar tests that miss a fixed error.
 -/

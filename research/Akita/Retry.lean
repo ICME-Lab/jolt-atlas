@@ -9,8 +9,8 @@ variable {R X I J C : Type*} [Ring R] [AddCommGroup X] [Module R X]
   [Fintype I] [DecidableEq I] [Fintype J] [DecidableEq J] [Fintype C]
 
 /--
-id: F043
-from: [I040, F010]
+id: F0043
+from: [I0040, F0010]
 
 A selector can adapt to the list. Remembering its chosen index in
 the counting injection costs a factor equal to the number of attempts.
@@ -50,8 +50,8 @@ theorem retry_count (a : C → R) (units : ∀ u v, u ≠ v → IsUnit (a u - a 
   simpa only [card_prod, card_coe] using card_le_of_injective pack inj
 
 /--
-id: F044
-from: [I040, F011, F043]
+id: F0044
+from: [I0040, F0011, F0043]
 
 If every source can be answered correctly with probability strictly
 above (1 + attempts/q)/2, retained state determines the represented source.

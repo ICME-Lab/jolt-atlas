@@ -9,8 +9,8 @@ open Function Fintype
 variable {K C : Type*} [Fintype K] [DecidableEq K] [Fintype C]
 
 /--
-id: F040
-from: [I049, F034, F035]
+id: F0040
+from: [I0049, F0034, F0035]
 
 Above density 1/q every slot has some pair of neighboring branches.
 The pairs need not have a common center.
@@ -37,8 +37,8 @@ variable {R X V W : Type*} [Ring R] [AddCommGroup X] [Module R X]
   [AddCommGroup V] [Module R V] [AddCommGroup W] [Module R W]
 
 /--
-id: F041
-from: [I049, F036, F040]
+id: F0041
+from: [I0049, F0036, F0040]
 
 Simultaneously extract fixed inner images and point-dependent
 partials. The latter are fixed only within this particular fiber.
@@ -64,8 +64,8 @@ theorem extract_dense (a : C → R) (units : ∀ j k, j ≠ k → IsUnit (a j - 
   exact Classical.axiomOfChoice one
 
 /--
-id: F042
-from: [I049, F038, F039, F041]
+id: F0042
+from: [I0049, F0038, F0039, F0041]
 
 For joint source blocks take H to be the product of inner maps
 and L the projected cross-relation. The left alternative solves every

@@ -436,10 +436,10 @@ official Akita host spans for two single openings and one joint opening, all fou
 six policies, two single and one joint opening each, native sparse responses and aligned partials matched
 24 portable single and joint packets accepted, 120 mismatched policies rejected at registration
 108 measured openings for six policies, 32 measured single proofs for application variants, all match same-policy reference bytes
-I122 replay of all width/mode combinations with AKITA_MUTATE=1 passed 20 suites and rejected 3430 changed statements or packets.
-I124 compared 54, 216, 1024 positions to cached decoding, matched both Akita response vectors and every aligned partial, and reproduced all three packets byte for byte.
+I0122 replay of all width/mode combinations with AKITA_MUTATE=1 passed 20 suites and rejected 3430 changed statements or packets.
+I0124 compared 54, 216, 1024 positions to cached decoding, matched both Akita response vectors and every aligned partial, and reproduced all three packets byte for byte.
 Independent portable replay verified all 3, including 24 file digests, with two column swaps and two point changes rejected per case.
 54-position schedule accepted both original shorter cases with byte-identical hints and weight anchor, including unused panels.
 54-position verifier rejected 194 mutations. The fresh control matched, then the prover rejected changes to two low digits, a sign, a top pair and both kinds of unused space.
-I125 attention counts instrumentation preserved all three packed inputs and hints byte for byte.
-I125 all 27 stock, host and Metal attention proofs matched all four original packet files. All 27 public-only verification processes passed. Forced 64-bit and dynamic checks matched all 28 layers. Linked device and host tests passed for extreme and tied values.
+I0125 attention counts instrumentation preserved all three packed inputs and hints byte for byte.
+I0125 all 27 stock, host and Metal attention proofs matched all four original packet files. All 27 public-only verification processes passed. Forced 64-bit and dynamic checks matched all 28 layers. Linked device and host tests passed for extreme and tied values.

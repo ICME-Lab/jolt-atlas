@@ -11,8 +11,8 @@ open Finset ExactAttention RoundTie
 def rem (d u : ℤ) := d - 1048576*u
 
 /--
-id: F645
-from: [I144]
+id: F0645
+from: [I0144]
 
 A nonnegative quotient and a twenty-bit remainder give both the ordering and the exact bin.
 -/
@@ -23,8 +23,8 @@ theorem divRem (d u : ℤ) :
   omega
 
 /--
-id: F646
-from: [I144, F325, F645]
+id: F0646
+from: [I0144, F0325, F0645]
 
 A bounded directed score difference cannot be congruent to another admitted quotient and remainder.
 -/
@@ -37,8 +37,8 @@ theorem liftGap (d u r : ℤ) (hd : |d| ≤ 2^54) (hu : 0 ≤ u ∧ u < 2^35)
   omega
 
 /--
-id: F647
-from: [I144, F477, F645]
+id: F0647
+from: [I0144, F0477, F0645]
 
 An actual reference key and a valid decomposition for every causal pair force an attained maximum, all table addresses and a positive denominator.
 -/
@@ -61,8 +61,8 @@ def lo (n z v : ℤ) := 2*n+z-2*z*v
 def hi (n z v : ℤ) := 2*z-1-lo n z v
 
 /--
-id: F648
-from: [I144]
+id: F0648
+from: [I0144]
 
 Two short virtual integers characterize the required quotient including negative half-integer ties.
 -/
@@ -78,8 +78,8 @@ theorem rounding (n z v t : ℤ) (hz : 0 < z ∧ z ≤ 127*t) :
   omega
 
 /--
-id: F649
-from: [I144, F481, F648]
+id: F0649
+from: [I0144, F0481, F0648]
 
 For at most 131072 positions the bounded rounding constraints lift from the prime field under the stated numerator and output bounds.
 -/
@@ -106,8 +106,8 @@ theorem roundedLift (n z v t a b : ℤ)
   exact ⟨ha.1,ha.2,hb⟩
 
 /--
-id: F650
-from: [I144, F648]
+id: F0650
+from: [I0144, F0648]
 
 A negative half tie uses the lower endpoint. Testing only the upper slack can accept an incorrect output.
 -/
@@ -118,8 +118,8 @@ section contraction
 variable {T S C F : Type*} [Field F] [Fintype T] [Fintype S] [Fintype C]
 
 /--
-id: F651
-from: [I144, F328]
+id: F0651
+from: [I0144, F0328]
 
 A masked gap with product weights reduces to prefix sums of the weighted keys and a weighted sum of row maxima.
 -/
@@ -136,8 +136,8 @@ theorem gap (mask : T → S → F) (a : T → F) (b : S → F)
     exact sum_congr rfl fun _ _ => sum_congr rfl fun _ _ => by ring
 
 /--
-id: F652
-from: [I144, F648]
+id: F0652
+from: [I0144, F0648]
 
 A linear combination of denominator and centered numerator checks only needs one channel projection each of values and outputs.
 -/
@@ -158,8 +158,8 @@ theorem values (w : T → S → F) (v : S → C → F) (y : T → C → F)
       exact sum_congr rfl fun _ _ => sum_congr rfl fun _ _ => by ring
 
 /--
-id: F653
-from: [I144, F633, F652]
+id: F0653
+from: [I0144, F0633, F0652]
 
 Collecting the projected weights by lookup index preserves the scalar claim.
 -/
@@ -171,8 +171,8 @@ theorem histogram {U : Type*} [Fintype U] [DecidableEq U]
 end contraction
 
 /--
-id: F654
-from: [I143, I144]
+id: F0654
+from: [I0143, I0144]
 
 Per-position transport and the two causal arithmetic counts for this fixed shape.
 -/

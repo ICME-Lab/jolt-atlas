@@ -4,7 +4,7 @@ import Akita.RoundTie
 
 /-! Conditions for replacing an already rounded Q,K pair of public
 bridges by its causal score differences. The private Q,K computations
-and their authentication are separate obligations. See I109. -/
+and their authentication are separate obligations. See I0109. -/
 
 namespace Akita.ScoreBridge
 open Finset
@@ -19,8 +19,8 @@ def rounded (s : ℕ → ℤ) (peak : ℤ) (lut v : ℕ → ℤ) (t : ℕ) :=
   (2 * (∑ j ∈ range t, w j * v j) + d) / (2*d)
 
 /--
-id: F323
-from: [I082, I109, F186]
+id: F0323
+from: [I0082, I0109, F0186]
 
 A single shift after RoPE preserves a maximizing index and every
 integer lookup address. Both sums use only the causal prefix. -/
@@ -36,8 +36,8 @@ theorem shift (s : ℕ → ℤ) (h t : ℕ) (z : ℤ) (lut v : ℕ → ℤ)
     by simp only [rounded,eq]⟩
 
 /--
-id: F324
-from: [I109, F160, F323]
+id: F0324
+from: [I0109, F0160, F0323]
 
 Shifting after a coordinate-wise rounding is essential. Shifting
 before the rotation and then rounding can change a score difference. -/
@@ -47,8 +47,8 @@ theorem early :
     code (2^20) 0 ≠ code 0 0 := by decide
 
 /--
-id: F325
-from: [I078, I109, F159]
+id: F0325
+from: [I0078, I0109, F0159]
 
 For 128 signed 24-bit coordinates on each side, a directed
 difference fits exactly in seven bytes. The lower endpoint -2^23
@@ -67,8 +67,8 @@ theorem fit (q k b : Fin 128 → ℤ)
     _ < 2^54 := by norm_num
 
 /--
-id: F326
-from: [I098, I109, F281, F325]
+id: F0326
+from: [I0098, I0109, F0281, F0325]
 
 Counting only the disclosed numbers, before any proof overhead.
 7 bytes per difference, 16 heads, and no number for the first key. -/
@@ -87,8 +87,8 @@ variable {I J D R : Type*} [Fintype I] [Fintype J] [Fintype D] [CommRing R]
 def dot (x y : D → R) := ∑ d, x d * y d
 
 /--
-id: F327
-from: [I082, I109, F323]
+id: F0327
+from: [I0082, I0109, F0323]
 
 Only the first valid key is needed as reference, with no division. -/
 theorem relative (q k b : D → R) :
@@ -99,8 +99,8 @@ def scan (mask : I → J → R) (b : J → R) (k : J → D → R) (o : J) (i : I
   ∑ j, mask i j * b j * (k j d - k o d)
 
 /--
-id: F328
-from: [I082, I109, F253, F327]
+id: F0328
+from: [I0082, I0109, F0253, F0327]
 
 For the causal mask this is one prefix sum per channel.
 The algebra holds over the field and also over the integers. -/
@@ -118,8 +118,8 @@ def suffix (mask : I → J → R) (u : I → R) (b : J → R) (j : J) :=
   b j * ∑ i, u i * mask i j
 
 /--
-id: F329
-from: [I109, F253, F328]
+id: F0329
+from: [I0109, F0253, F0328]
 
 One query to the prefix table is a linear functional on the
 original rotated key table. The reference key has a correction. -/
@@ -148,8 +148,8 @@ noncomputable def residual (e : Fin m → Fin n → F) : MvPolynomial (Fin (m+n)
   ∑ i, ∑ j, X (Fin.castAdd n i) * X (Fin.natAdd m j) * C (e i j)
 
 /--
-id: F330
-from: [I081, I107, I109, F173, F175, F328]
+id: F0330
+from: [I0081, I0107, I0109, F0173, F0175, F0328]
 
 Flatten layer, head and query into i. Key-position randomness is
 shared even across these rows. Masked and reference cells have zero
@@ -184,8 +184,8 @@ section Norm
 open RoundTie
 
 /--
-id: F331
-from: [I079, I109, F160]
+id: F0331
+from: [I0079, I0109, F0160]
 
 Dropping the quotient range is unsound even with a plausible
 integer sum of squares. Four copies of 1/2 have squared norm one.
@@ -197,8 +197,8 @@ theorem fractional :
   decide
 
 /--
-id: F332
-from: [I079, I109, F058, F331]
+id: F0332
+from: [I0079, I0109, F0058, F0331]
 
 A public integer sum of squares suffices to recover the exact
 normalization factor when it is linked to 128 bounded coordinates. -/
@@ -216,11 +216,11 @@ theorem squared (x : Fin 128 → ℤ) (u : ℤ)
     _ = _ := by norm_num
 
 /--
-id: F333
-from: [I109, F058, F160, F332]
+id: F0333
+from: [I0109, F0058, F0160, F0332]
 
 The numerator may exceed p/2, so bound its difference with
-the claimed rounded result directly instead of using F058 verbatim. -/
+the claimed rounded result directly instead of using F0058 verbatim. -/
 theorem normalize (x y g s r : ℤ)
     (hx : |x| ≤ 2^23) (hy : |y| ≤ 2^23) (hg : |g| ≤ 98816)
     (hs : 0 ≤ s ∧ s ≤ 16519105) (hr : 0 ≤ r ∧ r < 2^24)
@@ -235,8 +235,8 @@ theorem normalize (x y g s r : ℤ)
   omega
 
 /--
-id: F334
-from: [I109, F058, F333]
+id: F0334
+from: [I0109, F0058, F0333]
 
 The two Q4 coefficients are individually bounded by 16. Rounding
 uses Euclidean division also for a negative rotated coordinate. -/
@@ -255,8 +255,8 @@ theorem rotation (x y c s z r : ℤ)
   omega
 
 /--
-id: F335
-from: [I098, I106, I109, F284, F305, F330]
+id: F0335
+from: [I0098, I0106, I0109, F0284, F0305, F0330]
 
 Cell counts for one concrete authenticated encoding. Other
 encodings may use fewer cells. Even a single additional 2/q charge would exceed the
@@ -270,8 +270,8 @@ theorem budgets :
   refine ⟨by decide,by decide,by intros; omega,by norm_num⟩
 
 /--
-id: F336
-from: [I109, F326, F332, F333]
+id: F0336
+from: [I0109, F0326, F0332, F0333]
 
 Charging one eight-byte squared sum for each of 16 Q heads and
 8 K heads tightens the crossover. The bound on the public root

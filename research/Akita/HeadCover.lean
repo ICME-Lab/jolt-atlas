@@ -13,8 +13,8 @@ def sq (x : D → ℤ) := ∑ j, x j ^ 2
 def diff (p h : ℤ) (x a : D → ℤ) (j : D) := p * x j - h * a j
 
 /--
-id: F543
-from: [I131]
+id: F0543
+from: [I0131]
 
 Rewriting an input as a multiple of a representative and a residual is exact over integers.
 -/
@@ -25,8 +25,8 @@ theorem error (w x a : D → ℤ) (p h : ℤ) :
   exact sum_congr rfl (fun _ _ => by ring)
 
 /--
-id: F544
-from: [I131]
+id: F0544
+from: [I0131]
 
 An upper bound on the squared norm suffices. Squaring a budget requires a sign check.
 -/
@@ -38,8 +38,8 @@ theorem bound (w v : D → ℤ) (r b : ℤ) (norm : sq w ≤ r)
   nlinarith
 
 /--
-id: F545
-from: [I131, F543, F544]
+id: F0545
+from: [I0131, F0543, F0544]
 
 An authenticated upper score at a reference vector certifies a target row under this integer budget.
 -/
@@ -54,8 +54,8 @@ theorem transfer (w x a : D → ℤ) (r p h u t : ℤ)
   linarith [mul_le_mul_of_nonneg_left anchor hh]
 
 /--
-id: F546
-from: [I131, F545]
+id: F0546
+from: [I0131, F0545]
 
 An identical query still gives a false transfer if a negative budget is squared.
 -/
@@ -66,8 +66,8 @@ theorem signNeeded :
   norm_num [dot,sq,diff]
 
 /--
-id: F547
-from: [I131, F499]
+id: F0547
+from: [I0131, F0499]
 
 Each internal winner of this causal prefix has a subsequent authenticated input occurrence.
 -/
@@ -75,8 +75,8 @@ theorem nextInput (ids : ℕ → ℕ) (j : ℕ) (hj : j < 1000) :
     ∃ i < 1024, ids i = ids (24 + j) := ⟨_,by omega,rfl⟩
 
 /--
-id: F548
-from: [I131, F547]
+id: F0548
+from: [I0131, F0547]
 
 The last token may need an independent row check.
 -/
@@ -85,8 +85,8 @@ theorem lastFresh :
   ⟨id,fun _ hi => ne_of_lt hi⟩
 
 /--
-id: F549
-from: [I131, F190, F547]
+id: F0549
+from: [I0131, F0190, F0547]
 
 Direct comparisons on known tokens and strict upper bounds elsewhere suffice for the original tie rule.
 -/
@@ -107,8 +107,8 @@ theorem direct (w : ℕ → D → ℤ) (x : D → ℤ) (winner : ℕ)
     split <;> omega
 
 /--
-id: F550
-from: [I131, F545, F549]
+id: F0550
+from: [I0131, F0545, F0549]
 
 All vocabulary labels are bounded by an authenticated representative plus exact tied exceptions.
 -/
@@ -135,8 +135,8 @@ theorem covered (w : ℕ → D → ℤ) (x a : D → ℤ) (winner : ℕ)
   exact transfer _ _ _ _ _ _ _ _ norm hp hh anchor sign budget
 
 /--
-id: F551
-from: [I131, F550]
+id: F0551
+from: [I0131, F0550]
 
 Known candidate products can enter the right side without changing the common projection on the left.
 -/
@@ -149,8 +149,8 @@ theorem masked {I K : Type*} [CommRing K] (s : Finset I)
   by_cases h : known i <;> simp [h]
 
 /--
-id: F552
-from: [I131, F504]
+id: F0552
+from: [I0131, F0504]
 
 The observed ten-bucket census saves twenty whole low tables before selector, registration and verification costs.
 -/

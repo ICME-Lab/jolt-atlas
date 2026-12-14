@@ -20,8 +20,8 @@ set_option exponentiation.threshold 1024
 set_option maxRecDepth 4096
 
 /--
-id: F575
-from: [I135]
+id: F0575
+from: [I0135]
 
 Concrete 2048th roots satisfy the half-power condition and both inverse tables use valid normalizers.
 -/
@@ -32,8 +32,8 @@ theorem roots :
     p * 357845678 % q = 1 := by decide
 
 /--
-id: F576
-from: [I135, F575]
+id: F0576
+from: [I0135, F0575]
 
 The centered two-residue lift is exact on its entire signed interval.
 -/
@@ -57,8 +57,8 @@ theorem liftExact (z : ℤ) (bound : |z| ≤ 576394784491376640) :
   split <;> omega
 
 /--
-id: F577
-from: [I135]
+id: F0577
+from: [I0135]
 
 Every canonical 64-bit coefficient is exactly two unsigned 32-bit limbs.
 -/
@@ -69,8 +69,8 @@ theorem interval (a : ℤ) (h : 0 ≤ a) (e : a < 2^64) :
   omega
 
 /--
-id: F578
-from: [I135, F263]
+id: F0578
+from: [I0135, F0263]
 
 Even with arbitrary wrap signs the dot product for each limb stays below 2^56.
 -/
@@ -91,8 +91,8 @@ theorem limb (s : Finset I) (n : s.card ≤ 4194304) (a w : I → ℤ)
 def dot (s : Finset I) (a w : I → ℤ) := ∑ i ∈ s, a i * w i
 
 /--
-id: F579
-from: [I135, F576, F578]
+id: F0579
+from: [I0135, F0576, F0578]
 
 The two computed residues of one limb determine its full signed negacyclic coefficient.
 -/
@@ -104,8 +104,8 @@ theorem recover (s : Finset I) (n : s.card ≤ 4194304) (a w : I → ℤ)
   exact liftExact _ ((limb s n a w ha hw).trans (by decide))
 
 /--
-id: F580
-from: [I135, F577, F579]
+id: F0580
+from: [I0135, F0577, F0579]
 
 The two shared transforms suffice if their four products give the specified dot products modulo each prime.
 -/
@@ -124,8 +124,8 @@ theorem twoHalves (s : Finset I) (n : s.card ≤ 4194304) (a w : I → ℤ)
   rw [hlo i h, hhi i h, ← mul_assoc, ← add_mul, ← (e i h).1]
 
 /--
-id: F581
-from: [I135, F578]
+id: F0581
+from: [I0135, F0578]
 
 Signed recombination before the final field reduction fits in 128-bit arithmetic.
 -/
@@ -137,8 +137,8 @@ theorem mergedFits (lo hi : ℤ) (l : |lo| ≤ 72057594021150720)
   omega
 
 /--
-id: F582
-from: [I135, F578]
+id: F0582
+from: [I0135, F0578]
 
 The same worst-case estimate would fail for the unsplit matrix or a 12-bit source at this geometry.
 -/

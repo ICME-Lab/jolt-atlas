@@ -15,8 +15,8 @@ def forward (step : ℕ → Layer X) (input : ℕ → X) : ℕ → ℕ → X
   | n+1, i => step n i (fun j => forward step input n j.val)
 
 /--
-id: F186
-from: [I084]
+id: F0186
+from: [I0084]
 
 A causal stack at row i depends only on the first i+1 inputs.
 The number of layers and the per-layer operation are arbitrary.
@@ -32,8 +32,8 @@ theorem prefix_eq (step : ℕ → Layer X) (x y : ℕ → X) (n i : ℕ)
     exact ih j.val (fun k hk => h k (by omega))
 
 /--
-id: F187
-from: [I084, F186]
+id: F0187
+from: [I0084, F0186]
 
 Force every token of a continuation to match its own preceding row.
 A placeholder at the predicted token or anywhere later is immaterial.
@@ -48,8 +48,8 @@ theorem replay (step : ℕ → Layer X) (embed : Y → X) (pick : X → Y) (ids 
     (fun k hk => by simp [show k < p+j by omega])]
 
 /--
-id: F188
-from: [I084, F187]
+id: F0188
+from: [I0084, F0187]
 
 A last-row test alone has a counterexample even when the
 generation function is deterministic and the prompt is fixed.
@@ -62,8 +62,8 @@ def logit (a : ℤ) := (a + 512) / 1024
 def gap (y a : ℤ) (i w : ℕ) := 1024*y + 511 - (if i < w then 1024 else 0) - a
 
 /--
-id: F189
-from: [I085, F160]
+id: F0189
+from: [I0085, F0160]
 
 Strict comparison is required exactly for smaller vocabulary IDs.
 -/
@@ -73,8 +73,8 @@ theorem threshold (y a : ℤ) (i w : ℕ) :
   split <;> omega
 
 /--
-id: F190
-from: [I085, F189]
+id: F0190
+from: [I0085, F0189]
 
 Checking one short gap at the winner prevents an inflated score.
 Every other candidate needs just the nonnegative gap.
@@ -95,8 +95,8 @@ theorem greedy (a : ℕ → ℤ) (n w : ℕ) (hw : w < n) (y : ℤ) :
     exact ⟨fun i hi => ⟨le i hi, lt i⟩,le_rfl⟩
 
 /--
-id: F191
-from: [I085, F190]
+id: F0191
+from: [I0085, F0190]
 
 A tie broken at the raw dot instead of the rounded score can
 select the wrong token, even for two legal small integers.
@@ -105,8 +105,8 @@ theorem tie :
     (0:ℤ) < 511 ∧ logit 0 = logit 511 ∧ gap (logit 511) 0 0 1 < 0 := by decide
 
 /--
-id: F192
-from: [I085, F190]
+id: F0192
+from: [I0085, F0190]
 
 Without anchoring the chosen score, all gap lower bounds can
 hold for a losing token.

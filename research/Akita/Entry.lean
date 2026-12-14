@@ -21,8 +21,8 @@ section Counting
 variable [Fintype A] [Fintype B]
 
 /--
-id: F614
-from: [I140, F534]
+id: F0614
+from: [I0140, F0534]
 
 Enlarge a counting budget without changing the challenge space.
 -/
@@ -32,8 +32,8 @@ theorem weaker {q i j : ℕ} {s : Finset A} (h : bound q i s) (le : i ≤ j) :
 variable [DecidableEq A] [DecidableEq B]
 
 /--
-id: F615
-from: [I140, F534]
+id: F0615
+from: [I0140, F0534]
 
 A uniform bound for every first history is valid for the full challenge vector.
 -/
@@ -46,8 +46,8 @@ variable [Fintype F] [DecidableEq F]
 
 omit [DecidableEq A] in
 /--
-id: F616
-from: [I140, F175]
+id: F0616
+from: [I0140, F0175]
 
 A tagged mixed check retains its finite-field budget under reordering of all sampled coordinates.
 -/
@@ -72,8 +72,8 @@ theorem tables (t : Fin m → Table n F) (small : ∀ i, (t i).arity ≤ d)
   exact (Nat.mul_le_mul_right _ size).trans estimate
 
 /--
-id: F617
-from: [I140, F257]
+id: F0617
+from: [I0140, F0257]
 
 Only one fresh scalar can erase the error when either side of the merge is nonzero.
 -/
@@ -88,8 +88,8 @@ theorem merge (v u : F) (ne : u ≠ 0 ∨ v ≠ 0) (s : Finset F)
   exact Nat.mul_le_mul_right _ one
 
 /--
-id: F618
-from: [I140, F178, F609]
+id: F0618
+from: [I0140, F0178, F0609]
 
 A nonzero input claim reaches zero after ten adaptive quadratic messages on at most twenty field units.
 -/
@@ -108,8 +108,8 @@ theorem early (ok : Good F 1) (t : Messages F 1 10) (z : F) (ne : z ≠ 0) :
 
 omit [DecidableEq A] [DecidableEq B] in
 /--
-id: F619
-from: [I140, F534]
+id: F0619
+from: [I0140, F0534]
 
 Counting an arbitrary additional challenge vector does not increase a row-only probability.
 -/
@@ -145,8 +145,8 @@ variable [Fintype F] [DecidableEq F]
 def zeros := univ.filter (fun p : Draw F n m => residual g p = 0)
 
 /--
-id: F620
-from: [I140, F616, F617, F618, F619]
+id: F0620
+from: [I0140, F0616, F0617, F0618, F0619]
 
 A wrong embedding contributes at most thirty-two units even if the rest uses the same row challenges.
 -/
@@ -166,8 +166,8 @@ theorem embedding (h : Good F 1) (bad : wrong g.emb) :
   simpa only [sectionAt,zeros,mem_filter,mem_univ,true_and,residual] using hw
 
 /--
-id: F621
-from: [I140, F615, F616, F617]
+id: F0621
+from: [I0140, F0615, F0616, F0617]
 
 For a wrong non-embedding relation the row point is still uniform before acceptance.
 -/
@@ -181,8 +181,8 @@ theorem other (bad : wrong g.rest) : bound (Q F) 26 (zeros g) := by
   simpa only [sectionAt,zeros,mem_filter,mem_univ,true_and,residual] using hw
 
 /--
-id: F622
-from: [I140, F540, F612, F614, F620, F621]
+id: F0622
+from: [I0140, F0540, F0612, F0614, F0620, F0621]
 
 Any adaptive strategy satisfying the terminal equations for fixed false residual tables passes on at most 249 field units.
 -/
@@ -204,8 +204,8 @@ theorem interactive {p : ℕ} [CharP F p] (hp : 9 < p)
 def terms (n d : ℕ) := 28*12+149+n+d+1+38*9*23
 
 /--
-id: F623
-from: [I140, F541]
+id: F0623
+from: [I0140, F0541]
 
 Separate the merge scalar from all other relation tags in the original prefix, covered prefix and next-token statements.
 -/

@@ -20,11 +20,11 @@ section Density
 variable [Fintype F]
 
 /--
-id: F313
-from: [I049, I108, F040]
+id: F0313
+from: [I0049, I0108, F0040]
 
 Above density 1/q, differences from any one center span the whole
-space. F040 supplies pairs that need not contain the center. They are
+space. F0040 supplies pairs that need not contain the center. They are
 used to prove fullness, not as the extractor's selected transcripts.
 -/
 theorem full (s : Finset (I → F)) (a : I → F)
@@ -48,8 +48,8 @@ theorem full (s : Finset (I → F)) (a : I → F)
     (by rw [eq]; exact W.sub_mem (sub x hx) (sub y hy))
 
 /--
-id: F314
-from: [I108, F313]
+id: F0314
+from: [I0108, F0313]
 
 Select only n more successes after choosing the base success.
 The selected differences are independent and come from this same family.
@@ -74,8 +74,8 @@ theorem choose (s : Finset (I → F)) (a : I → F)
   simpa using hy
 
 /--
-id: F315
-from: [I107, I108, F311, F313]
+id: F0315
+from: [I0107, I0108, F0311, F0313]
 
 At any unfinished rank, even if the current subspace was chosen
 adaptively, at most 1/q of the whole challenge space lies inside it.
@@ -101,8 +101,8 @@ noncomputable def form (d : I → F) : (I → F) →ₗ[F] F where
 
 omit [DecidableEq I] in
 /--
-id: F316
-from: [I094, I108, F229]
+id: F0316
+from: [I0094, I0108, F0229]
 
 The old error and the provisional down values contribute a
 constant term. The new independent coefficients are the only variables.
@@ -114,8 +114,8 @@ theorem offset (old : F) (v w j t : I → F) :
   ring
 
 /--
-id: F317
-from: [I108, F314, F316]
+id: F0317
+from: [I0108, F0314, F0316]
 
 Subtract the equation at the base before applying the homogeneous
 span test. A linear span of unshifted coefficients would not suffice.
@@ -140,8 +140,8 @@ theorem recover (c : F) (d a : I → F) (b : Set (I → F))
   exact ⟨hd,by simpa [hd,form] using base⟩
 
 /--
-id: F318
-from: [I049, I108, F042, F317]
+id: F0318
+from: [I0049, I0108, F0042, F0317]
 
 The subextractor only supplies a witness after a successful
 continuation. Either two such witnesses disagree at one fixed binding,
@@ -165,8 +165,8 @@ theorem extract {X Y : Type*} (bind : X → Y) (val : (I → F) → X)
   exact Or.inl ⟨u,hu,ne,same u hu⟩
 
 /--
-id: F319
-from: [I108, F313, F317]
+id: F0319
+from: [I0108, F0313, F0317]
 
 Equality at density 1/q is insufficient. In dimension one the
 single accepted coefficient 1 spans linearly but hides a false offset.
@@ -178,8 +178,8 @@ theorem boundary [Fintype F] :
   simp
 
 /--
-id: F320
-from: [I106, I107, I108, F258, F306, F312]
+id: F0320
+from: [I0106, I0107, I0108, F0258, F0306, F0312]
 
 The pinned field is just below a power of two. At the root, the
 stock 52-claim charge needs six bits for the stated single-site target.
@@ -197,8 +197,8 @@ theorem charges :
 
 
 /--
-id: F321
-from: [I108, F314, F318]
+id: F0321
+from: [I0108, F0314, F0318]
 
 Given a good continuation at each successful vector, the algebraic
 step needs only the agreed base and one more successful continuation per
@@ -218,8 +218,8 @@ theorem dense [Fintype F] {X Y : Type*} (bind : X → Y) (val : (I → F) → X)
     (fun u hu => same _ (sub u hu)) (ok a ha) (fun u hu => ok _ (sub u hu))⟩
 
 /--
-id: F322
-from: [I048, I049, I108, F035, F040, F321]
+id: F0322
+from: [I0048, I0049, I0108, F0035, F0040, F0321]
 
 In a three by three grid, four points have density above 1/3
 without any point that admits a neighbor in both directions. The first

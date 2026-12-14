@@ -27,8 +27,8 @@ def Allowed {R : Type*} [CommRing R] (x y : R) :=
   axis x = 0 ∧ axis y = 0 ∧ first x y = 0 ∧ second x y = 0
 
 /--
-id: F119
-from: [I052, I065, I071]
+id: F0119
+from: [I0052, I0065, I0071]
 
 Every key occurs once and the numeric read is affine over the integers.
 -/
@@ -39,8 +39,8 @@ theorem code : Function.Bijective key ∧
     by decide⟩
 
 /--
-id: F120
-from: [I037, I071, F119]
+id: F0120
+from: [I0037, I0071, F0119]
 
 The two coordinates fit balanced octal digits and have joint energy at most five.
 -/
@@ -92,8 +92,8 @@ private theorem grid : ∀ i j : Fin 5,
       ∃ k, (lift i, lift j) = point k) := by decide
 
 /--
-id: F121
-from: [I020, I071, F120]
+id: F0121
+from: [I0020, I0071, F0120]
 
 The four quintics are exact even on malicious field inputs. The
 characteristic bound suffices to reflect both cross terms on the grid.
@@ -135,8 +135,8 @@ def newton {R : Type*} [CommRing R] (k : Index) (x y : R) : R :=
   ((previousY k).map (fun t : ℤ => y - (t:R))).prod
 
 /--
-id: F122
-from: [I025, I071]
+id: F0122
+from: [I0025, I0071]
 
 At most five affine factors occur in each interpolation basis element.
 -/
@@ -161,8 +161,8 @@ private theorem triangular (hp : 144 < p) (i j : Index) :
     fun e nz => (hi e).1 ((reflect hp _ (hi e).2).mp nz)⟩
 
 /--
-id: F123
-from: [I071, F110, F119, F122]
+id: F0123
+from: [I0071, F0110, F0119, F0122]
 
 Every lookup, including a forbidden-key mask, uses the same two
 variables and sixteen public coefficients.
@@ -197,8 +197,8 @@ theorem lookup (hp : 144 < p) (f : Index → F) :
   exact ⟨a, fun i => ha i i.isLt⟩
 
 /--
-id: F124
-from: [I071, F123]
+id: F0124
+from: [I0071, F0123]
 
 Fifteen public coefficients cannot specify every table on sixteen
 keys over a finite field. In particular this rules out degree four in

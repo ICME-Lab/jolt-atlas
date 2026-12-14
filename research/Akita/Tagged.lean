@@ -24,8 +24,8 @@ noncomputable def check (a : Fin m → Table n F) : MvPolynomial (Fin (m+n)) F :
   ∑ i, rename (index (a i) i) (mixed 0 (a i).data)
 
 /--
-id: F172
-from: [I070, I081, F115]
+id: F0172
+from: [I0070, I0081, F0115]
 
 Unpack the actual tagged read. Different terms may share coordinates.
 -/
@@ -36,8 +36,8 @@ theorem formula (a : Fin m → Table n F) (x : Fin (m+n) → F) :
     Fin.cases_zero,Fin.cases_succ]
 
 /--
-id: F173
-from: [I081, F116, F171, F172]
+id: F0173
+from: [I0081, F0116, F0171, F0172]
 
 Isolate a bad relation by its tag, then pick a corner of that table.
 Coordinates shared with other relations need no further restrictions.
@@ -60,8 +60,8 @@ theorem separate (a : Fin m → Table n F) (i : Fin m) (j : Row (a i).arity)
   · simp
 
 /--
-id: F174
-from: [I081, F117, F172]
+id: F0174
+from: [I0081, F0117, F0172]
 
 The degree depends on the largest arity, not the number of tags.
 -/
@@ -72,8 +72,8 @@ theorem cap (a : Fin m → Table n F) (d : ℕ) (small : ∀ i, (a i).arity ≤ 
     (Nat.add_le_add_right (small i) _))
 
 /--
-id: F175
-from: [I081, F118, F173, F174]
+id: F0175
+from: [I0081, F0118, F0173, F0174]
 
 The initial error test has a single Schwartz–Zippel budget.
 -/
@@ -105,8 +105,8 @@ noncomputable def miss : {r : ℕ} → Play F d r → (Fin r → F) → ℕ
 
 omit [Fintype F] [DecidableEq F] in
 /--
-id: F176
-from: [I029, I081]
+id: F0176
+from: [I0029, I0081]
 
 A wrong Boolean sum gives a nonzero difference. If the next
 evaluation is right, the challenge is a root of that difference.
@@ -118,16 +118,16 @@ theorem one_round (p q : Polynomial F) (h : p.eval 0 + p.eval 1 ≠ q.eval 0 + q
 
 omit [Fintype F] [DecidableEq F] in
 /--
-id: F177
-from: [I078, I081, F176]
+id: F0177
+from: [I0078, I0081, F0176]
 
 Removing an already verified term cannot repair a discrepancy.
 -/
 theorem retire (a b c : F) : a-c = b-c ↔ a = b := sub_left_inj
 
 /--
-id: F178
-from: [I081, F176, F177]
+id: F0178
+from: [I0081, F0176, F0177]
 
 A degree-d sumcheck tree of length n loses at most nd/q. The
 bound holds pointwise for each already-fixed initial transcript.
@@ -163,8 +163,8 @@ theorem adaptive (t : Play F d n) :
 end Adaptive
 
 /--
-id: F179
-from: [I081, F175, F178]
+id: F0179
+from: [I0081, F0175, F0178]
 
 The local arithmetic budget for 30 tags of arity at most 21 and
 21 degree-nine rounds. Includes 25 draws with the stated codec distance.

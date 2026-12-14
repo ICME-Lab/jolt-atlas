@@ -43,81 +43,81 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] 未変更の公開 Akita で再生成し、検証に必要なファイルを保存する。後段に送る桁数と実際に送信するバイト数、検証者が保持する登録情報を区別する。
 - [x] 28層の英語と日本語で、逐次生成と既知の応答の一括処理を全射影と全語彙の内積で照合する。語彙の入力と出力を同じ登録に拘束し、検証者が先に決めた応答の全 ID を検査する。
 - [x] 同じ登録と同じ桁容量で独立の1位置証明を作る。証明の全バイトと追加計算を比較する。
-- [x] 既知のチャット応答を最初の EOS まで検証する。第10、20、28層と語彙射影の直後に別々の桁表をコミットし、4表の点を共有する。[停止条件](../research/intents/I090-stop.md)と[同時実行の境界](../research/intents/I091-stream.md)に従い、保存時とストリーム時の証明を比較する。
-- [x] 同じ2件からゲートと up の中間値を外し、[量子化の整数条件](../research/intents/I093-product.md)と[追加する表の条件](../research/intents/I094-mlp.md)を検査する。符号付き桁の追加、帰着、開示と、減る通信と検証作業を両方記録する。
+- [x] 既知のチャット応答を最初の EOS まで検証する。第10、20、28層と語彙射影の直後に別々の桁表をコミットし、4表の点を共有する。[停止条件](../research/intents/I0090-stop.md)と[同時実行の境界](../research/intents/I0091-stream.md)に従い、保存時とストリーム時の証明を比較する。
+- [x] 同じ2件からゲートと up の中間値を外し、[量子化の整数条件](../research/intents/I0093-product.md)と[追加する表の条件](../research/intents/I0094-mlp.md)を検査する。符号付き桁の追加、帰着、開示と、減る通信と検証作業を両方記録する。
 - [x] 元の桁を3ビットで保持し、途中の評価表を作らずに複数ラウンドを進める。同じ開示の全バイト、表の容量、走査と乱数依存の計算を比較する。
 - [x] 固定重みから乱数に依存しないアドレスを得られる条件、語彙の再読込み、入力と応答の長さによる費用の違いを確認する。
 - [x] 埋め込みと出力の語彙射影が同じ重みを使うことを利用して、行を先に検査する方式と後に検査する方式を同じ入力で比較する。
 - [x] 同一の乱数と重みの行縮約について、短い整数の積和に変える条件を検証し、Apple GPU で分離した時間を比べる。全体の実行時間と混同しない。
 - [x] 範囲検査のラウンドのうち最初に多数の積を実行する部分で、組の分布、モーメント、表の展開時点を比較し、追加処理も測る。
 
-- [x] Akita の係数パッキングが使う途中の値を[LLM の帰着から直接渡す方式](../research/intents/I103-aligned.md)について、実際のカタログの全群で標準計算と照合し、表の配置変更の費用を併記する。
-- [x] [同じ重みの配置](../research/intents/I105-shared-source.md)で Akita の登録と開示、選択済みの語彙区画の再利用、GPU での行縮約を行う。2件目に使う重みのファイルと複製を点検する。
-- [x] [依頼ごとに検証できる2件の開示](../research/intents/I106-pair.md)で、相手の依頼と中間値を持たない検証者が受理できることを確認する。位置、要約、評価、相手のコミットメントを変更し、共通部分の保存と配信の費用を分ける。
-- [x] [正規化と位置回転の整数結果](../research/intents/I110-rotation.md)を保ち、中間の商を送らない条件を検査する。2件で同じ配置の3枚の桁表について Akita の開示を実行し、Attention の算術の証明とは区別する。
+- [x] Akita の係数パッキングが使う途中の値を[LLM の帰着から直接渡す方式](../research/intents/I0103-aligned.md)について、実際のカタログの全群で標準計算と照合し、表の配置変更の費用を併記する。
+- [x] [同じ重みの配置](../research/intents/I0105-shared-source.md)で Akita の登録と開示、選択済みの語彙区画の再利用、GPU での行縮約を行う。2件目に使う重みのファイルと複製を点検する。
+- [x] [依頼ごとに検証できる2件の開示](../research/intents/I0106-pair.md)で、相手の依頼と中間値を持たない検証者が受理できることを確認する。位置、要約、評価、相手のコミットメントを変更し、共通部分の保存と配信の費用を分ける。
+- [x] [正規化と位置回転の整数結果](../research/intents/I0110-rotation.md)を保ち、中間の商を送らない条件を検査する。2件で同じ配置の3枚の桁表について Akita の開示を実行し、Attention の算術の証明とは区別する。
 
-- [x] [同じ点で開く複数の列](../research/intents/I111-columns.md)を初めから同じ Akita の群に入れる。標準のプランナーで根と再帰の費用を求め、1件ずつ開いた推論の登録から独立検証までを日英で試す。各列の評価を元の順で拘束し、誤った値と順序を拒否する。
+- [x] [同じ点で開く複数の列](../research/intents/I0111-columns.md)を初めから同じ Akita の群に入れる。標準のプランナーで根と再帰の費用を求め、1件ずつ開いた推論の登録から独立検証までを日英で試す。各列の評価を元の順で拘束し、誤った値と順序を拒否する。
 - [x] 群を変えても、行縮約と部分評価を Akita と共有できる配置を検討する。GPU の測定値と配列の大きさ、プロセス全体の費用を区別する。
-- [x] [低ビットの重みと乱数の剰余類](../research/intents/I112-lanes.md)から負巡回積の中間和の上限を求める。同一の実証明で GPU と Akita の応答を比較し、短い加算を使える範囲と効果を検査する。
-- [x] [同じ重みで2件の検証を行う構成](../research/intents/I113-bundle.md)で、重み1群と各依頼の桁1群ずつを一括開示する。開示の共有と各依頼の単独検証に必要な情報を別々に計測する。
-- [x] [3ビットのまま保持した桁](../research/intents/I114-packed-response.md)から GPU で根の応答を計算する。単独と2件の全配置で標準の開示と一致するかを確認する。
-- [x] [2組の上位桁とゲート](../research/intents/I115-paired-limbs.md)を同じ表で検査する。元の丸めと同一か、表1枚の削減と引き換えに何が増えるかを単独と2件で調べる。
-- [x] [証明の段階とラウンド別の費用](../research/intents/I116-profile.md)を同じ条件で比較し、常駐メモリと転送用の配列、GPU とプロセスの計測を区別する。
-- [x] [下位桁の線形項を先に縮約](../research/intents/I117-low-projection.md)する条件と限界を示す。範囲検査を含む実際の証明で、元の各ラウンドとの一致と時間、メモリを検査する。
-- [x] [ゲートの第1ラウンドの整数格子](../research/intents/I118-small-grid.md)と無限遠での係数を検証する。乱数を引いた後と処理を分け、証明と独立検証で照合する。
-- [x] [入力を共有する重み検査](../research/intents/I119-weight-basis.md)の成立条件と限界を確かめる。既存の2次式を使う対照と比べ、Akita で必要な値、証明と独立検証を照合する。
-- [x] [Akita 開示の各段](../research/intents/I120-opening.md)を実際の重みと桁で集計し、元の LLM の構造を利用できる費用と区別する。
-- [x] [アプリケーションと開示の桁幅を分ける](../research/intents/I121-opening-basis.md)条件を検証する。同じ重みと証人で公式の計画が許す形状と実費を比較する。
-- [x] [新しい登録と開示](../research/intents/I122-new-registration.md)で生じる配置の変更を検証する。証明生成、単独の検証、共同の両側の検証と測定で比較する。
+- [x] [低ビットの重みと乱数の剰余類](../research/intents/I0112-lanes.md)から負巡回積の中間和の上限を求める。同一の実証明で GPU と Akita の応答を比較し、短い加算を使える範囲と効果を検査する。
+- [x] [同じ重みで2件の検証を行う構成](../research/intents/I0113-bundle.md)で、重み1群と各依頼の桁1群ずつを一括開示する。開示の共有と各依頼の単独検証に必要な情報を別々に計測する。
+- [x] [3ビットのまま保持した桁](../research/intents/I0114-packed-response.md)から GPU で根の応答を計算する。単独と2件の全配置で標準の開示と一致するかを確認する。
+- [x] [2組の上位桁とゲート](../research/intents/I0115-paired-limbs.md)を同じ表で検査する。元の丸めと同一か、表1枚の削減と引き換えに何が増えるかを単独と2件で調べる。
+- [x] [証明の段階とラウンド別の費用](../research/intents/I0116-profile.md)を同じ条件で比較し、常駐メモリと転送用の配列、GPU とプロセスの計測を区別する。
+- [x] [下位桁の線形項を先に縮約](../research/intents/I0117-low-projection.md)する条件と限界を示す。範囲検査を含む実際の証明で、元の各ラウンドとの一致と時間、メモリを検査する。
+- [x] [ゲートの第1ラウンドの整数格子](../research/intents/I0118-small-grid.md)と無限遠での係数を検証する。乱数を引いた後と処理を分け、証明と独立検証で照合する。
+- [x] [入力を共有する重み検査](../research/intents/I0119-weight-basis.md)の成立条件と限界を確かめる。既存の2次式を使う対照と比べ、Akita で必要な値、証明と独立検証を照合する。
+- [x] [Akita 開示の各段](../research/intents/I0120-opening.md)を実際の重みと桁で集計し、元の LLM の構造を利用できる費用と区別する。
+- [x] [アプリケーションと開示の桁幅を分ける](../research/intents/I0121-opening-basis.md)条件を検証する。同じ重みと証人で公式の計画が許す形状と実費を比較する。
+- [x] [新しい登録と開示](../research/intents/I0122-new-registration.md)で生じる配置の変更を検証する。証明生成、単独の検証、共同の両側の検証と測定で比較する。
 
-- [x] [位置の重みとゲートの分割](../research/intents/I123-panels.md)が全体の等式を保つ条件、境界をまたぐ相殺の反例と表の必要数を示す。
-- [x] [長い因果列](../research/intents/I124-prefill.md)で位置と重みの共有を保ち、実モデルの全層と複数出力を独立に検証する。実測とサイズからの推定を分ける。
+- [x] [位置の重みとゲートの分割](../research/intents/I0123-panels.md)が全体の等式を保つ条件、境界をまたぐ相殺の反例と表の必要数を示す。
+- [x] [長い因果列](../research/intents/I0124-prefill.md)で位置と重みの共有を保ち、実モデルの全層と複数出力を独立に検証する。実測とサイズからの推定を分ける。
 
-- [x] [整数 Attention](../research/intents/I125-exact-attention.md)で、丸めを変えずに省ける項と GPU 上での費用、独立した検証器での費用を調べる。
+- [x] [整数 Attention](../research/intents/I0125-exact-attention.md)で、丸めを変えずに省ける項と GPU 上での費用、独立した検証器での費用を調べる。
 
-- [x] [2次拡大体で平方を使う範囲検査と4桁のゲート表](../research/intents/I126-square-charts.md)を同一証明上で比較し、時間と追加領域の両方を測る。
+- [x] [2次拡大体で平方を使う範囲検査と4桁のゲート表](../research/intents/I0126-square-charts.md)を同一証明上で比較し、時間と追加領域の両方を測る。
 
-- [x] [1,001個の連続予測](../research/intents/I127-long-reply.md)を全語彙で検証する。固定長の主張と終了を含む主張を分けて拘束し、実際の表、計算量とメモリを照合する。
+- [x] [1,001個の連続予測](../research/intents/I0127-long-reply.md)を全語彙で検証する。固定長の主張と終了を含む主張を分けて拘束し、実際の表、計算量とメモリを照合する。
 
-- [x] [桁とゲートで係数を共有する集計](../research/intents/I128-shared-bins.md)を、並列化と分割に分けて比較し、元の証明と全バイト照合する。
+- [x] [桁とゲートで係数を共有する集計](../research/intents/I0128-shared-bins.md)を、並列化と分割に分けて比較し、元の証明と全バイト照合する。
 
-- [x] [推論から3ビットの証人を直接作る経路](../research/intents/I129-trace.md)で公開トークンから独立検証までを測り、元の全ての桁と証明に照合する。
+- [x] [推論から3ビットの証人を直接作る経路](../research/intents/I0129-trace.md)で公開トークンから独立検証までを測り、元の全ての桁と証明に照合する。
 
-- [x] [共通の末尾6座標の誤差](../research/intents/I130-suffix.md)を場合分けして評価し、固定した表に対する1回の上界と、非対話化を含む全体の保証を区別する。
+- [x] [共通の末尾6座標の誤差](../research/intents/I0130-suffix.md)を場合分けして評価し、固定した表に対する1回の上界と、非対話化を含む全体の保証を区別する。
 
-- [x] [既知の埋め込み行と語彙の上界](../research/intents/I131-head-cover.md)を実際の長い出力で評価し、検証側の追加積数と代表位置の選定費を分ける。
+- [x] [既知の埋め込み行と語彙の上界](../research/intents/I0131-head-cover.md)を実際の長い出力で評価し、検証側の追加積数と代表位置の選定費を分ける。
 
-- [x] [語彙の検査の代表と座標変換](../research/intents/I132-head-metric.md)を同じ整数の上界で比較し、実際に省ける桁と追加の登録を区別する。
+- [x] [語彙の検査の代表と座標変換](../research/intents/I0132-head-metric.md)を同じ整数の上界で比較し、実際に省ける桁と追加の登録を区別する。
 
-- [x] [同点処理を含む語彙の上界を直接検証する方式](../research/intents/I133-certified-head.md)を登録から独立検証まで試す。割当と上界を信用しない。既存方式も残す。
+- [x] [同点処理を含む語彙の上界を直接検証する方式](../research/intents/I0133-certified-head.md)を登録から独立検証まで試す。割当と上界を信用しない。既存方式も残す。
 
-- [x] [生成時の最大値を使う場合](../research/intents/I134-decode-max.md)の生成への負担、証明で省ける積と、記録を渡さない独立検証を調べる。
+- [x] [生成時の最大値を使う場合](../research/intents/I0134-decode-max.md)の生成への負担、証明で省ける積と、記録を渡さない独立検証を調べる。
 
-- [x] [3ビットの内部コミット](../research/intents/I135-inner.md)を標準の処理と照合し、変換準備を含む時間とピークを測る。
+- [x] [3ビットの内部コミット](../research/intents/I0135-inner.md)を標準の処理と照合し、変換準備を含む時間とピークを測る。
 
-- [x] [極値の早期確定](../research/intents/I136-extrema.md)と上流の厳密な範囲判定を比較し、2つの端が存在しない例も試す。
+- [x] [極値の早期確定](../research/intents/I0136-extrema.md)と上流の厳密な範囲判定を比較し、2つの端が存在しない例も試す。
 
-- [x] [3ラウンド目の分数による表引き](../research/intents/I137-rational.md)と従来の加算・乗算で得る全ての標本を照合し、実際に減る処理とメモリを比較する。
+- [x] [3ラウンド目の分数による表引き](../research/intents/I0137-rational.md)と従来の加算・乗算で得る全ての標本を照合し、実際に減る処理とメモリを比較する。
 
-- [x] [1,024個から次の1個の判定と重みの再使用](../research/intents/I138-independent.md)を、終了トークン以外、順序を替えた依頼と他の開示の混入について検査する。
+- [x] [1,024個から次の1個の判定と重みの再使用](../research/intents/I0138-independent.md)を、終了トークン以外、順序を替えた依頼と他の開示の混入について検査する。
 
-- [x] [途中で値を合流・確定させる24回の和の検査](../research/intents/I139-transcript.md)を、適応的なメッセージと最後の開示の条件から評価する。
+- [x] [途中で値を合流・確定させる24回の和の検査](../research/intents/I0139-transcript.md)を、適応的なメッセージと最後の開示の条件から評価する。
 
-- [x] [共有する行の乱数を含めた初段](../research/intents/I140-entry.md)で、入力の誤りとそれ以外の誤りを場合分けし、数値上界の仮定を減らす。
+- [x] [共有する行の乱数を含めた初段](../research/intents/I0140-entry.md)で、入力の誤りとそれ以外の誤りを場合分けし、数値上界の仮定を減らす。
 
-- [x] [Attention と正規化の出力の短い保持形式](../research/intents/I141-hold.md)を、乱数決定後の元の縮約と照合し、再計算・速度・必要なメモリを比較する。
+- [x] [Attention と正規化の出力の短い保持形式](../research/intents/I0141-hold.md)を、乱数決定後の元の縮約と照合し、再計算・速度・必要なメモリを比較する。
 
-- [x] For [I142](../research/intents/I142-roomy.md), keep the official model operations, group the routed and shared down products before the only rounding, bind the hidden head gaps and all weights through two Akita groups, and verify the public 49- and four-token replies without matrix access. Test changed products, requests, weights and proof data.
+- [x] For [I0142](../research/intents/I0142-roomy.md), keep the official model operations, group the routed and shared down products before the only rounding, bind the hidden head gaps and all weights through two Akita groups, and verify the public 49- and four-token replies without matrix access. Test changed products, requests, weights and proof data.
 
-- [x] [公開値の内訳と可逆な転送](../research/intents/I143-traffic.md)で、入力の種類による差と復元後の証明の一致を確かめる。
+- [x] [公開値の内訳と可逆な転送](../research/intents/I0143-traffic.md)で、入力の種類による差と復元後の証明の一致を確かめる。
 
-- [x] [Attention の商と余り](../research/intents/I144-quotient.md)を元の推論と照合し、検証の積数と追加の証人の規模を比較する。
+- [x] [Attention の商と余り](../research/intents/I0144-quotient.md)を元の推論と照合し、検証の積数と追加の証人の規模を比較する。
 
-- [x] [1ヘッドの出力評価](../research/intents/I145-head-check.md)の証明と独立検証で、実際の1,024位置と不正な証人、転送量と作業量を調べる。
+- [x] [1ヘッドの出力評価](../research/intents/I0145-head-check.md)の証明と独立検証で、実際の1,024位置と不正な証人、転送量と作業量を調べる。
 
-- [ ] For [the H100 comparison](../research/intents/I142-roomy.md), pair eight batches of two exact 49-response statements on the public model, cross-check the GPU output and independently verify both sides. Count all per-request files and separate cold start from throughput.
+- [ ] For [the H100 comparison](../research/intents/I0142-roomy.md), pair eight batches of two exact 49-response statements on the public model, cross-check the GPU output and independently verify both sides. Count all per-request files and separate cold start from throughput.
 
-- [ ] [残差更新と正規化](../research/intents/I146-residual.md)の整数への復元条件を証明し、公開値と追加の証人、検証の演算数を既存モデルで調べる。
+- [ ] [残差更新と正規化](../research/intents/I0146-residual.md)の整数への復元条件を証明し、公開値と追加の証人、検証の演算数を既存モデルで調べる。
 
 ### Testing Strategy
 
@@ -133,7 +133,7 @@ Qwen3-0.6B の同じ1,024トークンに対する積数、公開データ、桁�
 
 [研究パッケージ](../bench/akita-opening-chain/research/qwen-fold/)で検証する。7個の行列を1,024四方の15枚とゼロ1枚に並べる。入出力が異なる区画の混合は独立させる。入力側を分割した O と down は積を足して丸めるため同じ係数を使う。Q と K は丸め値を送って下位の余りを拘束する。V は上位と下位を一つの表に保ち、指数の重み付き和を上位の読出しで拘束する。積を検査する14ラウンドを桁の21ラウンドに重ねる。最後に登録行列の1点と桁表の1点だけをまとめて開く。
 
-28層の実験では登録済みの各層28群と共有語彙10群に対し、各1点に帰着する。全層の丸めの余りと、各応答位置での全語彙の勝者との差を同じ形式の短い桁にする。埋め込みの読出しもこの検査に含める。検証者が選ぶ入力はプロンプトと応答である。定数と重みの登録をモデル単位で固定する。[帰着](../research/intents/I086-joint.md)と[通信の限界](../research/intents/I089-whole-cost.md)を参照。
+28層の実験では登録済みの各層28群と共有語彙10群に対し、各1点に帰着する。全層の丸めの余りと、各応答位置での全語彙の勝者との差を同じ形式の短い桁にする。埋め込みの読出しもこの検査に含める。検証者が選ぶ入力はプロンプトと応答である。定数と重みの登録をモデル単位で固定する。[帰着](../research/intents/I0086-joint.md)と[通信の限界](../research/intents/I0089-whole-cost.md)を参照。
 
 ### Alternatives Considered
 
@@ -150,5 +150,5 @@ Qwen3-0.6B の同じ1,024トークンに対する積数、公開データ、桁�
 ## References
 
 - [Akita の Fold](https://github.com/LayerZero-Labs/akita/blob/b2a2506e0f3b4f86321106d253c4a8521c434e99/book/src/how/proving/akita-fold.md)
-- [ID の共有範囲](../research/intents/I058-token.md)
-- [数値桁の意味](../research/intents/I073-bit-cells.md)
+- [ID の共有範囲](../research/intents/I0058-token.md)
+- [数値桁の意味](../research/intents/I0073-bit-cells.md)

@@ -18,8 +18,8 @@ def bound (q d : ℕ) (s : Finset A) : Prop :=
   s.card * q ≤ d * Fintype.card A
 
 /--
-id: F534
-from: [I130, F311]
+id: F0534
+from: [I0130, F0311]
 
 Adaptive sections may depend on the first answer. The second cost is charged only outside the initial bad set.
 -/
@@ -54,8 +54,8 @@ noncomputable def roots {n : ℕ} (tree : Play F 9 n) : Finset (V F n) :=
   univ.filter (fun x => 0 < miss tree x)
 
 /--
-id: F535
-from: [I130, F178]
+id: F0535
+from: [I0130, F0178]
 
 An adaptive degree-nine difference tree on n coordinates loses at most 9n field units.
 -/
@@ -71,8 +71,8 @@ theorem sums {n : ℕ} (t : Play F 9 n) :
   exact (Nat.mul_le_mul_right _ h).trans (adaptive t)
 
 /--
-id: F536
-from: [I130, F314, F317]
+id: F0536
+from: [I0130, F0314, F0317]
 
 One fixed nonzero affine residual for all 84 down values costs at most one field unit.
 -/
@@ -94,8 +94,8 @@ theorem affine (c : F) (d : V F 84) (nonzero : d ≠ 0 ∨ c ≠ 0) :
   exact nonzero.elim (fun t => t hd) (fun t => t hc)
 
 /--
-id: F537
-from: [I130, F231]
+id: F0537
+from: [I0130, F0231]
 
 A fixed false component must vanish at the common six-coordinate point to pass its own opening.
 -/
@@ -120,8 +120,8 @@ def Finish (s : Finset (V F 6)) : Prop :=
     ((∀ b i, err b i = 0) → s ⊆ roots tree)
 
 /--
-id: F538
-from: [I130, F535, F537]
+id: F0538
+from: [I0130, F0535, F0537]
 
 At the retirement boundary use the larger of the two conditional costs, irrespective of 114 simultaneous tables.
 -/
@@ -145,8 +145,8 @@ def Guards (s : Finset (Body F)) : Prop :=
           Finish (sectionAt (sectionAt (sectionAt s x) v) y)
 
 /--
-id: F539
-from: [I130, F534, F535, F536, F538]
+id: F0539
+from: [I0130, F0534, F0535, F0536, F0538]
 
 The guarded 24-round reduction including the fresh down vector costs at most 217 field units.
 -/
@@ -162,8 +162,8 @@ theorem body (s : Finset (Body F)) (g : Guards s) :
   exact join _ _ _ (8*9) 54 (sums u) (fun y hy => finish _ (endCase y hy))
 
 /--
-id: F540
-from: [I130, F258, F539]
+id: F0540
+from: [I0130, F0258, F0539]
 
 A 32-unit entry bound and guarded suffix on every other prefix give a 249-unit interactive bound.
 -/
@@ -174,8 +174,8 @@ theorem whole (s : Finset (A × Body F)) (bad : Finset A)
   join s bad _ 32 217 initial fun a ha => body _ (conditional a ha)
 
 /--
-id: F541
-from: [I130, I127, F504]
+id: F0541
+from: [I0130, I0127, F0504]
 
 Challenge vectors, sampled extension elements and application reduction bytes have different counts.
 -/
@@ -187,8 +187,8 @@ theorem wire :
     (10*2+24*9+84+36+7182+156:ℕ)*16=123104 := by decide
 
 /--
-id: F542
-from: [I130, F540, F541]
+id: F0542
+from: [I0130, F0540, F0541]
 
 The conditional single-run estimate fits 120 bits. Count full trials separately from individual queries.
 -/

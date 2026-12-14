@@ -42,7 +42,7 @@ m = 149 * r * 9
 assert np.array_equal(d[3, :m], low[off:off+m])
 assert not (d[3, m:].any() or low[off+m:].any())
 print("equivalent", t, r, "rows", off+m, "high symbols", *np.bincount(packed[:, :28*t].ravel()))
-# I118 counts the pairs which can contribute before the down slope.
+# I0118 counts the pairs which can contribute before the down slope.
 change = pieces[..., 0::2] != pieces[..., 1::2]
 candidate = change[:, :, :3].all(axis=2) & change[:, :, 7:14].any(axis=2)
 print("potential degree nine contributions", int(candidate.sum()), "of", candidate.size)

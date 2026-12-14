@@ -36,8 +36,8 @@ private theorem fiber_count (ok : (U → A) → Finset (K → C))
     _ = _ := by unfold T; ring
 
 /--
-id: F029
-from: [I046, F010, F028]
+id: F0029
+from: [I0046, F0010, F0028]
 
 A fixed nonzero lane residual can disappear under the first projection.
 On every other projection at least one separate check has nonzero residual.
@@ -74,8 +74,8 @@ theorem projected_count {Y : Type*} [AddCommGroup Y] [Module E Y]
   · simp [Finset.not_nonempty_iff_eq_empty.mp ho]
 
 /--
-id: F030
-from: [I046, F023, F025, F029]
+id: F0030
+from: [I0046, F0023, F0025, F0029]
 
 Signed column tiles can each have their own committed partial. Their
 sum must equal the public offset, and all local response checks must hold.
@@ -108,8 +108,8 @@ theorem tile_count [Module E W] [Fintype I] [Fintype G]
     exact sub_eq_zero.mpr (test b t ht g)
 
 /--
-id: F039
-from: [I049, F010, F029]
+id: F0039
+from: [I0049, F0010, F0029]
 
 The first projection need not start with a known fixed source. If
 a sufficiently dense fiber yields some projected solution, a high total

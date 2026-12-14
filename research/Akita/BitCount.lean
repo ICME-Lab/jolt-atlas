@@ -11,8 +11,8 @@ open Finset
 def tail (n k : ℕ) := ∑ j ∈ range (n+1), Nat.choose n (k+j)
 
 /--
-id: F144
-from: [I075, F047]
+id: F0144
+from: [I0075, F0047]
 
 Geometric upper bound from the ratio of successive binomial layers.
 -/
@@ -43,8 +43,8 @@ def hits (x s : I → Bool) := univ.filter fun i => x i = s i
 def spin (b : Bool) : ℤ := if b then 1 else -1
 
 /--
-id: F145
-from: [I075, F140]
+id: F0145
+from: [I0075, F0140]
 
 Dividing the odd encoding's Fold by two loses no information
 when the number of terms is even. Wrap signs are absorbed into x.
@@ -58,8 +58,8 @@ theorem halve (x s : I → Bool) {m : ℕ} (even : Fintype.card I = 2*m) :
   ring
 
 /--
-id: F146
-from: [I075, F145]
+id: F0146
+from: [I0075, F0145]
 
 The matching subset determines the whole sign vector.
 -/
@@ -73,8 +73,8 @@ theorem inject (x : I → Bool) : Function.Injective (hits x) := by
 variable [DecidableEq I]
 
 /--
-id: F147
-from: [I075, F146]
+id: F0147
+from: [I0075, F0146]
 
 Count the sign patterns of large agreement using binomial layers.
 -/
@@ -96,8 +96,8 @@ theorem count (x : I → Bool) (k : ℕ) :
   exact mem_powersetCard.mpr ⟨subset_univ _, by omega⟩
 
 /--
-id: F148
-from: [I075, F145, F147]
+id: F0148
+from: [I0075, F0145, F0147]
 
 A rigorous tail for a single translated response in the 512-value
 alphabet. For simplicity, equality at the lower endpoint is also counted.
@@ -125,8 +125,8 @@ theorem outside (x : I → Bool) {m : ℕ} (even : Fintype.card I = 2*m)
   exact Nat.add_le_add (count x _) (count t _)
 
 /--
-id: F149
-from: [I075, F144, F148]
+id: F0149
+from: [I0075, F0144, F0148]
 
 A per-output upper bound can be summed over positions and groups.
 The cardinality limit counts outputs, not independent draws.
@@ -150,8 +150,8 @@ theorem budget (x : I → Bool) {m : ℕ} (even : Fintype.card I = 2*m)
 
 set_option maxHeartbeats 1500000 in
 /--
-id: F150
-from: [I075, F149]
+id: F0150
+from: [I0075, F0149]
 
 For 128 blocks of 31 taps, union over 15 × 2²⁰ outputs costs
 at most 2⁻²⁷ in honest rejection probability.
@@ -167,8 +167,8 @@ theorem small (x : I → Bool) (n : Fintype.card I = 3968)
 
 set_option maxHeartbeats 2000000 in
 /--
-id: F151
-from: [I075, F149]
+id: F0151
+from: [I0075, F0149]
 
 For 256 blocks of 31 taps, the same three-digit alphabet costs
 at most one in ten across 4 × 2²¹ outputs.

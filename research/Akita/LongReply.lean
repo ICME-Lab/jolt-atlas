@@ -7,8 +7,8 @@ namespace Akita.LongReply
 open Causal Stopped Finset PackedResponse
 
 /--
-id: F499
-from: [I127, F212]
+id: F0499
+from: [I0127, F0212]
 
 All 1,001 predictions agree exactly with sequential decoding from the first 24 tokens.
 -/
@@ -20,8 +20,8 @@ theorem fixedRows {X Y : Type*} (step : ℕ → Layer X) (embed : Y → X) (pick
   simpa only [h] using (batch step embed pick 24 28 1001 initial ids (by decide) prompt)
 
 /--
-id: F500
-from: [I127, F499]
+id: F0500
+from: [I0127, F0499]
 
 Matching 1,001 predictions does not by itself certify an end of generation.
 -/
@@ -35,8 +35,8 @@ theorem strictPrefix :
   exact (fixedRows step id (fun _ => 1) y y (fun _ _ => rfl)).mp (fun _ _ => rfl)
 
 /--
-id: F501
-from: [I127]
+id: F0501
+from: [I0127]
 
 The 149 tiles including the 384-entry tail check exactly the vocabulary of 151,936 labels.
 -/
@@ -50,8 +50,8 @@ theorem cover (p : ℕ → Prop) :
   · exact fun h t _ u _ hi => h _ hi
 
 /--
-id: F502
-from: [I127, F190, F501]
+id: F0502
+from: [I0127, F0190, F0501]
 
 The winner's own bound binds its raw product, and the tiled inequalities enforce first-maximum priority.
 -/
@@ -72,8 +72,8 @@ theorem winner (a : ℕ → ℤ) (w : ℕ) (hw : w < 151936) (s : ℤ)
   simpa only [actual, true_and] using result
 
 /--
-id: F503
-from: [I127, F502]
+id: F0503
+from: [I0127, F0502]
 
 A strict update while scanning tiles in order preserves the earlier ID on a tie.
 -/
@@ -82,8 +82,8 @@ theorem mergeGuard (a b : ℤ) (i j : ℕ) (h : i < j) :
   split <;> omega
 
 /--
-id: F504
-from: [I127, F469]
+id: F0504
+from: [I0127, F0469]
 
 Increasing only the number of labels crosses the 32-bit flat input boundary while the low table still fits.
 -/
@@ -95,8 +95,8 @@ theorem cells :
     270*2^24*3/8 = 1620*2^20 ∧ 36*2^24 + 270*2^24 < 2^33 := by decide
 
 /--
-id: F505
-from: [I127, F504]
+id: F0505
+from: [I0127, F0504]
 
 One slab index and its local digit address suffice. The starting byte of each eight-digit pack fits a signed word.
 -/
@@ -105,8 +105,8 @@ theorem localIndex (t i : ℕ) (ht : t < 270) (hi : i < 2^24) :
     t*2^24 + i < 2^33 ∧ (t*2^24 + i)/8*3 + 2 < 2^31 := by omega
 
 /--
-id: F506
-from: [I127, F505]
+id: F0506
+from: [I0127, F0505]
 
 Element zero of slab 256 collides with the first element under a flat 32-bit truncation.
 -/
@@ -114,8 +114,8 @@ theorem alias32 :
     ((256:ℕ)*2^24) % 2^32 = 0 ∧ 256 < 270 ∧ (256:ℕ) * 2^24 ≠ 0 := by decide
 
 /--
-id: F507
-from: [I127, F467, F504]
+id: F0507
+from: [I0127, F0467, F0504]
 
 Nonnegative padding penalties over all 156 low slabs still lift from the base field to integers.
 -/
@@ -141,8 +141,8 @@ theorem padding {I : Type*} (s : Finset I) (n : s.card ≤ 156*2^24)
     (by simpa only [Int.cast_zero] using eq)
 
 /--
-id: F508
-from: [I127, F470, F474, F504]
+id: F0508
+from: [I0127, F0470, F0474, F0504]
 
 The selected 270-slab plan uses 45 batches and its total offset table fits 16 bits.
 -/
@@ -151,8 +151,8 @@ theorem geometry :
     6*4 ≤ 112 ∧ 45*(6*4)*53*4 = 228960 ∧ 228960 < 2^31 := by decide
 
 /--
-id: F509
-from: [I127, F472, F508]
+id: F0509
+from: [I0127, F0472, F0508]
 
 Decoding each of 45 local jobs first gives the exact two full response coordinates inside signed 32 bits.
 -/

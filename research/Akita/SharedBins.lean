@@ -10,8 +10,8 @@ open Finset
 variable {A B D I K : Type*} [Field A]
 
 /--
-id: F510
-from: [I128, F504]
+id: F0510
+from: [I0128, F0504]
 
 The same sixteen low axes index a gate lane and a block of 256 low planes.
 -/
@@ -21,16 +21,16 @@ theorem axes (index : ℕ) (h : index < 2^22) :
     index / 65536 < 64 ∧ index % 65536 < 2^16 := by omega
 
 /--
-id: F511
-from: [I128, F510]
+id: F0511
+from: [I0128, F0510]
 
 Both cuts of the equality product give the same scalar at the same word.
 -/
 theorem regroup (u v w : A) : (w * v) * u = w * (u * v) := by ring
 
 /--
-id: F512
-from: [I128, F511]
+id: F0512
+from: [I0128, F0511]
 
 One multiplication per block and class suffices, even for an empty class.
 -/
@@ -41,8 +41,8 @@ theorem localMass (b : Finset B) (s : Finset I) (hi : B → A) (lo : I → A)
   simp only [mul_sum]
 
 /--
-id: F513
-from: [I128, F206, F512]
+id: F0513
+from: [I0128, F0206, F0512]
 
 Reflected octal words retain the exact range value for every challenge after block aggregation.
 -/
@@ -60,8 +60,8 @@ theorem reflected [Fintype I] [Fintype K] [DecidableEq K]
     WordFold.histogram (key j) (fun i => hi j * lo i) (x j) rep (ok j)
 
 /--
-id: F514
-from: [I128, F513]
+id: F0514
+from: [I0128, F0513]
 
 Shared high weights commute with a fixed outer linear combination of slabs.
 -/
@@ -74,8 +74,8 @@ theorem combine (b : Finset B) (d : Finset D) (tag : D → A) (hi : B → A)
   exact sum_congr rfl fun _ _ => sum_congr rfl fun _ _ => by ring
 
 /--
-id: F515
-from: [I128, F514]
+id: F0515
+from: [I0128, F0514]
 
 An untagged sum alone cannot answer a different combination of the same bins.
 -/
@@ -84,8 +84,8 @@ theorem laterTag :
   exact ⟨0,1,1,0,by norm_num⟩
 
 /--
-id: F516
-from: [I128, F237]
+id: F0516
+from: [I0128, F0237]
 
 The quintary class alone reverses the sign of a reflected contribution.
 -/
@@ -99,8 +99,8 @@ theorem signedClass (a : A) :
   constructor <;> ring
 
 /--
-id: F517
-from: [I128]
+id: F0517
+from: [I0128]
 
 Canonical coordinates of up to 65,536 inputs fit an unsigned 80-bit accumulator.
 -/
@@ -117,8 +117,8 @@ def shrink (x : ℕ) := x % 2^64 + 59 * (x / 2^64)
 def reduce (x : ℕ) := if shrink x < RoundTie.P then shrink x else shrink x - RoundTie.P
 
 /--
-id: F518
-from: [I128, F517]
+id: F0518
+from: [I0128, F0517]
 
 One high-word correction by 59 and at most one subtraction give the canonical residue.
 -/
@@ -142,8 +142,8 @@ theorem lateReduction (n : ℕ) (cap : n < 2^80) :
     exact (Nat.mod_eq_of_lt (by omega)).symm
 
 /--
-id: F519
-from: [I128, F518]
+id: F0519
+from: [I0128, F0518]
 
 Deferred reduction of a single coordinate is the original field sum.
 -/
@@ -154,8 +154,8 @@ theorem canonical (s : Finset I) (v : I → ℕ) (cap : s.card ≤ 65536)
   rw [(lateReduction _ (massLimit s v cap small)).2, ZMod.natCast_mod, Nat.cast_sum]
 
 /--
-id: F520
-from: [I128, F504, F512]
+id: F0520
+from: [I0128, F0504, F0512]
 
 Count the shared weights, per-worker histogram, repeated products and scanned words separately.
 -/

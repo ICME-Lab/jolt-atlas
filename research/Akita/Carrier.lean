@@ -29,8 +29,8 @@ private theorem factor64 : Nat.Prime 5594472617641 := by
   all_goals decide
 
 /--
-id: F049
-from: [I051]
+id: F0049
+from: [I0051]
 
 Lucas certificate for the 64-bit Akita base modulus.
 -/
@@ -50,8 +50,8 @@ theorem prime64 : Nat.Prime 18446744073709551557 := by
   all_goals decide
 
 /--
-id: F050
-from: [I051]
+id: F0050
+from: [I0051]
 
 Lucas certificate for the 32-bit Akita base modulus.
 -/
@@ -170,8 +170,8 @@ private theorem carrier_unit [Fact p.Prime] (hp : 128 < p)
   exact hc.isUnit_of_dvd (dvd_zero _)
 
 /--
-id: F051
-from: [I051, F007, F049]
+id: F0051
+from: [I0051, F0007, F0049]
 
 Distinct small coefficient vectors differ by a unit in the fp64
 degree-64 carrier and under any unital embedding preserving its relation.
@@ -184,8 +184,8 @@ theorem unit64 {S : Type*} [CommRing S] (f : (ZMod 18446744073709551557)[X] →+
     (by decide) f rel ha hb ne
 
 /--
-id: F052
-from: [I051, F007, F050]
+id: F0052
+from: [I0051, F0007, F0050]
 
 The same carrier property holds over fp32, independently of how
 many signed LLM values can be packed into one base-field element.

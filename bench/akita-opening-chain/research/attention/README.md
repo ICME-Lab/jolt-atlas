@@ -1,6 +1,6 @@
 # Qwen3 の公開中間値と因果的 Attention の検証
 
-[I143](../../../../research/intents/I143-traffic.md)、[I144](../../../../research/intents/I144-quotient.md)、[I145](../../../../research/intents/I145-head-check.md) の実験。対象は Q10、1,024 位置で幅128のヘッドを一つ選んだもの。全ての Q,K,V と64個の表の値が公開入力に含まれる。公開入力を別の計算に結び付ける手続きはこの実験に含まない。
+[I0143](../../../../research/intents/I0143-traffic.md)、[I0144](../../../../research/intents/I0144-quotient.md)、[I0145](../../../../research/intents/I0145-head-check.md) の実験。対象は Q10、1,024 位置で幅128のヘッドを一つ選んだもの。全ての Q,K,V と64個の表の値が公開入力に含まれる。公開入力を別の計算に結び付ける手続きはこの実験に含まない。
 
 ## 参照値を渡さずに検証
 

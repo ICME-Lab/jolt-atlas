@@ -10,8 +10,8 @@ variable {A I J B T : Type*} [Field A] [Fintype I] [Fintype J] [Fintype B] [Fint
 
 omit [Fintype J] in
 /--
-id: F252
-from: [I099, F180]
+id: F0252
+from: [I0099, F0180]
 
 Low and high bits of a dense read of a tile can be separated
 without assuming any relation between their challenges.
@@ -21,8 +21,8 @@ theorem split (w : B → I → J → A) (a : I → A) (b : B → A) (j : J) :
   simp only [mul_sum,mul_assoc]
 
 /--
-id: F253
-from: [I099, F181, F252]
+id: F0253
+from: [I0099, F0181, F0252]
 
 Dotting just the retained partials with the input selector is
 enough for the remaining row rounds.
@@ -33,8 +33,8 @@ theorem middle (w : I → J → A) (a : I → A) (h : J → A) :
   rw [sum_comm]
 
 /--
-id: F254
-from: [I099, F069]
+id: F0254
+from: [I0099, F0069]
 
 A block outside the support of the fixed ID selector contributes
 zero even at non-Boolean sample points of its low coordinates.
@@ -43,8 +43,8 @@ theorem inactive (s w : I → A) (a : I → A) (z : ∀ i, s i = 0) :
     (∑ i, a i * s i) * (∑ i, a i * w i) = 0 := by simp [z]
 
 /--
-id: F255
-from: [I099, F254]
+id: F0255
+from: [I0099, F0254]
 
 The high part can only be skipped before it mixes with active
 blocks. A zero selector at one endpoint is insufficient.
@@ -53,8 +53,8 @@ theorem cross_block :
     (0:ℚ)*1 = 0 ∧ mix 2 (1:ℚ) 0 * mix 2 0 1 ≠ 0 := by norm_num [mix]
 
 /--
-id: F256
-from: [I099, F181, F253]
+id: F0256
+from: [I0099, F0181, F0253]
 
 Merge the terminal row claim at its actual point into the dense
 read with an independent tag, keeping the same column variables.
@@ -66,8 +66,8 @@ theorem merge (w x : T → J → A) (s : T → A) (h : J → A) (tag : A) :
   exact sum_congr rfl fun _ _ => sum_congr rfl fun _ _ => by ring
 
 /--
-id: F257
-from: [I099, F173, F256]
+id: F0257
+from: [I0099, F0173, F0256]
 
 Conditional on earlier draws and messages, at most one value of
 the final tag can cancel a nonzero embedding residual.
@@ -77,8 +77,8 @@ theorem unique_tag (g h x y : A) (bad : g ≠ 0)
   exact mul_right_cancel₀ bad (add_left_cancel (p.trans q.symm))
 
 /--
-id: F258
-from: [I099, F175, F176, F232, F257]
+id: F0258
+from: [I0099, F0175, F0176, F0232, F0257]
 
 The estimate is conditional on the interactive error bounds.
 A false input and a true input with a different false constraint are
@@ -96,8 +96,8 @@ theorem budget (inputBad : Bool) (first suffix loss : ℚ)
   linarith
 
 /--
-id: F259
-from: [I098, I099, F252, F253]
+id: F0259
+from: [I0098, I0099, F0252, F0253]
 
 The extra work is a selection of row blocks, a dot product on
 partial rows, and finishing the original projection from those partials.

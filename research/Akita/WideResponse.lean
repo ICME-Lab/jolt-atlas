@@ -10,8 +10,8 @@ def fits (m r : ℤ) : Prop :=
   ∀ x y : ℤ, (-m ≤ x ∧ x < m) → (-m ≤ y ∧ y < m) → |x-y| ≤ r
 
 /--
-id: F450
-from: [I121, I122]
+id: F0450
+from: [I0121, I0122]
 
 The exact maximum difference of two centered digits is attained at opposite endpoints.
 -/
@@ -26,8 +26,8 @@ theorem diameter (m r : ℤ) (hm : 0 < m) : fits m r ↔ 2*m-1 ≤ r := by
     omega
 
 /--
-id: F451
-from: [I121, F450]
+id: F0451
+from: [I0121, F0450]
 
 Among the four candidate alphabets only octal fits the original outer difference bound.
 -/
@@ -37,8 +37,8 @@ theorem fixedLimit (b : ℕ) (l : 3 ≤ b) (h : b ≤ 6) :
   interval_cases b <;> decide
 
 /--
-id: F452
-from: [I122, F387]
+id: F0452
+from: [I0122, F0387]
 
 A partial sum of at most 192 blocks is short when each block has absolute mass 31.
 -/
@@ -50,8 +50,8 @@ theorem wider {B : Type*} (s : Finset B) (x : B → ℤ) (size : s.card ≤ 192)
   omega
 
 /--
-id: F453
-from: [I122, F390, F452]
+id: F0453
+from: [I0122, F0390, F0452]
 
 The expanded bound permits exact recovery and the decoding bias fits signed 32 bits.
 -/
@@ -64,8 +64,8 @@ theorem recover (x y : ℤ) (hx : |x| ≤ 23808) (hy : |y| ≤ 23808) :
   omega
 
 /--
-id: F454
-from: [I122, F452, F453]
+id: F0454
+from: [I0122, F0452, F0453]
 
 Packed accumulation of the widened batch returns the two intended signed sums.
 -/
@@ -79,8 +79,8 @@ theorem response {B : Type*} (T : Finset B) (cap : T.card ≤ 192)
   simpa only [join, sum_add_distrib, ← mul_sum] using h
 
 /--
-id: F455
-from: [I122, F388, F454]
+id: F0455
+from: [I0122, F0388, F0454]
 
 The old cap is insufficient and the worst-case mass of the shorter subring would break recovery.
 -/
@@ -93,8 +93,8 @@ def layout (h p blocks : ℕ) : Prop :=
   (h=4 ∧ p=2048 ∧ blocks=16) ∨ (h=8 ∧ p=1024 ∧ blocks=16)
 
 /--
-id: F456
-from: [I122, F389]
+id: F0456
+from: [I0122, F0389]
 
 All new digit layouts preserve the extent of the input slab and halve or retain the output size.
 -/
@@ -105,8 +105,8 @@ theorem extents (h p blocks : ℕ) (ok : layout h p blocks) :
   rcases ok with ⟨rfl,rfl,rfl⟩ | ⟨rfl,rfl,rfl⟩ | ⟨rfl,rfl,rfl⟩ | ⟨rfl,rfl,rfl⟩ <;> decide
 
 /--
-id: F457
-from: [I122, F392, F456]
+id: F0457
+from: [I0122, F0392, F0456]
 
 Adjacent lanes move together for each retained and new 128-coefficient geometry.
 -/

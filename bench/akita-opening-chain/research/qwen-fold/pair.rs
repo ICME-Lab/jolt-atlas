@@ -1,5 +1,5 @@
 //! Two separate application reductions, one Akita opening. Each reader
-//! only receives their own local view and the sibling branch (I106).
+//! only receives their own local view and the sibling branch (I0106).
 use super::*;
 use akita_error::AkitaError;
 use akita_transcript::{ChallengeCodec, ProtocolContextRecord};

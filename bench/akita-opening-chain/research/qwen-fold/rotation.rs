@@ -1,4 +1,4 @@
-//! Standalone PCS check for the fixed rows of I110. No claim about
+//! Standalone PCS check for the fixed rows of I0110. No claim about
 //! integer inference is made by accepting the three openings alone.
 use super::*;
 

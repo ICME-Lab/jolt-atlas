@@ -1,6 +1,6 @@
 # 公式の小型 MoE から Akita への帰着
 
-[I142](../../../../research/intents/I142-roomy.md) の独立した実験。対象は FlashProve の公開合成重み、8層、64位置、語彙512、各位置で4個から1個を選ぶ MoE 層が4層。暗号学的な秘匿性はない。すべての PCS は未改変の Akita。公式の整数推論器の演算と表を使い、cp_prove や FlashProve の PCS にはリンクしない。
+[I0142](../../../../research/intents/I0142-roomy.md) の独立した実験。対象は FlashProve の公開合成重み、8層、64位置、語彙512、各位置で4個から1個を選ぶ MoE 層が4層。暗号学的な秘匿性はない。すべての PCS は未改変の Akita。公式の整数推論器の演算と表を使い、cp_prove や FlashProve の PCS にはリンクしない。
 
 ## 再生
 

@@ -9,8 +9,8 @@ open Causal Stopped
 variable {X Y R P S : Type*}
 
 /--
-id: F598
-from: [I138, F212]
+id: F0598
+from: [I0138, F0212]
 
 A single step uses all 1024 prompt positions and leaves the token after the prompt unconstrained in the initial array.
 -/
@@ -28,8 +28,8 @@ theorem nextClaim (step : ℕ → Layer X) (embed : Y → X) (pick : X → Y)
   · exact fun h => h 0 (by decide)
 
 /--
-id: F599
-from: [I138, F499]
+id: F0599
+from: [I0138, F0499]
 
 A verified causal sequence of 1001 predictions forces the last prediction when the previous predictions become part of the prompt.
 -/
@@ -40,8 +40,8 @@ theorem restrictLast (step : ℕ → Layer X) (embed : Y → X) (pick : X → Y)
   (LongReply.fixedRows step embed pick initial ids hp).mpr ok 1000 (by decide)
 
 /--
-id: F600
-from: [I138, F188, F499, F598]
+id: F0600
+from: [I0138, F0188, F0499, F0598]
 
 A 1024-token prompt may already contain an incorrect earlier reply token even if the next prediction is correct.
 -/
@@ -65,8 +65,8 @@ def session (prove : S → R → S × P) (s : S) : List R → S × List P
     (tail.1,out.2 :: tail.2)
 
 /--
-id: F601
-from: [I138]
+id: F0601
+from: [I0138]
 
 A fixed-state invariant and fresh per-request equivalence imply independence of all outputs from the surrounding jobs.
 -/
@@ -83,8 +83,8 @@ theorem reusable (ok : S → Prop) (prove : S → R → S × P) (cold : R → P)
     exact ⟨a,congrArg₂ List.cons (fresh init h good) b⟩
 
 /--
-id: F602
-from: [I138]
+id: F0602
+from: [I0138]
 
 For an additive cost charged only once per service, omitting repeated setup saves exactly one charge per subsequent request.
 -/
@@ -105,8 +105,8 @@ def planes (r : ℕ) := 28*42*1024 + 149*9*r
 def slabs (r : ℕ) := (planes r+16383)/16384
 
 /--
-id: F603
-from: [I138]
+id: F0603
+from: [I0138]
 
 The change in head length removes exactly 82 packed slabs and a thousand vocabulary projections at this shape.
 -/

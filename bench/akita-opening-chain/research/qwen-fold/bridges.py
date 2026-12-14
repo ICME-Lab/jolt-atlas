@@ -1,4 +1,4 @@
-"""Count the public bridges. Check the *conditional* QK substitution of I109.
+"""Count the public bridges. Check the *conditional* QK substitution of I0109.
 
 Run with Python and NumPy. Output is CSV. No private weights or witnesses.
 The arithmetic checks do not authenticate Q, K, their transforms or the substitute.

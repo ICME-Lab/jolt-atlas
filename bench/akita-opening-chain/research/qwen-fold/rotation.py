@@ -1,4 +1,4 @@
-"""I110. Encode exact QK witnesses without storing normalized quotients.
+"""I0110. Encode exact QK witnesses without storing normalized quotients.
 This experiment checks integer relations on two fixtures, not a new verifier.
 """
 

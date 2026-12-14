@@ -25,8 +25,8 @@ def term (x : Pos → ℤ) (i j : Pos) (negative : Bool) : ℤ :=
   (if negative then -1 else 1) * (if i.val < j.val then -w else w)
 
 /--
-id: F370
-from: [I112, F125]
+id: F0370
+from: [I0112, F0125]
 
 An embedded shift preserves each of the sixteen residues and its wrap sign.
 -/
@@ -39,8 +39,8 @@ theorem lanes (i j : Pos) (k : Fin 16) :
   omega
 
 /--
-id: F371
-from: [I112, F370]
+id: F0371
+from: [I0112, F0370]
 
 Every signed read stays inside three windows and selects the same lane index.
 -/
@@ -50,8 +50,8 @@ theorem address (i j : Pos) (k : Fin 16) (negative : Bool) :
   cases negative <;> simp [start, source] <;> omega
 
 /--
-id: F372
-from: [I112, F371]
+id: F0372
+from: [I0112, F0371]
 
 Indexing the signed triple gives exactly a signed negacyclic term.
 -/
@@ -63,8 +63,8 @@ theorem window (x : Pos → ℤ) (i j : Pos) (negative : Bool) :
   cases negative <;> simp [start] <;> split_ifs <;> omega
 
 /--
-id: F373
-from: [I112, F079]
+id: F0373
+from: [I0112, F0079]
 
 At a fixed output, distinct block and shift pairs select distinct addresses.
 -/
@@ -76,8 +76,8 @@ theorem injective (i : Pos) : Function.Injective (rot i) := by
   exact Prod.ext he.1 (Fin.ext (by dsimp; omega))
 
 /--
-id: F374
-from: [I112, F372]
+id: F0374
+from: [I0112, F0372]
 
 The window result equals the direct sparse sum for any selected terms.
 -/
@@ -91,8 +91,8 @@ def excess (x : Addr → ℤ) (c : ℤ) (a : Addr) := max (|x a| - c) 0
 def bound (x : Addr → ℤ) (c : ℤ) := 248*c + ∑ a, excess x c a
 
 /--
-id: F375
-from: [I112]
+id: F0375
+from: [I0112]
 
 A single threshold bounds every subset of at most 248 magnitudes.
 -/
@@ -111,8 +111,8 @@ theorem cap (x : Addr → ℤ) (c : ℤ) (hc : 0 ≤ c)
       exact sum_le_sum_of_subset_of_nonneg (subset_univ T) fun a _ _ => le_max_right _ _
 
 /--
-id: F376
-from: [I112, F373, F375]
+id: F0376
+from: [I0112, F0373, F0375]
 
 Each signed partial response inherits the registration certificate.
 -/
@@ -132,8 +132,8 @@ theorem subtotal (x : Addr → ℤ) (i : Pos) (negative : Addr → Bool)
     _ ≤ bound x c := cap x c hc _ (card_image_le.trans n)
 
 /--
-id: F377
-from: [I112]
+id: F0377
+from: [I0112]
 
 Eight blocks with at most 31 distinct terms each supply at most 248 terms.
 -/
@@ -149,8 +149,8 @@ theorem groups (shifts : Fin 8 → Finset Pos)
   exact (sum_le_sum (fun b _ => card_image_le.trans (size b))).trans (by simp)
 
 /--
-id: F378
-from: [I112, F374, F376, F377]
+id: F0378
+from: [I0112, F0374, F0376, F0377]
 
 The excess test at 48 puts every intermediate sum, in any order, within signed 16-bit range.
 -/
@@ -165,8 +165,8 @@ theorem narrow (x : Addr → ℤ) (i : Pos) (negative : Addr → Bool)
   omega
 
 /--
-id: F379
-from: [I112, F378]
+id: F0379
+from: [I0112, F0378]
 
 The sum across any subset of the 36 certified columns fits a signed 32-bit word.
 -/
@@ -178,8 +178,8 @@ theorem wide {α : Type*} (S : Finset α) (n : S.card ≤ 36)
   omega
 
 /--
-id: F380
-from: [I112]
+id: F0380
+from: [I0112]
 
 Without the excess certificate, the original Q10 envelope still permits signed 32-bit accumulation.
 -/

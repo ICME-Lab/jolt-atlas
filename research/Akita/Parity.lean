@@ -16,8 +16,8 @@ def measure (x : J → ℤ) (i : I) : ℤ := ∑ j, w i j * x j
 def binary (x : J → ZMod 2) (i : I) : ZMod 2 := ∑ j, (w i j : ZMod 2) * x j
 
 /--
-id: F057
-from: [I055, I056, I057]
+id: F0057
+from: [I0055, I0056, I0057]
 
 A public absolute envelope bounds every legal response, including
 assignments that are not the model owner's intended digits.
@@ -30,8 +30,8 @@ theorem cap (x m : J → ℤ) (hw : ∀ i j, |w i j| ≤ 2) (hx : ∀ j, |x j| �
   exact mul_le_mul (hw i j) (hx j) (abs_nonneg _) (by decide)
 
 /--
-id: F058
-from: [I042, I057]
+id: F0058
+from: [I0042, I0057]
 
 Two bounded candidates with the same field residue coincide as integers.
 -/
@@ -63,8 +63,8 @@ private theorem affine (x b : J → ℤ) (r : ℤ) (hr : r ≠ 0) :
   exact Finset.sum_congr rfl fun j _ => by ring
 
 /--
-id: F059
-from: [I057]
+id: F0059
+from: [I0057]
 
 A single binary left inverse recovers every bit plane, by subtraction
 and exact division, for every input in the unsigned box.
@@ -107,8 +107,8 @@ theorem lift_correct (inv : LeftInverse decode (binary w)) (n : ℕ) (x : J → 
     exact split.symm
 
 /--
-id: F060
-from: [I057, F059]
+id: F0060
+from: [I0057, F0059]
 
 Apply the same decoder to affine digits. With r=2 and b=-1 one bit
 recovers signs. With r=1 and b=-8 four bits recover signed nibbles.
@@ -120,8 +120,8 @@ theorem affine_correct (inv : LeftInverse decode (binary w)) (n : ℕ)
   rw [affine w x b r hr, lift_correct w decode inv n x hx]
 
 /--
-id: F061
-from: [I052, I054, I057, F054, F057, F058, F060]
+id: F0061
+from: [I0052, I0054, I0057, F0054, F0057, F0058, F0060]
 
 A deterministic lossless test over the original residue ring. No
 uniformity assumption on a challenge sequence is used.

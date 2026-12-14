@@ -12,8 +12,8 @@ variable {I J T S G H : Type*} [Fintype I] [Fintype J] [Fintype T] [Fintype S]
   {A : Type*} [CommRing A]
 
 /--
-id: F180
-from: [I080, I086, F069]
+id: F0180
+from: [I0080, I0086, F0069]
 
 A shared output row and position challenge leaves one dot product
 per tile. Tiles in the same output group receive the same tag.
@@ -32,8 +32,8 @@ theorem project (chunk : T → G) (tag : G → A) (a : I → A) (b : S → A)
   ring
 
 /--
-id: F181
-from: [I086, F180]
+id: F0181
+from: [I0086, F0180]
 
 For a tied matrix, fold both the dense head and the sparse
 embedding read along the same input index.
@@ -46,8 +46,8 @@ theorem tied (w : I → J → A) (a c : I → A) (x h : J → A) :
   congr 1 <;> rw [sum_comm]
 
 /--
-id: F182
-from: [I079, I080, F069, F161]
+id: F0182
+from: [I0079, I0080, F0069, F0161]
 
 Include the affine offset when reading V through its upper digits.
 The grouped query heads can use different weights.
@@ -64,8 +64,8 @@ theorem upper [DecidableEq J] (key : I → J) (c : I → A)
   simp only [mul_sum,← mul_assoc]
 
 /--
-id: F183
-from: [I080, I082, F069]
+id: F0183
+from: [I0080, I0082, F0069]
 
 Aggregation must precede integer division. This equality works
 with arbitrary weights and includes the denominator.
@@ -83,8 +83,8 @@ theorem attention [DecidableEq J] (key : I → J) (c : I → ℤ) (v : J → ℤ
   exact ⟨g.symm, by rw [← g,h]⟩
 
 /--
-id: F184
-from: [I080, F180]
+id: F0184
+from: [I0080, F0180]
 
 Rounding a split input at the tile boundary changes its result.
 -/
@@ -92,8 +92,8 @@ theorem premature :
     ((511+512)/1024 : ℤ) + (511+512)/1024 ≠ (511+511+512)/1024 := by decide
 
 /--
-id: F185
-from: [I081, F179]
+id: F0185
+from: [I0081, F0179]
 
 The maximum layout has 24 variables. This also bounds the
 one-, 98- and 402-ID controls under the same per-message distance.

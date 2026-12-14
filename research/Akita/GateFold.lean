@@ -15,8 +15,8 @@ def interpolate (i : ℤ) (u v : ℤ → ℤ) :=
 
 set_option maxHeartbeats 1000000 in
 /--
-id: F226
-from: [I092, I094, F217]
+id: F0226
+from: [I0092, I0094, F0217]
 
 Newton coefficients after clearing 24. The low base is interpolated
 from reduced constants, never by applying a remainder to a field element.
@@ -51,8 +51,8 @@ private theorem times (x : p.natDegree ≤ a) (y : q.natDegree ≤ b) :
   natDegree_mul_le.trans (Nat.add_le_add x y)
 
 /--
-id: F227
-from: [I094, F226]
+id: F0227
+from: [I0094, F0226]
 
 A five-point chart evaluated in Horner form and a linear branch.
 -/
@@ -66,8 +66,8 @@ theorem chartDegree (k j u v : F[X]) (c d e f g : F)
     (times hk (plus (z _) (times hk (z _)))))))), plus hu (times hj (minus hv hu))⟩
 
 /--
-id: F228
-from: [I094, F218, F223, F227]
+id: F0228
+from: [I0094, F0218, F0223, F0227]
 
 A common linear row coefficient still leaves degree nine, even for
 the down matrix multiplied by the recovered rounded product.
@@ -102,8 +102,8 @@ end Degree
 variable {F : Type*} [Field F]
 
 /--
-id: F229
-from: [I094, F180]
+id: F0229
+from: [I0094, F0180]
 
 A provisional weight w' becomes a coefficient of the gate check.
 The very same w' is tested using a new coefficient.
@@ -112,8 +112,8 @@ theorem transfer (old w w' j a : F) :
     (old+w*j+a*w')-(w'*j+a*w) = old+(a-j)*(w'-w) := by ring
 
 /--
-id: F230
-from: [I094, F229]
+id: F0230
+from: [I0094, F0229]
 
 After fixing every other coefficient, at most one value of the fresh
 coefficient can restore a false claim.
@@ -130,8 +130,8 @@ noncomputable def high (e : Row 6 → F) : MvPolynomial (Fin 6) F :=
   ∑ i, C (e i) * ∏ k, if i k then X k else 1-X k
 
 /--
-id: F231
-from: [I094, F118, F171]
+id: F0231
+from: [I0094, F0118, F0171]
 
 Once the 57 provisional values and the seven zero lanes are fixed,
 one bad lane in one group costs at most 6/q. The selector can be shared.
@@ -166,8 +166,8 @@ theorem highRisk [DecidableEq F] (e : Row 6 → F) (j : Row 6) (bad : e j ≠ 0)
 end Finish
 
 /--
-id: F232
-from: [I094, F201, F228, F230, F231]
+id: F0232
+from: [I0094, F0201, F0228, F0230, F0231]
 
 Conditional interactive arithmetic only. The additional risks are
 one late weight test and one six-coordinate evaluation.

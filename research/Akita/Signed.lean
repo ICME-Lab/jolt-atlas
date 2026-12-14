@@ -13,8 +13,8 @@ abbrev Lane := Fin 8
 def key (j : Lane) (s : Bool) : Key := if s then ⟨8+j.val, by omega⟩ else ⟨7-j.val, by omega⟩
 
 /--
-id: F081
-from: [I065]
+id: F0081
+from: [I0065]
 
 The lane and sign recover the entire key, including both central values.
 -/
@@ -35,8 +35,8 @@ def row (j : Lane) (s : Bool) (i : Lane) : R :=
   if i = j then if s then 1 else -1 else 0
 
 /--
-id: F082
-from: [I065, F081]
+id: F0082
+from: [I0065, F0081]
 
 A digit or packed address is affine in a live signed row.
 -/
@@ -53,8 +53,8 @@ def read (f : Key → R) (y : Lane → R) : R := ∑ j,
   (f (key j true) + f (key j false)) * y j ^ 2)
 
 /--
-id: F083
-from: [I024, I065, F081]
+id: F0083
+from: [I0024, I0065, F0081]
 
 The odd and even parts give twice any requested lookup, including width masks.
 -/
@@ -77,8 +77,8 @@ private theorem roots (z : F) (h : z^3 = z) : z = 0 ∨ z = 1 ∨ z = -1 := by
   simpa only [mul_eq_zero, sub_eq_zero, add_eq_zero_iff_eq_neg] using e
 
 /--
-id: F084
-from: [I020, I065]
+id: F0084
+from: [I0020, I0065]
 
 Cubic membership and the row mass characterize both live keys and empty padding.
 -/
@@ -132,8 +132,8 @@ theorem cubic (hp : 8 < p) (live : Bool) (y : Lane → F) :
         · simp
 
 /--
-id: F085
-from: [I065, F084]
+id: F0085
+from: [I0065, F0084]
 
 A linear row sum replaces the cubic test with quadratics. An independent
 constraint must tie that sum to the very same committed table.
@@ -171,8 +171,8 @@ abbrev Indices := Key → Option (Lane × Bool)
 def physical (g : Key) (u a : Lane) : Fin 1024 := ⟨64*g.val + 8*a.val + u.val, by omega⟩
 
 /--
-id: F086
-from: [I062, I065, F077]
+id: F0086
+from: [I0062, I0065, F0077]
 
 Reorder the three lane bits and three intra-ring row bits without changing capacity.
 -/
@@ -197,8 +197,8 @@ def weight (x : Indices) (r i : Pos) : ℤ :=
   | some (a,s) => (if i ≤ r then 1 else -1) * row a s (lane (r-i))
 
 /--
-id: F087
-from: [I065, F079, F086]
+id: F0087
+from: [I0065, F0079, F0086]
 
 At most sixteen signed monomials per block can reach a fixed output coefficient.
 -/

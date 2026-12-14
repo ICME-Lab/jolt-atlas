@@ -18,8 +18,8 @@ noncomputable def half (S : Finset J) : F[X] :=
 def read (a b : F[X]) (x : F) := a.eval (image x) + x * b.eval (image x)
 
 /--
-id: F109
-from: [I069, F103]
+id: F0109
+from: [I0069, F0103]
 
 The two four-factor products check the complete signed nibble.
 -/
@@ -40,8 +40,8 @@ private theorem injective (hp : 16 ≤ p) : Function.Injective (node : J → F) 
   exact (prod_ne_zero_iff.mp h i (mem_erase.mpr ⟨Ne.symm n, mem_univ _⟩)) (sub_eq_zero.mpr eq)
 
 /--
-id: F110
-from: [I068, I069, F105, F106]
+id: F0110
+from: [I0068, I0069, F0105, F0106]
 
 Any 16-key table is a pair of polynomials of degree at most seven
 in s, even when the table is unrelated to the numeric order of the keys.
@@ -86,8 +86,8 @@ private theorem cut (S : Finset J) (size : S.card = 4) (a : F[X]) (h : a.natDegr
   omega
 
 /--
-id: F111
-from: [I069, F110]
+id: F0111
+from: [I0069, F0110]
 
 Split each component into its remainder and quotient. The identity
 holds for arbitrary field inputs, before a range claim has been accepted.
@@ -102,8 +102,8 @@ theorem divide (S : Finset J) (a b : F[X]) (x : F) :
   linear_combination -(eq a) - x * eq b
 
 /--
-id: F112
-from: [I069, F109, F110, F111]
+id: F0112
+from: [I0069, F0109, F0110, F0111]
 
 The two columns A and W B + Q plus one scalar remainder suffice.
 Every polynomial in R and Q is cubic in s or lower.
@@ -125,8 +125,8 @@ theorem fused (hp : 16 ≤ p) (f : Table 8 F) (S : Finset J) (size : S.card = 4)
   linear_combination w * z
 
 /--
-id: F113
-from: [I069, F109, F112]
+id: F0113
+from: [I0069, F0109, F0112]
 
 A nonzero range error cannot give the same mixed answer for two row weights.
 -/

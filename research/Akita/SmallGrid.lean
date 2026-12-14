@@ -24,8 +24,8 @@ private theorem dropRight {x y : F[X]} {a : ℕ} {v : F}
     by rw [coeff_sub,coeff_eq_zero_of_natDegree_lt h,sub_zero,g.2]⟩
 
 /--
-id: F416
-from: [I118, F226]
+id: F0416
+from: [I0118, F0226]
 
 The fourth Newton basis polynomial has scaled leading term equal to the fourth power of the slope.
 -/
@@ -39,8 +39,8 @@ theorem quartic (k : F[X]) (hk : k.natDegree ≤ 1) (unit : (24:F) ≠ 0) :
   exact ⟨h.1,by rw [h.2];field_simp⟩
 
 /--
-id: F417
-from: [I118, F416, F227]
+id: F0417
+from: [I0118, F0416, F0227]
 
 Once the range penalties have been separated, only the down term can reach degree nine.
 -/
@@ -70,8 +70,8 @@ theorem leading (s j u d z a f b rest t : F[X]) (k : F)
   ring
 
 /--
-id: F418
-from: [I118, F417]
+id: F0418
+from: [I0118, F0417]
 
 Any zero input slope annihilates the scaled leading term before the field weighting.
 -/
@@ -80,8 +80,8 @@ theorem skip (s k j u d : F) (h : s=0 ∨ k=0 ∨ j=0 ∨ u=0) :
   rcases h with rfl|rfl|rfl|rfl <;> simp
 
 /--
-id: F419
-from: [I118, F417]
+id: F0419
+from: [I0118, F0417]
 
 The scaled top coefficient determines the ninth difference even when the degree drops.
 -/
@@ -98,8 +98,8 @@ theorem difference (p : F[X]) (h : p.natDegree ≤ 9) (x : F) :
 
 set_option maxHeartbeats 1000000 in
 /--
-id: F420
-from: [I118, F419]
+id: F0420
+from: [I0118, F0419]
 
 Advance the sample grid by one using nine consecutive values and the scaled leading term.
 -/
@@ -124,16 +124,16 @@ def chart (k j : ℤ) :=
   (b,l,d,w,t)
 
 /--
-id: F421
-from: [I118]
+id: F0421
+from: [I0118]
 
 A legal pair of keys sampled at nine exceeds the signed 32-bit base chart.
 -/
 theorem overflow : (chart 36 9).1 = 2168357376 ∧ (chart 36 9).1 > 2^31-1 := by decide
 
 /--
-id: F422
-from: [I118, F421]
+id: F0422
+from: [I0118, F0421]
 
 The centered integer grid has uniform extrapolation bounds for any bounded nonnegative endpoints.
 -/
@@ -150,8 +150,8 @@ instance (k j : ℤ) : Decidable (fits k j) := by unfold fits; simp only [chart]
 set_option maxHeartbeats 4000000 in
 set_option maxRecDepth 4000 in
 /--
-id: F423
-from: [I118, F422]
+id: F0423
+from: [I0118, F0422]
 
 All chart outputs are small throughout the centered rectangle of possible keys.
 -/
@@ -163,8 +163,8 @@ theorem chartBounds (k j : ℤ) (hk : -16 ≤ k ∧ k ≤ 20) (hj : -4 ≤ j ∧
   convert h using 1 <;> omega
 
 /--
-id: F424
-from: [I118, F422]
+id: F0424
+from: [I0118, F0422]
 
 The three integer Newton quotients are exact also for negative keys.
 -/
@@ -182,8 +182,8 @@ private theorem subB {x a y b : ℤ} (hx : |x| ≤ a) (hy : |y| ≤ b) :
     |x-y| ≤ a+b := by simpa [sub_eq_add_neg] using sumB hx (show |-y| ≤ b by simpa)
 
 /--
-id: F425
-from: [I118, F423]
+id: F0425
+from: [I0118, F0423]
 
 Bounding the remaining arithmetic allows a signed word for the gate, span and congruence, and a double word for the down product.
 -/
@@ -210,8 +210,8 @@ theorem widths (s j t a b u l d w base r c v : ℤ)
     lt_of_le_of_lt z (by decide), lt_of_le_of_lt (subB (prodB p hu) hr) (by decide)⟩
 
 /--
-id: F426
-from: [I118, F417]
+id: F0426
+from: [I0118, F0417]
 
 The leading term fits a signed word before multiplication by the down coefficient.
 -/
@@ -226,8 +226,8 @@ theorem infinityWidth (s k j u : ℤ)
   exact lt_of_le_of_lt (mul_le_mul q hu (by positivity) (by positivity)) (by decide)
 
 /--
-id: F427
-from: [I118, F422]
+id: F0427
+from: [I0118, F0422]
 
 Radix-eight reconstruction commutes with signed affine samples.
 -/
@@ -236,8 +236,8 @@ theorem radix (a b c d t : ℤ) :
       (8*a+c) + t*((8*b+d)-(8*a+c)) := by ring
 
 /--
-id: F428
-from: [I118, F422, F425]
+id: F0428
+from: [I0118, F0422, F0425]
 
 Octal endpoint bounds imply the required widths after centering the gate inputs.
 -/
@@ -251,8 +251,8 @@ theorem endpoints (t a b : ℤ) (h : -3 ≤ t ∧ t ≤ 5) :
     simp only [abs_le] <;> omega
 
 /--
-id: F429
-from: [I118, F424]
+id: F0429
+from: [I0118, F0424]
 
 An exact integer quotient maps to field division when its divisor stays nonzero.
 -/
@@ -262,8 +262,8 @@ theorem castExact (a b : ℤ) (h : b ∣ a) (nz : (b:F) ≠ 0) :
   rw [← Int.cast_mul, Int.ediv_mul_cancel h]
 
 /--
-id: F430
-from: [I118, F395, F422, F429]
+id: F0430
+from: [I0118, F0395, F0422, F0429]
 
 The cubic high-bit polynomial agrees with exact integer division even off the four roots.
 -/

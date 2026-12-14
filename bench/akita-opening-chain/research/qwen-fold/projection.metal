@@ -196,7 +196,7 @@ kernel void resident_project(device const short *w, constant Limbs *d, device E 
     bands<true>(w, d, out, i);
 }
 
-// I111. Two tiles share each ring. Keep the registered layout in
+// I0111. Two tiles share each ring. Keep the registered layout in
 // place and return the application's original padded tile order.
 kernel void column_project(device const short *w, constant Limbs *d, device E *out,
                            constant ushort *skip, constant uint &start,

@@ -9,8 +9,8 @@ open HeadCover Finset
 variable {D I J G K : Type*} [Fintype D]
 
 /--
-id: F553
-from: [I132, F543]
+id: F0553
+from: [I0132, F0543]
 
 Integer scale pairs preserve a dot product up to a common positive factor.
 -/
@@ -23,8 +23,8 @@ theorem scaled (c d w x : D → ℤ) (C : ℤ) (same : ∀ j, c j * d j = C) :
   ring
 
 /--
-id: F554
-from: [I132, F544, F553]
+id: F0554
+from: [I0132, F0544, F0553]
 
 An equivalent diagonal coordinate system can change the norm certificate without changing the inference.
 -/
@@ -41,8 +41,8 @@ def ceilRoot (t : ℕ) : ℕ :=
   if s^2 < t then s+1 else s
 
 /--
-id: F555
-from: [I133]
+id: F0555
+from: [I0133]
 
 The rounded-up integer square root is the smallest sufficient nonnegative budget.
 -/
@@ -68,8 +68,8 @@ theorem rootNat (t b : ℕ) : ceilRoot t ≤ b ↔ t ≤ b^2 := by
       omega
 
 /--
-id: F556
-from: [I133, F546, F555]
+id: F0556
+from: [I0133, F0546, F0555]
 
 The signed inequality is exactly the positive-budget test including the zero case.
 -/
@@ -86,8 +86,8 @@ theorem rootInt (t b : ℤ) (pos : 0 ≤ t) :
 def rawLimit (p h t z : ℤ) : ℤ := (p*t - (ceilRoot z.toNat : ℤ)) / h
 
 /--
-id: F557
-from: [I133, F556]
+id: F0557
+from: [I0133, F0556]
 
 Integer floor division implements the largest admissible representative score for a positive multiplier.
 -/
@@ -99,8 +99,8 @@ theorem exactThreshold (p h t z u : ℤ) (positive : 0 < h) (pos : 0 ≤ z) :
   omega
 
 /--
-id: F558
-from: [I133, F557]
+id: F0558
+from: [I0133, F0557]
 
 Increasing the computed threshold by a single unit exceeds the certificate budget.
 -/
@@ -113,8 +113,8 @@ theorem sharp (p h t z : ℤ) (positive : 0 < h) (pos : 0 ≤ z) :
   omega
 
 /--
-id: F559
-from: [I133, F545, F557]
+id: F0559
+from: [I0133, F0545, F0557]
 
 No empirical upper score is needed if the representative is bounded by the computed threshold.
 -/
@@ -128,8 +128,8 @@ theorem noAdvice (w x a : D → ℤ) (r p h t u : ℤ)
   exact transfer _ _ _ _ _ _ _ _ norm hp hh.le anchor s b
 
 /--
-id: F560
-from: [I133, F559]
+id: F0560
+from: [I0133, F0559]
 
 The minimum used for one bucket enforces precisely the source and every destination bound.
 -/
@@ -142,8 +142,8 @@ theorem minimum [DecidableEq I] (s : Finset I) (u : I → ℤ) (t z : ℤ) :
     tauto
 
 /--
-id: F561
-from: [I133, F559, F560]
+id: F0561
+from: [I0133, F0559, F0560]
 
 A one-step assignment and verified roots bound all unlisted vocabulary candidates.
 -/
@@ -161,8 +161,8 @@ theorem oneStep (x : I → D → ℤ) (w : D → ℤ) (r p : ℤ) (t u h : I →
   exact noAdvice _ _ _ _ _ _ _ _ norm hp pos (self _ (root i)).1 cut
 
 /--
-id: F562
-from: [I133, F561]
+id: F0562
+from: [I0133, F0561]
 
 A cycle with no checked representative would incorrectly certify a false claim on identical inputs.
 -/
@@ -178,8 +178,8 @@ theorem missingRoot :
   · norm_num [dot]
 
 /--
-id: F563
-from: [I133, F543]
+id: F0563
+from: [I0133, F0543]
 
 The screening distance obtained from three scalar products is identical to the squared residual.
 -/
@@ -190,8 +190,8 @@ theorem distance (x a : D → ℤ) (p h : ℤ) :
   exact sum_congr rfl (fun _ _ => by ring)
 
 /--
-id: F564
-from: [I133, F551]
+id: F0564
+from: [I0133, F0551]
 
 Zero the weights of nonrepresentatives while keeping each original global row coordinate.
 -/
@@ -202,8 +202,8 @@ theorem ownerRows [Fintype I] (owner : I → I) [DecidableEq I] [CommRing K]
   simp only [sum_filter,ite_mul,zero_mul]
 
 /--
-id: F565
-from: [I133, F551, F564]
+id: F0565
+from: [I0133, F0551, F0564]
 
 The right side can pre-sum each vocabulary bucket independently of the representative.
 -/
@@ -216,8 +216,8 @@ theorem regroup [CommRing K] [Fintype G] [DecidableEq G] (s : Finset I)
   simp
 
 /--
-id: F566
-from: [I133, F551]
+id: F0566
+from: [I0133, F0551]
 
 Bias cancels when a known product is substituted and its nonnegative gap is encoded as zero.
 -/
@@ -225,8 +225,8 @@ theorem maskedDigits [CommRing K] (w u q d : K) (actual : q = w) (zero : d = 0) 
     (q - u) - (d - u) = w := by rw [actual,zero];ring
 
 /--
-id: F567
-from: [I133, F504, F541]
+id: F0567
+from: [I0133, F0504, F0541]
 
 Exactly 714 representatives fit with a multiple of six packed slabs. The transcript still has two groups.
 -/
@@ -240,8 +240,8 @@ theorem shape :
     (123104 - 16*24 : ℕ) = 122720 := by decide
 
 /--
-id: F568
-from: [I133, F557]
+id: F0568
+from: [I0133, F0557]
 
 For the registered range of multipliers the integer products fit the threshold arithmetic and a signed residual below the field modulus.
 -/

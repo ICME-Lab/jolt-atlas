@@ -36,8 +36,8 @@ private lemma only_zero [DecidableEq I] {H : X →ₗ[R] Y} {v : X} (hv : H v = 
   by_cases h : j = i <;> simp [h, hv]
 
 /--
-id: F012
-from: [I039, F001, F005]
+id: F0012
+from: [I0039, F0001, F0005]
 
 The block reads need only agree on invisible directions after normalizing
 by the pivot challenge. They can be arbitrary additive maps, including
@@ -71,8 +71,8 @@ theorem after_sum_iff (H : X →ₗ[R] Y) (c : I → R) (p : I) (u : R) (hu : c 
       _ = 0 := by rw [hz, sub_self, smul_zero, map_zero]
 
 /--
-id: F013
-from: [I039, F012]
+id: F0013
+from: [I0039, F0012]
 
 Reading a single nonpivot block gets no extra power from the response.
 The compensating change to the pivot is legal here because the source domain
@@ -119,8 +119,8 @@ private lemma finish_pivot {p : I} {c : I → R} (hp : IsUnit (c p)) {x y : I �
   · exact off i h
 
 /--
-id: F014
-from: [I039, F003, F005, F013]
+id: F0014
+from: [I0039, F0003, F0005, F0013]
 
 A new common linear read at every block after one response needs exactly
 one alphabet L(ker H) per nonpivot block. Arbitrary encoders and decoders

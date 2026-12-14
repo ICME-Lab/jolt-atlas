@@ -12,8 +12,8 @@ variable {R X Y Z : Type*} [Ring R] [AddCommGroup X] [Module R X]
 def differences (D : Set X) : Set X := {v | ∃ x ∈ D, ∃ y ∈ D, x - y = v}
 
 /--
-id: F053
-from: [I052, F001]
+id: F0053
+from: [I0052, F0001]
 
 An arbitrary decoder only needs to agree on reachable differences.
 Taking their linear span can strictly strengthen the condition.
@@ -31,8 +31,8 @@ theorem read_iff (D : Set X) (S : X →ₗ[R] Y) (L : X →ₗ[R] Z) :
       exact f _ ⟨_, x.property, _, y.property, rfl⟩ (by rw [map_sub, sub_eq_zero]; exact h))
 
 /--
-id: F054
-from: [I052, I057, F053]
+id: F0054
+from: [I0052, I0057, F0053]
 
 Losslessness concerns the intersection with the actual difference set.
 -/
@@ -44,8 +44,8 @@ theorem injective_iff (D : Set X) (S : X →ₗ[R] Y) :
     fun h x hx y hy he => h (a := ⟨x, hx⟩) (b := ⟨y, hy⟩) he⟩
 
 /--
-id: F055
-from: [I054, I057, F005, F051, F052]
+id: F0055
+from: [I0054, I0057, F0005, F0051, F0052]
 
 Known positions outside a single block need not be zero. A unit challenge
 on that block suffices even when the common offset is nonzero.
@@ -65,8 +65,8 @@ theorem one_block {B : Type*} [Fintype B] (c : B → R) (b : B) (unit : IsUnit (
     rw [fixed x hx y hy j hj, sub_self]
 
 /--
-id: F056
-from: [I052, I054, F054]
+id: F0056
+from: [I0052, I0054, F0054]
 
 Even tiny coefficients do not in general suffice. After fixing a draw,
 the swapped challenges give a collision when the domain permits them.

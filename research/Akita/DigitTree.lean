@@ -19,8 +19,8 @@ def key (i : Fin n) (b : Bool) : Fin (2*n) :=
   if b then ⟨n+i.val, by omega⟩ else ⟨n-1-i.val, by omega⟩
 
 /--
-id: F101
-from: [I065, I068, F081]
+id: F0101
+from: [I0065, I0068, F0081]
 
 The unsigned digit for a public alphabet of size 2n, including partial high digits.
 -/
@@ -37,8 +37,8 @@ theorem digits (n : ℕ) : Function.Bijective
     · exact ⟨(⟨d.val-n, by omega⟩, true), Fin.ext (by simp [key]; omega)⟩
 
 /--
-id: F102
-from: [I068, F082, F101]
+id: F0102
+from: [I0068, F0082, F0101]
 
 Numeric reconstruction stays affine for all public widths.
 -/
@@ -85,8 +85,8 @@ noncomputable def query (w x : F) (f : Table n F) : F[X] :=
   C w * ∏ j, factor w x f j
 
 /--
-id: F103
-from: [I020, I068]
+id: F0103
+from: [I0020, I0068]
 
 No lookup assumption is needed for the constant term, even on invalid input.
 -/
@@ -97,8 +97,8 @@ theorem membership (w x : F) (hw : w ≠ 0) (f : Table n F) :
     prod_eq_zero_iff, mem_univ, true_and, sub_eq_zero, pair, legal]
 
 /--
-id: F104
-from: [I068, F103]
+id: F0104
+from: [I0068, F0103]
 
 The random perturbation has degree at most n, not the size of the full alphabet.
 -/
@@ -124,8 +124,8 @@ private theorem nonzero (hp : 2*n ≤ p) (i j : Fin n) : (i.val:F) + j.val + 1 �
   omega
 
 /--
-id: F105
-from: [I068, F103]
+id: F0105
+from: [I0068, F0103]
 
 Distinct pairs have distinct images, so the Lagrange denominator is invertible.
 -/
@@ -143,8 +143,8 @@ theorem distinct (hp : 2*n ≤ p) (j : Fin n) : (delta j : F) ≠ 0 := by
   exact mul_ne_zero ne (nonzero hp j i)
 
 /--
-id: F106
-from: [I068, F083, F105]
+id: F0106
+from: [I0068, F0083, F0105]
 
 The linear coefficient yields an arbitrary table value, also for the
 negative representative. It carries no spurious factor of the row weight.
@@ -176,8 +176,8 @@ noncomputable def mix (P : I → F[X]) (a : I → F) : F[X] :=
   ∑ i, (P i + X * C (a i))
 
 /--
-id: F107
-from: [I068, F102, F104, F106]
+id: F0107
+from: [I0068, F0102, F0104, F0106]
 
 Ordinary numeric reads can bypass the perturbed leaves and join in the final sum.
 -/
@@ -194,8 +194,8 @@ theorem combine (P : I → F[X]) (a : I → F) (d : ℕ) (hd : 1 ≤ d)
   · simp [mix, finset_sum_coeff]
 
 /--
-id: F108
-from: [I068, F099, F107]
+id: F0108
+from: [I0068, F0099, F0107]
 
 A wrong range aggregate or lookup coefficient can match at most d
 distinct choices after the higher coefficients have been fixed.

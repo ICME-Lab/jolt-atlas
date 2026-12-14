@@ -16,8 +16,8 @@ variable {R I X Y : Type*} [Ring R] [Fintype I]
 def response (c : I → R) (x : I → X) : X := ∑ i, c i • x i
 
 /--
-id: F005
-from: [I010, I023]
+id: F0005
+from: [I0010, I0023]
 
 The same response supplies every common linear check over the challenge ring.
 For example, take the product of a packing map and an inner commitment map.
@@ -27,8 +27,8 @@ theorem map_response (H : X →ₗ[R] Y) (c : I → R) (x : I → X) :
   simp [response, map_sum]
 
 /--
-id: F006
-from: [I010]
+id: F0006
+from: [I0010]
 
 Varying one challenge isolates the corresponding source contribution.
 -/
@@ -40,8 +40,8 @@ theorem response_sub (c d : I → R) (i : I) (same : ∀ j, j ≠ i → c j = d 
   rw [same j hj, sub_self]
 
 /--
-id: F007
-from: [I010, F006]
+id: F0007
+from: [I0010, F0006]
 
 If two exact responses agree for two sources and the changed coefficient
 has unit difference, those sources coincide at the varied position.
@@ -54,8 +54,8 @@ theorem fork_eq {c d : I → R} {i : I} (same : ∀ j, j ≠ i → c j = d j)
   rw [← response_sub c d i same, ← response_sub c d i same, hc, hd]
 
 /--
-id: F008
-from: [I009, I010, F005, F007]
+id: F0008
+from: [I0009, I0010, F0005, F0007]
 
 A candidate per-block relation is forced at the forked slot, provided
 the two recomposed responses differ by the indicated source contribution
@@ -70,8 +70,8 @@ theorem fork_relation (H : X →ₗ[R] Y) {c d : I → R} {i : I}
   rw [← map_smul, ← link, map_sub, hc, hd, response_sub c d i same]
 
 /--
-id: F009
-from: [I012, I031, F007]
+id: F0009
+from: [I0012, I0031, F0007]
 
 A state formed before the draw can support every admissible response
 exactly iff it retains the represented source. The input type can encode
@@ -95,8 +95,8 @@ section Count
 variable {C : Type*} [Fintype C] [DecidableEq I]
 
 /--
-id: F010
-from: [I010, F007]
+id: F0010
+from: [I0010, F0007]
 
 For distinct inputs at most one in |C| challenge tuples can give equal
 responses, counted over the full Cartesian support. This is a counting bound
@@ -122,8 +122,8 @@ theorem collision_count (a : C → R) (units : ∀ u v, u ≠ v → IsUnit (a u 
   simpa only [Fintype.card_prod, Fintype.card_coe] using Fintype.card_le_of_injective pack inj
 
 /--
-id: F011
-from: [I012, F009, F010]
+id: F0011
+from: [I0012, F0009, F0010]
 
 Even allowing failures, two distinct inputs with the same state cannot
 both succeed on more than (1 + 1/|C|)/2 of the draws with a fixed decoder.

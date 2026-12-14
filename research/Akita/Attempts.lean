@@ -3,7 +3,7 @@ import Akita.Clients
 /-! Arithmetic part of the fresh-query accounting in FlashProve's
 SOUNDNESS-PROOF-MAP, step 4. A new query may depend on the entire past.
 This is a finite ideal experiment, without any claim that a hash or
-a sponge implements that experiment. See I107 for the missing hypotheses. -/
+a sponge implements that experiment. See I0107 for the missing hypotheses. -/
 
 namespace Akita.Attempts
 open Finset
@@ -11,8 +11,8 @@ open Finset
 variable {A F : Type*} {D n q : ℕ}
 
 /--
-id: F307
-from: [I107, F043]
+id: F0307
+from: [I0107, F0043]
 
 A replay cannot be the first transition to failure if every
 replayed failure already occurred on an earlier query. The premise
@@ -33,8 +33,8 @@ section Field
 variable [Field F] [DecidableEq F]
 
 /--
-id: F308
-from: [I107, F176, F304]
+id: F0308
+from: [I0107, F0176, F0304]
 
 The two clients may have disjoint bad challenges even at degree
 one. Both differences change the Boolean sum.
@@ -49,8 +49,8 @@ theorem distinct :
   simp
 
 /--
-id: F309
-from: [I107, F176, F308]
+id: F0309
+from: [I0107, F0176, F0308]
 
 One ideal scalar draw checks both clients' already fixed
 differences. No charge for the number of pairs of continuations.
@@ -66,8 +66,8 @@ open MvPolynomial
 variable [Fintype F]
 
 /--
-id: F310
-from: [I107, F175]
+id: F0310
+from: [I0107, F0175]
 
 If one fixed continuation has a nonzero restricted polynomial,
 losing every continuation costs at most its degree divided by field
@@ -110,8 +110,8 @@ def hit : {m k : ℕ} → Trials A q m k → (Fin m → A) → ℕ
     if x 0 ∈ lose then 1 else hit (next (x 0)) (Fin.tail x)
 
 /--
-id: F311
-from: [I107, F178, F307, F309, F310]
+id: F0311
+from: [I0107, F0178, F0307, F0309, F0310]
 
 Count adaptive attempts at arbitrary previously seen nodes.
 A per-query bound d/q gives a total budget of at most t*d/q for
@@ -142,8 +142,8 @@ theorem adaptive (tree : Trials A q n D) :
       _ = _ := by ring
 
 /--
-id: F312
-from: [I107, F305, F311]
+id: F0312
+from: [I0107, F0305, F0311]
 
 Counting logical field-vector draws, allowing a distinct retry
 budget. The numerical cutoffs concern the arithmetic term alone and

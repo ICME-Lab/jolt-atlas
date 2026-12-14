@@ -11,8 +11,8 @@ open Function Polynomial
 variable {F E K T A J Q : Type*} [Field F] [Field E] [Field K] {n d : ℕ}
 
 /--
-id: F015
-from: [I041, F001]
+id: F0015
+from: [I0041, F0001]
 
 For unrestricted columns with n base-field coefficients, an evaluation
 at x suffices for one at y precisely in the short-column or conjugate case.
@@ -62,8 +62,8 @@ def probe (x : E) (w : J → E) (M : Fin n → J → E) : E :=
   ∑ j, w j * powers x (fun i => M i j)
 
 /--
-id: F016
-from: [I041, F004]
+id: F0016
+from: [I0041, F0004]
 
 Exact answers to the possible scalar matrix queries already determine
 the entire packed table if at each of n distinct row points one can vary
@@ -99,8 +99,8 @@ def mixed (θ : Fin d → J → E) (M : Fin n → J → E) (k : Fin (n*d)) : E :
   ∑ j, θ p.2 j * M p.1 j
 
 /--
-id: F017
-from: [I041, I007]
+id: F0017
+from: [I0041, I0007]
 
 Once Theta is fixed, the same scalar can be evaluated from row
 combinations without a second contraction of the input columns.
@@ -119,8 +119,8 @@ theorem mixed_eval (θ : Fin d → J → E) (M : Fin n → J → E) (χ : E) :
   ac_rfl
 
 /--
-id: F018
-from: [I041, F016, F017]
+id: F0018
+from: [I0041, F0016, F0017]
 
 For fixed Theta this smaller vector is also necessary if sufficiently
 many distinct chi values must be supported. This does not authenticate it.

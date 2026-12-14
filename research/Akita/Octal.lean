@@ -14,8 +14,8 @@ def test (x : F) :=
   s*(s-2)*(s-6)*(s-12)
 
 /--
-id: F166
-from: [I069, I079, F103, F109]
+id: F0166
+from: [I0069, I0079, F0103, F0109]
 
 The same degree-eight relation suffices for all ten cells.
 -/
@@ -53,8 +53,8 @@ def legal (k : Kind) (x : ℤ) : Prop :=
   | .padding => x = 0
 
 /--
-id: F167
-from: [I079, F135, F166]
+id: F0167
+from: [I0079, F0135, F0166]
 
 On legal octal cells every extra restriction has a bounded
 nonnegative integer defect, including the signed bit.
@@ -65,8 +65,8 @@ theorem cost (k : Kind) (x : ℤ) (h : box x) :
   cases k <;> interval_cases x <;> norm_num [penalty,legal,box]
 
 /--
-id: F168
-from: [I079, F058, F135, F167]
+id: F0168
+from: [I0079, F0058, F0135, F0167]
 
 The extra sum is exact at the public size even against arbitrary
 malicious choices of the octal cells.
@@ -95,8 +95,8 @@ theorem single {I : Type*} (s : Finset I) (n : s.card ≤ 2^24)
     rw [all, Int.cast_zero]
 
 /--
-id: F169
-from: [I079, F164, F168]
+id: F0169
+from: [I0079, F0164, F0168]
 
 Without the binary restriction, an octal change of two in the
 boundary plane can cancel a change in the quotient.
@@ -110,8 +110,8 @@ theorem missing_bit :
     norm_num⟩
 
 /--
-id: F170
-from: [I079, F164, F168]
+id: F0170
+from: [I0079, F0164, F0168]
 
 Without the octal restriction, an oversized low cell can also
 cancel a unit change of the output while passing the narrow sum.

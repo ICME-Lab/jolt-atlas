@@ -20,8 +20,8 @@ noncomputable def restriction (y : Corner → F) (a : Axis → F) : F[X] :=
   ∑ j, C (y j) * ∏ i, if j i then line a i else 1 - line a i
 
 /--
-id: F096
-from: [I067, F083]
+id: F0096
+from: [I0067, F0083]
 
 Evaluating the cubic on the line only asks for one multilinear opening.
 -/
@@ -38,8 +38,8 @@ theorem evaluate (y : Corner → F) (a : Axis → F) (t : F) :
   cases j i <;> simp [line]
 
 /--
-id: F097
-from: [I067, F085, F096]
+id: F0097
+from: [I0067, F0085, F0096]
 
 The second endpoint of the line represents one eighth of the row sum.
 -/
@@ -58,8 +58,8 @@ theorem endpoints (two : (2:F) ≠ 0) (y : Corner → F) (a : Axis → F) :
     ring
 
 /--
-id: F098
-from: [I067, F096]
+id: F0098
+from: [I0067, F0096]
 
 All three lane coordinates move. Degree three is sufficient for the tie.
 -/
@@ -81,8 +81,8 @@ theorem degree (y : Corner → F) (a : Axis → F) : (restriction y a).natDegree
     _ = 3 := by simp [Axis]
 
 /--
-id: F099
-from: [I067, F097, F098]
+id: F0099
+from: [I0067, F0097, F0098]
 
 If either endpoint is wrong, at most three fresh line choices can pass
 an exact opening. The claimed polynomial must be fixed before the choice.
@@ -103,8 +103,8 @@ theorem false_end (two : (2:F) ≠ 0) (y : Corner → F) (a : Axis → F)
   exact falseClaim.elim (fun n => n (endpoints two y a).1) (fun n => n (endpoints two y a).2)
 
 /--
-id: F100
-from: [I067, F085]
+id: F0100
+from: [I0067, F0085]
 
 Omitting the tie admits four half entries with a false claimed row sum.
 -/

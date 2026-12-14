@@ -11,8 +11,8 @@ variable {R X Y W Z : Type*} [Ring R] [AddCommGroup X] [Module R X]
   [AddCommGroup Z] [Module R Z]
 
 /--
-id: F031
-from: [I047, F001]
+id: F0031
+from: [I0047, F0001]
 
 The changes to a left contribution invisible in the total are
 exactly the intersection of the left and right images.
@@ -29,8 +29,8 @@ theorem invisible_split (A : X →ₗ[R] W) (B : Y →ₗ[R] W) :
     exact ⟨(x, -y), mem_ker.mpr (by simp [hy]), rfl⟩
 
 /--
-id: F032
-from: [I047, F001, F031]
+id: F0032
+from: [I0047, F0001, F0031]
 
 A projected contribution can be reconstructed from the total
 exactly when the projection kills every common image direction.
@@ -41,8 +41,8 @@ theorem split_read_iff (A : X →ₗ[R] W) (B : Y →ₗ[R] W) (L : W →ₗ[R] 
   rw [recover_iff, ker_comp, ← Submodule.map_le_iff_le_comap, invisible_split]
 
 /--
-id: F033
-from: [I047, F003, F031]
+id: F0033
+from: [I0047, F0003, F0031]
 
 The smallest additional alphabet for a fixed projection is given
 by the projected intersection. Use identity for all future reads.

@@ -11,8 +11,8 @@ def weight (e : ℕ → ℤ) (m s : ℤ) : ℤ :=
   e (min 4095 ((m - s).toNat / 1048576))
 
 /--
-id: F475
-from: [I125]
+id: F0475
+from: [I0125]
 
 The registered zero suffix gives an exact distance threshold in raw score units.
 -/
@@ -23,8 +23,8 @@ theorem live (e : ℕ → ℤ) (e0 : ∀ i < 4096, e i = 0 ↔ 63 ≤ i)
   omega
 
 /--
-id: F476
-from: [I125, F475]
+id: F0476
+from: [I0125, F0475]
 
 Removing weights outside the live interval preserves the sum for each V channel.
 -/
@@ -40,8 +40,8 @@ theorem sparseSum (e : ℕ → ℤ) (e0 : ∀ i < 4096, e i = 0 ↔ 63 ≤ i)
     rw [(live e e0 _ _).mpr (not_lt.mp h), zero_mul]
 
 /--
-id: F477
-from: [I125]
+id: F0477
+from: [I0125]
 
 An attained causal maximum contributes at least 127 to the denominator.
 -/
@@ -54,8 +54,8 @@ theorem denominator (e : ℕ → ℤ) (hn : ∀ i < 4096, 0 ≤ e i)
   exact single_le_sum (f := fun i => weight e m (s i)) (fun _ _ => hn _ (by omega)) hj
 
 /--
-id: F478
-from: [I125, F475]
+id: F0478
+from: [I0125, F0475]
 
 A one-unit increase in the maximum cannot be applied to rounded weights alone.
 -/
@@ -69,8 +69,8 @@ theorem cannotRescale (e : ℕ → ℤ) (a : e 0 = 127) (b : e 1 = 117) :
   omega
 
 /--
-id: F479
-from: [I125]
+id: F0479
+from: [I0125]
 
 A coordinatewise key bound controls every partial dot product of this query.
 -/
@@ -84,8 +84,8 @@ theorem scoreCap (a t : Finset ι) (sub : t ⊆ a)
   exact mul_le_mul_of_nonneg_left (h i hi) (abs_nonneg _)
 
 /--
-id: F480
-from: [I125, F479]
+id: F0480
+from: [I0125, F0479]
 
 A successful cap test protects arbitrary partial sums in a signed 32-bit dot product.
 -/
@@ -96,8 +96,8 @@ theorem signedScore (a t : Finset ι) (sub : t ⊆ a)
   abs_lt.mp ((scoreCap a t sub x y cap h).trans_lt small)
 
 /--
-id: F481
-from: [I125, F479]
+id: F0481
+from: [I0125, F0479]
 
 The denominator times a bound on absolute V controls every partial numerator.
 -/
@@ -109,8 +109,8 @@ theorem numeratorCap (a t : Finset ι) (sub : t ⊆ a)
   exact le_of_eq (sum_congr rfl fun i hi => by rw [abs_of_nonneg (hn i hi)])
 
 /--
-id: F482
-from: [I125]
+id: F0482
+from: [I0125]
 
 A wide sum of lane contributions can be reconstructed from high and low sums.
 -/
@@ -121,8 +121,8 @@ theorem splitScore (a : Finset ι) (parts : ι → ℤ) :
   exact sum_congr rfl fun i _ => by omega
 
 /--
-id: F483
-from: [I125, F482]
+id: F0483
+from: [I0125, F0482]
 
 A 32-lane reduction of four signed 24-bit products per lane fits two signed 32-bit sums.
 -/
@@ -147,8 +147,8 @@ theorem laneBounds (a : Finset ι) (n : a.card ≤ 32) (p : ι → ℤ)
     omega
 
 /--
-id: F484
-from: [I125]
+id: F0484
+from: [I0125]
 
 Floor division with a positive divisor can use a division on nonnegative operands.
 -/
@@ -169,8 +169,8 @@ theorem exactFloor (n d : ℤ) (hd : 0 < d) :
   · rfl
 
 /--
-id: F485
-from: [I125, F481, F483, F484]
+id: F0485
+from: [I0125, F0481, F0483, F0484]
 
 The concrete head, row and table parameters fit signed wide arithmetic, including rounding.
 -/

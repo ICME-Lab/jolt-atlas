@@ -9,8 +9,8 @@ variable {A I K : Type*} [Field A] [Fintype I] [Fintype K]
 def center (x : A) := 2*x+1
 
 /--
-id: F274
-from: [I102, F166]
+id: F0274
+from: [I0102, F0166]
 
 Centered words turn the eight consecutive roots into four
 opposite pairs. The equality holds at arbitrary extension points.
@@ -23,8 +23,8 @@ theorem even (x : A) :
   ring
 
 /--
-id: F275
-from: [I102, F234]
+id: F0275
+from: [I0102, F0234]
 
 The centering shift commutes with every challenge, including
 non-Boolean interpolation samples.
@@ -40,8 +40,8 @@ def band (w x y : I → A) (u v : A) (n : ℕ) :=
   ∑ j ∈ range (n+1), (n.choose j : A) * u^j * v^(n-j) * moment w x y j (n-j)
 
 /--
-id: F276
-from: [I102, F274, F275]
+id: F0276
+from: [I0102, F0274, F0275]
 
 Each homogeneous degree n needs only n+1 shared sums, at
 any number of different interpolation samples.
@@ -54,8 +54,8 @@ theorem homogeneous (w x y : I → A) (u v : A) (n : ℕ) :
   exact sum_congr rfl fun _ _ => sum_congr rfl fun _ _ => by ring
 
 /--
-id: F277
-from: [I102, F069, F276]
+id: F0277
+from: [I0102, F0069, F0276]
 
 Group by only the first address and reuse a single table of
 second-address powers. The right key need not be independent.
@@ -69,8 +69,8 @@ theorem grouped [DecidableEq K] (w : I → A) (key right : I → K) (word : K �
   exact Eq.trans (sum_congr rfl fun _ _ => by simp only [Function.comp_apply]; ring) h
 
 /--
-id: F278
-from: [I102, F274, F275, F276]
+id: F0278
+from: [I0102, F0274, F0275, F0276]
 
 Complete reconstruction at one sample. Dividing by 256 is valid
 over the chosen odd characteristic.
@@ -87,8 +87,8 @@ theorem message (w x y : I → A) (t : A) :
   ring
 
 /--
-id: F279
-from: [I102, F166, F278]
+id: F0279
+from: [I0102, F0166, F0278]
 
 An eight-cell constant word may be removed before forming
 moments. Being constant only on each half is not enough.
@@ -101,8 +101,8 @@ theorem skip (r s t x : A) (z : Octal.test x = 0) :
   norm_num [Octal.test]
 
 /--
-id: F280
-from: [I102, F239, F277]
+id: F0280
+from: [I0102, F0239, F0277]
 
 One slab, two independent partitions for 20-bit record offsets.
 The temporary permutation cost is counted as well as both tables.

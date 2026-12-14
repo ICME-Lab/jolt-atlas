@@ -132,7 +132,7 @@ pub(super) fn run<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPlan<
         maximum = maximum.max(g.bound);
         matrices.push(g.slice().as_ptr());
     }
-    // F378 for every subset of the eight independent challenge supports.
+    // F0378 for every subset of the eight independent challenge supports.
     if mode >= 2 && maximum > 32767 {
         return Err(bad("16-bit Fold certificate exceeded"));
     }
@@ -280,7 +280,7 @@ pub(super) fn digits<const D: usize>(src: &Batch<'_>, plan: DecomposeFoldBatchPl
     let mut out = vec![0i32; D * positions];
     let code = include_bytes!("sparse.metal");
     // The original Arc<Slab> owners remain live until the synchronous
-    // command completes. F472 justifies adding the unpacked groups of up to six
+    // command completes. F0472 justifies adding the unpacked groups of up to six
     // in i32. The output length is determined by the pinned position count.
     let rc = unsafe {
         fold_digits(

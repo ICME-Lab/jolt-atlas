@@ -12,8 +12,8 @@ def low (w : ℤ) := (w + 128) % 256 - 128
 def high (w : ℤ) := (w + 128) / 256
 
 /--
-id: F065
-from: [I038, I053]
+id: F0065
+from: [I0038, I0053]
 
 Arithmetic of a balanced byte, including the negative tie at -128.
 -/
@@ -25,8 +25,8 @@ theorem split (w : ℤ) :
 variable {J I : Type*} [Fintype J]
 
 /--
-id: F066
-from: [I053, F065]
+id: F0066
+from: [I0053, F0065]
 
 Apply corrections only at nonzero high digits, before any rounding.
 The input can be an activation, a query weight, or a signed limb.
@@ -45,8 +45,8 @@ theorem sparse_dot (x w : J → ℤ) :
     _ = _ := by ring
 
 /--
-id: F067
-from: [I053, I061, F065]
+id: F0067
+from: [I0053, I0061, F0065]
 
 Apply an arbitrary modular linear read to exactly the same integer digits.
 -/
@@ -64,8 +64,8 @@ theorem public_read {A : Type*} [CommRing A] (x : J → A) (w : J → ℤ) :
     ring
 
 /--
-id: F068
-from: [I055, I060, F057]
+id: F0068
+from: [I0055, I0060, F0057]
 
 A registered absolute magnitude with a balanced binary sign digit
 bounds all attainable responses. The sign is allowed to vary per branch.
@@ -81,8 +81,8 @@ variable {R X Y : Type*} [CommRing R] [AddCommGroup X] [Module R X]
   [AddCommGroup Y] [Module R Y]
 
 /--
-id: F069
-from: [I054, I058, F005]
+id: F0069
+from: [I0054, I0058, F0005]
 
 Collapse repeated occurrences before taking a linear response.
 The original challenges are still drawn on the original rows.
@@ -97,8 +97,8 @@ theorem grouped [Fintype I] [DecidableEq J] (key : I → J) (c : I → R) (x : J
   exact sum_congr rfl fun i hi => by rw [Function.comp_apply, (mem_filter.mp hi).2]
 
 /--
-id: F070
-from: [I055, I060, F005]
+id: F0070
+from: [I0055, I0060, F0005]
 
 Move all linear reads onto the public columns of a sparse affine code.
 No recovery or independence of columns is required.
@@ -108,8 +108,8 @@ theorem substitute (H : X →ₗ[R] Y) (base : X) (col : J → X) (a : J → R) 
   rw [map_add, Fold.map_response]
 
 /--
-id: F071
-from: [I009, I060, F068, F070]
+id: F0071
+from: [I0009, I0060, F0068, F0070]
 
 Every accepting coded witness gives an admissible response for the
 original checks. Code membership need not imply an honest preimage.

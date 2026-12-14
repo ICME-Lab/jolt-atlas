@@ -16,8 +16,8 @@ def Good (F : Type*) [Field F] (k : ℕ) : Prop :=
   Function.Injective (atIndex (F:=F) (k:=k))
 
 /--
-id: F604
-from: [I139]
+id: F0604
+from: [I0139]
 
 The protocol grid up to degree k+1 consists of distinct field elements under the stated characteristic bound.
 -/
@@ -33,8 +33,8 @@ def roundPoly (z : F) (m : V F (k+1)) : F[X] :=
   Lagrange.interpolate univ atIndex (fill z m)
 
 /--
-id: F605
-from: [I139]
+id: F0605
+from: [I0139]
 
 Subtracting the correct interpolant commutes with reconstructing the omitted sample.
 -/
@@ -48,8 +48,8 @@ theorem difference (a b : F) (sent honest : V F (k+1)) :
   rw [← map_sub,h]
 
 /--
-id: F606
-from: [I139]
+id: F0606
+from: [I0139]
 
 Recovering the omitted sample does not raise the degree budget.
 -/
@@ -60,8 +60,8 @@ theorem degree (h : Good F k) (z : F) (m : V F (k+1)) :
     (Lagrange.degree_interpolate_le (s:=Finset.univ) (v:=atIndex) (fill z m) (Function.Injective.injOn h))
 
 /--
-id: F607
-from: [I139]
+id: F0607
+from: [I0139]
 
 The discrepancy at zero plus the reconstructed discrepancy at one is exactly the incoming error.
 -/
@@ -76,8 +76,8 @@ theorem booleanSum (h : Good F k) (z : F) (m : V F (k+1)) :
   rw [left,right,add_sub_cancel]
 
 /--
-id: F608
-from: [I139, F607]
+id: F0608
+from: [I0139, F0607]
 
 Arbitrary transmitted samples cannot make the discrepancy polynomial identically zero for a false incoming sum.
 -/
@@ -107,8 +107,8 @@ def play (h : Good F k) : {n : ℕ} → Messages F k n → F → Play F (k+1) n
 variable [DecidableEq F]
 
 /--
-id: F609
-from: [I139, F606, F608]
+id: F0609
+from: [I0139, F0606, F0608]
 
 Any adaptive difference transcript that erases an error must encounter a root in its derived tree.
 -/
@@ -159,8 +159,8 @@ def terminal (z : F) (p : Body F) : Prop :=
       ∑ i, g.faces x v y b i * eqWeight r i
 
 /--
-id: F610
-from: [I139, F536]
+id: F0610
+from: [I0139, F0536]
 
 A changed down vector has a nonzero fresh coefficient. An unchanged vector preserves the preexisting error.
 -/
@@ -173,8 +173,8 @@ theorem downNonzero (z : F) (x : V F 10) (h : run g.first z x ≠ 0) :
 
 omit [DecidableEq F] in
 /--
-id: F611
-from: [I139, F177]
+id: F0611
+from: [I0139, F0177]
 
 Exact plane claims preserve all previous error even for nonlinear retirement formulas.
 -/
@@ -188,8 +188,8 @@ theorem planes (z : F) (x : V F 10) (v : V F 84) (y : V F 8)
 variable [Fintype F]
 
 /--
-id: F612
-from: [I139, F538, F609, F610, F611]
+id: F0612
+from: [I0139, F0538, F0609, F0610, F0611]
 
 The two terminal equations imply the suffix guards for every choice of the adaptive sample and claim functions.
 -/
@@ -217,8 +217,8 @@ theorem guarded (h : Good F 8) (z : F) (hz : z ≠ 0) (s : Finset (Body F))
     exact mem_filter.mpr ⟨mem_univ _,lost h _ _ _ nz (final r hr).1⟩
 
 /--
-id: F613
-from: [I139, F539, F612]
+id: F0613
+from: [I0139, F0539, F0612]
 
 With correct terminal reads and an initially false body sum, accepting at most 217 field units follows directly from the message model.
 -/

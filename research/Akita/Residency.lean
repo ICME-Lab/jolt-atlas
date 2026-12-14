@@ -9,8 +9,8 @@ open WordFold Finset
 variable {A I K : Type*} [Field A] [Fintype I]
 
 /--
-id: F240
-from: [I096, F238]
+id: F0240
+from: [I0096, F0238]
 
 Each 24-bit block holds two little-endian octal words.
 -/
@@ -23,8 +23,8 @@ theorem pack (x y : ℕ) (hx : x < 4096) (hy : y < 4096) :
   omega
 
 /--
-id: F241
-from: [I096, F238]
+id: F0241
+from: [I0096, F0238]
 
 A round with an arbitrary new challenge doubles the table of
 position contributions. Only one new product is needed for each old
@@ -39,8 +39,8 @@ theorem extend (r : A) (table : I → K → A) (l h : I → K) :
   ring
 
 /--
-id: F242
-from: [I096, F241]
+id: F0242
+from: [I0096, F0241]
 
 Equality of each reconstructed endpoint suffices for the message
 at every interpolation point, including nonlinear range terms.
@@ -51,8 +51,8 @@ theorem read (r : A) (f : I → A → A) (x y u v : I → A)
   simp only [l,h]
 
 /--
-id: F243
-from: [I096, F234]
+id: F0243
+from: [I0096, F0234]
 
 An affine translation to the gate alphabet needs one addition at
 the reconstructed endpoint even when all earlier rounds were signed.
@@ -63,8 +63,8 @@ theorem translate (r x y c : A) :
   ring
 
 /--
-id: F244
-from: [I096, F239]
+id: F0244
+from: [I0096, F0239]
 
 Compare consecutive materialization depths by counting one write
 and two reads of V bytes versus one extra scan. Other costs must
@@ -74,8 +74,8 @@ theorem later (other source misses v : ℕ) :
     other + source + misses < other + v + v + v ↔ source + misses < 3*v := by omega
 
 /--
-id: F245
-from: [I096, F244]
+id: F0245
+from: [I0096, F0244]
 
 The threshold is expressed per original cell. Scale byte counts
 by eight. Each extra scan reads three source bits and 32 lookup bits
@@ -88,8 +88,8 @@ theorem threshold (u n d m : ℕ) (hn : 0 < n) :
   rw [t,k,Nat.mul_lt_mul_right hn]
 
 /--
-id: F246
-from: [I096, F239, F245]
+id: F0246
+from: [I0096, F0239, F0245]
 
 Model thresholds, and actual element capacities before and after
 delaying the expansion, including the table needed at depth six.

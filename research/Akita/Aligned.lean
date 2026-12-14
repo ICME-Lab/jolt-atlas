@@ -12,8 +12,8 @@ def partialAt (f : B → J → P → U → A) (p : P → A) (u : U → A) (b : B
 
 omit [Fintype B] [Fintype J] in
 /--
-id: F288
-from: [I103, F252]
+id: F0288
+from: [I0103, F0252]
 
 The two axes may be interchanged before retaining each of
 the subring coordinates separately.
@@ -25,8 +25,8 @@ theorem exchange (f : B → J → P → U → A) (p : P → A) (u : U → A) (b 
   exact sum_congr rfl fun _ _ => sum_congr rfl fun _ _ => by ring
 
 /--
-id: F289
-from: [I103, F288]
+id: F0289
+from: [I0103, F0288]
 
 The remaining two axes give exactly the original multilinear
 opening when the point is permuted with the data.
@@ -41,8 +41,8 @@ theorem consume (f : B → J → P → U → A) (p : P → A) (u : U → A)
   exact sum_congr rfl fun _ _ => sum_congr rfl fun _ _ => sum_congr rfl fun _ _ => by ring
 
 /--
-id: F290
-from: [I103, F252, F289]
+id: F0290
+from: [I0103, F0252, F0289]
 
 High and low row weights have already been sampled in the
 embedding proof. One column round is exactly the remaining axis.
@@ -56,8 +56,8 @@ theorem first (w : P → R → Bool → A) (p : P → A) (r : R → A) (t : A) :
 
 omit [Fintype B] [Fintype J] in
 /--
-id: F291
-from: [I103, F243, F288]
+id: F0291
+from: [I0103, F0243, F0288]
 
 H is evaluated with an affine shift. Unshift a retained
 partial once, provided the axes are normalized.
@@ -68,8 +68,8 @@ theorem translated (f : B → J → P → U → A) (p : P → A) (u : U → A) (
   simp only [partialAt,mul_add,sum_add_distrib,← sum_mul,hu,hp,one_mul,add_sub_cancel_right]
 
 /--
-id: F292
-from: [I103, F255, F289]
+id: F0292
+from: [I0103, F0255, F0289]
 
 A final scalar without the retained axes is insufficient.
 Two short tables agreeing at the current read can have different
@@ -80,8 +80,8 @@ theorem lost :
     (0:ℚ)-0 ≠ 2-1 := by norm_num [mix]
 
 /--
-id: F293
-from: [I103, F289, F290]
+id: F0293
+from: [I0103, F0289, F0290]
 
 With one packed bit of the column, six retained bits and
 one high block index per 128 columns, there are 8192 coordinates

@@ -131,7 +131,7 @@ cp "$chat"/matrix.akita "$chat"/digit.akita "$chat"/joint.akita "$chat"/model "$
 for f in hints bits reduction opening; do cmp "$chat/$f" "$pipe/$f"; done
 ```
 
-各16 MiBの4表を10層、10層、8層、語彙射影ごとに渡す。表を受け取り次第 Akita がコミットし、最後に補助値を受け取ってから乱数を引く。保存済みの Trace とオンライン桁ファイルは不要。Fold のためにプロセス内の桁は保持する。隠せる時間やピークメモリは計測していない。詳しくは[停止の条件](../../../../research/intents/I090-stop.md)と[桁の分割](../../../../research/intents/I091-stream.md)を参照。
+各16 MiBの4表を10層、10層、8層、語彙射影ごとに渡す。表を受け取り次第 Akita がコミットし、最後に補助値を受け取ってから乱数を引く。保存済みの Trace とオンライン桁ファイルは不要。Fold のためにプロセス内の桁は保持する。隠せる時間やピークメモリは計測していない。詳しくは[停止の条件](../../../../research/intents/I0090-stop.md)と[桁の分割](../../../../research/intents/I0091-stream.md)を参照。
 
 ## ゲートと up の補助値を外す
 
@@ -149,11 +149,11 @@ python3 "$here/false.py" "$exe" "$work"
 
 `gate.py` は全16,548通りの合法な符号と、積の下位1,059,072通りを照合する。`false.py` は桁表から作り直す。異なる符号が同じゲート値を表してよい場合も検査する。
 
-[ゲートの整数条件](../../../../research/intents/I093-product.md)と[帰着](../../../../research/intents/I094-mlp.md)を使う。down の入力はゲートの表から計算し、gate と up を検証者に渡さない。検証者は Attention などの計算と、他の射影の丸め済み出力の読込みを引き続き行う。追加した3表の桁は48 MiB。通信、登録と開示の費用は [summary.csv](../../results/qwen3-fold/summary.csv) の `mlp-jp` と `mlp-en` を参照。
+[ゲートの整数条件](../../../../research/intents/I0093-product.md)と[帰着](../../../../research/intents/I0094-mlp.md)を使う。down の入力はゲートの表から計算し、gate と up を検証者に渡さない。検証者は Attention などの計算と、他の射影の丸め済み出力の読込みを引き続き行う。追加した3表の桁は48 MiB。通信、登録と開示の費用は [summary.csv](../../results/qwen3-fold/summary.csv) の `mlp-jp` と `mlp-en` を参照。
 
 ## 数式と未確定の点
 
-[位置と因果性](../../../../research/intents/I084-causal.md)、[同点と差](../../../../research/intents/I085-greedy.md)、[全層の帰着](../../../../research/intents/I086-joint.md)、[短い桁の Fold](../../../../research/intents/I088-word-fold.md)、[全体費用](../../../../research/intents/I089-whole-cost.md)。[対話型算術の評価](../../../../research/intents/I081-tagged.md)は、先に誤差表が固定され、最終開示が正しいという条件付きである。Fiat–Shamir、Akita の仮定、登録の真正性、実装全体まで含めた安全性を Lean で証明したわけではない。
+[位置と因果性](../../../../research/intents/I0084-causal.md)、[同点と差](../../../../research/intents/I0085-greedy.md)、[全層の帰着](../../../../research/intents/I0086-joint.md)、[短い桁の Fold](../../../../research/intents/I0088-word-fold.md)、[全体費用](../../../../research/intents/I0089-whole-cost.md)。[対話型算術の評価](../../../../research/intents/I0081-tagged.md)は、先に誤差表が固定され、最終開示が正しいという条件付きである。Fiat–Shamir、Akita の仮定、登録の真正性、実装全体まで含めた安全性を Lean で証明したわけではない。
 
 ## 桁の保持とラウンドの検査
 
@@ -175,11 +175,11 @@ python3 "$here/trace.py" --stream . "$tmp/input" --mlp | "$exe" stream mlp "$tmp
 "$exe" verify mlp "$tmp/input"
 ```
 
-[計数の範囲](../../../../research/intents/I096-residency.md)と[配列容量と走査の比較](../../results/qwen3-fold/residency.csv)を参照。
+[計数の範囲](../../../../research/intents/I0096-residency.md)と[配列容量と走査の比較](../../results/qwen3-fold/residency.csv)を参照。
 
 ## 埋め込みを先に検査して重みの開示を共有する
 
-[rows](../../../../research/intents/I099-row-first.md) と [aligned](../../../../research/intents/I103-aligned.md) は同じ桁と補助値を使う。後者は Akita の部分評価が行と列の帰着の途中で現れるように重みの登録順と桁の読出しを変える。どちらも全28層で T=P+R−1≤27、R≤12。検証器の配布用には `mlp.tar.xz` を基に、各方式で異なるファイルだけを保存した。`replay.sh` は両方を復元する。
+[rows](../../../../research/intents/I0099-row-first.md) と [aligned](../../../../research/intents/I0103-aligned.md) は同じ桁と補助値を使う。後者は Akita の部分評価が行と列の帰着の途中で現れるように重みの登録順と桁の読出しを変える。どちらも全28層で T=P+R−1≤27、R≤12。検証器の配布用には `mlp.tar.xz` を基に、各方式で異なるファイルだけを保存した。`replay.sh` は両方を復元する。
 
 以下の例は `here`、`tmp`、`exe`、`exporter`、`Q` が上記の設定で、証人を再生成する場合。中間の出力は外部に公開しない。直接指定する依頼の代わりに配布した入力を使う。
 
@@ -202,7 +202,7 @@ python3 "$here/false.py" "$exe" "$tmp/align-jp" aligned
 
 ### Apple GPU の使用
 
-通常のビルドには Metal は不要。以下は Apple シリコン上でホストと GPU が1枚の重み表を[共有する検査](../../../../research/intents/I105-shared-source.md)。共有ビルドで `AKITA_RESIDENT=1` を指定した aligned と pair の証明では、実際の行縮約を Metal に送る。2件目は同一プロセスでハンドルを保持する。別プロセスで検証するときは通常ビルドを使える。ファイルを切り離す検査では同じファイルシステム上の一時的なハードリンクを使う。
+通常のビルドには Metal は不要。以下は Apple シリコン上でホストと GPU が1枚の重み表を[共有する検査](../../../../research/intents/I0105-shared-source.md)。共有ビルドで `AKITA_RESIDENT=1` を指定した aligned と pair の証明では、実際の行縮約を Metal に送る。2件目は同一プロセスでハンドルを保持する。別プロセスで検証するときは通常ビルドを使える。ファイルを切り離す検査では同じファイルシステム上の一時的なハードリンクを使う。
 
 ```sh
 AKITA_METAL=1 "$here/build.sh" "$tmp/akita" "$tmp/device"
@@ -227,11 +227,11 @@ for n in jp en; do
 done
 ```
 
-[桁の値域](../../../../research/intents/I101-range-cost.md)、[モーメント](../../../../research/intents/I102-moments.md)、[共有時の費用](../../../../research/intents/I105-shared-source.md)と[先行研究との関係](../../../../research/intents/I104-prior-work.md)を参照。
+[桁の値域](../../../../research/intents/I0101-range-cost.md)、[モーメント](../../../../research/intents/I0102-moments.md)、[共有時の費用](../../../../research/intents/I0105-shared-source.md)と[先行研究との関係](../../../../research/intents/I0104-prior-work.md)を参照。
 
 ## 2件で1本の開示を作る
 
-[先行研究と検査条件](../../../../research/intents/I106-pair.md)を踏まえた `pair` の実験。生成時は上で作成した2件の証人、同じモデルの登録、Metal 対応の証明器を使う。通常のビルドで検証できる。公開順は左が0、右が1。実際の検証者は自分のスロットと、期待する入力と応答の ID 列を指定する。
+[先行研究と検査条件](../../../../research/intents/I0106-pair.md)を踏まえた `pair` の実験。生成時は上で作成した2件の証人、同じモデルの登録、Metal 対応の証明器を使う。通常のビルドで検証できる。公開順は左が0、右が1。実際の検証者は自分のスロットと、期待する入力と応答の ID 列を指定する。
 
 ```sh
 mkdir "$tmp/pair"
@@ -251,7 +251,7 @@ python3 "$here/pair.py" "$gpu" "$tmp/pair" "$tmp/keys" "$tmp/align-jp" "$tmp/ali
 
 ## 補助値だけを置き換えた場合の比較
 
-Python 3 と NumPy で次を実行すると、配布物のモデル定数と補助値から[スコア差の実験](../../../../research/intents/I109-scores.md)を再計算できる。出力は[比較表](../../results/qwen3-fold/bridges.csv)。圧縮サイズは zlib の版にも依存する。各層への入力を固定した整数計算の比較で、証明ファイルと検証器の動作は変えない。
+Python 3 と NumPy で次を実行すると、配布物のモデル定数と補助値から[スコア差の実験](../../../../research/intents/I0109-scores.md)を再計算できる。出力は[比較表](../../results/qwen3-fold/bridges.csv)。圧縮サイズは zlib の版にも依存する。各層への入力を固定した整数計算の比較で、証明ファイルと検証器の動作は変えない。
 
 ```sh
 python3 "$here/bridges.py"
@@ -259,7 +259,7 @@ python3 "$here/bridges.py"
 
 ## 正規化と位置回転の桁表を開く
 
-[2回の丸めを維持する案](../../../../research/intents/I110-rotation.md)を単独で調べる。上で作成した通常版の `$tmp/build` と配布済みの `mlp.tar.xz`、Python 3 と NumPy を使う。重みと推論の再生成は不要。表は1件あたり18 MiB で、2件の入力と出力先に同じディレクトリを使う。
+[2回の丸めを維持する案](../../../../research/intents/I0110-rotation.md)を単独で調べる。上で作成した通常版の `$tmp/build` と配布済みの `mlp.tar.xz`、Python 3 と NumPy を使う。重みと推論の再生成は不要。表は1件あたり18 MiB で、2件の入力と出力先に同じディレクトリを使う。
 
 ```sh
 export AKITA_ROTATION_DIR="$tmp/rotation"
@@ -279,7 +279,7 @@ Rust の試験は公開のコミットメントと評価値から Akita の一�
 
 ## 重み36列と桁7列を2群で開く
 
-[同じ点での開示](../../../../research/intents/I111-columns.md)では重みの登録を作り直す。既にある `align-jp`、`align-en` の重み、入力、桁、補助値を変更しない。上記のビルドと Trace 生成の変数を使い、同一ファイルシステムに新規ディレクトリを用意する。検証だけなら上の `replay.sh` が [差分](../../results/qwen3-fold/columns.tar.xz) と `mlp.tar.xz` から復元する。
+[同じ点での開示](../../../../research/intents/I0111-columns.md)では重みの登録を作り直す。既にある `align-jp`、`align-en` の重み、入力、桁、補助値を変更しない。上記のビルドと Trace 生成の変数を使い、同一ファイルシステムに新規ディレクトリを用意する。検証だけなら上の `replay.sh` が [差分](../../results/qwen3-fold/columns.tar.xz) と `mlp.tar.xz` から復元する。
 
 ```sh
 for n in jp en; do
@@ -303,7 +303,7 @@ python3 "$here/false.py" "$exe" "$tmp/col-jp" columns
 
 ### Metal での行縮約と重みの Fold
 
-[重みの上限](../../../../research/intents/I112-lanes.md)を独立に数え、2件について同じ入力と Akita の乱数で GPU と標準の計算を比較する。前節の `gpu`、`keys` と同じ設定を使用する。測定前の証明を参照用に保存する。
+[重みの上限](../../../../research/intents/I0112-lanes.md)を独立に数え、2件について同じ入力と Akita の乱数で GPU と標準の計算を比較する。前節の `gpu`、`keys` と同じ設定を使用する。測定前の証明を参照用に保存する。
 
 ```sh
 python3 "$here/lanes.py" "$tmp/col-jp" > "$tmp/lanes.csv"
@@ -328,7 +328,7 @@ python3 "$here/peaks.py" "$gpu" "$tmp/keys" "$tmp/align-jp" "$tmp/align-en" \
 
 ## 同じ重みを2件で開く
 
-[3群での単独検証](../../../../research/intents/I113-bundle.md)は上で作った `col-jp` と `col-en` の入力を使う。重みの登録は同じだが、カタログとドメインを固定し直す。2件をまとめるにはスロットの順を先に決める。開示後に入力を入れ替えることはできない。
+[3群での単独検証](../../../../research/intents/I0113-bundle.md)は上で作った `col-jp` と `col-en` の入力を使う。重みの登録は同じだが、カタログとドメインを固定し直す。2件をまとめるにはスロットの順を先に決める。開示後に入力を入れ替えることはできない。
 
 ```sh
 mkdir "$tmp/bundle"
@@ -347,15 +347,15 @@ python3 "$here/pair.py" "$gpu" "$tmp/bundle" "$tmp/keys" "$tmp/col-jp" "$tmp/col
 
 ## 群の候補と3ビット桁の Fold
 
-`"$exe" sweep columns > "$tmp/columns.csv"` で[分割の表](../../results/qwen3-fold/columns.csv)を生成する。標準のカタログを構成して再読込する。shapes は連続する同じ形を一度だけ書いたもの。順に群内の枚数、環の次元、位置、各列のブロック数、開く部分環の素体係数数、内側の桁数、Fold の桁数、開示の桁数、外側の桁数。出力長の意味は [I111](../../../../research/intents/I111-columns.md) を参照。
+`"$exe" sweep columns > "$tmp/columns.csv"` で[分割の表](../../results/qwen3-fold/columns.csv)を生成する。標準のカタログを構成して再読込する。shapes は連続する同じ形を一度だけ書いたもの。順に群内の枚数、環の次元、位置、各列のブロック数、開く部分環の素体係数数、内側の桁数、Fold の桁数、開示の桁数、外側の桁数。出力長の意味は [I0111](../../../../research/intents/I0111-columns.md) を参照。
 
 上の `prove columns` と `prove bundle` で `AKITA_RESIDENT=1` と一緒に `AKITA_DIGIT_FOLD=bench` を指定する。既定の `stock` は標準 Akita の処理。`direct` は1位置、`tile` は幅64、`packed` は幅64で隣接する2個を32ビットで加算する。`check` は幅64の結果と標準を比較する。`bench` は3方式と標準を照合する。最初の位置からの順に桁を保持し、Metal にページ境界で共有する。
 
-標準エラーの `digit-fold,` 行はデバイス、配置（単独0、同時の左1、右2）、項数、試行、順序、幅、方式、GPU ミリ秒。[3方式の比較](../../results/qwen3-fold/digit-fold3.csv)には入力名を加えた。試行 −1 は予熱で中央値から除く。[先の2方式](../../results/qwen3-fold/digit-fold2.csv)では幅64だけがタイルで、それ以外は1位置。両方の測定条件を [I114](../../../../research/intents/I114-packed-response.md) に記した。
+標準エラーの `digit-fold,` 行はデバイス、配置（単独0、同時の左1、右2）、項数、試行、順序、幅、方式、GPU ミリ秒。[3方式の比較](../../results/qwen3-fold/digit-fold3.csv)には入力名を加えた。試行 −1 は予熱で中央値から除く。[先の2方式](../../results/qwen3-fold/digit-fold2.csv)では幅64だけがタイルで、それ以外は1位置。両方の測定条件を [I0114](../../../../research/intents/I0114-packed-response.md) に記した。
 
 ## 最上位桁を分けた6枚
 
-[I115](../../../../research/intents/I115-paired-limbs.md) では既存の `columns` のモデル登録と重みマスクを再利用する。新しいドメインとカタログで検証する。以下の `--check` は逐次生成を行い、全位置での因果的な一括計算との一致を調べる。ファイル生成モードでは `trace.py` の `--mlp` を `--six` に置き換える。桁表を保管しない場合は次のパイプも使える。
+[I0115](../../../../research/intents/I0115-paired-limbs.md) では既存の `columns` のモデル登録と重みマスクを再利用する。新しいドメインとカタログで検証する。以下の `--check` は逐次生成を行い、全位置での因果的な一括計算との一致を調べる。ファイル生成モードでは `trace.py` の `--mlp` を `--six` に置き換える。桁表を保管しない場合は次のパイプも使える。
 
 ```sh
 mkdir "$tmp/live-six"
@@ -403,17 +403,17 @@ python3 "$here/phases.py" "$gpu" "$tmp/keys" "$tmp/profile" \
   "$tmp/col-jp" "$tmp/col-en" "$tmp/six-jp" "$tmp/six-en"
 ```
 
-[段階別の記録](../../results/qwen3-fold/phases.csv)は同一プロセスの2件でピークを共有する。重みの費用は最初の1件にだけ記録する。両者とも登録後の合計 `request_ms` から固定費を除く。[ラウンドの記録](../../results/qwen3-fold/rounds.csv)は第1ラウンドを1とした。比較の条件と解釈は [I116](../../../../research/intents/I116-profile.md) に記載した。
+[段階別の記録](../../results/qwen3-fold/phases.csv)は同一プロセスの2件でピークを共有する。重みの費用は最初の1件にだけ記録する。両者とも登録後の合計 `request_ms` から固定費を除く。[ラウンドの記録](../../results/qwen3-fold/rounds.csv)は第1ラウンドを1とした。比較の条件と解釈は [I0116](../../../../research/intents/I0116-profile.md) に記載した。
 
 ## 下位桁の先行縮約
 
-`six` と `duo` の証明で `AKITA_LOW` を指定する。既定の `stock`、数値項だけ先に縮約する `project`、さらに GPU で範囲を調べる `direct`、第3ラウンドで [I102 の方法](../../../../research/intents/I102-moments.md)も使う `metal` がある。`check` は元のラウンドを再計算し、度数表と係数から照合する。GPU では上記と同じ常駐設定を使う。
+`six` と `duo` の証明で `AKITA_LOW` を指定する。既定の `stock`、数値項だけ先に縮約する `project`、さらに GPU で範囲を調べる `direct`、第3ラウンドで [I0102 の方法](../../../../research/intents/I0102-moments.md)も使う `metal` がある。`check` は元のラウンドを再計算し、度数表と係数から照合する。GPU では上記と同じ常駐設定を使う。
 
 ```sh
 python3 "$here/phases.py" "$gpu" "$tmp/keys" "$tmp/profile-low" "$tmp/six-jp" "$tmp/six-en"
 ```
 
-[4方式の比較](../../../../research/intents/I117-low-projection.md)は全ての検証材料を照合する。GPU 列は該当するホスト区間に含まれる。単独の開示も2件をまとめた開示も、検証器の指定は元と同じである。
+[4方式の比較](../../../../research/intents/I0117-low-projection.md)は全ての検証材料を照合する。GPU 列は該当するホスト区間に含まれる。単独の開示も2件をまとめた開示も、検証器の指定は元と同じである。
 
 ## ゲートの評価
 
@@ -429,11 +429,11 @@ unset AKITA_LOW AKITA_GATE AKITA_KEYS AKITA_RESIDENT AKITA_PARTIALS AKITA_ROW_SP
 AKITA_PROFILE_GATE=1 python3 "$here/phases.py" "$gpu" "$tmp/keys" "$tmp/profile-gate" "$tmp/six-jp" "$tmp/six-en"
 ```
 
-[比較結果](../../../../research/intents/I118-small-grid.md)では H の3方式とも `AKITA_LOW=metal` を使う。`equivalent.py` は7枚から6枚への変換確認と、第1ラウンドの最高次の項に寄与し得る組数の集計を行う。
+[比較結果](../../../../research/intents/I0118-small-grid.md)では H の3方式とも `AKITA_LOW=metal` を使う。`equivalent.py` は7枚から6枚への変換確認と、第1ラウンドの最高次の項に寄与し得る組数の集計を行う。
 
 ## 重み検査での入力の共有
 
-`AKITA_BASIS=quadratic` は重みの検査の2次式から9点を作る。`shared` はさらに列方向の最初の10ラウンドで同じ入力への係数を先に重み側に掛ける。`check` は各メッセージと第10ラウンド後の係数を元の方法に照合する。既定値は `stock`。検証者にも `shared` を指定できる。[モデルと独立の検証者、証明者の比較](../../../../research/intents/I119-weight-basis.md) を再現するには次を使う。
+`AKITA_BASIS=quadratic` は重みの検査の2次式から9点を作る。`shared` はさらに列方向の最初の10ラウンドで同じ入力への係数を先に重み側に掛ける。`check` は各メッセージと第10ラウンド後の係数を元の方法に照合する。既定値は `stock`。検証者にも `shared` を指定できる。[モデルと独立の検証者、証明者の比較](../../../../research/intents/I0119-weight-basis.md) を再現するには次を使う。
 
 ```sh
 AKITA_OPEN_PHASES=1 AKITA_PROFILE_BASIS=1 python3 "$here/phases.py" "$gpu" "$tmp/keys" "$tmp/profile-basis" "$tmp/six-jp" "$tmp/six-en"
@@ -452,11 +452,11 @@ unset AKITA_OPEN_PHASES AKITA_BASIS AKITA_GATE AKITA_LOW
 python3 "$here/opening.py" "$tmp/single.log" "$tmp/joint.log" > "$tmp/opening.csv"
 ```
 
-[記録の読み方](../../../../research/intents/I120-opening.md) に各列の包含関係を示した。親と子を二重に数えない。
+[記録の読み方](../../../../research/intents/I0120-opening.md) に各列の包含関係を示した。親と子を二重に数えない。
 
 ## 桁幅の比較
 
-[3〜6ビットの開示計画](../../../../research/intents/I121-opening-basis.md) と [個別に固定した登録の検証](../../../../research/intents/I122-new-registration.md)。指定は `six` と `duo` が読む。元の設定は `AKITA_OPENING=3`。後半の幅を広げる `tail5`、`tail6` は重みの登録を維持する。`4`、`5`、`6` は登録も開示も指定した幅で計画する。推論の整数と証人の3ビット桁は全て同じ。カタログを含む指紋は各構成で異なる。
+[3〜6ビットの開示計画](../../../../research/intents/I0121-opening-basis.md) と [個別に固定した登録の検証](../../../../research/intents/I0122-new-registration.md)。指定は `six` と `duo` が読む。元の設定は `AKITA_OPENING=3`。後半の幅を広げる `tail5`、`tail6` は重みの登録を維持する。`4`、`5`、`6` は登録も開示も指定した幅で計画する。推論の整数と証人の3ビット桁は全て同じ。カタログを含む指紋は各構成で異なる。
 
 検証専用の追加5構成は `"$here/widths.sh" "$exe"` で確認する。全ファイルの変更試験には先頭に `AKITA_MUTATE=1` を付ける。上の検証用アーカイブから公開する値とモデル定数を再利用する。追加アーカイブには重みを含めていない。
 
@@ -502,7 +502,7 @@ AKITA_PANELS は計画の最大位置数。省略時は従来の27位置。許�
 
 ## 整数 Attention
 
-[I125](../../../../research/intents/I125-exact-attention.md) は証明の内容を変えずに、公開された値から整数 Attention を計算する。AKITA_ATTN は省略時 stock。host は可変幅の並列 CPU、metal は Metal、host-wide と wide はそれぞれ強制64ビット。check は元の計算と新しい計算を比較する。検証器は証明者とは別の方法を選べる。メモリの小さい検証器は portable ビルドで host を使える。
+[I0125](../../../../research/intents/I0125-exact-attention.md) は証明の内容を変えずに、公開された値から整数 Attention を計算する。AKITA_ATTN は省略時 stock。host は可変幅の並列 CPU、metal は Metal、host-wide と wide はそれぞれ強制64ビット。check は元の計算と新しい計算を比較する。検証器は証明者とは別の方法を選べる。メモリの小さい検証器は portable ビルドで host を使える。
 
 ```sh
 (cd "$tmp/p1024" && AKITA_PANELS=1024 AKITA_ATTN=check "$gpu" verify six request)
@@ -514,7 +514,7 @@ python3 "$here/attention-cost.py" "$gpu" "$exe" "$tmp/keys" "$tmp" "$tmp/attenti
 
 ## 24個の入力に続く1,001個の予測
 
-[I127](../../../../research/intents/I127-long-reply.md) の固定長の接頭辞を検証する。AKITA_PANELS=prefix は最後の予測での終了を要件に含めない。従来の AKITA_PANELS=1024 は最初の終了までを検査する。既存の panels.sh に重みのディレクトリを渡すと、新しい例も公開ファイルの再生成と検証の対象になる。
+[I0127](../../../../research/intents/I0127-long-reply.md) の固定長の接頭辞を検証する。AKITA_PANELS=prefix は最後の予測での終了を要件に含めない。従来の AKITA_PANELS=1024 は最初の終了までを検査する。既存の panels.sh に重みのディレクトリを渡すと、新しい例も公開ファイルの再生成と検証の対象になる。
 
 上の54位置から1,024位置までの実験と同じ環境変数を使う。先に panels six で計画を出力しておく。既知の列を使うときは prefix.py の代わりに prefix.tar.xz の pprefix/request と pprefix/mlx-tiles.sha256 を p1001 に置ける。実際の検証器は MLX のハッシュを使わない。
 
@@ -531,13 +531,13 @@ python3 "$here/test-prefix.py" "$exe" "$tmp/p1001"
 python3 "$here/attention-cost.py" "$gpu" "$exe" "$tmp/keys" "$tmp" "$tmp/charts-times.csv" algebra 1001 1024 54
 ```
 
-[I126](../../../../research/intents/I126-square-charts.md) の AKITA_ALGEBRA は stock、square、chart、both。square は範囲多項式の平方、chart は第2ラウンドの表、both は併用。省略時は stock。比較用スクリプトはこの4通りを順番を変えて4巡する。1001 は p1001 の固定長接頭辞、1024 は p1024 の終了までの実例を指す。positions と predictions は記録で区別している。
+[I0126](../../../../research/intents/I0126-square-charts.md) の AKITA_ALGEBRA は stock、square、chart、both。square は範囲多項式の平方、chart は第2ラウンドの表、both は併用。省略時は stock。比較用スクリプトはこの4通りを順番を変えて4巡する。1001 は p1001 の固定長接頭辞、1024 は p1024 の終了までの実例を指す。positions と predictions は記録で区別している。
 
 ## 推論から直接証明を作る
 
-[I128](../../../../research/intents/I128-shared-bins.md) の AKITA_BINS は stock、parallel、split、wide。parallel は D の表と H の区画ごとのホスト並列化、split はさらに16座標の共通集計、wide はさらに数値項の遅延還元を使う。省略時は stock。
+[I0128](../../../../research/intents/I0128-shared-bins.md) の AKITA_BINS は stock、parallel、split、wide。parallel は D の表と H の区画ごとのホスト並列化、split はさらに16座標の共通集計、wide はさらに数値項の遅延還元を使う。省略時は stock。
 
-[I129](../../../../research/intents/I129-trace.md) の infer は Metal 対応ビルドを使い、Q10 の重みを AKITA_KEYS から復元して、トークン列から最初の層、最後の層、全語彙、Akita 開示までを処理する。受け取る request は応答 ID を含む。重みや計画の初回登録と応答の通常生成は別工程。次の基本例には p1001 から複写した5ファイルと keys だけを使う。AKITA_PANELS を 54、216、1024 にし、対応する登録を選べば最初の終了までの例も処理できる。
+[I0129](../../../../research/intents/I0129-trace.md) の infer は Metal 対応ビルドを使い、Q10 の重みを AKITA_KEYS から復元して、トークン列から最初の層、最後の層、全語彙、Akita 開示までを処理する。受け取る request は応答 ID を含む。重みや計画の初回登録と応答の通常生成は別工程。次の基本例には p1001 から複写した5ファイルと keys だけを使う。AKITA_PANELS を 54、216、1024 にし、対応する登録を選べば最初の終了までの例も処理できる。
 
 ```sh
 mkdir "$tmp/direct" "$tmp/public"
@@ -561,7 +561,7 @@ python3 "$here/attention-cost.py" "$gpu" "$exe" "$tmp/keys" "$tmp" "$tmp/bins-ti
 "$py" "$here/head-metric.py" "$tmp" "$tmp/head-metric.csv"
 ```
 
-[I130](../../../../research/intents/I130-suffix.md) では通常の検証器に加えて、Akita の対話の型と長さを出力する照合用ビルドを使った。記録した乱数の個数はアプリケーションでの帰着だけを対象とする。
+[I0130](../../../../research/intents/I0130-suffix.md) では通常の検証器に加えて、Akita の対話の型と長さを出力する照合用ビルドを使った。記録した乱数の個数はアプリケーションでの帰着だけを対象とする。
 
 ```sh
 AKITA_METAL=0 AKITA_AUDIT=1 "$here/build.sh" "$tmp/akita" "$tmp/audit"
@@ -571,7 +571,7 @@ AKITA_METAL=0 AKITA_AUDIT=1 "$here/build.sh" "$tmp/akita" "$tmp/audit"
 
 ## 既知の埋め込みと語彙の代表を使う例
 
-[I133](../../../../research/intents/I133-certified-head.md) の例は上の p1001 と同じ応答を使う。最終 ID が入力にあって、未知の全候補に対する十分な差があり、代表位置が714個以下になる場合に使える。条件に合わない依頼は元の prefix とその登録を使う。verify は登録と全ての割当を検査する。p1001 の元の重みと別の登録を混ぜない。以下では here、tmp、gpu、exe、py、ck は絶対パスで、上にある infer の設定を継続する。
+[I0133](../../../../research/intents/I0133-certified-head.md) の例は上の p1001 と同じ応答を使う。最終 ID が入力にあって、未知の全候補に対する十分な差があり、代表位置が714個以下になる場合に使える。条件に合わない依頼は元の prefix とその登録を使う。verify は登録と全ての割当を検査する。p1001 の元の重みと別の登録を混ぜない。以下では here、tmp、gpu、exe、py、ck は絶対パスで、上にある infer の設定を継続する。
 
 ```sh
 export PYTHONPATH="$here/../../../" AKITA_PANELS=cover AKITA_PHASES=1
@@ -590,11 +590,11 @@ for f in input.bin hints bits reduction opening; do cmp "$tmp/pcert/$f" "$tmp/pm
 "$py" "$here/trace-cost.py" "$gpu" "$py" "$tmp/keys" "$tmp" "$tmp/trace-times.csv" wide --cover 1001 54
 ```
 
-[I134](../../../../research/intents/I134-decode-max.md) では通常の逐次生成で既に計算済みの出力から、各位置10個の最大値を読む。AKITA_HEAD_MAXIMA に渡す40,040 B と、代わりに AKITA_HEAD_ASSIGNMENT に渡せる2,002 B の割当はどちらも信用しない。割当は pcert/hints の末尾2,002 B から切り出せる。両方の指定はできない。どちらも渡さなければ証明時に全スコアを求めて探索する。検証用に渡すファイルは上の public と同じ名前の8個で、最大値も重みも不要。登録が異なるため必ず cover 用の8個をそろえる。
+[I0134](../../../../research/intents/I0134-decode-max.md) では通常の逐次生成で既に計算済みの出力から、各位置10個の最大値を読む。AKITA_HEAD_MAXIMA に渡す40,040 B と、代わりに AKITA_HEAD_ASSIGNMENT に渡せる2,002 B の割当はどちらも信用しない。割当は pcert/hints の末尾2,002 B から切り出せる。両方の指定はできない。どちらも渡さなければ証明時に全スコアを求めて探索する。検証用に渡すファイルは上の public と同じ名前の8個で、最大値も重みも不要。登録が異なるため必ず cover 用の8個をそろえる。
 
 ## 内部コミットと第3ラウンドの照合
 
-[I135](../../../../research/intents/I135-inner.md) と [I136](../../../../research/intents/I136-extrema.md) の AKITA_INNER は stock、metal、probe、check。metal は圧縮した桁の内部コミットに2法の変換、probe はさらに極値を探す。1,024位置のパネルで AKITA_PARTIALS=reuse と併用する。[I137](../../../../research/intents/I137-rational.md) の AKITA_GRID は stock、d、h、both、check。d は数値桁、h はゲート、both は両方。各設定の既定値は stock。check は計測から外して、同じ入力の従来の計算に照合する。
+[I0135](../../../../research/intents/I0135-inner.md) と [I0136](../../../../research/intents/I0136-extrema.md) の AKITA_INNER は stock、metal、probe、check。metal は圧縮した桁の内部コミットに2法の変換、probe はさらに極値を探す。1,024位置のパネルで AKITA_PARTIALS=reuse と併用する。[I0137](../../../../research/intents/I0137-rational.md) の AKITA_GRID は stock、d、h、both、check。d は数値桁、h はゲート、both は両方。各設定の既定値は stock。check は計測から外して、同じ入力の従来の計算に照合する。
 
 ```sh
 for kind in cover prefix 1024; do
@@ -614,7 +614,7 @@ done
 
 ## 1,024個の入力から次の1個を証明する
 
-[I138](../../../../research/intents/I138-independent.md) の next は最初の EOS までの証明と別の主張。p1024 と p1001 を作成済みとする。WikiText の照合には pyarrow と前述の Qwen 環境を使う。計測用の session-cost.py は出力ファイル名を固定しているため空の作業用ディレクトリを使う。全体の時間とピークは1セッションについて同じ値を各行に記録している。
+[I0138](../../../../research/intents/I0138-independent.md) の next は最初の EOS までの証明と別の主張。p1024 と p1001 を作成済みとする。WikiText の照合には pyarrow と前述の Qwen 環境を使う。計測用の session-cost.py は出力ファイル名を固定しているため空の作業用ディレクトリを使う。全体の時間とピークは1セッションについて同じ値を各行に記録している。
 
 ```sh
 mkdir -p "$tmp/measure" "$tmp/pnext"
@@ -642,7 +642,7 @@ cp "$tmp/pnext/$job/request" "$dst/"
 (cd "$dst" && shasum -a 256 -c packet.sha256 && rm packet.sha256 && AKITA_PANELS=next AKITA_BASIS=shared AKITA_ATTN=host "$exe" verify six request)
 ```
 
-54位置の比較には p54 のほか p54-jp、p54-en を下の通り用意する。長い応答の比較では [I141](../../../../research/intents/I141-hold.md) の AKITA_HOLD を使う。stock、attention、full、check のうち、check は全ての保持値を元の計算から得た縮約に照合する。保持は infer の証明側だけに作用する。
+54位置の比較には p54 のほか p54-jp、p54-en を下の通り用意する。長い応答の比較では [I0141](../../../../research/intents/I0141-hold.md) の AKITA_HOLD を使う。stock、attention、full、check のうち、check は全ての保持値を元の計算から得た縮約に照合する。保持は infer の証明側だけに作用する。
 
 ```sh
 for lang in jp en; do

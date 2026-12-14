@@ -16,8 +16,8 @@ def low (u : F) := u-3-2*high u
 def bit (x : F) := x = -1 ∨ x = 0
 
 /--
-id: F394
-from: [I115]
+id: F0394
+from: [I0115]
 
 The existing four-symbol range polynomial has precisely the permitted roots.
 -/
@@ -25,8 +25,8 @@ theorem roots (u : F) : vanishes u = 0 ↔ u = 0 ∨ u = 1 ∨ u = 2 ∨ u = 3 :
   simp only [vanishes, mul_eq_zero, sub_eq_zero, or_assoc]
 
 /--
-id: F395
-from: [I115, F394]
+id: F0395
+from: [I0115, F0394]
 
 Encoding two signed high limbs and decoding the local cell recovers both limbs.
 -/
@@ -36,8 +36,8 @@ theorem decode (h : (6 : F) ≠ 0) (x y : F) (a : bit x) (b : bit y) :
     unfold vanishes low high code <;> refine ⟨?_, ?_, ?_⟩ <;> field_simp <;> ring
 
 /--
-id: F396
-from: [I115, F394, F395]
+id: F0396
+from: [I0115, F0394, F0395]
 
 Every allowed cell has a signed binary explanation, including for dishonest witnesses.
 -/
@@ -62,8 +62,8 @@ theorem allowed (h : (6 : F) ≠ 0) (u : F) (a : vanishes u = 0) :
     exact ok _ _ z z
 
 /--
-id: F397
-from: [I115]
+id: F0397
+from: [I0115]
 
 The physical cell is already a centered octal Akita digit.
 -/
@@ -71,8 +71,8 @@ theorem short (x y : ℤ) (a : x = -1 ∨ x = 0) (b : y = -1 ∨ y = 0) :
     -4 ≤ x + 2*y + 3 - 4 ∧ x + 2*y + 3 - 4 ≤ -1 := by omega
 
 /--
-id: F398
-from: [I115, F395]
+id: F0398
+from: [I0115, F0395]
 
 Combine the two independently weighted linear terms using a single cubic and one linear term.
 -/
@@ -82,8 +82,8 @@ theorem weight (u a b : F) :
   ring
 
 /--
-id: F399
-from: [I115, F395, F398]
+id: F0399
+from: [I0115, F0395, F0398]
 
 Recover the weighted sum for arbitrary operation, token and column selectors.
 -/
@@ -96,8 +96,8 @@ theorem transfer {I : Type*} (s : Finset I) (x y a b : I → F) (h : (6:F) ≠ 0
   rw [← weight, ex, ey]
 
 /--
-id: F400
-from: [I115, F399]
+id: F0400
+from: [I0115, F0399]
 
 Applying extraction to an interpolated cell can change the claimed value.
 -/
@@ -105,8 +105,8 @@ theorem notAffine :
     high ((0+2)/2 : ℚ) ≠ (high (0:ℚ) + high 2)/2 := by norm_num [high]
 
 /--
-id: F401
-from: [I115, F395]
+id: F0401
+from: [I0115, F0395]
 
 On this encoding no quadratic gives the high limb on all four symbols in odd characteristic.
 -/
@@ -126,8 +126,8 @@ private theorem times {p q : F[X]} {a b : ℕ} (x : p.natDegree ≤ a) (y : q.na
     (p*q).natDegree ≤ a+b := natDegree_mul_le.trans (Nat.add_le_add x y)
 
 /--
-id: F402
-from: [I115, F228, F398]
+id: F0402
+from: [I0115, F0228, F0398]
 
 The cubic transfer and gated four-symbol test fit the existing individual degree bound.
 -/
@@ -145,8 +145,8 @@ theorem cap (u a b w : F[X]) (hu : u.natDegree ≤ 1) (ha : a.natDegree ≤ 1)
   exact ⟨d,v,(plus d v).trans (by decide)⟩
 
 /--
-id: F403
-from: [I115, I111]
+id: F0403
+from: [I0115, I0111]
 
 All admissible requests fit three low-limb tables and three expanded gate tables.
 -/
@@ -155,8 +155,8 @@ theorem capacity (T R : ℕ) (ht : T ≤ 27) (hr : R ≤ 12) :
     28*T ≤ 3*256 ∧ 3*(19+2) < 64 ∧ 3*2*2 = 12 := by omega
 
 /--
-id: F404
-from: [I115, F403]
+id: F0404
+from: [I0115, F0403]
 
 The token and layer index fits the three pieces and recovers both original indices.
 -/
@@ -174,8 +174,8 @@ theorem fits (l t T : ℕ) (hl : l < 28) (ht : t < T) (hT : T ≤ 27) :
   · rw [Nat.mul_comm, Nat.add_comm, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt ht]
 
 /--
-id: F405
-from: [I115, F392]
+id: F0405
+from: [I0115, F0392]
 
 The new right-hand layout also shares a sign and a shift across adjacent coefficients.
 -/

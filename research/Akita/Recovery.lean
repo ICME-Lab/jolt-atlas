@@ -12,8 +12,8 @@ variable {R V W U A : Type*} [Ring R] [AddCommGroup V] [AddCommGroup W] [AddComm
   [Module R V] [Module R W] [Module R U]
 
 /--
-id: F001
-from: [I012]
+id: F0001
+from: [I0012]
 
 A read is determined by a linear summary precisely when it vanishes on lost directions.
 This criterion allows arbitrary decoders, even over a ring.
@@ -29,8 +29,8 @@ theorem recover_iff (S : V →ₗ[R] W) (L : V →ₗ[R] U) :
     exact mem_ker.mp (h (mem_ker.mpr (by rw [map_sub, hxy, sub_self])))
 
 /--
-id: F002
-from: [I012, F001]
+id: F0002
+from: [I0012, F0001]
 
 Over a field one can take the decoder linear on the entire state space,
 including states that the encoder never attains.
@@ -51,8 +51,8 @@ theorem linear_recovery_iff {K : Type*} [Field K] [Module K V] [Module K W] [Mod
     exact ht
 
 /--
-id: F003
-from: [I012, I031, F001]
+id: F0003
+from: [I0012, I0031, F0001]
 
 Exact capacity of additional state for a linear read. Its alphabet must
 accommodate the image of the missing directions, and that is sufficient.
@@ -86,8 +86,8 @@ theorem extra_state_iff (S : V →ₗ[R] W) (L : V →ₗ[R] U) (A : Type*) :
     rwa [map_sub, map_sub, hb, sub_left_inj] at hd
 
 /--
-id: F004
-from: [I012, I016]
+id: F0004
+from: [I0012, I0016]
 
 A future family of exact reads that separates the admissible inputs forces
 lossless retention, even for a nonlinear state or a restricted set of tables.

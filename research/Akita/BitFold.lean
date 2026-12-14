@@ -10,8 +10,8 @@ def word (a b c d : ℤ) := a + 256*b + 65536*c + 16777216*d
 def clean (w n : ℤ) := (w % 4294967296 + n * 16843009) % 4294967296
 
 /--
-id: F138
-from: [I074, F125]
+id: F0138
+from: [I0074, F0125]
 
 Every shift of U = X⁸ preserves all eight subring lanes and their wrap.
 -/
@@ -20,8 +20,8 @@ theorem rotate (i s : Fin 128) (j : Fin 8) :
     ((1024 ≤ 8*i.val + j.val + 8*s.val) ↔ (128 ≤ i.val+s.val)) := by omega
 
 /--
-id: F139
-from: [I074, F126]
+id: F0139
+from: [I0074, F0126]
 
 Correct a wrapped word once for all four lanes, even if individual
 uncorrected sums do not fit a signed byte.
@@ -44,8 +44,8 @@ def response (s : Finset I) (neg : I → Bool) (b : I → Bool) :=
   ∑ i ∈ s, side (neg i) (bit (b i))
 
 /--
-id: F140
-from: [I074, F131]
+id: F0140
+from: [I0074, F0131]
 
 On the reachable support, adding the number of negative terms changes
 the signed sum into an ordinary count. The count works for any binary data.
@@ -63,8 +63,8 @@ theorem interval (s : Finset I) (neg b : I → Bool) :
     cases neg i <;> cases b i <;> norm_num [side,bit]
 
 /--
-id: F141
-from: [I074, F138, F139, F140]
+id: F0141
+from: [I0074, F0138, F0139, F0140]
 
 Eight blocks of 31 taps fit in one modular word. The correction
 depends on the signs, never on the secret bits or their distribution.
@@ -91,8 +91,8 @@ theorem recover (s : Finset I) (cap : s.card ≤ 255) (neg a b c d : I → Bool)
   exact translate _ _ _ _ _ (bounds a) (bounds b) (bounds c) (bounds d)
 
 /--
-id: F142
-from: [I074, F141]
+id: F0142
+from: [I0074, F0141]
 
 With 256 positive contributions the first coordinate can carry
 into the second. A shared translation cannot restore injectivity.
@@ -100,8 +100,8 @@ into the second. A shared translation cannot restore injectivity.
 theorem collision (n : ℤ) : clean (word 256 0 0 0) n = clean (word 0 1 0 0) n := by rfl
 
 /--
-id: F143
-from: [I074, F047, F130]
+id: F0143
+from: [I0074, F0047, F0130]
 
 Four balanced octal digits suffice with a stronger honest-sign
 guarantee than for the pair code and four times as many outputs.

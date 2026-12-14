@@ -7,8 +7,8 @@ the size of an input's domain. -/
 namespace Akita.SquareCharts
 
 /--
-id: F486
-from: [I126]
+id: F0486
+from: [I0126]
 
 Two base products suffice for a square in the quadratic algebra with u squared equal to two.
 -/
@@ -17,8 +17,8 @@ theorem extensionSquare {R : Type*} [CommRing R] (a b : R) :
   congr 1 <;> ring
 
 /--
-id: F487
-from: [I126, F486]
+id: F0487
+from: [I0126, F0486]
 
 The constants for shifts by half and a quarter are canonical representatives in the selected base field.
 -/
@@ -31,8 +31,8 @@ section Roots
 variable {F : Type*} [Field F]
 
 /--
-id: F488
-from: [I126, F487]
+id: F0488
+from: [I0126, F0487]
 
 One centered square suffices for a two-value alphabet.
 -/
@@ -43,8 +43,8 @@ theorem binary (x : F) (h : (2:F) ≠ 0) :
   ring
 
 /--
-id: F489
-from: [I126, F487]
+id: F0489
+from: [I0126, F0487]
 
 Two centered squares suffice for the four-value upper digit and limb alphabets.
 -/
@@ -55,8 +55,8 @@ theorem quaternary (x : F) (h : (2:F) ≠ 0) :
   ring
 
 /--
-id: F490
-from: [I126, F487]
+id: F0490
+from: [I0126, F0487]
 
 The five-way chart key test uses two centered squares and one remaining product.
 -/
@@ -67,8 +67,8 @@ theorem quintary (x : F) (h : (2:F) ≠ 0) :
   ring
 
 /--
-id: F491
-from: [I126, F487]
+id: F0491
+from: [I0126, F0487]
 
 The eight-root signed test is three squares followed by a small linear correction.
 -/
@@ -81,8 +81,8 @@ theorem octal (x : F) (h : (2:F) ≠ 0) :
   ring
 
 /--
-id: F492
-from: [I126, F491]
+id: F0492
+from: [I0126, F0491]
 
 The former three-product chain represents the same eight roots at arbitrary extension points.
 -/
@@ -99,8 +99,8 @@ def unpack (m v : ℕ) : ℕ × ℕ × ℕ × ℕ :=
   (v%m, v/m%m, v/m/m%m, v/m/m/m)
 
 /--
-id: F493
-from: [I126]
+id: F0493
+from: [I0126]
 
 Four digits give a collision-free table address for each of the three required alphabets.
 -/
@@ -110,8 +110,8 @@ theorem addresses (m a b c d : ℕ)
   rcases h with rfl|rfl|rfl <;> simp [unpack,pack] <;> omega
 
 /--
-id: F494
-from: [I126, F493]
+id: F0494
+from: [I0126, F0493]
 
 A five-way key and one branch bit form one reversible decimal digit.
 -/
@@ -123,8 +123,8 @@ def mix (r x y : F) := x+(y-x)*r
 def four (r z a b c d : F) := mix z (mix r a b) (mix r c d)
 
 /--
-id: F495
-from: [I126, F202]
+id: F0495
+from: [I0126, F0202]
 
 The offset of four is restored once after the two interpolations, for arbitrary challenges.
 -/
@@ -138,8 +138,8 @@ def lookup (m v : ℕ) (r z : F) (f : ℕ → F) : F :=
   four r z (f a) (f b) (f c) (f d)
 
 /--
-id: F496
-from: [I126, F493, F494, F495]
+id: F0496
+from: [I0126, F0493, F0494, F0495]
 
 A table of full chart evaluations per ordered word agrees with applying any chart to the two folded columns.
 -/
@@ -153,8 +153,8 @@ theorem nonlinear (r z : F) (f : F → F → X) (a b c d : ℕ)
   rw [(addresses 10 a b c d (by decide) ha hb hc hd).2]
 
 /--
-id: F497
-from: [I126, F496]
+id: F0497
+from: [I0126, F0496]
 
 Interpolating a nonlinear chart on raw endpoints can change the evaluation.
 -/
@@ -164,8 +164,8 @@ theorem unsafeInterpolation :
   norm_num [four,mix]
 
 /--
-id: F498
-from: [I126, F496]
+id: F0498
+from: [I0126, F0496]
 
 Fourth-power table sizes permit sharing across all 38 panels. Extending the chart table one round further is expensive.
 -/

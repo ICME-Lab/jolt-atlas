@@ -33,8 +33,8 @@ private theorem choose_bound : 8 * Nat.choose 127 30 ≤ 3 * (2:ℕ)^98 := by
   norm_num [Nat.choose_eq_factorial_div_factorial, Nat.factorial]
 
 /--
-id: F072
-from: [I062, I063]
+id: F0072
+from: [I0062, I0063]
 
 Counting supports after erasing a fixed position works for any
 injective subfamily, including a truncated colexicographic sampler.
@@ -79,8 +79,8 @@ private theorem inter (c : Ω → Slot ↪ Pos) (w : Pos → ℤ) (u : Ω) :
     exact ⟨i,h,rfl⟩
 
 /--
-id: F088
-from: [I063, I066, F073]
+id: F0088
+from: [I0063, I0066, F0073]
 
 A double count of active positions against the family of supports.
 -/
@@ -94,8 +94,8 @@ theorem incidence (c : Ω → Slot ↪ Pos) (w : Pos → ℤ) :
     _ = _ := by rw [sum_comm]; simp only [sum_boole, Nat.cast_id]
 
 /--
-id: F073
-from: [I062, I063, F072]
+id: F0073
+from: [I0062, I0063, F0072]
 
 A strided orbit meets at most eight nonzero positions, and the mean
 number hit by one challenge is at most three.
@@ -124,8 +124,8 @@ private theorem tilt (r : ℚ) (hr : 0 < r) {I : Type} [Fintype I] (f : I → �
 
 omit [Fintype Ω] in
 /--
-id: F089
-from: [I063, I066, F074]
+id: F0089
+from: [I0063, I0066, F0074]
 
 Conditional signed moment for any positive rational tilt and unit contributions.
 -/
@@ -148,8 +148,8 @@ theorem conditional (r : ℚ) (hr : 0 < r) (c : Ω → Slot ↪ Pos) (w : Pos �
       simp only [hits, Signs, Fintype.card_fun, Fintype.card_bool, Nat.cast_pow, Nat.cast_ofNat]
 
 /--
-id: F074
-from: [I063, F045, F073]
+id: F0074
+from: [I0063, F0045, F0073]
 
 A rational moment bound for one challenge, averaged over both support
 and signs. It does not require sampling a uniform full shell.
@@ -218,8 +218,8 @@ private theorem neg (c : Ω → Slot ↪ Pos) (w : B → Pos → ℤ) (u : B →
   exact sum_congr rfl fun i _ => by simp [apply_ite Neg.neg]
 
 /--
-id: F090
-from: [I050, I066, F075]
+id: F0090
+from: [I0050, I0066, F0075]
 
 Propagate a block moment to a two-sided bound on all output coordinates.
 -/
@@ -264,8 +264,8 @@ theorem joint_of_moment (c : Ω → Slot ↪ Pos) (m : ℕ) (r μ : ℚ) (hr : 1
     _ = _ := by rw [sum_const, card_univ, nsmul_eq_mul]
 
 /--
-id: F075
-from: [I063, F047, F074]
+id: F0075
+from: [I0063, F0047, F0074]
 
 Joint honest rejection bound. Each coefficient may use any 256 of
 the independent blocks. Coefficients can share all their challenges.
@@ -281,8 +281,8 @@ theorem joint (c : Ω → Slot ↪ Pos) (inj : Function.Injective (support c))
     (block_moment c inj large) w hw S size off L bad hit
 
 /--
-id: F076
-from: [I062, I063, F075]
+id: F0076
+from: [I0062, I0063, F0075]
 
 Seventeen tables with 2048 positions and ring dimension 1024.
 Three balanced base-eight digits cover every integer of magnitude below 220.

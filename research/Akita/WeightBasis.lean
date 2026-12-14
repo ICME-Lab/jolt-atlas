@@ -14,8 +14,8 @@ def shrink (s : Finset I) (u : I → J → F) (w : I → F) (j : J) : F :=
   project s (fun i => u i j) w
 
 /--
-id: F431
-from: [I119, F180, F407]
+id: F0431
+from: [I0119, F0180, F0407]
 
 Projecting the weights by the transpose of the input selector gives the same scalar.
 -/
@@ -28,8 +28,8 @@ theorem transpose (s : Finset I) (b : Finset J) (u : I → J → F)
   exact sum_congr rfl fun j _ => sum_congr rfl fun i _ => by ring
 
 /--
-id: F432
-from: [I119, F431, F406]
+id: F0432
+from: [I0119, F0431, F0406]
 
 The same sparse selector commutes with every column challenge on both sides.
 -/
@@ -41,8 +41,8 @@ theorem column (s : Finset I) (b : Finset J) (u : I → J → F)
   exact transpose s b u (fun i => mix r (w i) (z i)) (fun j => mix r (v j) (h j))
 
 /--
-id: F433
-from: [I119, F410]
+id: F0433
+from: [I0119, F0410]
 
 Three aggregate scalars recover any number of samples of a bilinear message.
 -/
@@ -55,8 +55,8 @@ theorem three (s : Finset I) (w z v h : I → F) (r : F) :
   ring
 
 /--
-id: F434
-from: [I119, F432]
+id: F0434
+from: [I0119, F0432]
 
 Any shared linear column contraction can precede or follow both tile contractions.
 -/
@@ -70,8 +70,8 @@ theorem arbitraryPrefix (s : Finset I) (b : Finset J) (cols : Finset K)
     exact sum_congr rfl fun _ _ => sum_congr rfl fun _ _ => by ring
 
 /--
-id: F435
-from: [I119, F431]
+id: F0435
+from: [I0119, F0431]
 
 Repeated embedding reads at a tile contribute the sum of their coefficients.
 -/
@@ -88,8 +88,8 @@ theorem repeated {A : Type*} (ids : Finset A) (t : A → I) (weight : A → F)
     simp [Ne.symm ne]
 
 /--
-id: F436
-from: [I119, F431, F229]
+id: F0436
+from: [I0119, F0431, F0229]
 
 An extra late tile selector acts on the original weights even after the first contraction.
 -/
@@ -100,8 +100,8 @@ theorem transfer (s : Finset I) (b : Finset J) (u : I → J → F)
   simp only [mul_add,sum_add_distrib,transpose]
 
 /--
-id: F437
-from: [I119, F431]
+id: F0437
+from: [I0119, F0431]
 
 Equal projected weights agree on every input represented by the selector.
 -/
@@ -113,8 +113,8 @@ theorem recoverable (s : Finset I) (b : Finset J) (u : I → J → F)
   exact sum_congr rfl fun j hj => by rw [same j hj]
 
 /--
-id: F438
-from: [I119, F436, F437]
+id: F0438
+from: [I0119, F0436, F0437]
 
 A tile absent from every initial selector cannot be recovered from projected weights.
 -/
@@ -130,8 +130,8 @@ theorem blindTile (s : Finset I) (u : I → J → F) (down : I)
     simp [ne]
 
 /--
-id: F439
-from: [I119, F437]
+id: F0439
+from: [I0119, F0437]
 
 An unweighted sum need not determine a later affine fold along the tile axis.
 -/
@@ -143,8 +143,8 @@ def projectedCost (edges : ℕ) := edges*1024 + (3+2)*114*1023 + edges
 def denseCost (edges : ℕ) := edges*1024 + (3+1)*608*1023
 
 /--
-id: F440
-from: [I119, F433, F435]
+id: F0440
+from: [I0119, F0433, F0435]
 
 Count the projected roles, payload reduction and charged field products for ten 1024-column rounds.
 -/

@@ -18,8 +18,8 @@ def generate (step : ℕ → Layer X) (embed : Y → X) (pick : X → Y) (p n : 
     fun i => if i = p+j then pick (forward step (embed ∘ before) n (p+j-1)) else before i
 
 /--
-id: F211
-from: [I090, F186]
+id: F0211
+from: [I0090, F0186]
 
 Appending the next token cannot change an earlier input or output.
 -/
@@ -33,8 +33,8 @@ theorem stable (step : ℕ → Layer X) (embed : Y → X) (pick : X → Y) (p n 
     simpa only [if_neg (show i ≠ p+k by omega)] using ih
 
 /--
-id: F212
-from: [I090, F186, F187, F211]
+id: F0212
+from: [I0090, F0186, F0187, F0211]
 
 The unknown tail of the initial array is arbitrary. A batch of predictions
 is equivalent to matching the actual prefix obtained after r decoding steps.
@@ -72,8 +72,8 @@ def firstStop (stop : Y) (p r : ℕ) (ids : ℕ → Y) : Prop :=
   0 < r ∧ ids (p+r-1) = stop ∧ ∀ i, p ≤ i → i < p+r-1 → ids i ≠ stop
 
 /--
-id: F213
-from: [I090, F212]
+id: F0213
+from: [I0090, F0212]
 
 Checking the response boundary alongside all batch claims certifies the
 first generated stop, even when the prompt itself contains the stop ID.
@@ -96,8 +96,8 @@ theorem complete (step : ℕ → Layer X) (embed : Y → X) (pick : X → Y) (p 
   rw [eqs i (by omega)]
 
 /--
-id: F214
-from: [I091, F167, F168]
+id: F0214
+from: [I0091, F0167, F0168]
 
 The four short tables have independent range tags and one common
 nonnegative width and padding check. The sum still has no modular wrap.
@@ -128,8 +128,8 @@ theorem penalties {I : Type*} (s : Finset I) (n : s.card ≤ 4*2^24)
     rw [all, Int.cast_zero]
 
 /--
-id: F215
-from: [I091, F206, F208]
+id: F0215
+from: [I0091, F0206, F0208]
 
 The common selector lets the prover aggregate tagged histograms
 before the range evaluations. Tags must still weight their own tables.
@@ -142,8 +142,8 @@ theorem share {B K A : Type*} [Fintype B] [Fintype K] [Field A]
   rw [sum_comm]
 
 /--
-id: F216
-from: [I091, F201, F210, F215]
+id: F0216
+from: [I0091, F0201, F0210, F0215]
 
 Increasing the number of groups does not add rounds. The largest
 individual table still fits the arity cap in the initial tagged test.

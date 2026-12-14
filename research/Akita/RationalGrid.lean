@@ -11,8 +11,8 @@ variable {F I : Type*} [Field F] {p : ℕ}
 def row (c a x : ℤ) := a*x + max (-a) 0*c
 
 /--
-id: F589
-from: [I137]
+id: F0589
+from: [I0137]
 
 A negative coefficient is handled by complementing a digit before multiplication.
 -/
@@ -27,8 +27,8 @@ theorem bound (c a x : ℤ) (h : 0 ≤ x) (k : x ≤ c) :
     exact ⟨mul_nonneg (by omega) (by omega),mul_le_mul_of_nonneg_left (by omega) (by omega)⟩
 
 /--
-id: F590
-from: [I137, F589]
+id: F0590
+from: [I0137, F0589]
 
 Two digit contributions always fit in the address base including signed sample directions.
 -/
@@ -43,8 +43,8 @@ theorem radix (x y a b c : ℤ) (hx : 0 ≤ x ∧ x ≤ c) (hy : 0 ≤ y ∧ y �
   omega
 
 /--
-id: F591
-from: [I137]
+id: F0591
+from: [I0137]
 
 Unshifting and dividing by the denominator evaluates the specified affine combination.
 -/
@@ -56,8 +56,8 @@ theorem linear (a b x y c : F) (hd : a+b ≠ 0) :
   ring
 
 /--
-id: F592
-from: [I137, F591]
+id: F0592
+from: [I0137, F0591]
 
 The common shift survives arbitrary prior evaluation weights whose sum is one.
 -/
@@ -75,8 +75,8 @@ theorem merged (s : Finset I) (w x y : I → F) (a b c : F)
   exact linear _ _ _ _ _ hd
 
 /--
-id: F593
-from: [I137]
+id: F0593
+from: [I0137]
 
 With positive denominator and integer weight at most three only seven finite directions occur.
 -/
@@ -96,8 +96,8 @@ def pair (i : Fin 10) : ℤ × ℤ :=
   ![(1,0),(0,1),(1,1),(2,1),(1,2),(2,-1),(-1,2),(3,1),(1,3),(3,-1)] i
 
 /--
-id: F594
-from: [I137, F593]
+id: F0594
+from: [I0137, F0593]
 
 Ten distinct finite directions are realized with integer weight at most four.
 -/
@@ -110,8 +110,8 @@ theorem geometry :
 noncomputable def node (i : Fin 10) : F := (coord i:F)/12-1
 
 /--
-id: F595
-from: [I137, F594]
+id: F0595
+from: [I0137, F0594]
 
 The ten rational nodes remain distinct in every field of characteristic above 36.
 -/
@@ -127,8 +127,8 @@ theorem distinct [CharP F p] (hp : 36 < p) : Function.Injective (node (F:=F)) :=
   exact geometry.2.1 i j (safe ((geometry.1 i).trans_lt hp) ((geometry.1 j).trans_lt hp) e)
 
 /--
-id: F596
-from: [I137, F595]
+id: F0596
+from: [I0137, F0595]
 
 Interpolation on a sufficiently large subset recovers the entire round polynomial, hence the old transcript samples.
 -/
@@ -140,8 +140,8 @@ theorem recover [CharP F p] (hp : 36 < p) (s : Finset (Fin 10)) (f : F[X])
 def entries (c : ℕ) := (c+1)^4+(2*c+1)^4+2*(3*c+1)^4+2*(4*c+1)^4
 
 /--
-id: F597
-from: [I137, F590]
+id: F0597
+from: [I0137, F0590]
 
 Shared orientations reduce the exact sizes of the third-round tables for the four alphabets.
 -/

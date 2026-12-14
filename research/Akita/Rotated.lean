@@ -2,7 +2,7 @@ import Akita.ScoreBridge
 import Mathlib.Algebra.Ring.Int.Parity
 import Mathlib.Tactic.LinearCombination
 
-/-! I110. Eliminate the normalized quotient, keeping both roundings.
+/-! I0110. Eliminate the normalized quotient, keeping both roundings.
 Multiplication by a fixed Gaussian integer is the Q4 rotation before
 division. Only the factor over 2 constrains the division by 2^n. -/
 
@@ -50,8 +50,8 @@ private theorem strip (m : ℤ) (odd : Odd m) (n : ℕ) (x y : ℤ)
     exact ⟨z,by rw [hw,hz,pow_succ]; ring⟩
 
 /--
-id: F337
-from: [I109, I110, F331]
+id: F0337
+from: [I0109, I0110, F0331]
 
 An odd norm lets both coordinates divide by the power of two
 without assigning a new integer witness for either quotient. -/
@@ -64,8 +64,8 @@ theorem oddLift (n : ℕ) (a u v : Pair) (odd : Odd (sq a))
   exact ⟨(x,y),Prod.ext hx hy⟩
 
 /--
-id: F338
-from: [I110, F337]
+id: F0338
+from: [I0110, F0337]
 
 After factoring the rotation as f times a of odd norm,
 one composed equation and one image constraint are necessary
@@ -85,8 +85,8 @@ theorem eliminate (n : ℕ) (f a u h : Pair) (hf : sq f ≠ 0) (odd : Odd (sq a)
     exact ⟨by rw [hy,commute,hh],rot a y,by rw [hh,assoc]⟩
 
 /--
-id: F339
-from: [I110, F337]
+id: F0339
+from: [I0110, F0337]
 
 Removing a real power of two suffices for opposite parities. -/
 theorem mixed (a b : ℤ) (h : a%2 ≠ b%2) : Odd (sq (a,b)) := by
@@ -97,8 +97,8 @@ theorem mixed (a b : ℤ) (h : a%2 ≠ b%2) : Odd (sq (a,b)) := by
     rcases Int.emod_two_eq_zero_or_one b with hb | hb <;> simp_all
 
 /--
-id: F340
-from: [I110, F339]
+id: F0340
+from: [I0110, F0339]
 
 Two odd coordinates need exactly one more factor, 1+i. -/
 theorem split (a b : ℤ) (ha : a%2 = 1) (hb : b%2 = 1) :
@@ -107,8 +107,8 @@ theorem split (a b : ℤ) (ha : a%2 = 1) (hb : b%2 = 1) :
   apply Prod.ext <;> simp only [rot,one_mul] <;> omega
 
 /--
-id: F341
-from: [I110, F340]
+id: F0341
+from: [I0110, F0340]
 
 Multiples of p(1+i) have a shared low bit once p is removed. -/
 theorem paired (p x y : ℤ) (hp : p ≠ 0) :
@@ -131,8 +131,8 @@ theorem paired (p x y : ℤ) (hp : p ≠ 0) :
       exact congrArg (p*·) h₂
 
 /--
-id: F342
-from: [I110, F338, F341]
+id: F0342
+from: [I0110, F0338, F0341]
 
 The low four bits suffice when f divides 16. Thus only the
 centered rotation remainders need the image condition. -/
@@ -154,8 +154,8 @@ theorem low (f z t : Pair) (div : image f (16,0)) :
     exact ⟨rot u z + w,by rw [dist,hw]⟩
 
 /--
-id: F343
-from: [I109, I110, F331, F342]
+id: F0343
+from: [I0109, I0110, F0331, F0342]
 
 Without the low-bit condition, the composed equation can accept
 a half integer at the identity rotation, with a legal final remainder. -/
@@ -170,8 +170,8 @@ theorem missing :
   omega
 
 /--
-id: F344
-from: [I109, I110, F332, F333]
+id: F0344
+from: [I0109, I0110, F0332, F0333]
 
 The exact RMS relation gives a tighter bound than treating
 normalization scale and input magnitude as independent. -/
@@ -198,8 +198,8 @@ theorem numerator (x u root s g r : ℤ) (hu : x^2 ≤ u) (cap : u ≤ 2^53)
   omega
 
 /--
-id: F345
-from: [I110, F058, F334, F344]
+id: F0345
+from: [I0110, F0058, F0334, F0344]
 
 One coordinate of the composed equation lifts without wrapping
 over the same prime. No modular division by 2^24 is used. -/
@@ -217,8 +217,8 @@ theorem lift (a b c s z t : ℤ) (ha : |a| < 2^45) (hb : |b| < 2^45)
   exact Parity.no_wrap bound (by rw [abs_le] at hz ⊢; omega) (by decide) eq
 
 /--
-id: F346
-from: [I110, F333, F334, F344]
+id: F0346
+from: [I0110, F0333, F0334, F0344]
 
 Correct Euclidean rounding also on negative inputs. -/
 theorem decode (a r y h z t : ℤ) (hr : 0 ≤ r ∧ r < 2^24)
@@ -230,8 +230,8 @@ theorem decode (a r y h z t : ℤ) (hr : 0 ≤ r ∧ r < 2^24)
   omega
 
 /--
-id: F347
-from: [I073, I110, F333]
+id: F0347
+from: [I0073, I0110, F0333]
 
 The low bits of the first remainder are known before the proof
 whenever a power of two divides the public gain times scale. -/
@@ -242,8 +242,8 @@ theorem stripGain (x m r y p : ℤ) (hm : p ∣ m) (hd : p ∣ (2:ℤ)^24)
   exact dvd_sub (dvd_mul_of_dvd_right hm _) (dvd_mul_of_dvd_left hd _)
 
 /--
-id: F348
-from: [I109, I110, F332]
+id: F0348
+from: [I0109, I0110, F0332]
 
 The cell count for x can use a public upper bound on its
 magnitude. The rotation bound can then be evaluated by the verifier. -/
@@ -256,8 +256,8 @@ theorem normWidth (x m cap : ℤ) (hx : |x| ≤ cap) :
   omega
 
 /--
-id: F349
-from: [I109, I110, F334, F348]
+id: F0349
+from: [I0109, I0110, F0334, F0348]
 
 A per-component bound for the signed output, valid on ties. -/
 theorem rotWidth (a b c s A B : ℤ) (ha : |a| ≤ A) (hb : |b| ≤ B) :
@@ -271,8 +271,8 @@ theorem rotWidth (a b c s A B : ℤ) (ha : |a| ≤ A) (hb : |b| ≤ B) :
   omega
 
 /--
-id: F350
-from: [I110, F338, F342, F345]
+id: F0350
+from: [I0110, F0338, F0342, F0345]
 
 Two base-field equations plus a condition on the two centered
 low remainders suffice. The right side asserts existence of actual
@@ -306,8 +306,8 @@ theorem joined (f g u z t : Pair) (hf : sq f ≠ 0) (odd : Odd (sq g))
 open Finset
 
 /--
-id: F351
-from: [I110, F336, F344]
+id: F0351
+from: [I0110, F0336, F0344]
 
 The projection is checked as a signed 24-bit value before
 normalization. Multiply 5|x| ≤ root by the nonnegative factor 2s−1. -/
@@ -327,8 +327,8 @@ theorem scaleCap (x u root s : ℤ) (hu : x^2 ≤ u) (hx : |x| ≤ 2^23)
   omega
 
 /--
-id: F352
-from: [I110, F348, F351]
+id: F0352
+from: [I0110, F0348, F0351]
 
 A fixed envelope per public gain, independent of this request. -/
 theorem staticGain (x g s : ℤ) (hs : 0 ≤ s) (cap : |x| * s ≤ 218942668) :
@@ -337,8 +337,8 @@ theorem staticGain (x g s : ℤ) (hs : 0 ≤ s) (cap : |x| * s ≤ 218942668) :
   exact normWidth _ _ _ (by rwa [abs_mul,abs_of_nonneg hs])
 
 /--
-id: F353
-from: [I079, I110, F158, F336]
+id: F0353
+from: [I0079, I0110, F0158, F0336]
 
 Bound a 1024-wide pre-projection normalization by a certified
 input-gain vector. The output l1 bound works for every permitted row. -/
@@ -379,8 +379,8 @@ theorem inputMass (a g : Fin 1024 → ℤ) (root s : ℤ)
     omega
 
 /--
-id: F354
-from: [I110, F159, F353]
+id: F0354
+from: [I0110, F0159, F0353]
 
 Under the input mass cap, a signed 12-bit weight row has a
 signed 21-bit projection. The layer gain check is external. -/
@@ -398,8 +398,8 @@ theorem projection (x w : Fin 1024 → ℤ) (mass : ∑ i, |x i| ≤ 448512)
   omega
 
 /--
-id: F355
-from: [I098, I110, F335, F347, F349, F352, F354]
+id: F0355
+from: [I0098, I0110, F0335, F0347, F0349, F0352, F0354]
 
 Arithmetic for this particular layout, independent of the claim
 that the actual model tables meet the stated gain and rotation bounds. -/

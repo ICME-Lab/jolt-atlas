@@ -11,8 +11,8 @@ def leaves (b : ℕ) := 2^(b-3)
 def slots (b : ℕ) := limbs b * leaves b
 
 /--
-id: F441
-from: [I121]
+id: F0441
+from: [I0121]
 
 Capacities just below and at the full-width limb count straddle the number of field values.
 -/
@@ -21,8 +21,8 @@ theorem tight (b : ℕ) (lo : 3 ≤ b) (hi : b ≤ 6) :
   interval_cases b <;> decide
 
 /--
-id: F442
-from: [I121, F441]
+id: F0442
+from: [I0121, F0441]
 
 An injective code for every base-field element cannot use fewer fixed-width digits.
 -/
@@ -36,8 +36,8 @@ theorem width (b n : ℕ) (lo : 3 ≤ b) (hi : b ≤ 6)
     (a.trans (Nat.pow_le_pow_right (by positivity) (by omega)))
 
 /--
-id: F443
-from: [I121, F101, F441]
+id: F0443
+from: [I0121, F0101, F0441]
 
 Reflected quartic leaf counts and logical leaf slots for a full-width field element.
 -/
@@ -48,8 +48,8 @@ theorem groups (b : ℕ) (lo : 3 ≤ b) (hi : b ≤ 6) :
   interval_cases b <;> decide
 
 /--
-id: F444
-from: [I121, F443]
+id: F0444
+from: [I0121, F0443]
 
 Widening the digit reduces the number of words but increases logical quartic slots.
 -/
@@ -66,8 +66,8 @@ def lower : ℤ := -8*span
 def upper : ℤ := 7*span
 
 /--
-id: F445
-from: [I121]
+id: F0445
+from: [I0121]
 
 A canonical symmetric representative can exceed the positive balanced hexadecimal limit.
 -/
@@ -75,8 +75,8 @@ theorem centered :
     upper < ((p:ℤ)-1)/2 ∧ upper-lower+1 = (p:ℤ)+59 := by decide
 
 /--
-id: F446
-from: [I121, F445]
+id: F0446
+from: [I0121, F0445]
 
 One modulus correction suffices for the asymmetric 16-digit interval.
 -/
@@ -90,8 +90,8 @@ theorem representative (x : ℤ) (h : 0 ≤ x ∧ x < p) :
   split <;> omega
 
 /--
-id: F447
-from: [I121, F446]
+id: F0447
+from: [I0121, F0446]
 
 Every integer in the consecutive balanced hexadecimal interval admits the requested expansion.
 -/
@@ -123,8 +123,8 @@ theorem balanced (d : ℕ) (x : ℤ)
     exact split
 
 /--
-id: F448
-from: [I121, F446, F447]
+id: F0448
+from: [I0121, F0446, F0447]
 
 Sixteen signed hexadecimal digits suffice modulo the base-field modulus.
 -/
@@ -140,8 +140,8 @@ theorem fieldDigits (x : ℤ) (h : 0 ≤ x ∧ x < p) :
   exact ⟨a,ha,by rw [← ha']; exact g.2.2⟩
 
 /--
-id: F449
-from: [I121, F356]
+id: F0449
+from: [I0121, F0356]
 
 Under the fixed W outer profile this one term exceeds 33 percent of the original root.
 -/

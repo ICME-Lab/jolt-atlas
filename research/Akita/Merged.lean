@@ -50,8 +50,8 @@ private theorem size (c : Code) (u : Rank) : (support c u).card = 31 := by
   simp [support, card_image_of_injective _ (c u).injective, Slot]
 
 /--
-id: F091
-from: [I066, F072]
+id: F0091
+from: [I0066, F0072]
 
 A two-part cover of the truncated colex family.
 -/
@@ -100,8 +100,8 @@ private theorem restricted (S : Finset Rank) (f : Rank → Finset Pos)
   · simp [not_nonempty_iff_eq_empty.mp h]
 
 /--
-id: F092
-from: [I066, F091]
+id: F0092
+from: [I0066, F0091]
 
 Every position occurs in at most a quarter of all ranks, even though
 the ranks are only a prefix of the 31-subsets.
@@ -150,8 +150,8 @@ theorem marginal (c : Code) (hc : Ranked c) (x : Pos) :
     exact (Nat.mul_le_mul_left 4 (Nat.add_le_add ha ht)).trans binom.2.2.1
 
 /--
-id: F093
-from: [I066, F087, F088, F089, F092]
+id: F0093
+from: [I0066, F0087, F0088, F0089, F0092]
 
 The one-block moment bound for all signed tables with sixteen active positions.
 -/
@@ -183,8 +183,8 @@ theorem moment (c : Code) (hc : Ranked c) (w : Pos → ℤ) (hw : Bounded 16 w) 
 variable {B J : Type} [Fintype B] [DecidableEq B] [Fintype J]
 
 /--
-id: F094
-from: [I066, F090, F093]
+id: F0094
+from: [I0066, F0090, F0093]
 
 Simultaneous honest overflow probabilities for nine 29-variable tables.
 The second option uses a public shift by 36 in all linear checks.
@@ -213,8 +213,8 @@ theorem tail (c : Code) (hc : Ranked c)
     _ ≤ _ := mul_le_mul_of_nonneg_left cap (by positivity)
 
 /--
-id: F095
-from: [I064, I066, F080]
+id: F0095
+from: [I0064, I0066, F0080]
 
 The same additive offset is used in every coordinate of the response.
 -/

@@ -8,8 +8,8 @@ namespace Akita.Poles
 open Finset Polynomial Suffix RowCheck
 
 /--
-id: F655
-from: [I145, F646]
+id: F0655
+from: [I0145, F0646]
 
 One range for the high and low sixteen-bit limbs gives the registered twenty-bit quotient exactly.
 -/
@@ -21,8 +21,8 @@ theorem split (d u r : ℤ) (hd : |d| ≤ 2^54) (hu : 0 ≤ u ∧ u < 65536)
   omega
 
 /--
-id: F656
-from: [I145, F475, F655]
+id: F0656
+from: [I0145, F0475, F0655]
 
 The table address after dropping four more bits reproduces the clipped original lookup, including its zero tail.
 -/
@@ -35,8 +35,8 @@ theorem lookup (e : ℕ → ℤ) (zero : ∀ i < 4096, 63 ≤ i → e i = 0)
   · rw [zero _ (by omega) (by omega), zero _ (by omega) (by omega)]
 
 /--
-id: F657
-from: [I145, F656]
+id: F0657
+from: [I0145, F0656]
 
 A synthetic future pair contributes zero weight and has admissible limbs.
 -/
@@ -46,8 +46,8 @@ theorem pad (e : ℕ → ℤ) (zero : e 63 = 0) :
   exact ⟨zero,by decide,by decide⟩
 
 /--
-id: F658
-from: [I145]
+id: F0658
+from: [I0145]
 
 A public signed correction and checked low code imply the required signed magnitude bound.
 -/
@@ -58,8 +58,8 @@ theorem correction (x : ℤ) (hi : -127 ≤ x ∧ x ≤ 127)
   omega
 
 /--
-id: F659
-from: [I145, F649, F658]
+id: F0659
+from: [I0145, F0649, F0658]
 
 The restricted common range gives correct signed rounding for an output with a bounded correction.
 -/
@@ -75,8 +75,8 @@ section Eq
 variable {F T S D : Type*} [Field F]
 
 /--
-id: F660
-from: [I145, F652]
+id: F0660
+from: [I0145, F0652]
 
 Given the true denominator, the projected centered numerator identity reduces to a weighted sum of probabilities.
 -/
@@ -107,8 +107,8 @@ theorem numerator [Fintype T] [Fintype S] [Fintype D]
   ring
 
 /--
-id: F661
-from: [I145]
+id: F0661
+from: [I0145]
 
 Fraction addition preserves the nonzero-denominator condition and the ratio.
 -/
@@ -118,8 +118,8 @@ theorem tree (a b c d : F) (hb : b ≠ 0) (hd : d ≠ 0) :
   field_simp
 
 /--
-id: F662
-from: [I145]
+id: F0662
+from: [I0145]
 
 A binary scale must be multilinearized with its equality weight. Multiplying both extensions at a non-Boolean point gives the displayed error.
 -/
@@ -136,8 +136,8 @@ noncomputable def clear (s : Finset F) (w : F → F) : F[X] :=
   ∑ j ∈ s, C (w j) * ∏ i ∈ s.erase j, (X - C i)
 
 /--
-id: F663
-from: [I145]
+id: F0663
+from: [I0145]
 
 After grouping equal poles, clearing denominators costs at most the number of distinct poles minus one in degree.
 -/
@@ -149,8 +149,8 @@ theorem degree (s : Finset F) (w : F → F) : (clear s w).natDegree ≤ s.card -
   exact le_rfl
 
 /--
-id: F664
-from: [I145]
+id: F0664
+from: [I0145]
 
 An incorrect residue at a single pole gives a nonzero polynomial.
 -/
@@ -168,8 +168,8 @@ theorem pole (s : Finset F) (w : F → F) (i : F) (hi : i ∈ s) (hne : w i ≠ 
     rw [eval_mul,eval_prod,prod_eq_zero (mem_erase.mpr ⟨ne.symm,hi⟩) (by simp),mul_zero]
 
 /--
-id: F665
-from: [I145]
+id: F0665
+from: [I0145]
 
 Off the pole set the cleared evaluation is the partial fraction sum times a common denominator.
 -/
@@ -185,8 +185,8 @@ theorem denominator (s : Finset F) (w : F → F) (z : F) (ok : z ∉ s) :
 
 omit [DecidableEq F] in
 /--
-id: F666
-from: [I145]
+id: F0666
+from: [I0145]
 
 Counting an unlisted value with positive multiplicity smaller than the characteristic gives a nonzero coefficient.
 -/
@@ -197,8 +197,8 @@ theorem missing {p : ℕ} [CharP F p] (n : ℕ) (hn : 0 < n ∧ n < p) :
 variable [Fintype F]
 
 /--
-id: F667
-from: [I145, F534, F617, F663, F664, F665]
+id: F0667
+from: [I0145, F0534, F0617, F0663, F0664, F0665]
 
 For fixed residuals, at most one field unit per distinct pole suffices for the two-challenge rational check.
 -/
@@ -234,8 +234,8 @@ theorem risk (s : Finset F) (a b : F → F) (i : F) (hi : i ∈ s)
 end Roots
 
 /--
-id: F668
-from: [I145, F667]
+id: F0668
+from: [I0145, F0667]
 
 The conservative pole count for this head gives between 106 and 107 bits for the rational component alone.
 -/

@@ -9,8 +9,8 @@ namespace Akita.Scaled
 open Fold Finset
 
 /--
-id: F152
-from: [I075, F140, F145]
+id: F0152
+from: [I0075, F0140, F0145]
 
 The biased byte accumulator has exactly the right center for the odd
 source. It suffices to subtract half the number of contributions once.
@@ -27,8 +27,8 @@ theorem center {I : Type*} (s : Finset I) (neg b : I → Bool) :
   cases neg i <;> cases b i <;> norm_num [BitFold.side,BitFold.bit]
 
 /--
-id: F153
-from: [I075, F080, F148]
+id: F0153
+from: [I0075, F0080, F0148]
 
 The three short digits and a public constant represent exactly the
 desired range of the half response.
@@ -44,8 +44,8 @@ theorem alphabet (z : ℤ) : (-256 ≤ z ∧ z ≤ 255) ↔
     omega
 
 /--
-id: F154
-from: [I073, I075, F133]
+id: F0154
+from: [I0073, I0075, F0133]
 
 Converting the signed opening back to bits preserves the quadratic
 Boolean check and keeps the numeric and address claims unchanged.
@@ -62,8 +62,8 @@ variable {R X Y I : Type*} [CommRing R] [Fintype I]
   [AddCommGroup X] [Module R X] [AddCommGroup Y] [Module R Y]
 
 /--
-id: F155
-from: [I076, F005, F070, F145]
+id: F0155
+from: [I0076, F0005, F0070, F0145]
 
 An exact response check at the original scale is equivalent to a
 check with the original challenges and halved targets. The linear map
@@ -85,8 +85,8 @@ theorem test (H : X →ₗ[R] Y) (a : I → R) (e : I → Y) (w : X) {r : R}
     rw [h, smul_smul, half, one_smul]
 
 /--
-id: F156
-from: [I076, F008, F036, F155]
+id: F0156
+from: [I0076, F0008, F0036, F0155]
 
 A fork gives the original image after doubling the extracted value.
 The small object is still the difference of the digit reconstructions.
@@ -112,8 +112,8 @@ theorem recover (H : X →ₗ[R] Y) {a b : I → R} {i : I}
 
 omit [Fintype I] in
 /--
-id: F157
-from: [I076, F038, F153, F156]
+id: F0157
+from: [I0076, F0038, F0153, F0156]
 
 A collision at the original scale gives a kernel vector at the
 shorter scale. For 31 taps, the denominator difference has operator

@@ -13,8 +13,8 @@ def Neighbor (k : K) (t s : K → C) : Prop :=
   (∀ j, j ≠ k → t j = s j) ∧ t k ≠ s k
 
 /--
-id: F034
-from: [I048, F010, F026]
+id: F0034
+from: [I0048, F0010, F0026]
 
 At most |K|/|C| of the full product consists of accepted centers
 that lack an accepted neighbor along some coordinate. No assumption on
@@ -42,8 +42,8 @@ theorem isolated_count (ok lonely : Finset (K → C))
   simpa only [card_prod, card_coe] using card_le_of_injective pack inj
 
 /--
-id: F035
-from: [I048, F034]
+id: F0035
+from: [I0048, F0034]
 
 Sufficient density gives one common center and one neighbor per
 slot. All separately tested groups can use these same branches.
@@ -66,8 +66,8 @@ variable {R X Y I : Type*} [Ring R] [Fintype I] [AddCommGroup X] [Module R X]
 
 omit [Fintype K] [Fintype C] [DecidableEq K] in
 /--
-id: F036
-from: [I048, F008, F026, F035]
+id: F0036
+from: [I0048, F0008, F0026, F0035]
 
 Extract a weak source for an arbitrary exact branch response. The
 short objects are the response differences, not their quotients by units.
@@ -93,8 +93,8 @@ theorem extract_blocks (a : C → R) (units : ∀ u v, u ≠ v → IsUnit (a u -
     (unit _) (witness i) hc (hd _)
 
 /--
-id: F037
-from: [I043, I048, F020, F035, F036]
+id: F0037
+from: [I0043, I0048, F0020, F0035, F0036]
 
 Recover both original inner images and the cross-group affine
 relation block by block from a dense set of exact accepting branches.
@@ -127,8 +127,8 @@ theorem extract_pair {V W T : Type*} [AddCommGroup V] [Module R V]
     (hx i).2 (hy i).2 (test t ht).2.2 (test _ (hn _).1).2.2
 
 /--
-id: F038
-from: [I009, I048, F036, F037]
+id: F0038
+from: [I0009, I0048, F0036, F0037]
 
 Two distinct weak sources with the same inner image yield a nonzero
 kernel vector by clearing both denominators. The size bound uses only

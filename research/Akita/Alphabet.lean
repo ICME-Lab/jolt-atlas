@@ -11,8 +11,8 @@ variable {A : Type*} [Field A]
 def test (n : ℕ) (x : A) := ∏ i ∈ range n, (x - (i:A))
 
 /--
-id: F233
-from: [I095, F166]
+id: F0233
+from: [I0095, F0166]
 
 Each lane rejects every element outside its assigned alphabet.
 -/
@@ -21,8 +21,8 @@ theorem zeros (n : ℕ) (x : A) :
   simp [test,prod_eq_zero_iff,sub_eq_zero]
 
 /--
-id: F234
-from: [I095, F203]
+id: F0234
+from: [I0095, F0203]
 
 The reflection center may belong to a smaller alphabet than the
 common eight-symbol physical representation.
@@ -33,8 +33,8 @@ theorem flip (t c x y : A) :
   ring
 
 /--
-id: F235
-from: [I095, F204]
+id: F0235
+from: [I0095, F0204]
 
 Reordering all the roots gives a positive or negative sign according
 to the parity of the number of allowed values.
@@ -53,8 +53,8 @@ theorem sign (n : ℕ) (x : A) :
       exact congrArg (fun y => (-1:A)^n*y) (prod_range_reflect (fun j => x-(j:A)) n)
 
 /--
-id: F236
-from: [I095, F233, F235]
+id: F0236
+from: [I0095, F0233, F0235]
 
 The self-reflected class of the five-key table has zero contribution,
 but treating the two signs as equal gives a different result elsewhere.
@@ -65,8 +65,8 @@ theorem five :
   norm_num [test,Finset.prod_range_succ]
 
 /--
-id: F237
-from: [I095, F069, F235]
+id: F0237
+from: [I0095, F0069, F0235]
 
 Group a complete collection of differently weighted rows, including
 the provisional range tags, by reflected representatives.
@@ -90,8 +90,8 @@ def word (r t : A) (i : ℕ) :=
         (mix r ((i/64%8:ℕ):A) ((i/512%8:ℕ):A))
 
 /--
-id: F238
-from: [I095, F202, F203]
+id: F0238
+from: [I0095, F0202, F0203]
 
 The actual little-endian LUT address for four unsigned octal digits
 is sufficient for arbitrary first and second challenges. Subtracting
@@ -111,8 +111,8 @@ theorem lookup (r t : A) (a b c d : ℕ) (ha : a < 8) (hb : b < 8) (hc : c < 8) 
   ring
 
 /--
-id: F239
-from: [I095, F210, F216]
+id: F0239
+from: [I0095, F0210, F0216]
 
 Count application range evaluations and the largest allocated digit
 fold vectors, excluding raw inputs, lookup tables, PCS and other work.

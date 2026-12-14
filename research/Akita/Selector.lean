@@ -13,8 +13,8 @@ abbrev Indices := Chunk → Option Lane
 def physical (g u : Chunk) (a : Lane) : Fin 1024 := ⟨128*g.val + 8*a.val + u.val, by omega⟩
 
 /--
-id: F077
-from: [I056, I062]
+id: F0077
+from: [I0056, I0062]
 
 The new hot indices form a permutation of the 1024 ring coefficients.
 -/
@@ -33,8 +33,8 @@ theorem reindex : Function.Bijective
     omega
 
 /--
-id: F078
-from: [I056, I062, F077]
+id: F0078
+from: [I0056, I0062, F0077]
 
 The table and evaluation weights use the same exchange of axes.
 All other axes can be fixed or summed outside this identity.
@@ -56,8 +56,8 @@ def weight (x : Indices) (r i : Pos) : ℤ :=
   if x (group (r - i)) = some (lane (r - i)) then if i ≤ r then 1 else -1 else 0
 
 /--
-id: F079
-from: [I024, I062, I063, F073, F077]
+id: F0079
+from: [I0024, I0062, I0063, F0073, F0077]
 
 Each active shift identifies a different source chunk, for any digit
 assignment. A missing entry is allowed for an unused chunk.
@@ -85,8 +85,8 @@ theorem good (x : Indices) (r : Pos) : Good (weight x r) := by
     simpa [Chunk] using le
 
 /--
-id: F080
-from: [I038, I063, F076]
+id: F0080
+from: [I0038, I0063, F0076]
 
 Exact asymmetric reach of three balanced octal digits, including
 negative endpoints. The offset below is the sum of the three digit biases.

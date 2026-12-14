@@ -8,8 +8,8 @@ open Finset WordFold
 variable {A : Type*} [Field A]
 
 /--
-id: F267
-from: [I101, F166]
+id: F0267
+from: [I0101, F0166]
 
 Reuse the first and last factors to obtain the middle two with
 additions only. This is a polynomial identity off the Boolean domain.
@@ -23,8 +23,8 @@ theorem three (x : A) :
   ring
 
 /--
-id: F268
-from: [I101, F207]
+id: F0268
+from: [I0101, F0207]
 
 No inverse is required for the zero selector.
 -/
@@ -36,8 +36,8 @@ theorem prior [DecidableEq A] (τ u v : A) :
   simp [z,mul_div_cancel_left₀]
 
 /--
-id: F269
-from: [I101, F207, F268]
+id: F0269
+from: [I0101, F0207, F0268]
 
 The next prior is the previous polynomial at the sampled point.
 This holds before multiplying by the current equality factor.
@@ -53,8 +53,8 @@ theorem step {I : Type*} [Fintype I] (τ r : A) (w x y u v : I → A) :
 
 set_option maxHeartbeats 2500000 in
 /--
-id: F270
-from: [I101, F267]
+id: F0270
+from: [I0101, F0267]
 
 The ninth sample of the unweighted range polynomial follows
 from the vanishing ninth difference.
@@ -67,8 +67,8 @@ theorem last (x d : A) :
   ring
 
 /--
-id: F271
-from: [I101, F270]
+id: F0271
+from: [I0101, F0270]
 
 The same recovery works for all pairs in a message with
 arbitrary weights fixed across its nine samples.
@@ -85,8 +85,8 @@ theorem aggregate {I : Type*} [Fintype I] (x d w : I → A) :
   ring
 
 /--
-id: F272
-from: [I101, F271]
+id: F0272
+from: [I0101, F0271]
 
 The original range test is degree eight. The current equality
 factor can raise this to nine and invalidate the same recovery rule.
@@ -98,8 +98,8 @@ theorem wrong_stage :
   norm_num [Octal.test]
 
 /--
-id: F273
-from: [I101, F216, F271]
+id: F0273
+from: [I0101, F0216, F0271]
 
 Reconstruct the prior once per slab from its small histogram.
 Count polynomial evaluations in the application only.

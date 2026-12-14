@@ -15,8 +15,8 @@ def bits (d : Key) (i : Lane) := Nat.testBit d.val i.val
 def combine (v : Lane → Bool) := ∑ i : Lane, 2 ^ i.val * (v i).toNat
 
 /--
-id: F131
-from: [I035, I038, I073]
+id: F0131
+from: [I0035, I0038, I0073]
 
 A width of zero designates an unused row. The zero extension,
 the numeric interpretation and the width constraint agree.
@@ -25,8 +25,8 @@ theorem binary : ∀ d : Key, combine (bits d) = d.val ∧ ∀ b : Width,
     (d.val < 2^b.val ↔ ∀ j : Lane, b.val ≤ j.val → bits d j = false) := by decide
 
 /--
-id: F132
-from: [I073, F131]
+id: F0132
+from: [I0073, F0131]
 
 Every Boolean quadruple is the representation of exactly one nibble.
 -/
@@ -48,8 +48,8 @@ private theorem bool_of_zero (z : F) (h : z * (z - 1) = 0) :
     z = 0 ∨ z = 1 := by simpa only [mul_eq_zero, sub_eq_zero] using h
 
 /--
-id: F133
-from: [I020, I073, F131, F132]
+id: F0133
+from: [I0020, I0073, F0131, F0132]
 
 Booleanity plus zero forbidden lanes suffices against arbitrary field
 inputs. Numeric rows have no Hamming-mass constraint.
@@ -75,8 +75,8 @@ theorem numeric (b : Width) (y : Lane → F) :
       simp [hd, ((binary d).2 b).mp small i hi, cell]
 
 /--
-id: F134
-from: [I073, F131]
+id: F0134
+from: [I0073, F0131]
 
 Numeric projections can read four bit cells directly over the field.
 -/
@@ -98,8 +98,8 @@ private theorem count (s : Finset I) (y : I → F)
   rcases bool_of_zero _ (h i hi) with e|e <;> simp [e]
 
 /--
-id: F135
-from: [I020, I073, F133]
+id: F0135
+from: [I0020, I0073, F0133]
 
 Once the cells are Boolean, a single unweighted total enforces all
 forbidden positions, including padding. The characteristic condition
@@ -124,8 +124,8 @@ theorem forbidden (s : Finset I) (small : s.card < p) (y : I → F)
   · exact sum_eq_zero
 
 /--
-id: F136
-from: [I024, I073, F084]
+id: F0136
+from: [I0024, I0073, F0084]
 
 A live address with Hamming mass one selects exactly one of sixteen
 entries. The same raw cells support an arbitrary public lookup.
@@ -155,8 +155,8 @@ theorem address (hp : 16 < p) (y : Key → F)
   exact ⟨j, hot, fun f => by simp [hot]⟩
 
 /--
-id: F137
-from: [I073, F135]
+id: F0137
+from: [I0073, F0135]
 
 A wrap in the forbidden count would allow p invalid cells.
 -/

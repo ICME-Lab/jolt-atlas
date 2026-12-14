@@ -10,8 +10,8 @@ section matrices
 variable {F M O T I K : Type*} [Field F]
 
 /--
-id: F633
-from: [I142, F253]
+id: F0633
+from: [I0142, F0253]
 
 Tagging after the sum over all tiles for a common output is equivalent to tagging each tile with its owner.
 -/
@@ -23,8 +23,8 @@ theorem group [Fintype M] [Fintype O] [DecidableEq O] (owner : M → O)
   simp [mul_ite]
 
 /--
-id: F634
-from: [I142]
+id: F0634
+from: [I0142]
 
 Zero filling all unselected experts recovers the unique routed contribution.
 -/
@@ -33,8 +33,8 @@ theorem dispatch [Fintype M] [DecidableEq M] (pick : T → M) (w : M → F) (t :
   simp [mul_ite]
 
 /--
-id: F635
-from: [I142, F253]
+id: F0635
+from: [I0142, F0253]
 
 Two independent contractions of a matrix product share a single inner index.
 -/
@@ -51,8 +51,8 @@ theorem tile [Fintype T] [Fintype I] [Fintype K] (a : I → F) (b : T → F)
 variable [Fintype M] [Fintype O] [Fintype T] [Fintype I] [Fintype K] [DecidableEq O]
 
 /--
-id: F636
-from: [I142, F633, F635]
+id: F0636
+from: [I0142, F0633, F0635]
 
 An arbitrary grouping of tiled and routed products leaves a single inner sum per tile.
 -/
@@ -82,8 +82,8 @@ theorem combined (owner : M → O) (a : I → F) (b : T → F) (tags : O → F)
 end matrices
 
 /--
-id: F637
-from: [I142]
+id: F0637
+from: [I0142]
 
 Rounding the two halves separately can change the prescribed result even for nonnegative inputs.
 -/
@@ -99,8 +99,8 @@ def Valid (a : ℕ → ℤ) (w : ℕ) (v : ℤ) :=
   a w = v ∧ (∀ i < 512, a i ≤ v) ∧ ∀ i < w, a i < v
 
 /--
-id: F638
-from: [I142, F193]
+id: F0638
+from: [I0142, F0193]
 
 Eleven valid octal cells and bounded logits make a congruence over the Akita base field an integer equality.
 -/
@@ -116,8 +116,8 @@ theorem noWrap (z v : ℤ) (w i : ℕ) (ds : List ℤ) (dz : |z| ≤ cap) (dv : 
   · rw [abs_le]; unfold decode; split <;> split <;> omega
 
 /--
-id: F639
-from: [I142, F193, F194, F638]
+id: F0639
+from: [I0142, F0193, F0194, F0638]
 
 Under these bounds the masked gaps characterize exactly the first index attaining the unrounded maximum.
 -/
@@ -164,8 +164,8 @@ theorem first (a : ℕ → ℤ) (w : ℕ) (v : ℤ) (hw : w < 512)
     rw [eq]
 
 /--
-id: F640
-from: [I142]
+id: F0640
+from: [I0142]
 
 Eleven octal cells suffice. Both the down projection and the separate 32-bit contractions stay below the integer precision limit of binary64.
 -/
@@ -174,8 +174,8 @@ theorem bounds :
       (512:ℤ)*4095*(2^32-1) < 2^53 ∧ 2*(2:ℕ)^53 < P := by decide
 
 /--
-id: F641
-from: [I142]
+id: F0641
+from: [I0142]
 
 Count the real and padded matrix elements and the two gap tables for the 64-position fixture.
 -/
@@ -189,8 +189,8 @@ open Transcript Tagged RowCheck Suffix
 variable {F : Type*} [Field F] [Fintype F] [DecidableEq F]
 
 /--
-id: F642
-from: [I142, F604, F612, F618]
+id: F0642
+from: [I0142, F0604, F0612, F0618]
 
 After the initial random linear combination, an adaptive nonzero residual has eighteen degree-nine rounds.
 -/
@@ -208,8 +208,8 @@ theorem after (ok : Good F 8) (t : Messages F 8 18) (z : F) (ne : z ≠ 0)
   exact (Nat.mul_le_mul_right _ size).trans (Tagged.adaptive (play ok t z))
 
 /--
-id: F643
-from: [I142, F616, F642]
+id: F0643
+from: [I0142, F0616, F0642]
 
 Count accepting histories for a false fixed residual family with correct terminal reads, including a shared evaluation point.
 -/
@@ -227,8 +227,8 @@ theorem interactive {p : ℕ} [CharP F p] (hp : 9 < p)
 end sound
 
 /--
-id: F644
-from: [I142, F643]
+id: F0644
+from: [I0142, F0643]
 
 Numerical allowance for the interactive algebraic bound plus nineteen hypothetical independent error contributions, without assigning any such bound to the implementation.
 -/

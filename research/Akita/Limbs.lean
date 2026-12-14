@@ -14,8 +14,8 @@ def digit (x : ℤ) := x%65536-32768
 def read (a b c d : ℤ) := a+65536*(b+65536*(c+65536*d))
 
 /--
-id: F260
-from: [I100, F249]
+id: F0260
+from: [I0100, F0249]
 
 Unsigned overflow of the biased word needs the correction 59.
 The corrected word stays within 64 bits.
@@ -29,8 +29,8 @@ theorem fits (x : ℤ) (lo : 0 ≤ x) (hi : x < p) :
   split <;> omega
 
 /--
-id: F261
-from: [I100, F260]
+id: F0261
+from: [I0100, F0260]
 
 No per-column offset is needed, including when the top bit
 of the field representative is set.
@@ -50,8 +50,8 @@ theorem decode (x : ℤ) (lo : 0 ≤ x) (hi : x < p) :
   split <;> omega
 
 /--
-id: F262
-from: [I100, F261]
+id: F0262
+from: [I0100, F0261]
 
 All four signed digits obey a common bound, independent of the
 prime, the challenge distribution and the choice of limb.
@@ -64,8 +64,8 @@ theorem small (x : ℤ) : |digit x| ≤ 32768 := by
 variable {I : Type*}
 
 /--
-id: F263
-from: [I100, F262]
+id: F0263
+from: [I0100, F0262]
 
 This applies to every partial sum and arbitrary sign patterns.
 The only condition on the weights is a local absolute sum.
@@ -86,8 +86,8 @@ theorem safe (s t : Finset I) (sub : s ⊆ t) (w x : I → ℤ)
     _ < _ := by norm_num
 
 /--
-id: F264
-from: [I100, F247, F261]
+id: F0264
+from: [I0100, F0247, F0261]
 
 Fold all four accumulators only once, at the end of the dot.
 The same identity applies separately to both extension components.
@@ -101,8 +101,8 @@ theorem dot (s : Finset I) (w a b c d : I → ℤ) :
   exact sum_congr rfl fun _ _ => by ring
 
 /--
-id: F265
-from: [I100, F264]
+id: F0265
+from: [I0100, F0264]
 
 Reassemble the two 32-bit halves including a signed carry and
 one pseudo-Mersenne correction after the complete contraction.
@@ -116,8 +116,8 @@ theorem reduce (a b c d : ℤ) :
   omega
 
 /--
-id: F266
-from: [I100, F263]
+id: F0266
+from: [I0100, F0263]
 
 The Q10 range alone does not suffice to justify one i32 partial
 per full tile. The lower endpoints already overflow at 32 rows.

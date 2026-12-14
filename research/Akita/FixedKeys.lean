@@ -8,8 +8,8 @@ open Finset
 variable {A I J B : Type*} [CommRing A] [Fintype I] [Fintype J] [Fintype B]
 
 /--
-id: F247
-from: [I097, F069]
+id: F0247
+from: [I0097, F0069]
 
 A table of subset sums, followed by the signed powers of two,
 evaluates the same dot product for every row challenge.
@@ -26,8 +26,8 @@ theorem subsets (a : B → I → A) (bit : B → I → J → Bool)
   cases h : bit b i j <;> simp [mul_comm]
 
 /--
-id: F248
-from: [I053, I097, F247]
+id: F0248
+from: [I0053, I0097, F0247]
 
 Only nonzero correction positions have to be read.
 -/
@@ -42,8 +42,8 @@ theorem correction [DecidableEq A] (a x h : I → A) :
   ring
 
 /--
-id: F249
-from: [I053, I097, F248]
+id: F0249
+from: [I0053, I0097, F0248]
 
 The high correction is small for every permitted registered
 integer. No assumption on the measured exceptional frequency is used.
@@ -56,8 +56,8 @@ theorem balanced (w : ℤ) (lo : -2048 ≤ w) (hi : w < 2048) :
   omega
 
 /--
-id: F250
-from: [I097, F247, F249]
+id: F0250
+from: [I0097, F0247, F0249]
 
 A shared signed byte can be recovered by eight doublings and
 additions including the high correction, with a negative sign bit.
@@ -67,8 +67,8 @@ theorem digits (a b c d e f g h t : A) :
     a+2*b+4*c+8*d+16*e+32*f+64*g-128*h+256*t := by ring
 
 /--
-id: F251
-from: [I097, F247]
+id: F0251
+from: [I0097, F0247]
 
 The table only depends on the 1,024 row scalars. With a new
 projection it costs at most one addition per nonempty mask.

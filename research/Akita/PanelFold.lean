@@ -7,8 +7,8 @@ namespace Akita.PanelFold
 open Finset PackedResponse
 
 /--
-id: F470
-from: [I124, F469]
+id: F0470
+from: [I0124, F0469]
 
 The three schedules admit groups of six slabs and a bounded partial cache.
 -/
@@ -18,8 +18,8 @@ theorem job (m b : ℕ) (h : (m=12 ∧ b=8) ∨ (m=48 ∧ b=8) ∨ (m=198 ∧ b=
   rcases h with ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ | ⟨rfl,rfl⟩ <;> decide
 
 /--
-id: F471
-from: [I124, F388]
+id: F0471
+from: [I0124, F0388]
 
 Even the full 792-block sum fits a signed word at mass 53.
 -/
@@ -28,8 +28,8 @@ theorem reach (slabs blocks : ℕ) (small : slabs*blocks ≤ 792)
     |total| ≤ 167904 ∧ |total| < 2147483648 := by omega
 
 /--
-id: F472
-from: [I124, F391, F470, F471]
+id: F0472
+from: [I0124, F0391, F0470, F0471]
 
 Decoding each small response before accumulation preserves both signed coordinates.
 -/
@@ -61,8 +61,8 @@ theorem accumulate {J B : Type*} (panel : Finset J) (blocks : Finset B)
   exact ⟨bounded x hx, bounded y hy⟩
 
 /--
-id: F473
-from: [I124, F390, F472]
+id: F0473
+from: [I0124, F0390, F0472]
 
 Decoding only after adding 33 packed responses fails on this bounded example.
 -/
@@ -72,8 +72,8 @@ theorem decodeFirst :
       33*first (join part 0) = 167904 ∧ first (33*join part 0) ≠ 167904 := by decide
 
 /--
-id: F474
-from: [I124, F389, F470]
+id: F0474
+from: [I0124, F0389, F0470]
 
 The two larger position widths preserve each 24-axis slab and bound all byte offsets.
 -/

@@ -16,8 +16,8 @@ variable {I J : Type*} [Fintype I] [DecidableEq I]
 def signed (w : I → ℝ) (s : I → Bool) : ℝ := ∑ i, if s i then w i else -w i
 
 /--
-id: F045
-from: [I037, I050]
+id: F0045
+from: [I0037, I0050]
 
 Exponential sum for one response coefficient over the sign cube.
 -/
@@ -43,8 +43,8 @@ theorem signed_mgf (w : I → ℝ) (t : ℝ) :
       simp only [mul_pow, div_eq_mul_inv, Finset.sum_mul, Finset.mul_sum]
 
 /--
-id: F046
-from: [I050, F045]
+id: F0046
+from: [I0050, F0045]
 
 A tail bound for a single coefficient given its squared weights.
 -/
@@ -85,8 +85,8 @@ theorem sign_tail (w : I → ℝ) {V L : ℝ} (hv : 0 < V) (hl : 0 ≤ L)
       ring
 
 /--
-id: F047
-from: [I044, I050, F046]
+id: F0047
+from: [I0044, I0050, F0046]
 
 Any number of responses may share the same signs. The bound counts
 all tested coefficients and requires no independence of their values.
@@ -111,8 +111,8 @@ theorem joint_tail [Fintype J] (w : J → I → ℝ) {V L : ℝ} (hv : 0 < V) (h
     _ = _ := by rw [Finset.sum_const, Finset.card_univ, nsmul_eq_mul]
 
 /--
-id: F048
-from: [I045, I050, F047]
+id: F0048
+from: [I0045, I0050, F0047]
 
 Example for 342 blocks and squared weights at most 71 per block,
 normalized by the digit cap. This bounds honest rejections only.

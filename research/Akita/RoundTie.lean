@@ -12,8 +12,8 @@ open Finset
 abbrev P := 18446744073709551557
 
 /--
-id: F158
-from: [I035, I079, F057]
+id: F0158
+from: [I0035, I0079, F0057]
 
 A full-vocabulary norm budget leaves headroom for the rounding offset.
 -/
@@ -27,8 +27,8 @@ theorem budget {I : Type*} [Fintype I] (w x : I → ℤ)
   constructor <;> nlinarith
 
 /--
-id: F159
-from: [I078, F057]
+id: F0159
+from: [I0078, F0057]
 
 With a signed twelve-bit registered row and a signed twenty-four-bit
 public vector the entire projection still fits the no-wrap budget.
@@ -46,8 +46,8 @@ theorem coordinate (w x : Fin 1024 → ℤ)
     _ = _ := by norm_num
 
 /--
-id: F160
-from: [I078, F058, F159]
+id: F0160
+from: [I0078, F0058, F0159]
 
 Even on negative ties the ten-bit remainder specifies a unique
 public rounded value. The field equation has no integer wrap here.
@@ -95,8 +95,8 @@ def lower (w : Word) := 292 + w.lo.value + 512*(w.bit+1)
 def total (w : Word) := 1024*upper w + lower w - 512
 
 /--
-id: F161
-from: [I079, F080]
+id: F0161
+from: [I0079, F0080]
 
 The correction belongs on the positive side of the sumcheck goal.
 -/
@@ -107,8 +107,8 @@ theorem balance (w : Word) :
   ring
 
 /--
-id: F162
-from: [I079, F080, F161]
+id: F0162
+from: [I0079, F0080, F0161]
 
 Ten signed cells simultaneously describe the remainder and the
 quotient, using all possible words in the supported interval.
@@ -124,8 +124,8 @@ theorem bounds (w : Word) (h : valid w) :
   omega
 
 /--
-id: F163
-from: [I079, F080, F158, F162]
+id: F0163
+from: [I0079, F0080, F0158, F0162]
 
 Registered projections always admit such a representation.
 -/
@@ -140,8 +140,8 @@ theorem encode (a : ℤ) (ha : -134217728 ≤ a+512 ∧ a+512 < 134217728) :
   omega
 
 /--
-id: F164
-from: [I042, I079, F058, F162]
+id: F0164
+from: [I0042, I0079, F0058, F0162]
 
 The scalar image is injective on legal words, even after reduction
 to the actual prime field.
@@ -170,8 +170,8 @@ theorem injective (u v : Word) (hu : valid u) (hv : valid v)
   exact ⟨l,b,m,t⟩
 
 /--
-id: F165
-from: [I079, F158, F160, F162, F164]
+id: F0165
+from: [I0079, F0158, F0160, F0162, F0164]
 
 One field equality gives the exact quotient and remainder.
 -/

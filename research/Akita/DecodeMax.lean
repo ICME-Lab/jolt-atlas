@@ -6,8 +6,8 @@ namespace Akita.DecodeMax
 open Causal HeadCover HeadThreshold
 
 /--
-id: F569
-from: [I134, F189]
+id: F0569
+from: [I0134, F0189]
 
 The upper end of the Q10 bin also holds at a negative rounded score.
 -/
@@ -17,8 +17,8 @@ theorem endpoint (y v : ℤ) :
   omega
 
 /--
-id: F570
-from: [I134, F547, F548]
+id: F0570
+from: [I0134, F0547, F0548]
 
 All previously observed IDs including the current winner are exceptions if the final token was also an input.
 -/
@@ -33,8 +33,8 @@ theorem earlier (ids : ℕ → ℕ) (j : ℕ) (hj : j < 1001)
     exact last
 
 /--
-id: F571
-from: [I134, F569, F570]
+id: F0571
+from: [I0134, F0569, F0570]
 
 Each recorded group maximum bounds every final unlisted candidate, without knowing future exceptions.
 -/
@@ -47,8 +47,8 @@ theorem maxOutside {I : Type*} (history finalSet : I → Prop) (y : I → ℤ)
   exact (endpoint _ _).mp (actual i (fun h => hi (subset i h)))
 
 /--
-id: F572
-from: [I134, F557, F571]
+id: F0572
+from: [I0134, F0557, F0571]
 
 A certified budget at a rounded upper endpoint implies the raw candidate bound.
 -/
@@ -59,8 +59,8 @@ theorem overestimate (p h t z raw hint : ℤ) (hh : 0 < h) (hz : 0 ≤ z)
   exact upper.trans ((exactThreshold _ _ _ _ _ hh hz).mpr ⟨sign,budget⟩)
 
 /--
-id: F573
-from: [I134, F557]
+id: F0573
+from: [I0134, F0557]
 
 A false low hint could pass screening, so only the recomputed root check enters verification.
 -/
@@ -69,8 +69,8 @@ theorem weakHint :
   exact ⟨1,0, by decide⟩
 
 /--
-id: F574
-from: [I134, F504]
+id: F0574
+from: [I0134, F0504]
 
 The optional maxima and the public assignment have different sizes and distinct consumers.
 -/

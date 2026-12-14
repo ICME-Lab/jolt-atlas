@@ -140,9 +140,13 @@ kernel void prepare_charts(device const E *pairs, device const E *columns, devic
 }
 #endif
 
-template <bool table>
+template <bool fractional>
+inline E paramH(device const E *v,int r){
+   return fractional ? chordLine(v,uint(r)) : linI(v,r);
+}
+template <bool table,bool fractional=false>
 inline E fieldH(thread const E *v, device const E *c, device const E *tags, device const E *w,
-                device const E *a, device const E *eq, device const E *inv, int r, bool ranges, Charts prepared, thread const E *high) {
+                device const E *a, device const E *eq, device const E *inv, int r, bool ranges, Charts prepared, thread const E *high, E pre=E(0)) {
     E s=v[0], k=v[1], j=v[2], a0=octE(v+3,2), b=octE(v+5,2);
     Charts f=table ? prepared : charts(k,j,inv);
     E base=f.base, low=f.low, delta=f.delta, width=f.width, t=f.t;
@@ -153,7 +157,7 @@ inline E fieldH(thread const E *v, device const E *c, device const E *tags, devi
     E up=plusI(octE(v+7,7),-(1<<19)), rem=plusI(octE(v+14,2),-8), carry=plusI(octE(v+16,3),-64);
     E span=subE(mulE(subE(E(1,0),t),addE(a0,b)),width);
     E congruence=mac(subE(mulE(small,octE(v+7,2)),rem),carry,-16);
-    E checks=addE(mulE(tags[21],span),mulE(tags[22],congruence));
+    E checks=addE(pre,addE(mulE(tags[21],span),mulE(tags[22],congruence)));
     if (ranges)
         for (uint l=0;l<21;++l)
             checks=addE(checks,mulE(tags[l],rangeH(l,v[l])));
@@ -163,9 +167,9 @@ inline E fieldH(thread const E *v, device const E *c, device const E *tags, devi
         E h=table ? high[b] : plusI(mulE(mulE(mulE(q,plusI(q,-1)),mac(E(7,0),q,-2)),inv[1]),-1);
         z=addE(z,addE(mulE(c[4+2*b],plusI(q,-3)),mulE(c[5+2*b],h)));
     }
-    z=addE(mulE(z,linI(a,r)),mulE(mulE(c[3],linI(eq,r)),checks));
+    z=addE(mulE(z,paramH<fractional>(a,r)),mulE(mulE(c[3],paramH<fractional>(eq,r)),checks));
     if (w)
-        z=addE(z,mulE(mulE(c[2],linI(w,r)),subE(mulE(act,up),rem)));
+        z=addE(z,mulE(mulE(c[2],paramH<fractional>(w,r)),subE(mulE(act,up),rem)));
     return z;
 }
 
@@ -239,3 +243,38 @@ kernel void gate_message(device const uchar *s0, device const uchar *s1, device 
     if (!(tid&31)) out[tid>>5]=z;
 }
 
+
+// Gate::prepare rejects out-of-alphabet narrow words before this path.
+// The 14 octal lanes use the same addresses as the D-only kernel.
+struct ChordPair { E x,v; };
+kernel void init_h(device const E *lut,device ChordPair *out,uint i [[thread_position_in_grid]]){
+    uint g=0;
+    while(g<23 && chordStart[g+1]<=i) ++g;
+    E x=chordValue(lut,g,i-chordStart[g]);
+    uint kind=g/6, lane=kind==0 ? 3 : kind==1 ? 1 : kind==2 ? 13 : 0;
+    out[i]={x,rangeH(lane,x)};
+}
+kernel void chord_h(device const uchar *s0, device const uchar *s1,device const uchar *s2,
+                    device const E *values, device const E *coeff,device const E *tags,
+                    device const E *down,device const E *columns,device E *out,device const ChordPair *cache,
+                    constant Params &p [[buffer(10)]],uint tid [[thread_position_in_grid]]) {
+    uint i=(tid%32768), piece=(tid/32768)%9, sample=tid/(9*32768), tile=piece/3;
+    uint line=i/128,col=2*(i%128), layer=(piece%3*256+line)/(p.mode&255);
+    device const uchar *src=tile==0?s0:(tile==1?s1:s2);
+    device const E *c=coeff+(piece*256+line)*8;
+    device const E *tag=tags+piece*23;
+    device const E *w=layer<28 ? down+(layer*3+tile)*256+col : nullptr;
+    device const E *a=columns+col;
+    E v[21], checks=E(0);
+    for (uint l=0;l<21;++l) {
+        uint kind=(l==0||l==2||l==15) ? 3 : l==1 ? 1 : (l==13||l>=19) ? 2 : 0;
+        uint addr=chordAddr(src,((piece%3*21+l)<<15)+i,sample,kind);
+        ChordPair pair=cache[addr];
+        v[l]=pair.x;
+        checks=addE(checks,mulE(tag[l],pair.v));
+    }
+    E unused[2]={E(0),E(0)};
+    E term=fieldH<false,true>(v,c,tag,w,a,a+256,columns+512,int(sample),false,Charts{},unused,checks);
+    E z=groupSum(term);
+    if(!(tid&31)) out[tid>>5]=z;
+}

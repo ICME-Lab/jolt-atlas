@@ -69,3 +69,15 @@ import Akita.SharedBins
 import Akita.TraceProduct
 import Akita.Suffix
 import Akita.HeadCover
+import Akita.HeadThreshold
+import Akita.DecodeMax
+import Akita.Inner
+import Akita.Extrema
+import Akita.RationalGrid
+import Akita.Independent
+import Akita.Transcript
+import Akita.Entry
+import Akita.Retained
+import Akita.Routed
+import Akita.Quotient
+import Akita.Poles

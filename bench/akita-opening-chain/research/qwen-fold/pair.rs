@@ -372,6 +372,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
         let c = &clients[slot];
         let mut ch = Linked::new(session, new_prover_channel(session), slot, Some(wire), vec![]);
         let raw = Raw {
+            retained: hold::Retained::default(),
             ready: true,
             cells: &c.cells,
             cache: Some(&cache),

@@ -118,12 +118,21 @@ fn panels() -> Result<()> {
     let w = plan::<W>(NW, vec![])?;
     let fixed = PrecommittedProducer::try_new(w.profile, W::committed_source_contract()?)?;
     println!("positions,responses,d,h,groups,z,e,t,overhead,root,recursive_steps,recursive_outputs,partial_ext,setup_est,all_commitment_bytes,proof_est,catalog_bytes,shapes");
-    for (t, r) in [(27usize, 12usize), (54, 24), (216, 96), (1024, 128), (1024, 1001)] {
+    for (t, r) in [
+        (27usize, 12usize),
+        (54, 24),
+        (216, 96),
+        (1024, 1),
+        (1024, 128),
+        (1024, 1001),
+    ] {
         let d = (28 * 42 * t + 149 * 9 * r).div_ceil(16384);
         let h = 3 * t.div_ceil(27);
         match plan::<Cfg>(d + h, vec![fixed]) {
             Ok(q) => {
-                let key = if r == 1001 {
+                let key = if r == 1 {
+                    "next".to_owned()
+                } else if r == 1001 {
                     "prefix".to_owned()
                 } else {
                     t.to_string()
@@ -301,6 +310,10 @@ pub(super) const SINGLE: usize = NW + 7;
 pub(super) const TWO: usize = NW + 14;
 pub(super) const SIX: usize = NW + 6;
 pub(super) const DUO: usize = NW + 12;
+const NEXT_TAG: &[u8] = b"atlas/research/qwen3-s13/causal-28/next-1024/swiglu/six/v1";
+const NEXT_PIN: &str = "ed343f9eec3dc43a2021f1671ca09cd689ef7cb7f26db1355d97da0f32da94f6";
+const COVER_TAG: &[u8] = b"atlas/research/qwen3-s13/causal-28/prefix-24-plus-1001/norm-cover-128/six/v1";
+const COVER_PIN: &str = "8d44af5d71b1af21261f1fa7d82dcb9bf52dc23ad03231de43996ad71c0fc226";
 const PREFIX_TAG: &[u8] = b"atlas/research/qwen3-s13/causal-28/prefix-24-plus-1001/swiglu/six/v1";
 const SIX_TAG: &[u8] = b"atlas/research/qwen3-s13/causal-28/first-eos-151645/swiglu/six/v1";
 const SIX_PIN: &str = "5189f4406c0e8e089d1a72cfbebeae90942072d3080314181be6a102f0b2415f";
@@ -336,8 +349,14 @@ pub(super) fn layout() -> Layout {
         panels: 1,
     })
 }
+pub(super) fn next_only() -> bool {
+    layout().replies == 1
+}
 pub(super) fn prefix() -> bool {
     layout().replies == 1001
+}
+pub(super) fn certified() -> bool {
+    prefix() && layout().d == cover::D
 }
 pub(super) fn long() -> bool {
     layout().long()
@@ -355,6 +374,8 @@ fn select_panel(cap: &str) -> Result<&'static str> {
             96usize,
             "cca897a879aed8d890525923b8d23de5789f395458925a964a5dd5d64ceda68d",
         ),
+        "next" => (1024usize, 1usize, NEXT_PIN),
+        "cover" => (1024usize, 1001usize, COVER_PIN),
         "prefix" => (
             1024usize,
             1001usize,
@@ -367,7 +388,11 @@ fn select_panel(cap: &str) -> Result<&'static str> {
         ),
         _ => return Err("unknown AKITA_PANELS".into()),
     };
-    let d = (28 * 42 * positions + 149 * 9 * replies).div_ceil(16384);
+    let d = if cap == "cover" {
+        cover::D
+    } else {
+        (28 * 42 * positions + 149 * 9 * replies).div_ceil(16384)
+    };
     LAYOUT
         .set(Layout {
             positions,
@@ -564,7 +589,18 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
     let mut clock = Clock::start();
     let (tag, pin) = if kind.paired() {
         let pin = pick(false, SIX_PIN)?;
-        (if prefix() { PREFIX_TAG } else { SIX_TAG }, pin)
+        (
+            if next_only() {
+                NEXT_TAG
+            } else if certified() {
+                COVER_TAG
+            } else if prefix() {
+                PREFIX_TAG
+            } else {
+                SIX_TAG
+            },
+            pin,
+        )
     } else {
         (TAG, PIN)
     };
@@ -587,6 +623,9 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         return make(false, width);
     }
     let reg = action == "register";
+    if certified() && reg {
+        return Err("generate the combined registration with cover-register.py".into());
+    }
     let cat = fs::read("joint.akita")?;
     let model = fs::read("model")?;
     let anchor = if reg { vec![] } else { fs::read("registered")? };
@@ -647,7 +686,11 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             }
             eprintln!("rejected both column swaps and both inconsistent points");
         }
-        if prefix() {
+        if next_only() {
+            println!("verified next token after 1024 prompt tokens");
+        } else if certified() {
+            println!("verified 1001 greedy tokens after 24 prompt tokens using a certified head cover");
+        } else if prefix() {
             println!("verified fixed prefix of 1001 greedy tokens after 24 prompt tokens");
         } else {
             println!("verified first generated stop 151645");
@@ -665,6 +708,19 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
     let wc = TrustedScheduleCatalog::<W>::from_artifact_bytes(&fs::read("matrix.akita")?, CHUNKS)?;
     let backend = CpuBackend::<F, E>::new(setup.expanded.clone())?;
     let cache = aligned::Cache::new(!reg, total)?;
+    let check_inner = match std::env::var("AKITA_INNER").as_deref() {
+        Err(std::env::VarError::NotPresent) | Ok("stock") => false,
+        Ok(v @ ("metal" | "probe" | "check"))
+            if cfg!(feature = "metal") && cache.is_some() && long() && layout().positions == 1024 =>
+        {
+            v == "check"
+        }
+        _ => {
+            return Err(
+                "AKITA_INNER expects stock, or metal/probe/check on the 1024-position cached Metal path".into(),
+            )
+        }
+    };
     clock.step("setup", 0);
     let w = weights(&backend, cache.as_ref())?;
     clock.step("load_weights", 0);
@@ -685,19 +741,23 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
     }
     clock.step("commit_weights", 0);
     let stream = action == "stream";
-    let mut jobs = vec![(
-        std::path::PathBuf::from("."),
-        fs::read(std::env::args().nth(3).ok_or("request")?)?,
-    )];
-    for dir in std::env::args().skip(4).map(std::path::PathBuf::from) {
-        if stream {
-            return Err("one packed stream".into());
-        }
-        let req = fs::read(dir.join("request"))?;
-        jobs.push((dir, req));
+    // Keep the registered model, never a request's cells, reductions or challenges.
+    // The next input is read after writing the preceding proof.
+    let mut args = std::env::args().skip(3);
+    let path = std::path::PathBuf::from(args.next().ok_or("request")?);
+    if stream && args.len() != 0 {
+        return Err("one packed stream".into());
     }
-    for (job, (dir, req)) in jobs.into_iter().enumerate() {
-        let (cells, hints) = if infer {
+    let first = std::iter::once((std::path::PathBuf::from("."), path));
+    let rest = args.map(|name| {
+        let dir = std::path::PathBuf::from(name);
+        let path = dir.join("request");
+        (dir, path)
+    });
+    for (job, (dir, path)) in first.chain(rest).enumerate() {
+        let req = fs::read(path)?;
+        clock.step("request", job);
+        let (cells, hints, retained) = if infer {
             #[cfg(feature = "metal")]
             {
                 let store = cache
@@ -737,7 +797,7 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
                 }
                 fs::read(dir.join("hints"))?
             };
-            (cells, hints)
+            (cells, hints, hold::Retained::default())
         };
         clock.step(if infer { "trace" } else { "load_digits" }, job);
         let d = digits(&backend, cache.as_ref(), &cells, 0, total)?;
@@ -745,6 +805,15 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
         drop(d);
         clock.step("commit_digits", job);
         let bits = coeff(&dg.committed_group);
+        if check_inner {
+            let reference = digits(&backend, None, &cells, 0, total)?;
+            let standard = backend.commit(scheme.schedules(), &reference, GroupContext::explicit(dp))?;
+            if bits != coeff(&standard.committed_group) {
+                return Err("upstream commitment mismatch".into());
+            }
+            eprintln!("packed inner stock comparison true");
+            clock.step("inner_control", job);
+        }
         let bind = digest(&[tag, &cat, &model, &anchor, &req, &hints, &bits]);
         let mut ch = new_prover_channel(tag);
         clock.step("bind", job);
@@ -756,6 +825,7 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             &hints,
             kind,
             Some(Raw {
+                retained,
                 ready: true,
                 cells: &cells,
                 cache: cache.as_deref(),
@@ -799,6 +869,8 @@ pub(crate) fn run(kind: Mode) -> Result<()> {
             hints.len(),
             body + hints.len()
         );
+        drop(cells);
+        drop(hints);
         clock.step("write", job);
     }
     Ok(())
@@ -812,6 +884,11 @@ fn audit_prefix(bytes: usize) -> Result<()> {
     let mut total = 0;
     let mut challenges = 0;
     let mut elements = 0;
+    let (tag_count, expected, encoded) = if certified() {
+        (8485, 9671, 122720)
+    } else {
+        (9510, 10696, 123104)
+    };
     let mut log = String::from("stage,round,kind,atoms,encoded_bytes,squeezed_bytes,extension_challenges\n");
     for TranscriptEvent::Context(e) in thread_events() {
         let stage = u32::from_le_bytes(e.site_id[12..16].try_into()?);
@@ -823,7 +900,7 @@ fn audit_prefix(bytes: usize) -> Result<()> {
                 (4, 1) => 1024,
                 (4, 2..=11) | (1, 0..=23) => 1,
                 (0, 3) => 24,
-                (0, 4) => 9510,
+                (0, 4) => tag_count,
                 (3, 1) => 84,
                 _ => return Err("unexpected application challenge".into()),
             };
@@ -842,7 +919,7 @@ fn audit_prefix(bytes: usize) -> Result<()> {
             e.kind, e.atom_count, e.encoded_bytes, e.challenge_bytes
         )?;
     }
-    if (challenges, elements, total) != (40, 10696, 123104) || bytes != total {
+    if (challenges, elements, total) != (40, expected, encoded) || bytes != total {
         return Err(format!("application totals {challenges} {elements} {total} {bytes}").into());
     }
     eprint!("{log}");

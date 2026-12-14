@@ -8,12 +8,19 @@ mod attention;
 mod basis;
 #[path = "columns.rs"]
 pub(super) mod columns;
+#[path = "cover.rs"]
+mod cover;
+#[path = "hold.rs"]
+mod hold;
 #[path = "low.rs"]
 mod low;
 #[path = "mlp.rs"]
 mod mlp;
 #[path = "pair.rs"]
 mod pair;
+#[cfg(any(test, feature = "metal"))]
+#[path = "rational.rs"]
+mod rational;
 #[path = "resident.rs"]
 mod resident;
 #[cfg(test)]
@@ -297,6 +304,7 @@ pub(super) fn run(kind: Mode) -> Result<()> {
                 &hints,
                 kind,
                 Some(Raw {
+                    retained: hold::Retained::default(),
                     ready,
                     cells: &digits,
                     cache: cache.as_deref(),
@@ -481,7 +489,7 @@ struct Table {
 }
 
 fn statement(model: &[u8], req: &[u8], capacity: usize, chat: bool) -> Result<Vec<usize>> {
-    if model.len() != 267266 + capacity * 128
+    if model.len() != 267266 + capacity * 128 + usize::from(columns::certified()) * VOCAB
         || req.len() < 16
         || req.len() > 12 + capacity * 4
         || !req.len().is_multiple_of(4)
@@ -498,7 +506,11 @@ fn statement(model: &[u8], req: &[u8], capacity: usize, chat: bool) -> Result<Ve
     if prompt == 0 || answer == 0 || prompt + answer + 2 != ids.len() || ids[2..].iter().any(|i| *i >= VOCAB) {
         return Err("prompt boundary or ID".into());
     }
-    if columns::prefix() {
+    if columns::next_only() {
+        if (prompt, answer) != (1024, 1) {
+            return Err("expected exactly 1024 prompt tokens and one prediction".into());
+        }
+    } else if columns::prefix() {
         if (prompt, answer) != (24, 1001) || ids[2 + prompt..ids.len() - 1].contains(&151645) {
             return Err("wrong fixed prefix or early stop".into());
         }
@@ -514,8 +526,12 @@ fn inputs<const L: usize, const C: usize>(
     req: &[u8],
     mut data: &[u8],
     kind: Mode,
-    witness: Option<&mut Raw<'_>>,
+    mut witness: Option<&mut Raw<'_>>,
 ) -> Result<(Check<L, C>, Vec<E>)> {
+    let mut retained = witness
+        .as_deref_mut()
+        .map(|r| std::mem::take(&mut r.retained))
+        .unwrap_or_default();
     let chat = kind != Mode::Short;
     let compress = matches!(
         kind,
@@ -565,6 +581,11 @@ fn inputs<const L: usize, const C: usize>(
     let exp = take(&mut tables, 1, 4096);
     let silu = take(&mut tables, 2, 513);
     let mut hidden = take(&mut data, 2, rows * K);
+    let input_rows = if columns::certified() {
+        hidden.clone()
+    } else {
+        Vec::new()
+    };
     let first = if matches!(
         kind,
         Mode::Rows | Mode::Aligned | Mode::Pair | Mode::Bundle | Mode::Columns | Mode::Six | Mode::Duo
@@ -580,7 +601,12 @@ fn inputs<const L: usize, const C: usize>(
     };
     let b = sc::equality(&ext_challenges::<E, _>(ch, site(0, 2), row_bits)?);
     let tau = ext_challenges::<E, _>(ch, site(0, 3), VARS)?;
-    let key_count = N_OPS + answer + (if first.is_some() { 1 } else { rows }) + count + 1;
+    let tag_at = if columns::certified() {
+        N_OPS
+    } else {
+        N_OPS + answer
+    };
+    let key_count = tag_at + (if first.is_some() { 1 } else { rows }) + count + 1;
     let all = ext_challenges::<E, _>(
         ch,
         site(0, 4),
@@ -613,7 +639,7 @@ fn inputs<const L: usize, const C: usize>(
             }
         })
         .collect();
-    let tag = tags[N_OPS + answer];
+    let tag = tags[tag_at];
     let mut goal = if let Some(f) = &first {
         tag * f.claim
     } else {
@@ -674,13 +700,15 @@ fn inputs<const L: usize, const C: usize>(
             }
             y.push(row)
         }
-        let x = weighted(&norm(&hidden, &gi)?, &b, K);
+        let x = retained.project(&b, rows, K, || norm(&hidden, &gi))?;
         selector.input(&mut xp, l * TILES, &x, &tags[l * 12..l * 12 + 4]);
         let mut timer = columns::Clock::start();
-        let data = attention::replay(&y, &gq, &gk, &trig, &exp)?;
-        timer.step("attention", l);
-        let att = weighted(&data, &b, 2 * K);
-        drop(data);
+        let att = retained.project(&b, rows, 2 * K, || {
+            let v = attention::replay(&y, &gq, &gk, &trig, &exp)?;
+            timer.step("attention", l);
+            Ok(v)
+        })?;
+        timer.step("attention_projection", l);
         for t in 0..2 {
             selector.input(
                 &mut xp,
@@ -692,7 +720,7 @@ fn inputs<const L: usize, const C: usize>(
         for (v, &o) in hidden.iter_mut().zip(&y[4]) {
             *v = checked(*v + o, 24)?
         }
-        let post = weighted(&norm(&hidden, &go)?, &b, K);
+        let post = retained.project(&b, rows, K, || norm(&hidden, &go))?;
         selector.input(&mut xp, l * TILES + 6, &post, &tags[l * 12 + 5..l * 12 + 11]);
         if !compress {
             let mut gated = vec![0; rows * 3 * K];
@@ -717,46 +745,71 @@ fn inputs<const L: usize, const C: usize>(
             *v = checked(*v + d, 24)?
         }
     }
-    if data.len() != answer * 4 {
-        return Err("winner bytes".into());
-    }
-    if chat && !kind.paired() {
-        u = 3 * PLANES;
-    }
-    let wins = take(&mut data, 4, answer);
-    let output = weighted(
-        &norm(&hidden[(prompt - 1) * K..], &final_gain)?,
-        &b[prompt - 1..rows],
-        K,
-    );
-    let mut pref = vec![E::zero(); K + 1];
-    for i in 0..K {
-        pref[i + 1] = pref[i] + a[i]
-    }
-    selector.input(&mut xp, BODY * TILES, &output, &tags[N_BODY..N_BODY + HEAD_TILES]);
-    for t in 0..HEAD_TILES {
-        let col = t * K;
-        let n = K.min(VOCAB - col);
-        for s in 0..answer {
-            let m = tags[N_BODY + t] * b[prompt - 1 + s];
-            let label = ids[prompt + s];
-            let bound = ((wins[s] + 512) >> 10) * 1024 + 511;
-            let below = label.saturating_sub(col).min(n);
-            goal += m * (ext(scalar(bound - BIAS)) * pref[n] - ext(scalar(1024)) * pref[below]);
-            if label / K == t {
-                goal += tags[N_OPS + s] * ext(scalar(bound - wins[s] - BIAS))
-            }
-            for k in 0..9 {
-                let limb = ext(scalar(1 << (3 * k)));
-                lo[u] = m * limb;
-                quad[u] = E::zero();
+    retained.finish()?;
+    let head_rows = if columns::certified() {
+        let x = norm(&hidden[(prompt - 1) * K..], &final_gain)?;
+        let known = cover::Known::new(&ids, &x, &input_rows)?;
+        let h = cover::Head::new(data, &x, &known)?;
+        let output = h.project(&x, &b);
+        selector.input(&mut xp, BODY * TILES, &output, &tags[N_BODY..N_OPS]);
+        let mut terms = cover::Terms {
+            bins: cover::buckets(model)?,
+            ids: &ids,
+            inputs: &input_rows,
+            x: &x,
+            a: &a,
+            b: &b,
+            tags,
+            lo: &mut lo,
+            quad: &mut quad,
+        };
+        let (y, next) = terms.append(&known, &h, u)?;
+        goal += y;
+        u = next;
+        h.reps.len()
+    } else {
+        if data.len() != answer * 4 {
+            return Err("winner bytes".into());
+        }
+        if chat && !kind.paired() {
+            u = 3 * PLANES;
+        }
+        let wins = take(&mut data, 4, answer);
+        let output = weighted(
+            &norm(&hidden[(prompt - 1) * K..], &final_gain)?,
+            &b[prompt - 1..rows],
+            K,
+        );
+        let mut pref = vec![E::zero(); K + 1];
+        for i in 0..K {
+            pref[i + 1] = pref[i] + a[i]
+        }
+        selector.input(&mut xp, BODY * TILES, &output, &tags[N_BODY..N_BODY + HEAD_TILES]);
+        for t in 0..HEAD_TILES {
+            let col = t * K;
+            let n = K.min(VOCAB - col);
+            for s in 0..answer {
+                let m = tags[N_BODY + t] * b[prompt - 1 + s];
+                let label = ids[prompt + s];
+                let bound = ((wins[s] + 512) >> 10) * 1024 + 511;
+                let below = label.saturating_sub(col).min(n);
+                goal += m * (ext(scalar(bound - BIAS)) * pref[n] - ext(scalar(1024)) * pref[below]);
                 if label / K == t {
-                    sparse.push((u * K + label % K, tags[N_OPS + s] * limb))
+                    goal += tags[N_OPS + s] * ext(scalar(bound - wins[s] - BIAS))
                 }
-                u += 1;
+                for k in 0..9 {
+                    let limb = ext(scalar(1 << (3 * k)));
+                    lo[u] = m * limb;
+                    quad[u] = E::zero();
+                    if label / K == t {
+                        sparse.push((u * K + label % K, tags[N_OPS + s] * limb))
+                    }
+                    u += 1;
+                }
             }
         }
-    }
+        answer
+    };
     debug_assert_eq!(
         u,
         (if kind.paired() {
@@ -765,7 +818,7 @@ fn inputs<const L: usize, const C: usize>(
             3 * PLANES
         } else {
             BODY * rows * 54
-        }) + answer * HEAD_TILES * 9
+        }) + head_rows * HEAD_TILES * 9
     );
     let projected = if let Some(f) = first {
         selector.tied(&mut xp, &f, &a, tag);
@@ -813,6 +866,7 @@ fn inputs<const L: usize, const C: usize>(
 // First eliminate the shared input index j. The initial term for a tied
 // embedding read can use just the rows selected by the public IDs.
 struct Raw<'a> {
+    retained: hold::Retained,
     ready: bool,
     cells: &'a [Arc<Slab>],
     cache: Option<&'a aligned::Cache>,

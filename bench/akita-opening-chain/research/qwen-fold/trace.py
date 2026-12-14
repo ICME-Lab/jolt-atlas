@@ -24,12 +24,15 @@ bound = int(sys.argv[sys.argv.index("--panels")+1]) if "--panels" in sys.argv[4:
 if bound and (not paired or not stream or bound not in (54, 216, 1024)):
     raise ValueError("panels require --stream, --six and a registered row capacity")
 prefix = "--prefix" in sys.argv[4:]
-tiled = prefix or "--tiled" in sys.argv[4:]
+next_only = "--next" in sys.argv[4:]
+if next_only and (prefix or bound != 1024):
+    raise ValueError("next-token statement requires its own 1024-position plan")
+tiled = next_only or prefix or "--tiled" in sys.argv[4:]
 if (prefix and bound!=1024) or (tiled and not bound):
     raise ValueError("tiled vocabulary requires panels, prefix requires 1024 positions")
 limit = (bound-1).bit_length() if bound else 0
 limit = (1 << limit) if bound else (32 if chat else 8)
-reply_cap = 1001 if prefix else {54: 24, 216: 96, 1024:128}.get(bound,12)
+reply_cap = 1 if next_only else 1001 if prefix else {54: 24, 216: 96, 1024:128}.get(bound,12)
 panels = (bound+26)//27 if bound else 1
 lower = (28*42*bound + 149*9*reply_cap + 16383)//16384 if bound else 3
 if stream:
@@ -60,7 +63,9 @@ T = P + R - 1
 if chat:
     if prefix and (P,R)!=(24,1001):
         raise ValueError("expected a 24-token prompt and 1001 predictions")
-    if (not prefix and ids[-1]!=151645) or 151645 in ids[P:-1]:
+    if next_only and (P, R) != (1024, 1):
+        raise ValueError("expected exactly 1024 prompt tokens and one prediction")
+    if (not (prefix or next_only) and ids[-1]!=151645) or 151645 in ids[P:-1]:
         raise ValueError("expected the first generated stop at the end")
     fits = T <= (bound or (27 if compressed else 30)) and R <= reply_cap
 else:

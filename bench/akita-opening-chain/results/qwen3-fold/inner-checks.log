@@ -1,0 +1,51 @@
+cover
+slabs 246 calls 246 probe bytes 6219 certified 245 fallback 1
+grid round 3 mode 1 count 132
+grid round 3 mode 2 count 132
+gategrid round 3 mode 0 count 38
+gategrid round 3 mode 2 count 38
+phase,inner_setup,0,7457417
+phase,inner_ntt,0,1016377208
+phase,inner_recover,0,9074750
+packed inner images 246 coefficients 1007616 direct checks 12
+packed inner stock comparison true
+phase,inner_control,0,5415591250
+GPU weight Fold calls 1 stock comparison false
+GPU digit Fold calls 1 stock comparison false
+consumed 282 aligned partials, 99840 extension elements, stock comparison false
+commitment 256 reduction 122720 opening 75259 core 198235 bridges 356592414 proof bytes 356790649
+matched hints bits reduction opening
+prefix
+slabs 270 calls 270 probe bytes 6528 certified 270 fallback 0
+grid round 3 mode 1 count 156
+grid round 3 mode 2 count 156
+gategrid round 3 mode 0 count 38
+gategrid round 3 mode 2 count 38
+phase,inner_setup,0,5138583
+phase,inner_ntt,0,1089838459
+phase,inner_recover,0,9951875
+packed inner images 270 coefficients 1105920 direct checks 12
+packed inner stock comparison true
+phase,inner_control,0,5512699208
+GPU weight Fold calls 1 stock comparison false
+GPU digit Fold calls 1 stock comparison false
+consumed 306 aligned partials, 105984 extension elements, stock comparison false
+commitment 256 reduction 123104 opening 75216 core 198576 bridges 356594416 proof bytes 356792992
+matched hints bits reduction opening
+1024
+slabs 198 calls 198 probe bytes 9324 certified 189 fallback 9
+grid round 3 mode 1 count 84
+grid round 3 mode 2 count 84
+gategrid round 3 mode 0 count 38
+gategrid round 3 mode 2 count 38
+phase,inner_setup,0,3854666
+phase,inner_ntt,0,818190917
+phase,inner_recover,0,6916167
+packed inner images 198 coefficients 811008 direct checks 12
+packed inner stock comparison true
+phase,inner_control,0,4026349417
+GPU weight Fold calls 1 stock comparison false
+GPU digit Fold calls 1 stock comparison false
+consumed 234 aligned partials, 87552 extension elements, stock comparison false
+commitment 256 reduction 121952 opening 75193 core 197401 bridges 356882372 proof bytes 357079773
+matched hints bits reduction opening

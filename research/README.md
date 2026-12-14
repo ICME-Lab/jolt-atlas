@@ -52,3 +52,15 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [既知の入力行で語彙の比較をまとめる条件](intents/I131-head-cover.md)を出力が次の入力になる性質から検討する。
 - [重みと入力で異なる座標単位を選ぶ条件](intents/I132-head-metric.md)と、予測位置を前後にまたいで使う効果を調べる。
 - [上限を申告しない語彙の検査](intents/I133-certified-head.md)で、全語彙の元の規則と Akita の2群の開示を保てるか調べる。
+- [通常生成時に残せる10個の最大値](intents/I134-decode-max.md)を信用せずに、証明時にもう一度計算する語彙の積を減らせるかを調べる。
+- [短い桁と行列の分割](intents/I135-inner.md)から、Akita の内側のコミットで必要な変換数を調べる。
+- [桁表の両端を見つける条件](intents/I136-extrema.md)と、符号と下位桁で探索の量が変わる理由を調べる。
+- [小さい分数で作る3ラウンド目の表](intents/I137-rational.md)から、同じ9点の sumcheck の値を再現できるか調べる。
+- [1,024個から次の1個を証明する場合と、重みを保持した個別の証明](intents/I138-independent.md)で、モデルの準備と各依頼の仕事を分ける。
+- [省略した1点の補完と途中の申告値から生じる誤差](intents/I139-transcript.md)を、申告が乱数を受け取りながら変わる場合も含めて調べる。
+- [入力の10座標を再利用する初段と後半の接続](intents/I140-entry.md)で、評価する乱数の独立性と、受理の事象の依存性を区別する。
+- [乱数が決まるまで整数を保持して Attention の再計算を省く方法](intents/I141-hold.md)で、後から必要な線形形式に限った費用を調べる。
+- [FlashProve 公式の整数 MoE と同じ入力・同じ重み](intents/I142-roomy.md)で Akita の二群に帰着し、ルーティングを含む全応答を比較する。
+- [公開値の転送量と検証の費用](intents/I143-traffic.md)を切り分け、長い入力と応答の両方で測る。
+- [最大値との差の商と仮想的な余り](intents/I144-quotient.md)で検証者から二次の負担を取り除く条件を調べる。
+- [全スコアを検証者が作らない1ヘッドの証明](intents/I145-head-check.md)を、実際の整数入力と丸めを含めて調べる。

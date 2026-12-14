@@ -12,6 +12,9 @@ use std::sync::{
 };
 
 #[cfg(feature = "metal")]
+#[path = "inner.rs"]
+mod inner;
+#[cfg(feature = "metal")]
 #[path = "sparse.rs"]
 mod sparse;
 
@@ -372,6 +375,31 @@ impl Source {
     }
 }
 impl CommitmentSource<F> for Source {
+    #[cfg(feature = "metal")]
+    fn external_inner_commitment_capability(
+        &self,
+        b: BackendKindId,
+        _p: &CommitInnerPlan,
+    ) -> R<Option<ExternalInnerCommitmentCapability>> {
+        if self.slab.is_some()
+            && matches!(
+                std::env::var("AKITA_INNER").as_deref(),
+                Ok("metal" | "probe" | "check")
+            )
+        {
+            inner::selected(b)
+        } else {
+            Ok(None)
+        }
+    }
+    #[cfg(feature = "metal")]
+    fn prepare_external_inner_commitment(
+        &self,
+        c: ExternalInnerCommitmentCapability,
+        _p: &CommitInnerPlan,
+    ) -> R<PreparedExternalInnerCommitment<'_, F>> {
+        inner::prepare(self, c)
+    }
     fn descriptor(&self) -> R<CommitSourceDescriptor> {
         if let Some(b) = &self.base {
             return CommitmentSource::<F>::descriptor(b);
@@ -386,6 +414,9 @@ impl CommitmentSource<F> for Source {
     }
     fn committed_centered_reach(&self, m: u128, t: u128) -> R<(u128, u128)> {
         if let Some(b) = &self.base {
+            #[cfg(feature = "metal")]
+            return inner::reach(self, b, m, t);
+            #[cfg(not(feature = "metal"))]
             return CommitmentSource::<F>::committed_centered_reach(b, m, t);
         }
         self.shared().reach(m, t).ok_or_else(|| bad("invalid reach"))

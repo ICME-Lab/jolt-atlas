@@ -41,7 +41,7 @@ extras = dict(
     AKITA_WEIGHT_FOLD="short",
     AKITA_DIGIT_FOLD="packed",
 )
-phases = "trace_setup trace_layer trace_pack trace_head trace load_weights commit_weights load_digits commit_digits bind inputs attention prefix_d prefix_h digits gate advance application opening write".split()
+phases = "trace_setup trace_layer trace_pack trace_head head_scores head_selection head_gaps trace load_weights commit_weights load_digits commit_digits bind inputs attention prefix_d prefix_h digits gate advance application opening write inner_setup inner_ntt inner_recover digits3 gate3 attention_projection".split()
 
 
 def run(cmd, cwd, job, marker, *, source=None, output=None):
@@ -60,8 +60,10 @@ def run(cmd, cwd, job, marker, *, source=None, output=None):
     wall = float(re.search(r"([0-9.]+) real", s)[1])
     memory = int(re.search(r"(\d+)  peak memory footprint", s)[1])
     t = Counter()
-    for label, ns in re.findall(r"^phase,([^,]+),\d+,(\d+)$", s, re.M):
+    for label, index, ns in re.findall(r"^phase,([^,]+),(\d+),(\d+)$", s, re.M):
         t[label] += int(ns)
+        if index == "2" and label in ("digits", "gate"):
+            t[label + "3"] += int(ns)
     return wall, memory, t
 
 
@@ -91,24 +93,77 @@ with TemporaryDirectory() as tmp, target.open("w") as out:
             *[k + "_ns" for k in phases],
         ]
     )
-    for n in map(int, sys.argv[7:]):
+    lengths = sys.argv[7:]
+    extended = lengths[0] == "--cover"
+    grid = lengths[0] == "--grid"
+    hold = lengths[0] == "--hold"
+    if hold:
+        optimum = lengths[1]
+        if optimum not in ("h", "both", "stock", "d"):
+            raise ValueError("unknown internal grid")
+        lengths = lengths[2:]
+    for n in map(int, lengths[1:] if grid or extended else lengths):
         src = root / f"p{n}"
-        pub = tmp / f"v{n}"
-        local = tmp / f"a{n}"
-        local.mkdir()
-        pub.mkdir()
-        for name in ("bits", "reduction", "opening", "request", "registered", "hints", "joint.akita", "model"):
-            shutil.copyfile(src / name, pub / name)
-        for name in ("request", "registered", "joint.akita", "model", "matrix.akita"):
-            shutil.copyfile(src / name, local / name)
-        p, r = struct.unpack("<II", (pub / "request").read_bytes()[:8])
+
+        p, r = struct.unpack("<II", (src / "request").read_bytes()[:8])
         cap = 1024 if n == 1001 else n
         assert p + r == cap + 1
-        public = dict(env, AKITA_PANELS="prefix" if n == 1001 else str(n))
-        job = dict(public, **extras)
+        detailed = extended and n == 1001
         trace_args = ["--prefix"] if n == 1001 else ["--tiled"]
-        for trial in range(4):
-            for slot, mode in enumerate(("staged", "direct")[:: 1 if trial % 2 == 0 else -1]):
+        cases = {"staged": src, "direct": src}
+        if detailed:
+            cases.update(cover=root / "pcert", maxima=root / "pmax")
+        if grid:
+            if n not in (1001, 1024):
+                raise ValueError("1024 positions required for inner products")
+            cases = {k: root / "pmax" if n == 1001 else src for k in ("stock", "metal", "probe", "d", "h", "both")}
+        if hold:
+            if n not in (1001, 1024):
+                raise ValueError("use a 1024-position case")
+            cases = {k: root / "pmax" if n == 1001 else src for k in ("stock", "attention", "full")}
+        configs = {}
+        for label, path in cases.items():
+            local = tmp / f"local-{n}-{label}"
+            pub = tmp / f"public-{n}-{label}"
+            local.mkdir()
+            pub.mkdir()
+            for name in (
+                "bits",
+                "reduction",
+                "opening",
+                "request",
+                "registered",
+                "hints",
+                "joint.akita",
+                "model",
+            ):
+                shutil.copyfile(path / name, pub / name)
+            for name in ("request", "registered", "joint.akita", "model", "matrix.akita"):
+                shutil.copyfile(path / name, local / name)
+            for name in ("request", "registered", "matrix.akita"):
+                match(src / name, local / name)
+            policy = ("cover" if label in ("cover", "maxima") else "prefix") if n == 1001 else str(n)
+            if (hold or grid) and n == 1001:
+                policy = "cover"
+            public = dict(env, AKITA_PANELS=policy)
+            job = dict(public, **extras)
+            if grid:
+                job.update(
+                    AKITA_INNER=label if label in ("stock", "metal") else "probe",
+                    AKITA_GRID=label if label in ("d", "h", "both") else "stock",
+                )
+            if hold:
+                job.update(AKITA_INNER="probe", AKITA_GRID=optimum, AKITA_HOLD=label)
+            if label == "maxima" or ((grid or hold) and n == 1001):
+                job.update(AKITA_HEAD_MAXIMA=str(root / "maxima.bin"))
+            configs[label] = local, pub, public, job
+        for trial in range(6 if grid or hold else 4):
+            order = (0, 1, 5, 2, 4, 3) if grid else (0, 1, 3, 2) if detailed else (0, 1)
+            if hold:
+                order = (0, 1, 2) if trial < 3 else (0, 2, 1)
+            for slot, index in enumerate(order):
+                mode = list(cases)[(index + trial) % len(cases)]
+                local, pub, public, job = configs[mode]
                 trace, trace_peak = 0.0, 0
                 if mode == "staged":
                     with (tmp / "packed").open("wb") as packed:
@@ -137,8 +192,18 @@ with TemporaryDirectory() as tmp, target.open("w") as out:
                     (tmp / "packed").unlink()
                 else:
                     elapsed, peak, clock = run([metal, "infer", "six", "request"], local, job, "proof bytes ")
+                    if public["AKITA_PANELS"] == "cover" and clock["head_gaps"] <= 0:
+                        raise RuntimeError("missing head bounds")
+                    if bool(clock["head_scores"]) != (mode == "cover"):
+                        raise RuntimeError("unexpected head cache")
                     if min(clock["trace_layer"], clock["trace_pack"], clock["trace_head"]) <= 0:
                         raise RuntimeError("missing trace steps")
+                    if hold:
+                        assert (clock["attention"] > 0) == (mode == "stock")
+                        assert clock["attention_projection"] > 0
+                    if grid:
+                        assert min(clock["digits3"], clock["gate3"]) > 0
+                        assert (clock["inner_ntt"] > 0) == (mode != "stock")
                 for f in ("hints", "bits", "reduction", "opening"):
                     match(local / f, pub / f)
                     (local / f).unlink()

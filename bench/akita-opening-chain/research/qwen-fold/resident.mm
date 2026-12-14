@@ -187,7 +187,7 @@ extern "C" int fold_digits(const uint8_t *code, size_t len, const uint8_t *const
     @autoreleasepool {
         try {
             const bool small=shape==0 || shape>=6;
-            const bool validWidth=shape==7 ? (width==198 || width==270) :
+            const bool validWidth=shape==7 ? (width==188 || width==198 || width==246 || width==270) :
                 (shape==6 ? (width==12 || width==48) : (width==6 || (shape<4 && width==7)));
             if (mode>3 || shape>7 || !validWidth || (small ? (terms!=41 && terms!=42) : terms!=31))
                 throw runtime_error("invalid digit geometry");
@@ -252,11 +252,13 @@ extern "C" int fold_digits(const uint8_t *code, size_t len, const uint8_t *const
                         for(unsigned start=0;start<width;start+=batch) {
                             auto enc=[cmd computeCommandEncoder];
                             [enc setComputePipelineState:pipe];
-                            for (unsigned i=0;i<7;++i) [enc setBuffer:input[start+i%batch] offset:0 atIndex:i];
+                            // The last chunk can contain fewer than six slabs.
+                            const unsigned live=std::min(batch,width-start);
+                            for (unsigned i=0;i<7;++i) [enc setBuffer:input[start+i%live] offset:0 atIndex:i];
                             [enc setBuffer:off offset:start*blocks*terms atIndex:7];
                             [enc setBuffer:result offset:0 atIndex:8];
                             [enc setBytes:&terms length:sizeof(terms) atIndex:9];
-                            [enc setBytes:&batch length:sizeof(batch) atIndex:10];
+                            [enc setBytes:&live length:sizeof(live) atIndex:10];
                             [enc setBytes:&start length:sizeof(start) atIndex:11];
                             [enc dispatchThreadgroups:MTLSizeMake(span/w,1,1) threadsPerThreadgroup:MTLSizeMake(threads,1,1)];
                             [enc endEncoding];
@@ -303,6 +305,25 @@ static MTLCompileOptions *algebraOptions() {
     return opts;
 }
 
+// The four Lagrange weights are determined by the zero entry and
+// four unit vectors. None of the downstream tags enter this cache.
+struct RationalCache {
+    Buffer values;
+    array<Ext,5> previous;
+    Buffer get(id<MTLCommandBuffer> cmd,Pipeline kernel,Buffer lut,unsigned n,unsigned bytes) {
+        array<Ext,5> key;
+        auto e=static_cast<const Ext*>(lut.contents);
+        key[0]=e[0];
+        for(unsigned j=0;j<4;j++) key[j+1]=e[1u<<(3*j)];
+        if (!values || memcmp(key.data(),previous.data(),sizeof(key))) {
+            values=buffer(n*bytes);
+            previous=key;
+            launch(cmd,kernel,@[lut,values],n);
+        }
+        return values;
+    }
+};
+
 extern "C" int digit_grid(const uint8_t *source, size_t len, const uint8_t *raw,
                           const uint64_t *values, size_t words, const uint64_t *eq,
                           const uint64_t *tau, uint64_t *out, unsigned j, unsigned depth,
@@ -311,7 +332,8 @@ extern "C" int digit_grid(const uint8_t *source, size_t len, const uint8_t *raw,
     lock_guard<mutex> hold(serial);
     static id<MTLCommandQueue> queue;
     static id<MTLLibrary> lib;
-    static Pipeline read, sum, last, clear, count, starts, scatter, power, right, cross, combine;
+    static Pipeline read, sum, last, clear, count, starts, scatter, power, right, cross, combine, buildD, evalD;
+    static RationalCache cacheD;
     @autoreleasepool {
         try {
             if (!dev || !dev.hasUnifiedMemory || (uintptr_t(raw) % getpagesize()) ||
@@ -335,6 +357,8 @@ extern "C" int digit_grid(const uint8_t *source, size_t len, const uint8_t *raw,
                     return k;
                 };
                 read = kernel(@"observe");
+                buildD=kernel(@"init_d");
+                evalD=kernel(@"chord_d");
                 sum = kernel(@"reduce_sum");
                 last = kernel(@"finish_sum");
                 clear = kernel(@"clear_counts");
@@ -359,7 +383,18 @@ extern "C" int digit_grid(const uint8_t *source, size_t len, const uint8_t *raw,
             memcpy(params.contents, tau, params.length);
             auto result = buffer(8*9*16);
             auto cmd = [queue commandBuffer];
-            if (grouped) {
+            if(j!=2) cacheD.values=nil;
+            if (grouped==2) {
+                auto lut=cacheD.get(cmd,buildD,data,1230514,16);
+                uint n=1u<<21;
+                auto a=buffer(9*(n/32)*16), b=buffer(9*(n/1024)*16);
+                launch(cmd,evalD,@[digits,lut,weights,a],n);
+                for(n/=32;n>32;n/=32){
+                    launch(cmd,sum,@[a,b],9*n,{2,depth,0,n});
+                    swap(a,b);
+                }
+                launch(cmd,last,@[a,result],9*32,{2,depth,0,n});
+            } else if (grouped) {
                 auto freq = buffer(8192*4), off = buffer(8193*4), keys = buffer(8<<20);
                 auto table = buffer(4096*9*16), mom = buffer(8192*9*16), coeff = buffer(9*25*8);
                 auto partial = buffer(25*256*16), second = buffer(25*8*16);
@@ -394,7 +429,7 @@ extern "C" int digit_grid(const uint8_t *source, size_t len, const uint8_t *raw,
             [cmd waitUntilCompleted];
             if (cmd.status != MTLCommandBufferStatusCompleted)
                 throw runtime_error("digit grid command");
-            memcpy(out, (Ext *)result.contents + (j-2)*9, 8*16);
+            memcpy(out, (Ext *)result.contents + (j-2)*9, (grouped==2?9:8)*16);
             fprintf(stderr,"grid,%s,%u,%u,%u,%.6f\n",dev.name.UTF8String,j+1,depth,grouped,
                     (cmd.GPUEndTime-cmd.GPUStartTime)*1000);
             return 0;
@@ -415,13 +450,14 @@ extern "C" int gate_grid(const uint8_t *source, size_t len, const uint8_t *const
     static mutex serial;
     lock_guard<mutex> hold(serial);
     static id<MTLCommandQueue> queue;
-    static Pipeline read, sum, last, buildCharts;
+    static Pipeline read, sum, last, buildCharts, buildH, evalH;
+    static RationalCache cacheH;
     static Buffer sharedCharts;
     static array<Ext,67> cached;
     @autoreleasepool {
         try {
             if (!dev || !dev.hasUnifiedMemory || j >= 10 || depth < 2 || depth > 10 ||
-                !rows || rows > 27 || (small && j))
+                !rows || rows > 27 || small>2 || (small==1 && j) || (small==2 && (j!=2 || depth<=2)))
                 throw runtime_error("invalid online gate inputs");
             size_t count = j >= depth ? size_t(9*21) << (18-j) :
                            j >= 2 ? size_t(4096) << (j-2) : j ? 64 : 1;
@@ -443,6 +479,8 @@ extern "C" int gate_grid(const uint8_t *source, size_t len, const uint8_t *const
                     return k;
                 };
                 read = kernel(@"gate_message");
+                buildH=kernel(@"init_h");
+                evalH=kernel(@"chord_h");
                 if (options.preprocessorMacros[@"ATLAS_CHART"])
                     buildCharts=kernel(@"prepare_charts");
                 sum = kernel(@"reduce_sum");
@@ -481,8 +519,10 @@ extern "C" int gate_grid(const uint8_t *source, size_t len, const uint8_t *const
                     launch(cmd,buildCharts,@[lookup,cols,sharedCharts],90000);
                 }
             }
-            launch(cmd,read,@[slab(0),slab(1),slab(2),lookup,copy(coeff,9*256*8),
-                   copy(tags,9*23),copy(weights,84*width),cols,a,sharedCharts ? sharedCharts : lookup],
+            if(j!=2) cacheH.values=nil;
+            Buffer cache=small==2 ? cacheH.get(cmd,buildH,lookup,2250783,32) : (sharedCharts ? sharedCharts : lookup);
+            launch(cmd,small==2?evalH:read,@[slab(0),slab(1),slab(2),lookup,copy(coeff,9*256*8),
+                   copy(tags,9*23),copy(weights,84*width),cols,a,cache],
                    n*groups,{j,depth,rows+256*small,n});
             for (n/=32;n>32;n/=32) {
                 launch(cmd,sum,@[a,b],n*groups,{2,depth,0,n});
@@ -554,3 +594,4 @@ extern "C" int integer_attention(const uint8_t *src, size_t len, const int32_t *
 }
 
 #include "trace.mm"
+#include "inner.mm"

@@ -568,3 +568,89 @@ AKITA_METAL=0 AKITA_AUDIT=1 "$here/build.sh" "$tmp/akita" "$tmp/audit"
 (cd "$tmp/public" && unset AKITA_PHASES AKITA_CHECK_ORDER && AKITA_ATTN=host AKITA_PANELS=prefix \
   "$tmp/audit/target/release/akita-fold-check" verify six request 2>"$tmp/prefix-events.csv")
 ```
+
+## 既知の埋め込みと語彙の代表を使う例
+
+[I133](../../../../research/intents/I133-certified-head.md) の例は上の p1001 と同じ応答を使う。最終 ID が入力にあって、未知の全候補に対する十分な差があり、代表位置が714個以下になる場合に使える。条件に合わない依頼は元の prefix とその登録を使う。verify は登録と全ての割当を検査する。p1001 の元の重みと別の登録を混ぜない。以下では here、tmp、gpu、exe、py、ck は絶対パスで、上にある infer の設定を継続する。
+
+```sh
+export PYTHONPATH="$here/../../../" AKITA_PANELS=cover AKITA_PHASES=1
+unset AKITA_TRACE_DUMP AKITA_HEAD_MAXIMA AKITA_HEAD_ASSIGNMENT
+mkdir "$tmp/pcert" "$tmp/pmax"
+(cd "$tmp/pcert" && "$gpu" plan six)
+"$py" "$here/cover-register.py" "$tmp/p1001" "$tmp/pcert"
+(cd "$tmp/pcert" && AKITA_TRACE_DUMP=input.bin "$gpu" infer six request)
+"$py" "$here/cover-check.py" "$tmp" "$tmp/pcert"
+"$py" "$here/decode-peaks.py" "$ck" "$tmp/p1001" "$tmp/pcert" "$tmp/maxima.bin" "$tmp/readout-times.csv"
+for f in matrix.akita joint.akita model registered request; do cp "$tmp/pcert/$f" "$tmp/pmax/"; done
+(cd "$tmp/pmax" && AKITA_HEAD_MAXIMA="$tmp/maxima.bin" AKITA_TRACE_DUMP=input.bin "$gpu" infer six request)
+for f in input.bin hints bits reduction opening; do cmp "$tmp/pcert/$f" "$tmp/pmax/$f"; done
+"$py" "$here/test-cover.py" "$exe" "$tmp/pcert"
+"$py" "$here/false-cover.py" "$gpu" "$tmp/pcert" "$tmp/keys"
+"$py" "$here/trace-cost.py" "$gpu" "$py" "$tmp/keys" "$tmp" "$tmp/trace-times.csv" wide --cover 1001 54
+```
+
+[I134](../../../../research/intents/I134-decode-max.md) では通常の逐次生成で既に計算済みの出力から、各位置10個の最大値を読む。AKITA_HEAD_MAXIMA に渡す40,040 B と、代わりに AKITA_HEAD_ASSIGNMENT に渡せる2,002 B の割当はどちらも信用しない。割当は pcert/hints の末尾2,002 B から切り出せる。両方の指定はできない。どちらも渡さなければ証明時に全スコアを求めて探索する。検証用に渡すファイルは上の public と同じ名前の8個で、最大値も重みも不要。登録が異なるため必ず cover 用の8個をそろえる。
+
+## 内部コミットと第3ラウンドの照合
+
+[I135](../../../../research/intents/I135-inner.md) と [I136](../../../../research/intents/I136-extrema.md) の AKITA_INNER は stock、metal、probe、check。metal は圧縮した桁の内部コミットに2法の変換、probe はさらに極値を探す。1,024位置のパネルで AKITA_PARTIALS=reuse と併用する。[I137](../../../../research/intents/I137-rational.md) の AKITA_GRID は stock、d、h、both、check。d は数値桁、h はゲート、both は両方。各設定の既定値は stock。check は計測から外して、同じ入力の従来の計算に照合する。
+
+```sh
+for kind in cover prefix 1024; do
+  case "$kind" in
+    cover) src=pcert ;;
+    prefix) src=p1001 ;;
+    1024) src=p1024 ;;
+  esac
+  dst="$tmp/inner-$kind"
+  mkdir "$dst"
+  for f in model joint.akita matrix.akita registered request; do cp "$tmp/$src/$f" "$dst/"; done
+  (cd "$dst" && AKITA_PANELS="$kind" AKITA_INNER=check AKITA_GRID=check "$gpu" stream six request <"$tmp/$src/input.bin")
+  for f in hints bits reduction opening; do cmp "$tmp/$src/$f" "$dst/$f"; done
+done
+"$py" "$here/trace-cost.py" "$gpu" "$py" "$tmp/keys" "$tmp" "$tmp/grid-times.csv" wide --grid 1001
+```
+
+## 1,024個の入力から次の1個を証明する
+
+[I138](../../../../research/intents/I138-independent.md) の next は最初の EOS までの証明と別の主張。p1024 と p1001 を作成済みとする。WikiText の照合には pyarrow と前述の Qwen 環境を使う。計測用の session-cost.py は出力ファイル名を固定しているため空の作業用ディレクトリを使う。全体の時間とピークは1セッションについて同じ値を各行に記録している。
+
+```sh
+mkdir -p "$tmp/measure" "$tmp/pnext"
+cp "$tmp/p1024"/{model,matrix.akita,registered} "$tmp/pnext/"
+cp "$tmp/panel-plans/panels-next.akita" "$tmp/pnext/joint.akita"
+curl -fLsS 'https://huggingface.co/datasets/Salesforce/wikitext/resolve/b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-2-raw-v1/validation-00000-of-00001.parquet' -o "$tmp/qwen-wiki.parquet"
+"$py" "$here/next-input.py" "$ck" "$tmp/qwen-wiki.parquet" "$tmp" "$tmp/measure/next-input.csv"
+"$py" "$here/session-cost.py" "$gpu" "$tmp" "$tmp/measure" next both
+"$py" "$here/test-next.py" "$gpu" "$tmp"
+```
+
+infer six request の後に別ディレクトリのパスを複数渡すと、各ディレクトリの request を順に読み、それぞれに4ファイルを書き込む。最初のディレクトリに対応するモデルと設定、登録を用意する。2件目以降の依頼は先行する証明を必要としない。個別に検証する。
+
+[配布分](../../results/qwen3-fold/next.tar.xz)は検証用の3ファイルと各依頼の3ファイル、ハッシュのみ。次は1件だけを検証する例。本人の入力を使い、ほかの依頼と重みを持ち込まない検証プロセスを分離する。公開の中間値を復元する前処理に元の重みを使う。依頼者が hints を受け取ったときはそのまま使える。
+
+```sh
+archive="$here/../../results/qwen3-fold"
+mkdir -p "$tmp/recheck"
+(cd "$archive" && shasum -a 256 -c next.sha256 && tar xf next.tar.xz -C "$tmp/recheck")
+job=wiki00
+dst="$tmp/recheck/pnext/$job"
+cp "$tmp/recheck/pnext"/{model,joint.akita,registered} "$dst/"
+cp "$tmp/pnext/$job/request" "$dst/"
+(cd "$tmp/p1024" && "$py" "$here/trace.py" --stream . "$dst/request" --six --panels 1024 --next) | tail -c "$(awk -F, -v k="$job" '$3==k{print $22;exit}' "$archive/session-next.csv")" > "$dst/hints"
+(cd "$dst" && shasum -a 256 -c packet.sha256 && rm packet.sha256 && AKITA_PANELS=next AKITA_BASIS=shared AKITA_ATTN=host "$exe" verify six request)
+```
+
+54位置の比較には p54 のほか p54-jp、p54-en を下の通り用意する。長い応答の比較では [I141](../../../../research/intents/I141-hold.md) の AKITA_HOLD を使う。stock、attention、full、check のうち、check は全ての保持値を元の計算から得た縮約に照合する。保持は infer の証明側だけに作用する。
+
+```sh
+for lang in jp en; do
+  d="$tmp/p54-$lang"
+  "$py" "$here/panels.py" "$ck" "$tmp/six-jp" "$d" 54 "$tmp/six-$lang/request"
+  cp "$tmp/p54/joint.akita" "$d/"
+  (cd "$d" && "$py" "$here/trace.py" --stream . request --six --panels 54 | AKITA_PANELS=54 "$gpu" stream six request)
+done
+"$py" "$here/session-cost.py" "$gpu" "$tmp" "$tmp/measure" 54 both
+"$py" "$here/trace-cost.py" "$gpu" "$py" "$tmp/keys" "$tmp" "$tmp/measure/retained-both.csv" wide --hold both 1001
+```

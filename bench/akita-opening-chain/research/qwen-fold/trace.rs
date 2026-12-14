@@ -1,5 +1,6 @@
 //! Generate the witness in the immutable registration's coordinates.
-//! No trace file, private advice, or vocabulary-wide score matrix is read.
+//! The direct path keeps at most one score tile. The optional covered
+//! path stores scores while selecting representatives or checks a supplied assignment.
 use super::*;
 use rayon::prelude::*;
 use resident::Store;
@@ -294,10 +295,11 @@ fn add(hidden: &mut [i64], raw: &[i64], hints: &mut Vec<u8>) -> Result<()> {
     Ok(())
 }
 
-type Witness = (Vec<Arc<Slab>>, Vec<u8>);
+type Witness = (Vec<Arc<Slab>>, Vec<u8>, hold::Retained);
 
 pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witness> {
     let mut clock = columns::Clock::start();
+    let mut retained = hold::Retained::new()?;
     let layout = columns::layout();
     let capacity = layout.positions.next_power_of_two();
     let info = statement(model, req, capacity, true)?;
@@ -335,6 +337,11 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
             hints.extend(v.to_le_bytes());
         }
     }
+    let input_rows = if columns::certified() {
+        hidden.clone()
+    } else {
+        Vec::new()
+    };
     let mut witness: Vec<Slab> = (0..layout.width()).into_par_iter().map(|_| slab()).collect();
     let (d, h) = witness.split_at_mut(layout.d);
     h.par_iter_mut().for_each(initialize);
@@ -345,7 +352,10 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
         let gq = take(&mut gains, 4, 128);
         let gk = take(&mut gains, 4, 128);
         let go = take(&mut gains, 4, K);
-        let qkv = ops.run(&norm(&hidden, &gi)?, 15 * l, 1, 4 * K)?;
+        let x = norm(&hidden, &gi)?;
+        let qkv = ops.run(&x, 15 * l, 1, 4 * K)?;
+        retained.save(&x, K)?;
+        drop(x);
         let mut y = Vec::with_capacity(4);
         for c in 0..4 {
             let mut z = Vec::with_capacity(n * K);
@@ -360,9 +370,13 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
         let attention = attention::replay(&y, &gq, &gk, &trig, &exp)?;
         drop(y);
         let o = ops.run(&attention, 15 * l + 4, 2, K)?;
+        retained.save(&attention, 2 * K)?;
         drop(attention);
         add(&mut hidden, &o, &mut hints)?;
-        let gu = ops.run(&norm(&hidden, &go)?, 15 * l + 6, 1, 6 * K)?;
+        let x = norm(&hidden, &go)?;
+        let gu = ops.run(&x, 15 * l + 6, 1, 6 * K)?;
+        retained.save(&x, K)?;
+        drop(x);
         let mut gated = Vec::with_capacity(n * 3 * K);
         for row in gu.as_chunks::<{ 6 * K }>().0 {
             for (&g, &u) in row[..3 * K].iter().zip(&row[3 * K..]) {
@@ -391,54 +405,77 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
         clock.step("trace_pack", l);
     }
     let x = norm(&hidden[(p - 1) * K..], &final_gain)?;
-    let mut wins = Vec::with_capacity(r);
-    for (row, &id) in x.as_chunks::<K>().0.iter().zip(labels) {
-        let w = embedding(store, id);
-        let y: i64 = row.iter().zip(w).map(|(x, &y)| x * i64::from(y)).sum();
-        hints.extend(i32::try_from(y)?.to_le_bytes());
-        wins.push(y);
-    }
-    for t in (0..HEAD_TILES).step_by(4) {
-        let width = (VOCAB - t * K).min(4 * K);
-        let mut gaps = ops.run(&x, START + t, 1, width)?;
-        gaps.par_chunks_exact_mut(width)
-            .enumerate()
-            .try_for_each(|(i, row)| {
-                let w = labels[i];
-                let threshold = 1024 * ((wins[i] + 512) >> 10) + 511;
-                for (j, a) in row.iter_mut().enumerate() {
-                    let id = t * K + j;
-                    if id == w && *a != wins[i] {
-                        return Err("trace head diagonal");
-                    }
-                    *a = threshold - 1024 * i64::from(id < w) - *a;
-                    if !(0..1 << 27).contains(a) {
-                        return Err("trace label or gap bound");
-                    }
-                }
-                Ok(())
-            })?;
-        if width.is_multiple_of(K) {
-            for c in 0..width / K {
-                low.write(r, 9, |i| block(&gaps, width / K, c, i))?;
-            }
-        } else {
-            if width != 384 {
-                return Err("trace final tile".into());
-            }
-            let mut pad = vec![4 * ((1i64 << 27) - 1) / 7; r * K];
-            for (dst, src) in pad
-                .as_chunks_mut::<K>()
-                .0
-                .iter_mut()
-                .zip(gaps.chunks_exact(width))
-            {
-                dst[..width].copy_from_slice(src);
-            }
-            low.write(r, 9, |i| block(&pad, 1, 0, i))?;
+    let (head_rows, products) = if columns::certified() {
+        let known = cover::Known::new(ids, &x, &input_rows)?;
+        let mut head = Produce {
+            ops: &mut ops,
+            low: &mut low,
+            hints: &mut hints,
+        };
+        head.covered(&x, &known, cover::buckets(model)?)?
+    } else {
+        let mut check_scores =
+            (columns::next_only() && std::env::var_os("AKITA_PHASES").is_some()).then(Sha3_256::new);
+        let mut wins = Vec::with_capacity(r);
+        for (row, &id) in x.as_chunks::<K>().0.iter().zip(labels) {
+            let w = embedding(store, id);
+            let y: i64 = row.iter().zip(w).map(|(x, &y)| x * i64::from(y)).sum();
+            hints.extend(i32::try_from(y)?.to_le_bytes());
+            wins.push(y);
         }
-    }
-    if low.used != 42 * BODY * n + 9 * HEAD_TILES * r || ops.raw != n * BODY * 12 * K + r * VOCAB {
+        for t in (0..HEAD_TILES).step_by(4) {
+            let width = (VOCAB - t * K).min(4 * K);
+            let mut gaps = ops.run(&x, START + t, 1, width)?;
+            if let Some(hash) = &mut check_scores {
+                for &v in &gaps {
+                    hash.update(i32::try_from((v + 512) >> 10)?.to_le_bytes());
+                }
+            }
+            gaps.par_chunks_exact_mut(width)
+                .enumerate()
+                .try_for_each(|(i, row)| {
+                    let w = labels[i];
+                    let threshold = 1024 * ((wins[i] + 512) >> 10) + 511;
+                    for (j, a) in row.iter_mut().enumerate() {
+                        let id = t * K + j;
+                        if id == w && *a != wins[i] {
+                            return Err("trace head diagonal");
+                        }
+                        *a = threshold - 1024 * i64::from(id < w) - *a;
+                        if !(0..1 << 27).contains(a) {
+                            return Err("trace label or gap bound");
+                        }
+                    }
+                    Ok(())
+                })?;
+            if width.is_multiple_of(K) {
+                for c in 0..width / K {
+                    low.write(r, 9, |i| block(&gaps, width / K, c, i))?;
+                }
+            } else {
+                if width != 384 {
+                    return Err("trace final tile".into());
+                }
+                let mut pad = vec![4 * ((1i64 << 27) - 1) / 7; r * K];
+                for (dst, src) in pad
+                    .as_chunks_mut::<K>()
+                    .0
+                    .iter_mut()
+                    .zip(gaps.chunks_exact(width))
+                {
+                    dst[..width].copy_from_slice(src);
+                }
+                low.write(r, 9, |i| block(&pad, 1, 0, i))?;
+            }
+        }
+        if let Some(hash) = check_scores {
+            let digest: String = hash.finalize().iter().map(|x| format!("{x:02x}")).collect();
+            eprintln!("next logits {digest}");
+        }
+        (r, r)
+    };
+    if low.used != 42 * BODY * n + 9 * HEAD_TILES * head_rows || ops.raw != n * BODY * 12 * K + products * VOCAB
+    {
         return Err("trace count".into());
     }
     clock.step("trace_head", 0);
@@ -457,5 +494,117 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
         f.write_all(&hints)?;
         f.flush()?;
     }
-    Ok((witness.into_iter().map(Arc::new).collect(), hints))
+    retained.report();
+    Ok((witness.into_iter().map(Arc::new).collect(), hints, retained))
+}
+
+// A supplied assignment is untrusted. The same integer bound and the same
+// terminal projection must hold for locally chosen and supplied owners.
+struct Produce<'a, 'b, 'c> {
+    ops: &'a mut Products<'b>,
+    low: &'a mut Low<'c>,
+    hints: &'a mut Vec<u8>,
+}
+
+impl Produce<'_, '_, '_> {
+    fn covered(&mut self, x: &[i64], known: &cover::Known, bins: &[u8]) -> Result<(usize, usize)> {
+        let mut clock = columns::Clock::start();
+        let source = std::env::var_os("AKITA_HEAD_ASSIGNMENT");
+        let maxima = std::env::var_os("AKITA_HEAD_MAXIMA");
+        if maxima.is_some() && source.is_some() {
+            return Err("ambiguous head source".into());
+        }
+        let supplied = source.is_some() || maxima.is_some();
+        let mut saved = Vec::new();
+        let owners = if let Some(file) = source {
+            let mut data = Vec::new();
+            fs::File::open(file)?
+                .take((2 * cover::R + 1) as u64)
+                .read_to_end(&mut data)?;
+            data
+        } else if let Some(path) = maxima {
+            cover::selection::Peaks::from_decode(path)?.choose(x, known)?
+        } else {
+            let mut top = cover::selection::Peaks::new();
+            for t in (0..HEAD_TILES).step_by(4) {
+                let width = (VOCAB - t * K).min(4 * K);
+                let raw = self.ops.run(x, START + t, 1, width)?;
+                saved.push(top.update(known, bins, t * K, &raw, width)?)
+            }
+            clock.step("head_scores", 0);
+            top.choose(x, known)?
+        };
+        let head = cover::Head::new(&owners, x, known)?;
+        self.hints.extend_from_slice(&owners);
+        let n = head.reps.len();
+        let mut query = Vec::new();
+        if supplied {
+            query.reserve(n * K);
+            for &j in &head.reps {
+                query.extend_from_slice(&x[j * K..][..K])
+            }
+        }
+        clock.step("head_selection", 0);
+        let mut cached = saved.into_iter();
+        for t in (0..HEAD_TILES).step_by(4) {
+            let width = (VOCAB - t * K).min(4 * K);
+            let mut values = if supplied {
+                self.ops.run(&query, START + t, 1, width)?
+            } else {
+                let block = cached.next().ok_or("missing head cache tile")?;
+                let mut table = vec![0i64; width * n];
+                table
+                    .par_chunks_exact_mut(width)
+                    .zip(&head.reps)
+                    .for_each(|(out, &j)| {
+                        for (dest, &v) in out.iter_mut().zip(&block[j * width..][..width]) {
+                            *dest = i64::from(v)
+                        }
+                    });
+                table
+            };
+            values
+                .par_chunks_exact_mut(width)
+                .zip(&head.reps)
+                .try_for_each(|(row, &j)| {
+                    for (k, y) in row.iter_mut().enumerate() {
+                        let id = t * K + k;
+                        *y = if known.known(id) {
+                            0
+                        } else {
+                            head.upper[j][bins[id] as usize] - *y
+                        };
+                        if !(0..1 << 27).contains(y) {
+                            return Err("head cover bound or gap width");
+                        }
+                    }
+                    Ok(())
+                })?;
+            if width.is_multiple_of(K) {
+                for c in 0..width / K {
+                    self.low.write(n, 9, |i| block(&values, width / K, c, i))?
+                }
+            } else {
+                if width != 384 {
+                    return Err("cover final tile".into());
+                }
+                let mut pad = vec![BIAS; n * K];
+                for (dst, src) in pad
+                    .as_chunks_mut::<K>()
+                    .0
+                    .iter_mut()
+                    .zip(values.chunks_exact(width))
+                {
+                    dst[..width].copy_from_slice(src)
+                }
+                self.low.write(n, 9, |i| block(&pad, 1, 0, i))?
+            }
+        }
+        clock.step("head_gaps", 0);
+        eprintln!(
+            "head cover representatives {n} targets {} head products restricted {supplied}",
+            cover::R - n
+        );
+        Ok((n, if supplied { n } else { cover::R }))
+    }
 }

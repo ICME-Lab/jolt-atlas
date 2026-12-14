@@ -1,0 +1,63 @@
+54
+trace matrices 150 raw 21162368 terms 26426605568 sliced 62649008128 audit false
+retained tables 84 low 6193152 extra 8377 dense 0 payload 12419812 allocated 12435184 check true
+digit Fold shape 6 basis 3 terms 41 bound 19584 coefficients 2097152
+GPU weight Fold calls 1 stock comparison false
+GPU digit Fold calls 1 stock comparison false
+consumed 48 aligned partials, 43008 extension elements, stock comparison false
+commitment 256 reduction 11840 opening 75039 core 87135 bridges 18824780 proof bytes 18911915
+hints, bits, reduction and opening matched the reference
+1024
+trace matrices 150 raw 353537024 terms 452216225792 sliced 1089116045312 audit false
+retained tables 84 low 117440512 extra 145960 dense 0 payload 235464864 allocated 235658208 check true
+digit Fold shape 7 basis 3 terms 41 bound 161568 coefficients 4194304
+GPU weight Fold calls 1 stock comparison false
+GPU digit Fold calls 1 stock comparison false
+consumed 234 aligned partials, 87552 extension elements, stock comparison false
+commitment 256 reduction 121952 opening 75193 core 197401 bridges 356882372 proof bytes 357079773
+hints, bits, reduction and opening matched the reference
+cover
+trace matrices 150 raw 457613184 terms 558790213632 sliced 1386426925056 audit false
+retained tables 84 low 117440512 extra 146812 dense 0 payload 235468272 allocated 235674464 check true
+digit Fold shape 7 basis 3 terms 41 bound 200736 coefficients 4194304
+GPU weight Fold calls 1 stock comparison false
+GPU digit Fold calls 1 stock comparison false
+consumed 282 aligned partials, 99840 extension elements, stock comparison false
+commitment 256 reduction 122720 opening 75259 core 198235 bridges 356592414 proof bytes 356790649
+hints, bits, reduction and opening matched the reference
+nextstop
+next logits ed4818da2ccafa1446dafe45a8c2114eb172a94e02ec95184a90e80f270604ef
+trace matrices 150 raw 352473472 terms 451127148544 sliced 1086937890816 audit true
+retained tables 84 low 117440512 extra 145960 dense 0 payload 235464864 allocated 235658208 check true
+digit Fold shape 7 basis 3 terms 41 bound 153408 coefficients 4194304
+GPU weight Fold calls 1 stock comparison false
+GPU digit Fold calls 1 stock comparison true
+consumed 224 aligned partials, 84992 extension elements, stock comparison false
+commitment 256 reduction 121792 opening 75407 core 197455 bridges 356882344 proof bytes 357079799
+live 3084186624 padding 69929984
+a9b843bc4c045b2a020bce16bbcce8d3001a133475968e9a924dac8a0fd2d356
+all bytes matched the independent witness
+nextwiki00
+next logits 39da2c0a4ad7173feacfbcb482300875791a2a082e4914103a68ccfe723ba5fe
+trace matrices 150 raw 352473472 terms 451127148544 sliced 1091232858112 audit true
+retained tables 84 low 117440512 extra 158901 dense 0 payload 235516628 allocated 235670832 check true
+digit Fold shape 7 basis 3 terms 41 bound 153408 coefficients 4194304
+GPU weight Fold calls 1 stock comparison false
+GPU digit Fold calls 1 stock comparison true
+consumed 224 aligned partials, 84992 extension elements, stock comparison false
+commitment 256 reduction 121792 opening 75341 core 197389 bridges 357039208 proof bytes 357236597
+live 3084186624 padding 69929984
+63b633349bbb3b71c6624b10a90b98f95ca63944d8877f347200d53592f9601e
+all bytes matched the independent witness
+nextprefix
+next logits 90663fdf6f07ba23f0894e8890d8a93b50c5b4bc2fa307ae57d25fcc7b11a225
+trace matrices 150 raw 352473472 terms 451127148544 sliced 1095527825408 audit true
+retained tables 84 low 117440512 extra 146812 dense 0 payload 235468272 allocated 235674464 check true
+digit Fold shape 7 basis 3 terms 41 bound 153408 coefficients 4194304
+GPU weight Fold calls 1 stock comparison false
+GPU digit Fold calls 1 stock comparison true
+consumed 224 aligned partials, 84992 extension elements, stock comparison false
+commitment 256 reduction 121792 opening 75152 core 197200 bridges 356590416 proof bytes 356787616
+live 3084186624 padding 69929984
+d32908df1e2ad5b476d0432ffd9e58f8a1783d2d420a3dd25e1909ae46fa6c9b
+all bytes matched the independent witness

@@ -1,0 +1,90 @@
+norm_buckets 2926 1268 1322 3668 23819 83899 30941 4038 54 1
+model 550274 sha256 b1e7d89c2595e2951f4259117b3a782b5febba45ad7b5d3082e7946bebfa8933
+registered 256 pin 8d44af5d71b1af21261f1fa7d82dcb9bf52dc23ad03231de43996ad71c0fc226
+pcert
+head cover representatives 693 targets 308 head products restricted false
+trace matrices 150 raw 504409472 terms 606709612544 sliced 1515853709312 audit true
+shared inputs 114 edges 525 check true
+GPU weight Fold calls 1 stock comparison true
+GPU digit Fold calls 1 stock comparison true
+consumed 282 aligned partials, 99840 extension elements, stock comparison true
+commitment 256 reduction 122720 opening 75259 core 198235 bridges 356592414 proof bytes 356790649
+head row norms 310 959.0 1414
+checked original body, 114 gate slabs, model, all hints, candidate products, class radii and padding
+representatives 693 saved 308 later 85 largest 5
+head scores 105291648 covered original 152087936 largest gap 67222509 padding bytes 11193984
+assignment sha256 7690ae5c28af06d6fb6d37f72379fc1216677be53da28938041262a82a131b3a
+packed input sha256 d6f1de16b03d394a35b8bb6a786312f83f9c7f3759f51eec2d2e94115f62e5d2
+pmax
+head cover representatives 693 targets 308 head products restricted true
+trace matrices 150 raw 457613184 terms 558790213632 sliced 1386426925056 audit true
+shared inputs 114 edges 525 check false
+GPU weight Fold calls 1 stock comparison false
+GPU digit Fold calls 1 stock comparison false
+consumed 282 aligned partials, 99840 extension elements, stock comparison false
+commitment 256 reduction 122720 opening 75259 core 198235 bridges 356592414 proof bytes 356790649
+head row norms 310 959.0 1414
+checked original body, 114 gate slabs, model, all hints, candidate products, class radii and padding
+representatives 693 saved 308 later 85 largest 5
+head scores 105291648 covered original 152087936 largest gap 67222509 padding bytes 11193984
+assignment sha256 7690ae5c28af06d6fb6d37f72379fc1216677be53da28938041262a82a131b3a
+packed input sha256 d6f1de16b03d394a35b8bb6a786312f83f9c7f3759f51eec2d2e94115f62e5d2
+powned
+head cover representatives 693 targets 308 head products restricted true
+trace matrices 150 raw 457613184 terms 558790213632 sliced 1386426925056 audit true
+shared inputs 114 edges 525 check false
+GPU weight Fold calls 1 stock comparison false
+GPU digit Fold calls 1 stock comparison false
+consumed 282 aligned partials, 99840 extension elements, stock comparison false
+commitment 256 reduction 122720 opening 75259 core 198235 bridges 356592414 proof bytes 356790649
+head row norms 310 959.0 1414
+checked original body, 114 gate slabs, model, all hints, candidate products, class radii and padding
+representatives 693 saved 308 later 85 largest 5
+head scores 105291648 covered original 152087936 largest gap 67222509 padding bytes 11193984
+assignment sha256 7690ae5c28af06d6fb6d37f72379fc1216677be53da28938041262a82a131b3a
+packed input sha256 d6f1de16b03d394a35b8bb6a786312f83f9c7f3759f51eec2d2e94115f62e5d2
+matching labels 1001 tile hashes 149 peak bytes 40040 sha256 4550da8703812fb385dfd799622cef5787077a881314481a5fe534fcd341aae9
+verified 1001 greedy tokens after 24 prompt tokens using a certified head cover
+accepted 1001 greedy prediction(s), 28 layers, 151936 candidates each, 282 evaluations in two Akita groups
+verified 1001 greedy tokens after 24 prompt tokens using a certified head cover
+accepted 1001 greedy prediction(s), 28 layers, 151936 candidates each, 282 evaluations in two Akita groups rejected both column swaps and both inconsistent points
+rejected original prefix policy Error: "wrong model registration"
+rejected first stop policy Error: "wrong model registration"
+rejected invalid representative Error: "cover assignment must point to a root"
+rejected two-cycle Error: "cover assignment must point to a root"
+rejected chain Error: "cover assignment must point to a root"
+rejected all representatives Error: "cover capacity"
+rejected different root Error: "terminal identity"
+rejected valid but different partition Error: "terminal identity"
+rejected early stop Error: "wrong fixed prefix or early stop"
+rejected prompt boundary Error: "wrong fixed prefix or early stop"
+rejected missing last exception Error: "winner not among input tokens"
+rejected prompt token Error: "terminal identity"
+rejected interior label Error: "known vocabulary candidate wins"
+rejected weight pin Error: "wrong model registration"
+rejected group schedule Error: "wrong model registration"
+rejected norm group Error: "wrong model registration"
+rejected last norm group Error: "wrong model registration"
+rejected normalization Error: "wrong model registration"
+rejected input row Error: "terminal identity"
+rejected last bridge Error: "terminal identity"
+rejected digit root Error: "terminal identity"
+rejected embedding claim Error: "terminal identity"
+rejected gate plane Error: "terminal identity"
+rejected terminal value Error: "terminal identity"
+rejected Akita opening Error: InvalidProof
+completed cover mutations
+rejected wrong last label fresh commitment 1 Error: "known vocabulary candidate wins"
+rejected unrooted assignment fresh commitment 1 Error: "cover assignment must point to a root"
+rejected last unknown gap fresh commitment 1 Error: "terminal identity"
+rejected exception gap fresh commitment 1 Error: "terminal identity"
+rejected untrusted decode underestimates fresh commitment 0 Error: "head cover bound or gap width"
+rejected no feasible cover fresh commitment 0 Error: "no strict cover"
+test response::aligned::sparse::tests::mixed_digit_signs ... ok
+test response::aligned::sparse::tests::shape_guard ... ok
+test response::attention::tests::large_and_tied ... ok
+test response::cover::tests::tied_candidates_and_budgets ... ok
+test response::low::tests::late_sum ... ok
+test response::low::tests::suffix_order ... ok
+test response::mlp::gates::tests::centered_degrees ... ok
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out;

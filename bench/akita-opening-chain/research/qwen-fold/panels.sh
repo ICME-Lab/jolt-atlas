@@ -43,3 +43,33 @@ for t in 54 216 1024 prefix; do
         python3 "$here/test-prefix.py" "$exe" "$PWD"
     fi
 done
+# Reuse the already regenerated prefix bridges. No weight or auxiliary
+# maxima file is needed in the covered verifier's directory.
+if [[ -f "$root/pprefix/hints" ]]; then
+    cd "$here/../../results/qwen3-fold"
+    shasum -a 256 -c cover.sha256
+    tar -xf cover.tar.xz -C "$root"
+    cd "$root/pcert"
+    for f in request registered; do cmp "$f" "../pprefix/$f"; done
+    python3 - <<'PY'
+from pathlib import Path
+p = Path("../pprefix/hints")
+owner = Path("../cover-assignment.bin").read_bytes()
+assert len(owner) == 2002
+n = p.stat().st_size - 4004
+assert n > 0
+with p.open("rb") as src, open("hints", "wb") as dst:
+    while n:
+        data = src.read(min(n, 1 << 20))
+        assert data
+        dst.write(data)
+        n -= len(data)
+    dst.write(owner)
+PY
+    shasum -a 256 -c ../cover.sha256
+    export AKITA_PANELS=cover
+    AKITA_CHECK_ORDER=1 "$exe" verify six request
+    if [[ ${AKITA_MUTATE:-0} == 1 ]]; then
+        python3 "$here/test-cover.py" "$exe" "$PWD"
+    fi
+fi

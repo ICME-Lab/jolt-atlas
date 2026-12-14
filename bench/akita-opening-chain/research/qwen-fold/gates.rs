@@ -62,8 +62,13 @@ pub(super) fn message<const L: usize, const C: usize>(
     {
         let j = point.len();
         let small = j == 0 && g.mode != Mode::Field;
-        let mut msg = grid(g, w, raw, reader, j, small)?;
-        if g.mode == Mode::Check && small && msg != grid(g, w, raw, reader, j, false)? {
+        let (use_grid, compare) = super::super::rational::mode(true)?;
+        let fractional = use_grid && j == 2 && reader.depth > 2;
+        let mut msg = grid(g, w, raw, reader, j, small, fractional)?;
+        if fractional && compare && msg != grid(g, w, raw, reader, j, false, false)? {
+            return Err("H rational interpolation disagreement".into());
+        }
+        if g.mode == Mode::Check && small && msg != grid(g, w, raw, reader, j, false, false)? {
             return Err("centered and field gate samples disagree".into());
         }
         if j < 2 {
@@ -86,6 +91,7 @@ fn grid<const L: usize, const C: usize>(
     reader: &Reader,
     j: usize,
     small: bool,
+    fractional: bool,
 ) -> Result<[E; 9]> {
     extern "C" {
         fn gate_grid(
@@ -166,6 +172,8 @@ fn grid<const L: usize, const C: usize>(
         "\n",
         include_str!("range.metal"),
         "\n",
+        include_str!("rational.metal"),
+        "\n",
         include_str!("gate.metal")
     );
     // All slices are owned by this synchronous call. The three packed
@@ -185,7 +193,7 @@ fn grid<const L: usize, const C: usize>(
             j as u32,
             reader.depth as u32,
             g.rows as u32,
-            u32::from(small),
+            if fractional { 2 } else { u32::from(small) },
         )
     };
     if rc != 0 || out.iter().flatten().any(|&x| x >= u64::MAX - 58) {
@@ -196,7 +204,9 @@ fn grid<const L: usize, const C: usize>(
             .iter()
             .fold(E::zero(), |a, &[x, y]| a + E::new(F::from_u64(x), F::from_u64(y)))
     });
-    Ok(if small {
+    Ok(if fractional {
+        super::super::rational::interpolate(&sums, false)
+    } else if small {
         recover(&sums)
     } else {
         std::array::from_fn(|i| sums[i])

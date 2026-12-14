@@ -177,6 +177,23 @@ pub(super) fn numeric(s: &[E], column: &[E]) -> [E; 3] {
 
 #[cfg(feature = "metal")]
 pub(super) fn range(d: &DigitFold<'_>, z: &Table, reader: &Reader, j: usize, grouped: bool) -> Result<[E; 9]> {
+    let (enabled, check) = super::rational::mode(false)?;
+    let active = enabled && j == 2 && reader.depth > 2;
+    let actual = range_impl(d, z, reader, j, grouped, active)?;
+    if active && check && actual[..8] != range_impl(d, z, reader, j, grouped, false)?[..8] {
+        return Err("D rational interpolation disagreement".into());
+    }
+    Ok(actual)
+}
+#[cfg(feature = "metal")]
+fn range_impl(
+    d: &DigitFold<'_>,
+    z: &Table,
+    reader: &Reader,
+    j: usize,
+    grouped: bool,
+    rational: bool,
+) -> Result<[E; 9]> {
     extern "C" {
         fn digit_grid(
             code: *const u8,
@@ -212,6 +229,8 @@ pub(super) fn range(d: &DigitFold<'_>, z: &Table, reader: &Reader, j: usize, gro
         "\n",
         include_str!("range.metal"),
         "\n",
+        include_str!("rational.metal"),
+        "\n",
         include_str!("moments.metal")
     );
     // Rust owns the aligned packed input and the canonical coordinates
@@ -228,13 +247,22 @@ pub(super) fn range(d: &DigitFold<'_>, z: &Table, reader: &Reader, j: usize, gro
             out.as_mut_ptr().cast(),
             j as u32,
             reader.depth as u32,
-            u32::from(grouped && j == 2 && reader.depth > 2),
+            if rational {
+                2
+            } else {
+                u32::from(grouped && j == 2 && reader.depth > 2)
+            },
         )
     };
     if rc != 0 || out.iter().flatten().any(|&x| x >= u64::MAX - 58) {
         return Err("Metal digit grid".into());
     }
-    Ok(out.map(|[a, b]| E::new(F::from_u64(a), F::from_u64(b))))
+    let m = out.map(|[a, b]| E::new(F::from_u64(a), F::from_u64(b)));
+    Ok(if rational {
+        super::rational::interpolate(&m, z.tau[j] == E::zero())
+    } else {
+        m
+    })
 }
 
 #[cfg(test)]

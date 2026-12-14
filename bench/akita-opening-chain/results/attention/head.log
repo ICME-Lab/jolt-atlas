@@ -1,0 +1,41 @@
+verified p1024-0-0 91335 0.43 294520640 0.01 8963200
+verified p1024-0-15 91476 0.42 295831232 0.01 8258624
+verified p1024-13-0 91628 0.42 295372672 0.01 8422656
+verified p1024-13-15 91415 0.43 295831232 0.01 7390400
+verified p1024-27-0 91312 0.42 297191296 0.01 8307840
+verified p1024-27-15 91596 0.41 293947136 0.01 8553792
+verified pmax-0-0 91477 0.42 296159040 0.01 7210176
+verified pmax-0-15 91377 0.42 295913216 0.01 8324224
+verified pmax-13-0 91543 0.42 293701440 0.01 8438976
+verified pmax-13-15 91277 0.43 295864128 0.01 7357568
+verified pmax-27-0 91289 0.42 295716672 0.01 8766656
+verified pmax-27-15 91391 0.41 294979456 0.01 8373376
+verified wiki00-0-0 91329 0.41 295470848 0.01 8783040
+verified wiki00-0-15 91366 0.42 294995776 0.01 8324160
+verified wiki00-13-0 91188 0.43 298125440 0.01 8340672
+verified wiki00-13-15 91287 0.42 295044928 0.01 8799552
+verified wiki00-27-0 91445 0.41 295372544 0.01 8488128
+verified wiki00-27-15 91284 0.42 295552704 0.01 8471744
+changed input 1 rejected verify Error: "fraction tree terminal"
+changed input 576 rejected verify Error: "fraction tree terminal"
+changed input 524352 rejected verify Error: "fraction tree terminal"
+changed input 1048640 rejected verify Error: "fraction tree terminal"
+changed packet 3091 rejected verify Error: "peak or denominator"
+changed packet 6310 rejected verify Error: "fraction tree terminal"
+changed packet 6570 rejected verify Error: "fraction tree terminal"
+changed packet 6710 rejected verify Error: "fraction tree terminal"
+changed packet 13370 rejected verify Error: "fraction tree terminal"
+changed packet 55653 rejected verify Error: InvalidProof
+rejected verify Error: Error { kind: UnexpectedEof, message: "failed to fill whole buffer" }
+rejected verify Error: "trailing proof"
+changed joint.akita -1 rejected verify Error: "catalog pin"
+rejected prove maximum Error: "chosen 16-bit interval is too small"
+rejected prove quotient Error: "terminal attention equation"
+rejected prove denominator Error: "terminal attention equation"
+rejected prove slack Error: "terminal attention equation"
+rejected prove underflow Error: "nonzero logarithmic sum"
+rejected prove output Error: "terminal attention equation"
+rejected prove count Error: "nonzero logarithmic sum"
+rejected prove hist Error: "nonzero logarithmic sum"
+rejected prove evaluation Error: "terminal attention equation"
+restored public verification and all negative checks passed

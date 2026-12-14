@@ -1,0 +1,14 @@
+accepted prefix
+rejected prefix as a full continuation Error: "wrong model registration"
+rejected prefix boundary Error: "expected exactly 1024 prompt tokens and one prediction"
+rejected prefix output Error: "terminal identity"
+accepted stop
+rejected stop as a full continuation Error: "wrong model registration"
+rejected stop boundary Error: "expected exactly 1024 prompt tokens and one prediction"
+rejected stop output Error: "terminal identity"
+rejected swapped request Error: "terminal identity"
+rejected swapped hints Error: "terminal identity"
+rejected swapped bits Error: "terminal identity"
+rejected swapped reduction Error: "terminal identity"
+rejected swapped opening Error: InvalidProof
+accepted restored stop

@@ -1,0 +1,84 @@
+{
+  "example": {
+    "ids": "ee7a8b689d04ceece3df02cd4bb3690b8c4bc97cc53feb86cf72da26d47b3ca8",
+    "last": 199,
+    "logits": "9594e25fcb83bc715eb6c4195135e348c1af2c59e32c7eaee7bff576d94ad431",
+    "max_abs": 61621040,
+    "plain_last": 416,
+    "plain_mismatches": 4,
+    "prompt": 61,
+    "reply": 4,
+    "request": "ce700974a03d43586d66ca742f9bbc8ad45c936d03dfdb8614dd559a2780aa13",
+    "routes": {
+      "1": [
+        16,
+        9,
+        21,
+        18
+      ],
+      "3": [
+        12,
+        17,
+        19,
+        16
+      ],
+      "5": [
+        14,
+        22,
+        11,
+        17
+      ],
+      "7": [
+        12,
+        17,
+        19,
+        16
+      ]
+    },
+    "sequential": 4,
+    "ties": 0
+  },
+  "kl": "b8fb55ed7c70c4cdc7bac01e804dd0dc79349022ba7972957c7e50a29dc974a2",
+  "numpy": "2.5.5",
+  "policy": "8d9ae1dda2e503550cafade93c54c1b8ecc8eb4b6dab3b843c72a478bb892d2f",
+  "roomy": {
+    "ids": "4017d4784b3e95dde2678df7b9589c2dbabcd9ee2afba175f4c98c4618d490f1",
+    "last": 284,
+    "logits": "14138facc71ae75ab47977c2a39e48375be05861bc8cd53fdb4e54d3ddc64fc0",
+    "max_abs": 73165939,
+    "plain_last": 271,
+    "plain_mismatches": 49,
+    "prompt": 16,
+    "reply": 49,
+    "request": "55655047a089095c99fac8cd13c30481c011c13c1816f27874705098220fbbe5",
+    "routes": {
+      "1": [
+        16,
+        11,
+        13,
+        24
+      ],
+      "3": [
+        17,
+        15,
+        17,
+        15
+      ],
+      "5": [
+        19,
+        15,
+        20,
+        10
+      ],
+      "7": [
+        12,
+        23,
+        14,
+        15
+      ]
+    },
+    "sequential": 49,
+    "ties": 0
+  },
+  "torch": "2.13.0"
+}

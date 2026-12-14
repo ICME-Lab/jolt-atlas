@@ -79,9 +79,9 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 
 - [x] [1,001個の連続予測](../research/intents/I127-long-reply.md)を全語彙で検証する。固定長の主張と終了を含む主張を分けて拘束し、実際の表、計算量とメモリを照合する。
 
-- [ ] [桁とゲートで係数を共有する集計](../research/intents/I128-shared-bins.md)を、並列化と分割に分けて比較し、元の証明と全バイト照合する。
+- [x] [桁とゲートで係数を共有する集計](../research/intents/I128-shared-bins.md)を、並列化と分割に分けて比較し、元の証明と全バイト照合する。
 
-- [ ] [推論から3ビットの証人を直接作る経路](../research/intents/I129-trace.md)で公開トークンから独立検証までを測り、元の全ての桁と証明に照合する。
+- [x] [推論から3ビットの証人を直接作る経路](../research/intents/I129-trace.md)で公開トークンから独立検証までを測り、元の全ての桁と証明に照合する。
 
 - [x] [共通の末尾6座標の誤差](../research/intents/I130-suffix.md)を場合分けして評価し、固定した表に対する1回の上界と、非対話化を含む全体の保証を区別する。
 
@@ -89,7 +89,31 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 
 - [x] [語彙の検査の代表と座標変換](../research/intents/I132-head-metric.md)を同じ整数の上界で比較し、実際に省ける桁と追加の登録を区別する。
 
-- [ ] [同点処理を含む語彙の上界を直接検証する方式](../research/intents/I133-certified-head.md)を登録から独立検証まで試す。割当と上界を信用しない。既存方式も残す。
+- [x] [同点処理を含む語彙の上界を直接検証する方式](../research/intents/I133-certified-head.md)を登録から独立検証まで試す。割当と上界を信用しない。既存方式も残す。
+
+- [x] [生成時の最大値を使う場合](../research/intents/I134-decode-max.md)の生成への負担、証明で省ける積と、記録を渡さない独立検証を調べる。
+
+- [x] [3ビットの内部コミット](../research/intents/I135-inner.md)を標準の処理と照合し、変換準備を含む時間とピークを測る。
+
+- [x] [極値の早期確定](../research/intents/I136-extrema.md)と上流の厳密な範囲判定を比較し、2つの端が存在しない例も試す。
+
+- [x] [3ラウンド目の分数による表引き](../research/intents/I137-rational.md)と従来の加算・乗算で得る全ての標本を照合し、実際に減る処理とメモリを比較する。
+
+- [x] [1,024個から次の1個の判定と重みの再使用](../research/intents/I138-independent.md)を、終了トークン以外、順序を替えた依頼と他の開示の混入について検査する。
+
+- [x] [途中で値を合流・確定させる24回の和の検査](../research/intents/I139-transcript.md)を、適応的なメッセージと最後の開示の条件から評価する。
+
+- [x] [共有する行の乱数を含めた初段](../research/intents/I140-entry.md)で、入力の誤りとそれ以外の誤りを場合分けし、数値上界の仮定を減らす。
+
+- [x] [Attention と正規化の出力の短い保持形式](../research/intents/I141-hold.md)を、乱数決定後の元の縮約と照合し、再計算・速度・必要なメモリを比較する。
+
+- [x] For [I142](../research/intents/I142-roomy.md), keep the official model operations, group the routed and shared down products before the only rounding, bind the hidden head gaps and all weights through two Akita groups, and verify the public 49- and four-token replies without matrix access. Test changed products, requests, weights and proof data.
+
+- [x] [公開値の内訳と可逆な転送](../research/intents/I143-traffic.md)で、入力の種類による差と復元後の証明の一致を確かめる。
+
+- [x] [Attention の商と余り](../research/intents/I144-quotient.md)を元の推論と照合し、検証の積数と追加の証人の規模を比較する。
+
+- [x] [1ヘッドの出力評価](../research/intents/I145-head-check.md)の証明と独立検証で、実際の1,024位置と不正な証人、転送量と作業量を調べる。
 
 ### Testing Strategy
 

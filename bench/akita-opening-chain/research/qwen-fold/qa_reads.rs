@@ -295,6 +295,7 @@ impl Term {
 #[derive(Default)]
 struct Form {
     lin: Vec<Term>,
+    norm: Option<usize>,
     square: Vec<E>,
     rot: E,
     folded: Vec<E>,
@@ -306,6 +307,7 @@ struct Packed {
 
 pub(super) struct Book {
     pub(super) goal: E,
+    scale_time: [Vec<E>; 2],
     forms: Vec<Form>,
     trig: Vec<E>,
     packed: Vec<Packed>,
@@ -317,6 +319,7 @@ impl Book {
     pub(super) fn new(t: usize) -> Self {
         Self {
             goal: E::zero(),
+            scale_time: Default::default(),
             forms: (0..U + t / 16).map(|_| Form::default()).collect(),
             trig: vec![],
             packed: vec![],
@@ -381,11 +384,20 @@ impl Book {
                 }
                 120..144 => {
                     let h = j - 120;
-                    let sig = a
-                        .iter()
-                        .zip(&l.sigma[h * t..])
-                        .map(|(&u, &v)| u * el(v))
-                        .collect::<Vec<_>>();
+                    if d.norm {
+                        if h == 0 || h == 8 {
+                            self.scale_time[usize::from(h >= 8)] = a.clone();
+                        }
+                        self.forms[h].norm = Some(self.forms[h].lin.len());
+                    }
+                    let sig = if d.norm && l.sigma.is_empty() {
+                        vec![E::zero(); t]
+                    } else {
+                        a.iter()
+                            .zip(&l.sigma[h * t..])
+                            .map(|(&u, &v)| u * el(v))
+                            .collect::<Vec<_>>()
+                    };
                     let gain = c
                         .iter()
                         .zip(&l.gain[usize::from(h >= 16) * D..])
@@ -562,8 +574,9 @@ impl Book {
             fold(&mut self.head_mix, p);
         }
     }
-    fn close(&self, l: &Layer, time: &[E], col: &[E], val: &mut [E], prover: bool) -> E {
+    fn close(&self, l: &Layer, time: &[E], col: &[E], val: &mut [E], prover: bool, row: Option<&mut RowCheck>) -> E {
         let mut check = E::zero();
+        let mut scaled = [E::zero(); 24];
         for (j, (f, v)) in self.forms.iter().zip(val).enumerate() {
             let corr = if j >= U {
                 E::zero()
@@ -576,7 +589,16 @@ impl Book {
                 *v = f.folded[0] - corr;
             }
             let x = *v + corr;
-            let mut a = f.lin.iter().fold(E::zero(), |s, b| s + b.at(0, 0));
+            // F0853. The coefficient times the authenticated X read
+            // multiplies the unknown scale read in the row proof.
+            let mut a = E::zero();
+            for (i, b) in f.lin.iter().enumerate() {
+                if f.norm == Some(i) {
+                    scaled[j] = x * b.col[0];
+                } else {
+                    a += b.at(0, 0);
+                }
+            }
             if j >= U {
                 for u in &self.packed {
                     a += u.weight[j - U] * u.base.at(0, 0)
@@ -590,11 +612,22 @@ impl Book {
             }
             check += a * x;
         }
+        if let Some(row) = row {
+            row.scales.push(ScaleRead {
+                col: scaled,
+                time: std::array::from_fn(|k| time.iter().zip(&self.scale_time[k]).map(|(&x, &a)| x * a).collect()),
+            });
+        }
         check
     }
 }
 
-pub(super) fn finish(ch: &mut impl ProofChannel, q: &Context, mut books: Vec<Book>) -> Result<(Vec<E>, Vec<E>)> {
+pub(super) fn finish(
+    ch: &mut impl ProofChannel,
+    q: &Context,
+    mut books: Vec<Book>,
+    mut row: Option<&mut RowCheck>,
+) -> Result<(Vec<E>, Vec<E>)> {
     let t = q.d.t;
     let prover = q.private.is_some();
     let project = Instant::now();
@@ -685,12 +718,14 @@ pub(super) fn finish(ch: &mut impl ProofChannel, q: &Context, mut books: Vec<Boo
         eprintln!("qa planes {} revisit {}", project_ns, revisit.elapsed().as_nanos());
     }
     let mut val = vec![E::zero(); width * BODY];
-    let close = |v: &mut [E]| {
+    let mut close = |v: &mut [E]| {
         books
             .iter()
             .zip(&q.layers)
             .zip(v.chunks_exact_mut(width))
-            .fold(E::zero(), |s, ((b, l), w)| s + b.close(l, &time, &col, w, prover))
+            .fold(E::zero(), |s, ((b, l), w)| {
+                s + b.close(l, &time, &col, w, prover, row.as_deref_mut())
+            })
     };
     if prover {
         claim -= close(&mut val)
@@ -699,7 +734,9 @@ pub(super) fn finish(ch: &mut impl ProofChannel, q: &Context, mut books: Vec<Boo
     if !prover {
         claim -= close(&mut val)
     }
-    if claim != E::zero() {
+    if let Some(row) = row {
+        row.target = claim;
+    } else if claim != E::zero() {
         return Err("qa terminal equation".into());
     }
     let high = ext_challenges::<E, _>(ch, site(9001, 1), 2)?;

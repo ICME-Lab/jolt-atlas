@@ -2,7 +2,7 @@
 
 [The model contract](../../../../research/intents/I0001-goal.md) fixes deterministic integer inference. This experiment is for the Q10 panel procedure. It uses Akita for the model, digits, residual states and a new group covering the 448 attention heads together. It preserves the Q10 request and the greedy result, including the first stop or the chosen prefix rule. Equivalence to floating-point inference or to the different FlashProve reference model is not implied.
 
-For the latest packet, follow the build and extraction steps below, then go directly to [the grouped trees](#check-the-grouped-trees). Only the interval archive and the grouped delta are needed. The [projected key fold](#repeat-the-projected-key-fold) changes the prover while preserving this packet. [Channel grouping](#measure-channel-grouping-on-verified-packets) is a separate lossless transport experiment.
+For the packet with no public Q/K normalization labels, follow the build and extraction steps below, then go directly to [committed normalization rows](#check-committed-normalization-rows). Use the interval archive and the rows overlay. [The grouped trees](#check-the-grouped-trees) provide the earlier control. [Channel grouping](#measure-channel-grouping-on-verified-packets) is a separate lossless transport experiment.
 
 ## Verify public examples without model matrices
 
@@ -360,3 +360,41 @@ python3 "$here/leaves.py" "$work/after" "$work/after-data"
 [The leaf totals](../../results/product-leaves/leaves.csv) count one tree per logged bottom reduction, including the two virtual interval distances. Each block of eight consecutive unsigned words contributes nine signed statistics to the suffix reduction. The first two messages use these statistics and the endpoints inherited from the previous layer. A second pass computes the quarter-size extension table from both challenges. [ProductLeaves](../../../../research/Akita/ProductLeaves.lean) gives the identities. The grid and restore clocks are contained in the combined state-tree and attention-range clocks. Internal layers of the product trees and the separate fraction proofs still run. The avoided writes column counts the extension entries of a first fold over all trees. It excludes reads, temporary sums, allocator behavior and physical traffic.
 
 [The paired comparison](../../results/product-leaves/paired.csv) checks all 16 files. The [plain verifier replay](../../results/product-leaves/replay.log) uses the same packet archive as the grouped reference. The [ordinary tests](../../results/product-leaves/tests.log) compare the restored table and transcript to a direct calculation.
+
+## Check committed normalization rows
+
+Start from the [plain build and interval examples](#verify-public-examples-without-model-matrices). The [rows overlay](../../results/norm-rows/delta.tar.xz) applies directly to the interval files. It replaces the 171-polynomial state catalog with the 179-polynomial catalog. The model, registration, model plan and attention plan are identical.
+
+```sh
+mkdir "$work/rows"
+for name in p54 p54-jp p1001 wiki00
+do
+  cp -R "$work/interval/$name" "$work/rows/"
+done
+tar xf "$b/results/norm-rows/delta.tar.xz" -C "$work"
+python3 "$here/changes.py" "$exe" "$work" "$b/results/norm-rows" rows
+python3 "$here/check.py" "$exe" "$work/rows" "$work/rows" rows
+cmp "$work/rows/rejections.csv" "$b/results/norm-rows/rejections.csv"
+```
+
+The [integer certificate](../../../../research/intents/I0165-norm-rows.md) commits eight unsigned words per row as centered coefficients. The state commitment covers all 28 layers and 24 heads per layer before the challenges. Attention checks four further expressions as virtual range leaves. Its reduction returns three claims to the state reduction. These cover the eight words, the remaining part of the four expressions and the scale factors for the raw input reads. The scale terms keep two time vectors per layer because the original leaves straddle the boundary at 128. The state proof absorbs the attention reduction and draws fresh mixing scalars. No new group or new application opening point is needed.
+
+[The rejection data](../../results/norm-rows/rejections.csv) cover all eight new planes, the energy split and both additional tree terminals. [The independent reductions](../../results/norm-rows/relations.log) regenerate challenges and messages with a false projection, exchanged low distances and exchanged root limbs. Run this check in a directory containing the p54 private replay inputs `request`, `model`, `hints`, plus the state and attention catalogs for this height. In the ordinary test executable from the plain build use
+
+```sh
+AKITA_STATE=1 AKITA_QA=rows AKITA_PANELS=54 AKITA_BASIS=shared "$testbin" --ignored row_coupling --nocapture --test-threads 1
+```
+
+To regenerate all eight requests after [the original proof inputs](#generate-and-check-the-comparison) and the grouped control are available, use a new directory. Keep the unmodified QA catalogs and use the same runtime parameters as the control.
+
+```sh
+mkdir -p "$qa/rows/keys" "$work/rows-data"
+cp "$qa/keys"/qa-*.akita "$qa/rows/keys/"
+(cd "$qa/rows/keys" && AKITA_QA=rows AKITA_PANELS=54 "$exe" states six)
+AKITA_HOLD=full python3 "$here/compare.py" "$gpu" "$root" "$qa/rows" "$work/rows-data" rows p54 p54-jp p216 wiki00 p1001 wiki23 p1024 pmax
+python3 "$here/rows.py" "$qa/grouped" "$qa/rows" "$work/rows-data"
+python3 "$here/changes.py" "$exe" "$qa" "$work/rows-data" rows export
+python3 "$here/channels.py" "$work/channels" "$qa/rows" "$work/rows-data" rows
+```
+
+[Sizes](../../results/norm-rows/sizes.csv) include the additional words, range entries, actual serialized proofs, token files and reusable material. The comparison strips the old variable-length labels, checks each histogram total and requires the exact same quotient histogram, keys, high words and attention commitment. [Transport](../../results/norm-rows/transport.csv) is measured on verified packets using [the original reversible codec](#measure-channel-grouping-on-verified-packets). The verifier consumes restored bytes. No hiding property follows from omission of the labels.

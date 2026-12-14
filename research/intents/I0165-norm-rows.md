@@ -33,3 +33,7 @@ Bind the complete attention reduction to the state challenge domain. Draw indepe
 ## Decision test
 
 Measure full requests against the grouped proof including all additional trees and openings, with a verifier that lacks model weights. Test real, padded, exceptional and long cases. Force wrong witnesses under fresh transcripts. Compare using the original token file, the same inference arithmetic and the same digit commitment. The order change retains the state witnesses during attention. Count this memory, transfer and the verifier's extra work. The commitment scheme is still unmasked. Removing the public labels is a communication result and gives no zero-knowledge guarantee.
+
+## Result
+
+[NormRows](../Akita/NormRows.lean) proves the certificate, its integer lifting conditions and the projected reads. [O0029](../observations/O0029-norm-rows.md) records the full requests and the importance of using two different time vectors per layer at the byte-remainder boundary. [The public examples](../../bench/akita-opening-chain/research/causal/README.md#check-committed-normalization-rows) include an independent verifier and the replacement state catalogs. The raw label stream is absent and the attention commitment itself is unchanged.

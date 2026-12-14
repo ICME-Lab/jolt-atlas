@@ -28,7 +28,13 @@ pub(super) fn plans(attention: bool) -> Result<()> {
                 qa::TAG,
             )
         } else {
-            ((height * K).ilog2() as usize, GROUP, "state", TAG)
+            let rows = std::env::var("AKITA_QA").as_deref() == Ok("rows");
+            (
+                (height * K).ilog2() as usize,
+                GROUP + if rows { ROW_WORDS } else { 0 },
+                "state",
+                if rows { ROW_TAG } else { TAG },
+            )
         };
         let request = GroupedGenerationRequest::new(PolynomialGroupLayout::new(n, width), vec![]);
         let key = request.key();
@@ -274,6 +280,7 @@ enum Embedding {
     Linked(InputRead),
 }
 pub(super) struct State {
+    norm_rows: bool,
     bits: usize,
     rows: usize,
     start: usize,
@@ -297,15 +304,24 @@ pub(super) struct State {
     table: Option<qa::Context>,
 }
 
-fn schedule(n: usize) -> Result<AkitaCommitmentScheme<Coef>> {
-    let pin = match n {
-        16 => "0d8a5389b627ec057a377143e3680d641ce32b40eddbc18fc46df5dbc2329f8b",
-        18 => "4d70b06d6577440309a7f0b1e60eb930822daa865f4af2280122ab2583f5d32f",
-        20 => "4fa807c494577d6f92fbc1e018385271699105c9a816a970218b294e98ee7cf9",
-        _ => return Err("unsupported residual height".into()),
+fn schedule(n: usize, rows: bool) -> Result<AkitaCommitmentScheme<Coef>> {
+    let pin = if rows {
+        match n {
+            16 => "937e2e496ffce4dfb3a462724a4adde6679514d17788ed6863971d6c5354acd3",
+            18 => "05049c8150d6ebe90d9a392adad28f75addf679f1b09306091fdc15ced3c3f7f",
+            20 => "be449e3cd939fed617a6d7e49a75df88f6bb759fada94dfd52fbee111eb375ab",
+            _ => return Err("unsupported row height".into()),
+        }
+    } else {
+        match n {
+            16 => "0d8a5389b627ec057a377143e3680d641ce32b40eddbc18fc46df5dbc2329f8b",
+            18 => "4d70b06d6577440309a7f0b1e60eb930822daa865f4af2280122ab2583f5d32f",
+            20 => "4fa807c494577d6f92fbc1e018385271699105c9a816a970218b294e98ee7cf9",
+            _ => return Err("unsupported residual height".into()),
+        }
     };
     let bytes = bounded(Path::new(&format!("state-{n}.akita")), 1 << 18)?;
-    if catalog_pin(TAG, &bytes) != pin {
+    if catalog_pin(if rows { ROW_TAG } else { TAG }, &bytes) != pin {
         return Err("residual catalog pin".into());
     }
     Ok(AkitaCommitmentScheme::<Coef>::new(
@@ -327,11 +343,13 @@ pub(super) fn bind(orig: [u8; 32], s: &Option<State>) -> [u8; 32] {
 
 impl State {
     fn weighted(&self) -> bool {
-        self.linked() || self.table.as_ref().is_some_and(qa::Context::weighted)
+        self.grouped || self.linked() || self.table.as_ref().is_some_and(qa::Context::weighted)
     }
 
     fn tag(&self) -> &'static [u8] {
-        if self.grouped {
+        if self.norm_rows {
+            ROW_TAG
+        } else if self.grouped {
             b"atlas/qwen3-q10/57-norm-product-residual/s16/grouped/v1"
         } else if self.linked() {
             b"atlas/qwen3-q10/57-norm-product-residual/s16/linked/v1"
@@ -382,7 +400,10 @@ impl State {
         capture: Option<Capture>,
     ) -> Result<Option<Self>> {
         let mode = std::env::var("AKITA_QA");
-        let grouped = matches!(mode.as_deref(), Ok("grouped"));
+        let norm_rows = matches!(mode.as_deref(), Ok("rows"));
+        let grouped = norm_rows || matches!(mode.as_deref(), Ok("grouped"));
+        let mut capture = capture;
+        let mut early = None;
         let linked = matches!(mode.as_deref(), Ok("linked")) || (grouped && !columns::certified());
         if linked && columns::certified() {
             return Err("cover needs the public input rows".into());
@@ -391,9 +412,10 @@ impl State {
             Ok("1") => Some(qa::Format::Raw),
             Ok("interval") => Some(qa::Format::Interval),
             Ok("grouped") => Some(qa::Format::Grouped),
+            Ok("rows") => Some(qa::Format::Rows),
             Ok("weighted" | "linked") => Some(qa::Format::Weighted),
             Ok("0") | Err(std::env::VarError::NotPresent) => None,
-            _ => return Err("AKITA_QA expects 0, 1, interval, weighted, linked or grouped".into()),
+            _ => return Err("AKITA_QA expects 0, 1, interval, weighted, linked, grouped or rows".into()),
         };
         match std::env::var("AKITA_STATE").as_deref() {
             Ok("1") => (),
@@ -419,8 +441,8 @@ impl State {
         let start = ids[0] - 1;
         let bits = (height * K).ilog2() as usize;
         let timer = Instant::now();
-        let judge = schedule(bits)?;
-        let setup = judge.setup_prover(bits, GROUP)?;
+        let judge = schedule(bits, norm_rows)?;
+        let setup = judge.setup_prover(bits, GROUP + if norm_rows { ROW_WORDS } else { 0 })?;
         let mp = judge
             .schedules()
             .rows()
@@ -478,8 +500,27 @@ impl State {
             }
             columns::footprint("state_prepare", 0);
             let elapsed = timer.elapsed().as_nanos();
+            // Row data is bound before the model draws. The raw replay
+            // and captured path both construct the same signed planes.
+            if norm_rows {
+                early = Some(qa::Context::begin(
+                    model,
+                    hints,
+                    rows,
+                    height,
+                    dir,
+                    true,
+                    qa::Format::Rows,
+                    capture.take(),
+                )?);
+            }
+            let committing = Instant::now();
             let backend = CpuBackend::new(setup.expanded.clone())?;
-            let polys = layers.iter().flat_map(|s| shared::chunks(&s.words, bits)).collect();
+            let mut polys: Vec<_> = layers.iter().flat_map(|s| shared::chunks(&s.words, bits)).collect();
+            if let Some(q) = &early {
+                let row = q.norm.as_ref().ok_or("missing QK row words")?;
+                polys.extend(shared::chunks(&row.words, bits));
+            }
             columns::footprint("state_inputs", 0);
             let group = backend.commit(
                 judge.schedules(),
@@ -495,7 +536,7 @@ impl State {
             eprintln!(
                 "state prepare {} commit {} side {} reduced {}",
                 elapsed,
-                timer.elapsed().as_nanos() - elapsed,
+                committing.elapsed().as_nanos(),
                 side.len(),
                 hints.len()
             );
@@ -523,9 +564,13 @@ impl State {
             parse(mp, src)?;
             (src.to_vec(), None)
         };
-        let table = format
-            .map(|q| qa::Context::begin(model, hints, rows, height, dir, prove, q, capture))
-            .transpose()?;
+        let table = if early.is_some() {
+            early
+        } else {
+            format
+                .map(|q| qa::Context::begin(model, hints, rows, height, dir, prove, q, capture))
+                .transpose()?
+        };
         let embed = if linked {
             if prove {
                 *hints = hints.split_off(prefix);
@@ -541,6 +586,7 @@ impl State {
             start,
             embed,
             grouped,
+            norm_rows,
             layers,
             hist,
             side,
@@ -701,6 +747,7 @@ fn plus<const M: usize>(a: [E; M], b: [E; M]) -> [E; M] {
 }
 include!("endpoints.inc");
 include!("leaves.inc");
+include!("norm_rows.inc");
 
 struct End {
     claim: E,
@@ -752,12 +799,19 @@ fn product_tree(
             if let Some(words) = leaves {
                 let begin = Instant::now();
                 let grid = LeafGrid::new(words, &x[2..], z);
-                let r = grid.first(last, x[1]).round(ch, stage, 0, true, x[0], Some(last), &mut parent)?;
+                let r = grid
+                    .first(last, x[1])
+                    .round(ch, stage, 0, true, x[0], Some(last), &mut parent)?;
                 let t = grid.second(r).round(ch, stage, 1, true, x[1], None, &mut parent)?;
                 let ready = begin.elapsed().as_nanos();
                 v = restore_pairs(words, r, t, z);
                 if std::env::var_os("AKITA_PHASES").is_some() {
-                    eprintln!("range leaves {} grid {} restore {}", words.len(), ready, begin.elapsed().as_nanos() - ready);
+                    eprintln!(
+                        "range leaves {} grid {} restore {}",
+                        words.len(),
+                        ready,
+                        begin.elapsed().as_nanos() - ready
+                    );
                 }
                 y.extend([r, t]);
             }
@@ -994,7 +1048,15 @@ fn read_at<T: Copy + Into<i64>>(table: &[T], c: &[E], t: &[E]) -> E {
     })
 }
 impl State {
-    fn check(&self, ch: &mut impl ProofChannel, anchor: &[u8]) -> Result<(Vec<E>, Vec<E>)> {
+    fn check(
+        &self,
+        ch: &mut impl ProofChannel,
+        anchor: &[u8],
+        mut pending: Option<RowCheck>,
+    ) -> Result<(Vec<E>, Vec<E>)> {
+        if self.norm_rows != pending.is_some() {
+            return Err("missing or unexpected row claims".into());
+        }
         let start = Instant::now();
         public_bytes(ch, site(0, 0), anchor)?;
         let z = ext_challenge(ch, site(0, 1))?;
@@ -1034,6 +1096,9 @@ impl State {
         }
         let prover = self.private.is_some();
         let mut u = vec![];
+        if let Some(row) = &mut pending {
+            goal += row.start(ch)?;
+        }
         let start_window = Instant::now();
         let mut windows: Vec<_> = if prover && self.grouped {
             forms.par_iter().zip(&self.layers).map(|(a, s)| a.window(s)).collect()
@@ -1053,8 +1118,14 @@ impl State {
             } else {
                 [E::zero(); 3]
             };
-            let n = if k < 10 { 2 } else { 3 };
+            if let Some(row) = &pending {
+                row.add_message(&mut msgs, k, goal);
+            }
+            let n = if k < 10 && pending.is_none() { 2 } else { 3 };
             let p = sc::round(ch, base + 1, k, &mut msgs[..n], &mut goal)?;
+            if let Some(row) = &mut pending {
+                row.step(p);
+            }
             u.push(p);
             if windows.is_empty() {
                 forms
@@ -1097,7 +1168,13 @@ impl State {
                 }
             }
         }
+        if let Some(row) = &pending {
+            row.append(&mut value, &c, &time);
+        }
         exchange_extension_group::<F, E, _>(ch, site(base + 2, 0), &mut value)?;
+        if let Some(row) = &pending {
+            goal -= row.close(&value[GROUP..], &c, &time);
+        }
         match &self.embed {
             Embedding::Public(rows) if value[0] != read_at(rows, &c, &time) => {
                 return Err("residual input not tied to embedding".into());
@@ -1108,7 +1185,7 @@ impl State {
         if !self.head.is_empty() && value[GROUP - 2] + corrections[STAGES - 1][1] != read_at(&self.head, &c, &time) {
             return Err("residual output not tied to cover".into());
         }
-        for ((v, f), corr) in value.chunks_exact(3).zip(&forms).zip(&corrections) {
+        for ((v, f), corr) in value[..GROUP].chunks_exact(3).zip(&forms).zip(&corrections) {
             let x = std::array::from_fn(|i| v[i] + corr[i]);
             goal -= instance(x, &f.c[0], &f.t[0]);
         }
@@ -1123,8 +1200,16 @@ impl State {
         Ok((u, value))
     }
     pub(super) fn prove(&mut self, dir: &Path, anchor: &[u8]) -> Result<usize> {
+        let prior = if self.norm_rows {
+            let q = self.table.take().ok_or("missing shared attention")?;
+            Some(q.prove(dir, anchor, self)?)
+        } else {
+            None
+        };
+        let (earlier, key, pending) = prior.unwrap_or((0, [0; 32], None));
+        let anchor = if self.norm_rows { &key[..] } else { anchor };
         let mut ch = new_prover_channel(self.tag());
-        let (u, values) = self.check(&mut ch, anchor)?;
+        let (u, values) = self.check(&mut ch, anchor, pending)?;
         let time = Instant::now();
         columns::footprint("state_forms", 0);
         let private = self.private.take().ok_or("missing state witness")?;
@@ -1148,18 +1233,27 @@ impl State {
             red.len(),
             proof.len()
         );
-        let mut length = self.side.len() + red.len() + proof.len();
+        let mut length = earlier + self.side.len() + red.len() + proof.len();
         if let Some(qa) = self.table.take() {
             self.layers.clear();
-            length += qa.prove(dir, anchor, self)?;
+            length += qa.prove(dir, anchor, self)?.0;
         }
         Ok(length)
     }
     pub(super) fn verify(&self, dir: &Path, anchor: &[u8]) -> Result<()> {
         let red = bounded(&dir.join("products"), 1 << 22)?;
         let proof = bounded(&dir.join("state-opening"), 1 << 22)?;
+        let (key, pending) = if self.norm_rows {
+            self.table
+                .as_ref()
+                .ok_or("missing shared attention")?
+                .verify(dir, anchor, self)?
+        } else {
+            ([0; 32], None)
+        };
+        let anchor = if self.norm_rows { &key[..] } else { anchor };
         let mut ch = new_verifier_channel(self.tag(), &red);
-        let (u, values) = self.check(&mut ch, anchor)?;
+        let (u, values) = self.check(&mut ch, anchor, pending)?;
         ch.check_eof()?;
         verify_group(
             &self.judge,
@@ -1171,8 +1265,10 @@ impl State {
             &proof,
         )?;
         eprintln!("verified {} normalized states at one point", STAGES);
-        if let Some(qa) = &self.table {
-            qa.verify(dir, anchor, self)?;
+        if !self.norm_rows {
+            if let Some(qa) = &self.table {
+                qa.verify(dir, anchor, self)?;
+            }
         }
         Ok(())
     }
@@ -1377,7 +1473,7 @@ fn input_binding() -> Result<()> {
         s.projected(j, &mut retained)?;
     }
     s.lift(&mut ch, &a[26..36], &mut [])?;
-    let check = |ctx: &State, role: &[u8]| ctx.check(&mut new_prover_channel(ctx.tag()), role);
+    let check = |ctx: &State, role: &[u8]| ctx.check(&mut new_prover_channel(ctx.tag()), role, None);
     check(&s, b"control")?;
     let Embedding::Linked(p) = &s.embed else { unreachable!() };
     assert_eq!(p.tags.len(), 64);

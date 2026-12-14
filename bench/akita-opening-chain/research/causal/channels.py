@@ -15,14 +15,16 @@ from traffic import trial
 codec, root, out = (Path(arg).resolve() for arg in sys.argv[1:4])
 blosc.set_nthreads(4)
 source = Path(__file__).resolve().parents[2] / "results"
-with (source / "grouped/compare.csv").open() as f:
+rows = sys.argv[4:5] == ["rows"]
+with (source / ("norm-rows" if rows else "grouped") / "compare.csv").open() as f:
     packets = {r["case"]: r for r in csv.DictReader(f)}
-names = sys.argv[4:] or list(packets)
+names = sys.argv[4+int(rows):] or list(packets)
 out.mkdir(parents=True, exist_ok=True)
 
 
 def probe(file, op, alt):
-    return subprocess.check_output([codec, str(t), part, file, op, alt], text=True).strip()
+    mode = "rows" if rows and part == "qa" else part
+    return subprocess.check_output([codec, str(t), mode, file, op, alt], text=True).strip()
 
 
 def shuffle(file):

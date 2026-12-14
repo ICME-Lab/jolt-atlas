@@ -1,0 +1,15 @@
+misstated attention projection rejected by residual terminal equation
+permuted low distances rejected by residual terminal equation
+permuted root limbs rejected by residual terminal equation
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 165.39s
+projection rejected by qa terminal equation
+first output rejected by qa terminal equation
+last output rejected by qa terminal equation
+other causal key rejected by qa centered gap
+permuted slacks rejected by qa terminal equation
+quotient count rejected by qa weighted lookup
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 185.63s
+wrong value rejected by residual terminal equation
+selected channel rejected by residual terminal equation
+padded row rejected by residual terminal equation
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 26 filtered out; finished in 115.30s

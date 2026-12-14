@@ -84,6 +84,7 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [I0163](intents/I0163-prefill-witness.md) checks whether the causal prefill itself can supply the exact shared attention witness.
 - [I0164](intents/I0164-product-leaves.md) delays the shift of the 16-bit leaves through two weighted product rounds.
 - [I0165](intents/I0165-norm-rows.md) asks whether committed state rows can replace the public query and key normalization labels.
+- [I0166](intents/I0166-selected-keys.md) joins three uses of a maximizing key in one hidden-address read and checks causal order.
 
 ## Following an idea
 

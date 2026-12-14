@@ -135,7 +135,7 @@ fn restore(src: &mut &[u8], t: usize, width: usize, dst: &mut Vec<u8>) {
     }
 }
 
-fn map_planes(mut src: &[u8], state: bool, t: usize, mut step: impl FnMut(&mut &[u8], &mut Vec<u8>)) -> Vec<u8> {
+fn map_planes(mut src: &[u8], state: bool, rows: bool, t: usize, mut step: impl FnMut(&mut &[u8], &mut Vec<u8>)) -> Vec<u8> {
     let tables = if state {
         1
     } else if t == 1024 {
@@ -148,7 +148,7 @@ fn map_planes(mut src: &[u8], state: bool, t: usize, mut step: impl FnMut(&mut &
         if state {
             out.extend_from_slice(take(&mut src, 8 * t));
         } else {
-            for _ in 0..24 * t {
+            for _ in 0..if rows { 0 } else { 24 * t } {
                 let label = take(&mut src, 3);
                 out.extend_from_slice(label);
                 if label == [255; 3] {
@@ -197,12 +197,13 @@ fn main() {
     let t: usize = args[1].parse().unwrap();
     assert!(matches!(t, 64 | 256 | 1024));
     let state = args[2] == "state";
+    let rows = args[2] == "rows";
     let width = if state { 1024 } else { 128 };
     let bytes = fs::read(&args[3]).unwrap();
     let majority = match args[4].as_str() {
         "restore" => {
             let start = Instant::now();
-            let old = map_planes(&bytes, state, t, |src, dst| restore(src, t, width, dst));
+            let old = map_planes(&bytes, state, rows, t, |src, dst| restore(src, t, width, dst));
             println!("{}", start.elapsed().as_nanos());
             return fs::write(&args[5], old).unwrap();
         }
@@ -218,7 +219,7 @@ fn main() {
     let mut exceptions = 0;
     let mut zeros = 0;
     let start = Instant::now();
-    let out = map_planes(&bytes, state, t, |src, dst| {
+    let out = map_planes(&bytes, state, rows, t, |src, dst| {
         let n = u32::from_le_bytes(take(src, 4).try_into().unwrap()) as usize;
         let raw = take(src, 4 * n)
             .as_chunks::<4>()

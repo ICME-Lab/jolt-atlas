@@ -331,13 +331,14 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
     let silu = take(&mut tables, 2, 513);
     let mut hidden = Vec::with_capacity(n * K);
     // Keep the original private bridges when dumping a standalone trace.
-    let capture = std::env::var("AKITA_QA").as_deref() == Ok("grouped")
+    let norm_rows = std::env::var("AKITA_QA").as_deref() == Ok("rows");
+    let capture = (norm_rows || std::env::var("AKITA_QA").as_deref() == Ok("grouped"))
         && std::env::var("AKITA_STATE").as_deref() == Ok("1")
         && std::env::var("AKITA_ATTN").as_deref() == Ok("metal")
         && std::env::var_os("AKITA_TRACE_DUMP").is_none();
     let mut hints = Vec::with_capacity((2 + (if capture { 4 } else { 12 }) * BODY) * n * K + 4 * r);
     let mut pending = capture
-        .then(|| residual::Capture::grouped(model, n, capacity))
+        .then(|| residual::Capture::grouped(model, n, capacity, norm_rows))
         .transpose()?;
     let mut recorded = 0u128;
     for &id in &ids[..n] {

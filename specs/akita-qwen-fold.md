@@ -139,7 +139,8 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [Quadratic channel window](../research/intents/I0162-energy-window.md) should reproduce the first three messages and the return to individual rows, include the signed bounds and charge the additional products and reads.
 - [x] [Attention during prefill](../research/intents/I0163-prefill-witness.md) should preserve the same gap and slack checks, handle ties and padding, include tracing and peak memory, and match the existing verifier.
 - [x] [Range tree leaves](../research/intents/I0164-product-leaves.md) should handle the common shift, recover both original rounds and restore the same tables, with signed bounds and all costs included.
-- [ ] [Committed norm rows](../research/intents/I0165-norm-rows.md) should prove the four integer comparisons, bind the two reductions in order and charge the altered catalog, packets and witness lifetime.
+- [x] [Committed norm rows](../research/intents/I0165-norm-rows.md) should prove the four integer comparisons, bind the two reductions in order and charge the altered catalog, packets and witness lifetime.
+- [ ] [Winning key addresses](../research/intents/I0166-selected-keys.md) should use the same index for all three reads, prove causal eligibility and charge the additional reductions and state planes.
 
 ### Testing Strategy
 

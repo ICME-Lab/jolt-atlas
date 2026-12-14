@@ -67,12 +67,14 @@ pub(super) enum Format {
     Interval,
     Weighted,
     Grouped,
+    Rows,
 }
 
 struct Data {
     bands: bool,
     weighted: bool,
     grouped: bool,
+    norm: bool,
     trig: Vec<i64>,
     exp: Vec<i64>,
     t: usize,
@@ -131,12 +133,12 @@ impl Layer {
         }
         Ok(())
     }
-    fn write(&self, wire: &mut Vec<u8>) {
-        if self.bounds.is_empty() {
+    fn write(&self, wire: &mut Vec<u8>, norm: bool) {
+        if !norm && self.bounds.is_empty() {
             for s in &self.energy {
                 wire.extend_from_slice(&s.to_le_bytes())
             }
-        } else {
+        } else if !norm {
             interval::encode(self, wire)
         }
         for &p in &self.peak {
@@ -151,9 +153,9 @@ impl Layer {
     }
     fn read(&mut self, src: &mut &[u8], d: &Data) -> Result<()> {
         let t = d.t;
-        if d.bands {
+        if d.bands && !d.norm {
             interval::parse(self, src, t)?
-        } else {
+        } else if !d.norm {
             for _ in 0..24 * t {
                 let s = i64::from_le_bytes(pop(src)?);
                 self.sigma.push(scale(s)?);
@@ -367,8 +369,9 @@ impl Capture {
         let mut bytes = &model[BODY * 9216 + 4096..];
         let d = Data {
             bands,
-            weighted: matches!(format, Format::Weighted | Format::Grouped),
-            grouped: format == Format::Grouped,
+            weighted: matches!(format, Format::Weighted | Format::Grouped | Format::Rows),
+            grouped: matches!(format, Format::Grouped | Format::Rows),
+            norm: format == Format::Rows,
             t,
             rows,
             trig: take(&mut bytes, 1, t * D),
@@ -402,8 +405,8 @@ impl Capture {
     }
 
     #[cfg(feature = "metal")]
-    pub(in crate::response) fn grouped(model: &[u8], rows: usize, t: usize) -> Result<Self> {
-        Self::new(model, rows, t, Format::Grouped)
+    pub(in crate::response) fn grouped(model: &[u8], rows: usize, t: usize, norm: bool) -> Result<Self> {
+        Self::new(model, rows, t, if norm { Format::Rows } else { Format::Grouped })
     }
 
     #[cfg(feature = "metal")]
@@ -454,6 +457,7 @@ impl Capture {
 }
 
 pub(super) struct Context {
+    pub(super) norm: Option<NormRows>,
     d: Data,
     layers: Vec<Layer>,
     hist: Vec<Vec<u32>>,
@@ -471,7 +475,9 @@ impl Context {
         self.d.weighted
     }
     pub(super) fn tag(&self) -> &'static [u8] {
-        if self.d.grouped {
+        if self.d.norm {
+            b"atlas/qwen3-q10/qa-winner/rows/v1"
+        } else if self.d.grouped {
             b"atlas/qwen3-q10/qa-winner/interval/grouped/v1"
         } else if self.d.weighted {
             b"atlas/qwen3-q10/qa-winner/interval/weighted/v1"
@@ -507,13 +513,23 @@ impl Context {
             filled,
         } = match capture {
             None => Capture::new(model, rows, t, format)?,
-            Some(c) if prove && format == Format::Grouped && c.d.t == t && c.d.rows == rows => c,
+            Some(c)
+                if prove
+                    && c.d.grouped
+                    && matches!(format, Format::Grouped | Format::Rows)
+                    && c.d.norm == (format == Format::Rows)
+                    && c.d.t == t
+                    && c.d.rows == rows =>
+            {
+                c
+            }
             _ => return Err("unexpected attention capture".into()),
         };
         if traced && filled != BODY {
             return Err("incomplete attention capture".into());
         }
         let blocks = hist.len();
+        let mut norm = None;
         let mut side = if prove {
             vec![]
         } else {
@@ -526,7 +542,13 @@ impl Context {
                     a.generate(&d, &mut src, &mut m, &mut hist[l * blocks / BODY])?;
                 }
             }
-            if bands {
+            if d.norm {
+                norm = Some(NormRows::make(
+                    t,
+                    |j, i| layers[j / 24].energy[(j % 24) * t + i],
+                    &mut hist[0],
+                )?);
+            } else if bands {
                 interval::fill(&mut layers, &mut hist, t)?;
             }
             let rest = src.to_vec();
@@ -536,7 +558,7 @@ impl Context {
                 side.extend_from_slice(&count.to_le_bytes())
             }
             for a in &layers {
-                a.write(&mut side)
+                a.write(&mut side, d.norm)
             }
             columns::footprint("qa_prepare", 0);
             let prepared = start.elapsed().as_nanos();
@@ -573,12 +595,19 @@ impl Context {
             parse(profile, src)?;
             (src.to_vec(), None)
         };
-        let extra = if bands { 2 * interval::span(blocks, t) } else { 0 };
+        let extra = if bands && !d.norm {
+            2 * interval::span(blocks, t)
+        } else {
+            0
+        };
         let count = |v: &[u32]| v.iter().map(|&x| x as usize).sum::<usize>();
         if count(&m) != BODY * 8 * t * t
-            || hist
-                .iter()
-                .any(|v| count(v) != (BODY / blocks) * (200 * t * D + 8 * t * t) + extra)
+            || hist.iter().enumerate().any(|(j, v)| {
+                count(v)
+                    != (BODY / blocks) * (200 * t * D + 8 * t * t)
+                        + extra
+                        + if d.norm && j == 0 { 12 * K * t } else { 0 }
+            })
         {
             return Err("bad qa multiplicities".into());
         }
@@ -587,6 +616,7 @@ impl Context {
             layers,
             hist,
             m,
+            norm,
             side,
             com,
             private,
@@ -721,7 +751,12 @@ impl Context {
         }
         Ok(())
     }
-    fn check(&self, ch: &mut impl ProofChannel, anchor: &[u8], s: &State) -> Result<(Vec<E>, Vec<E>)> {
+    fn check(
+        &self,
+        ch: &mut impl ProofChannel,
+        anchor: &[u8],
+        s: &State,
+    ) -> Result<(Vec<E>, Vec<E>, Option<RowCheck>)> {
         public_bytes(ch, site(0, 0), anchor)?;
         let timer = Instant::now();
         let t = self.d.t;
@@ -800,9 +835,37 @@ impl Context {
         if self.d.grouped {
             self.tails(ch, &roots, &mut acc, &mut books, &mut tables)?;
         }
-        if self.d.bands {
-            interval::distances(self, ch, &roots, &mut acc, &mut books)?;
-        }
+        let mut pending = if self.d.norm {
+            // F0852. Split the low-distance claim before mixing its
+            // energy part into the previously bound Q/K reduction.
+            let mut row = RowCheck::ranges(ch, t, roots[0], self.norm.as_ref(), &mut acc[0])?;
+            let factor = el(32) * (row.low.weights[0] - row.low.weights[1]);
+            let mut energy = [E::zero()];
+            if prover {
+                for j in 0..24 * BODY {
+                    let a = &self.layers[j / 24].energy[(j % 24) * t..][..t];
+                    energy[0] +=
+                        row.low.col[j] * a.iter().zip(&row.low.time).fold(E::zero(), |v, (&x, &u)| v + u * el(x));
+                }
+                energy[0] *= factor;
+            }
+            exchange_extension_group::<F, E, _>(ch, site(8380, 0), &mut energy)?;
+            row.low.target -= energy[0];
+            let split: E = ext_challenge(ch, site(8380, 1))?;
+            books[0].goal += split * energy[0];
+            for j in 0..24 * BODY {
+                let w = split * factor * row.low.col[j];
+                for &u in &row.low.time {
+                    books[j / 24].energy(j % 24, w * u, E::zero());
+                }
+            }
+            Some(row)
+        } else {
+            if self.d.bands {
+                interval::distances(self, ch, &roots, &mut acc, &mut books)?;
+            }
+            None
+        };
         for i in 0..blocks {
             if acc[i] != eval_hist(&self.hist[i], roots[i]) {
                 return Err("qa scalar range product".into());
@@ -865,7 +928,7 @@ impl Context {
             b.model(l, j, s, self, k, &coins);
         }
         columns::footprint("qa_forms", 0);
-        let out = reads::finish(ch, self, books)?;
+        let (point, values) = reads::finish(ch, self, books, pending.as_mut())?;
         eprintln!(
             "qa ranges {} gap {} fractions {} reads {} bins {}",
             ranges - gap_ns,
@@ -874,11 +937,11 @@ impl Context {
             timer.elapsed().as_nanos() - lookup,
             send.len()
         );
-        Ok(out)
+        Ok((point, values, pending))
     }
-    pub(super) fn prove(mut self, dir: &Path, anchor: &[u8], s: &State) -> Result<usize> {
+    pub(super) fn prove(mut self, dir: &Path, anchor: &[u8], s: &State) -> Result<(usize, [u8; 32], Option<RowCheck>)> {
         let mut ch = new_prover_channel(self.tag());
-        let (u, values) = self.check(&mut ch, anchor, s)?;
+        let (u, values, pending) = self.check(&mut ch, anchor, s)?;
         columns::footprint("qa_reads", 0);
         self.layers.clear();
         let timer = Instant::now();
@@ -903,13 +966,17 @@ impl Context {
             red.len(),
             proof.len()
         );
-        Ok(self.side.len() + red.len() + proof.len())
+        Ok((
+            self.side.len() + red.len() + proof.len(),
+            digest(&[self.tag(), anchor, &red]),
+            pending,
+        ))
     }
-    pub(super) fn verify(&self, dir: &Path, anchor: &[u8], s: &State) -> Result<()> {
+    pub(super) fn verify(&self, dir: &Path, anchor: &[u8], s: &State) -> Result<([u8; 32], Option<RowCheck>)> {
         let red = bounded(&dir.join("qa-products"), 1 << 24)?;
         let proof = bounded(&dir.join("qa-opening"), 1 << 22)?;
         let mut ch = new_verifier_channel(self.tag(), &red);
-        let (u, values) = self.check(&mut ch, anchor, s)?;
+        let (u, values, pending) = self.check(&mut ch, anchor, s)?;
         ch.check_eof()?;
         verify_group(
             &self.judge,
@@ -921,7 +988,7 @@ impl Context {
             &proof,
         )?;
         eprintln!("verified 448 attention heads at one Akita point");
-        Ok(())
+        Ok((digest(&[self.tag(), anchor, &red]), pending))
     }
 }
 
@@ -966,7 +1033,10 @@ fn inconsistent_reads() -> Result<()> {
     };
     check(&q, b"control")?;
     let reject = |ctx: &Context, name: &str, expected: &str| {
-        let error = check(ctx, name.as_bytes()).unwrap_err().to_string();
+        let error = check(ctx, name.as_bytes())
+            .err()
+            .expect("accepted inconsistent reduction")
+            .to_string();
         eprintln!("{name} rejected by {error}");
         assert_eq!(error, expected);
     };
@@ -992,5 +1062,67 @@ fn inconsistent_reads() -> Result<()> {
     q.m[0] -= 1;
     q.m[1] += 1;
     reject(&q, "quotient count", "qa weighted lookup");
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "run alone with p54 raw hints and the 179-polynomial catalog"]
+fn row_coupling() -> Result<()> {
+    columns::pick(false, "")?;
+    let mut hints = fs::read("hints")?;
+    let mut s = State::begin(
+        Mode::Six,
+        &fs::read("model")?,
+        &fs::read("request")?,
+        &mut hints,
+        Path::new("."),
+        true,
+        None,
+    )?
+    .ok_or("need states")?;
+    assert!(s.norm_rows && s.linked() && s.rows == 54);
+    let mut ch = new_prover_channel(b"test/rows/joint");
+    let a = ext_challenges::<E, _>(&mut ch, site(3, 0), 36 + N_OPS)?;
+    let live = ext_challenges::<E, _>(&mut ch, site(3, 1), s.rows)?;
+    s.input_claim(&mut ch, &sc::equality(&a[..10]), &live)?;
+    s.initial(&mut ch, &sc::equality(&a[10..20]), &sc::equality(&a[20..26]), &a[36..])?;
+    let mut retained = hold::Retained::default();
+    for j in 0..STAGES {
+        s.projected(j, &mut retained)?;
+    }
+    for j in 0..BODY {
+        s.attention(j, &mut retained)?;
+    }
+    s.lift(&mut ch, &a[26..36], &mut [])?;
+    let mut q = s.table.take().unwrap();
+    // Fresh products, reductions and challenges for each check. Fail
+    // at the arithmetic relation before either PCS verifier can run.
+    let check = |q: &Context, name: &str| -> Result<()> {
+        let anchor = digest(&[name.as_bytes(), &s.side, &q.side]);
+        let mut a = new_prover_channel(q.tag());
+        let (_, _, rows) = q.check(&mut a, &anchor, &s)?;
+        let bound = digest(&[q.tag(), &anchor, a.narg_string()]);
+        s.check(&mut new_prover_channel(s.tag()), &bound, rows)?;
+        Ok(())
+    };
+    check(&q, "control")?;
+    let reject = |q: &Context, name: &str| {
+        let why = check(q, name).unwrap_err().to_string();
+        assert_eq!(why, "residual terminal equation");
+        eprintln!("{name} rejected by {why}");
+    };
+    q.raw += E::one();
+    reject(&q, "misstated attention projection");
+    q.raw -= E::one();
+    let low = &mut q.norm.as_mut().unwrap().low;
+    let i = low.iter().position(|&v| v != low[0]).unwrap();
+    low.swap(0, i);
+    reject(&q, "permuted low distances");
+    q.norm.as_mut().unwrap().low.swap(0, i);
+    let high = Arc::make_mut(&mut q.norm.as_mut().unwrap().words);
+    let i = high.iter().position(|&v| v != high[0]).unwrap();
+    high.swap(0, i);
+    reject(&q, "permuted root limbs");
     Ok(())
 }

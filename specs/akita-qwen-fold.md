@@ -154,6 +154,7 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [ ] [Digit coefficients](../research/intents/I0177-terminal-digits.md) should be recoverable at the final point from public tags and short octal runs. Test split words, global time, sparse winner tags, the representative cover and padding against the original tables.
 - [ ] [Checkpointed products](../research/intents/I0178-checkpoint.md) should reduce communication for the largest calls. Compare the identical full-depth proof with retained and regenerated pair products. Price recomputation and peak memory.
 - [ ] [Paired slacks](../research/intents/I0180-slack-weights.md) should remove the quotient counters while preserving the live support test and a separate padding check. Compare verified bytes, trace costs and total time with the same range trees.
+- [ ] [Linear terminal](../research/intents/I0182-linear-planes.md) should replace the individually exposed linear values by a two-round sumcheck. Verify all original scale reads and polynomial positions.
 
 ### Testing Strategy
 

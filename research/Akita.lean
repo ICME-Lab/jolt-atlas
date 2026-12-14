@@ -112,3 +112,5 @@ import Akita.TerminalDigits
 import Akita.Checkpoint
 import Akita.ComparisonRisk
 import Akita.SlackWeights
+import Akita.ChunkedResidues
+import Akita.LinearPlanes

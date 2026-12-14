@@ -100,6 +100,8 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [Measurements of the tree peak](observations/O0041-tree-peak.md) motivate [I0178](intents/I0178-checkpoint.md) on retaining only higher products.
 - [I0179](intents/I0179-comparison-risk.md) bounds the combined ideal collision event of the fixed scalar products and adaptive rational check.
 - [I0180](intents/I0180-slack-weights.md) uses both rounding inequalities to test for missing live keys without a table of multiplicities.
+- [I0181](intents/I0181-chunked-residues.md) studies one table reduction for weighted chunks and the dependence on context length.
+- [O0042](observations/O0042-qa-terminal.md) motivates [I0182](intents/I0182-linear-planes.md) on projecting the linear attention planes at the existing Akita point.
 
 ## Following an idea
 

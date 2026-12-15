@@ -1,0 +1,11 @@
+identical projections, counts, shared rounds, model statement, routes and outputs
+identical trace statements 48, identical complete records 48 model proof identical True
+next routed 24 {'request': 2.35728, 'overlap': 46.93154, 'wait': 0.0023, 'opening': 2.35958, 'extra': 14.12965}
+next dense 23 {'request': 2.30144, 'overlap': 16.11094, 'wait': 14.36002, 'opening': 16.66146, 'extra': 28.46379}
+head 1 {'request': 0.10214, 'overlap': 3.37339, 'wait': 0.00277, 'opening': 0.10491, 'extra': 0.63376}
+all 48 {'request': 4.76086, 'overlap': 66.41588, 'wait': 14.36509, 'opening': 19.12594, 'extra': 43.22719}
+online 260.32476 layers 62.20581 lookup and early 54.71922 extra 97.52732 retries 0
+complete replay 220.76008 model 39.45761 scans 1
+online 206.27436 layers 60.34809 lookup and early 56.53202 extra 43.22719 retries 0
+complete replay 166.41492 model 39.74736 scans 1
+online savings 54.0504

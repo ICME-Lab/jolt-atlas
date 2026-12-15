@@ -366,5 +366,33 @@
     "retained": true,
     "storage_usd": 0.26,
     "upper_usd": 14.0834778
+  },
+  {
+    "outcome": "Reused the stopped H100, overlapped one opening with the next layer and fetched the byte-identical proofs before stopping.",
+    "previous_usd": 13.8234778,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "proof",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T13:12:14Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 362.231,
+    "end": "2026-12-15T13:18:17Z",
+    "guarded_usd": 14.36824249,
+    "reconciled_usd": 14.36824306,
+    "compute_usd": 14.36824306,
+    "retained": true,
+    "storage_usd": 0.26,
+    "upper_usd": 14.62824306
   }
 ]

@@ -1,0 +1,13 @@
+time setup 0.063137 0
+time inner 0.098602 0
+time registration 0.186036 0
+time response 0.009135 0
+time authenticated 1.381081 0
+callbacks 1 1 75140
+time setup 0.055784 0
+time ready 0.056407 0
+time verify 0.012796 0
+time six-rejections 0.022483 0
+verified 1 rejected 6
+W16 with 200 polynomials, 4 blocks each, n=24, signed endpoints -32768 32767
+CRT image, partials, sparse responses 1 commitment 256 proof 75140 verified

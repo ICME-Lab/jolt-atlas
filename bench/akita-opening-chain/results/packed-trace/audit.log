@@ -1,0 +1,22 @@
+planned 342 declined 0 total 342
+slots 1 routed 0 digits24 3120562176 width 16 bits 2 polys 31
+slots 1 routed 0 first24 306852864 width 8 bits 1 polys 114
+slots 1 routed 0 recipient_B 81862 width 16 bits 5 polys 4
+slots 1 routed 0 source_B 255852544 width 16 bits 0 polys 122
+slots 1 routed 0 responses 524288 width 8 bits 0 polys 228
+slots 1 routed 1 digits24 3321888768 width 16 bits 2 polys 33
+slots 1 routed 1 first24 316314624 width 8 bits 1 polys 121
+slots 1 routed 1 recipient_B 82135 width 16 bits 4 polys 9
+slots 1 routed 1 source_B 270532608 width 16 bits 0 polys 129
+slots 1 routed 1 responses 524288 width 8 bits 0 polys 241
+slots 24 routed 0 digits24 3070230528 width 16 bits 3 polys 366
+slots 24 routed 0 first24 70336640 width 13 bits 3 polys 465
+slots 24 routed 0 recipient_B 85692 width 16 bits 7 polys 23
+slots 24 routed 0 source_B 6140461056 width 16 bits 3 polys 366
+slots 24 routed 0 responses 1048576 width 11 bits 0 polys 4848
+slots 24 routed 1 digits24 3254779904 width 16 bits 5 polys 97
+slots 24 routed 1 first24 71992448 width 13 bits 3 polys 486
+slots 24 routed 1 recipient_B 85948 width 16 bits 7 polys 25
+slots 24 routed 1 source_B 6492782592 width 16 bits 2 polys 774
+slots 24 routed 1 responses 1048576 width 11 bits 0 polys 5136
+live 194/1024/128/4096/4/1/16/2/31/0 entries 3254779904 source_B 6509559808 recipient_B 88077

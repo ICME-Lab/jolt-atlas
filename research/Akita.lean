@@ -179,3 +179,5 @@ import Akita.SharedDivisor
 import Akita.IntervalStride
 import Akita.AddressBanks
 import Akita.ShortBlock
+import Akita.SparseBranches
+import Akita.QwenTranslations

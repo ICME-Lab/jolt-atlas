@@ -1,0 +1,13 @@
+'Akita.SparseBranches.span' does not depend on any axioms
+'Akita.SparseBranches.cover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseBranches.sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseBranches.complete' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseBranches.rounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseBranches.exactClip' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseBranches.recoverClip' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseBranches.unique' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseBranches.push' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseBranches.moments' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseBranches.single' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseBranches.capacity' depends on axioms: [propext]
+'Akita.SparseBranches.pinned' depends on axioms: [propext, Classical.choice, Quot.sound]

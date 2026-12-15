@@ -1,0 +1,7 @@
+'Akita.RouterRanges.pair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RouterRanges.clipped' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RouterRanges.score' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RouterRanges.raw' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RouterRanges.winner' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RouterRanges.scaled' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RouterRanges.replace' depends on axioms: [propext, Quot.sound]

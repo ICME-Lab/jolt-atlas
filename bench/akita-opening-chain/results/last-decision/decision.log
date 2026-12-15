@@ -1,0 +1,4 @@
+eight complete 202048-way weighted checks including ties, negative outputs and extremal scores
+both sides of the partial block, all 22 input lanes, 37th bit, sign, padding, winner mask and nonbits
+inflated winner, earlier tied competitor, noncanonical ID and score rejected
+non-Boolean contractions of all ten planes matched block-wise gap and signed input sums

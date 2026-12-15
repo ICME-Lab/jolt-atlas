@@ -1,0 +1,107 @@
+2.532 start compressed preparation 13 250999996416
+11.843 restored 64 8.536
+16.428 restored 128 13.121
+23.289 restored 192 19.983
+28.583 restored 256 25.276
+35.194 restored 320 31.887
+40.746 restored 384 37.439
+network volume {'bytes': 232134674688, 'range_B': 201326592, 'read_block_B': 4194304, 'shared': True, 'workers': 12, 'blocks': 1155, 'index_s': 0.6377718639560044, 'read_s': 39.021632144693285, 'GB_s': 5.948871483059403, 'hash_s': 39.42441667197272, 'shard_s': [39.000497492961586, 39.021632144693285, 39.01206133002415, 38.96018724376336, 27.771561898756772]}
+46.625 shards verified, exponents inherited 434 43.319
+47.856 paired transfer comparisons passed
+time setup 0.660433 1079201792
+time inner 3.290405 3476877312
+time eight-direct 1.537899 4004859904
+time registration 5.890756 4090093568
+54.422 cached registration accepted 37891bd32838bb113b00f02de067a51e9159991d2fe6e67b130e15daa3e885c5
+time setup 0.058116 80330752
+time inner 0.270156 258568192
+time registration 0.387388 291786752
+56.767 trace commitment 0 0.423 27.576
+57.033 low layer 0 0.262 411041792 45.139
+57.25 low layer 0 0.213 411041792 45.139
+57.464 low layer 0 0.21 411041792 45.139
+57.754 early read 0 5 0.101 45.139
+57.754 reunite 0 0.986 45.139
+time response 0.100153 778817536
+time authenticated 1.794269 936222720
+callbacks 1 1 75285
+60.194 trace opening 0 75285 1.166 67.283
+time inner 0.114653 936222720
+time registration 0.226057 936222720
+60.423 trace commitment 1 0.323 67.283
+60.724 low layer 1 0.298 412090368 77.101
+60.938 low layer 1 0.21 412090368 77.101
+61.156 low layer 1 0.214 412090368 77.101
+61.793 early read 1 7 0.449 77.101
+61.794 reunite 1 1.371 77.101
+time response 0.065163 936222720
+time authenticated 1.565322 942800896
+callbacks 1 1 75197
+63.898 trace opening 1 75197 1.7 77.101
+time inner 0.121809 942800896
+time registration 0.218431 942800896
+64.119 trace commitment 2 1.068 77.101
+64.416 low layer 2 0.293 411041792 77.101
+64.631 low layer 2 0.211 411041792 77.101
+64.843 low layer 2 0.208 411041792 77.101
+65.124 early read 2 5 0.096 77.101
+65.125 reunite 2 1.005 77.101
+time response 0.063558 942800896
+time authenticated 1.641457 942800896
+callbacks 1 1 75267
+67.473 trace opening 2 75267 0.953 77.101
+time inner 0.101764 942800896
+time registration 0.209861 942800896
+67.685 trace commitment 3 0.325 77.101
+67.973 low layer 3 0.284 412090368 77.101
+68.192 low layer 3 0.215 412090368 77.101
+68.412 low layer 3 0.217 412090368 77.101
+69.027 early read 3 6 0.444 77.101
+69.027 reunite 3 1.341 77.101
+time response 0.062531 942800896
+69.684 inference 4 12.86 77.101
+time authenticated 1.659266 942800896
+callbacks 1 1 75249
+71.228 trace opening 3 75249 1.8 77.101
+time inner 0.120090 942800896
+time registration 0.228662 942800896
+71.459 trace commitment 4 1.179 77.101
+71.749 low layer 4 0.285 411041792 77.101
+71.961 low layer 4 0.209 411041792 77.101
+72.17 low layer 4 0.205 411041792 77.101
+72.454 early read 4 5 0.103 77.101
+72.455 reunite 4 0.995 77.101
+time response 0.067717 942800896
+time authenticated 1.681662 942800896
+callbacks 1 1 75129
+74.718 trace opening 4 75129 0.89 77.101
+time inner 0.109976 942800896
+time registration 0.225447 942800896
+74.947 trace commitment 5 0.321 77.101
+Traceback (most recent call last):
+  File "/tmp/worker/h100.py", line 183, in <module>
+    v,anchor=trace.capture(store)
+             ^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/torch/utils/_contextlib.py", line 158, in inference_mode
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/trace.py", line 191, in capture
+    if layer<47:worker.prove(layer,model)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/inside.py", line 166, in prove
+    z.prove(l,model)
+  File "/tmp/worker/reunite.py", line 175, in prove
+    pp,z,v,st=worker.prove(l,model,offset)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/worker.py", line 37, in prove
+    buf=d.alloc(L<<27)
+        ^^^^^^^^^^^^^^
+  File "/tmp/worker/dense.py", line 29, in alloc
+    return torch.empty((n,2),device="cuda",dtype=torch.int64)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 16.00 GiB. GPU 0 has a total capacity of 79.18 GiB of which 15.97 GiB is free. Including non-PyTorch memory, this process has 63.20 GiB memory in use. Of the allocated memory 55.80 GiB is allocated by PyTorch, and 6.66 GiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)
+
+thread 'main' (400) panicked at src/bin/pool.rs:153:10:
+worker response: Error { kind: UnexpectedEof, message: "failed to fill whole buffer" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FINAL=1

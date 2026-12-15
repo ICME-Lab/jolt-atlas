@@ -81,11 +81,21 @@ def tick(p,run):
         r=read(p)
         if r['run']!=run or r['state'] in ('absent','released'):return None
         now=time.time()
+        observe=False
         if r['state']=='busy':
-            done=Path(r['work'])/'fetch.done'
+            work=Path(r['work'])
+            done=work/'fetch.done'
             if now<r['until'] and not (done.exists() and done.stat().st_mtime>=r['start']):
-                return 2
+                # A lost controller may leave a stopped Pod before the active deadline.
+                # The current run's output rules out stale status during startup.
+                log=work/'driver.log'
+                if not log.is_file() or log.stat().st_mtime<r['start']:return 2
+                if now<r.get('probe',0):return 2
+                r['probe']=now+30
+                save(p,r)
+                observe=True
         v=owned(p,r)
+        if observe and (v is None or not exited(v)):return 2
         if v is None:
             r.update(state='absent',end=now)
             (p/'key').unlink(missing_ok=True)

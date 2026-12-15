@@ -95,10 +95,37 @@ fn fraction_tree(
         return Err("zero denominator".into());
     }
     let start = Frac(root[0], root[1]);
-    let mut claim = start;
-    let mut previous = [start; 2];
-    let mut x: Vec<E> = vec![];
-    for depth in 0..depth_bits {
+    let (x, claim, previous) = fraction_rounds(
+        ch,
+        first,
+        depth_bits,
+        source,
+        weighted,
+        prover,
+        levels,
+        vec![],
+        start,
+        [start; 2],
+        |_, _| {},
+    )?;
+    Ok((x, claim, start, previous))
+}
+
+// The starting point can be empty or a verified boundary inside the tree.
+fn fraction_rounds(
+    ch: &mut impl ProofChannel,
+    first: u32,
+    depth_bits: usize,
+    source: Option<&dyn FractionPairs>,
+    weighted: bool,
+    prover: bool,
+    mut levels: Vec<Vec<Frac>>,
+    mut x: Vec<E>,
+    mut claim: Frac,
+    mut previous: [Frac; 2],
+    mut tap: impl FnMut(usize, &[Frac]),
+) -> Result<(Vec<E>, Frac, [Frac; 2])> {
+    for depth in x.len()..depth_bits {
         let stage = first + 1 + depth as u32;
         let rho = ext_challenge(ch, site(stage, 0))?;
         let mut sum = claim.mix(rho);
@@ -137,6 +164,9 @@ fn fraction_tree(
                 } else {
                     fold_tree(&mut v, |l, r| l.line(r, a));
                 }
+                if depth + 1 == depth_bits {
+                    tap(round + 1, &v);
+                }
                 if !weighted {
                     prefix *= a * x[round] + (E::one() - a) * (E::one() - x[round]);
                 }
@@ -161,7 +191,7 @@ fn fraction_tree(
         y.insert(0, a);
         x = y;
     }
-    Ok((x, claim, start, previous))
+    Ok((x, claim, previous))
 }
 
 #[cfg(test)]

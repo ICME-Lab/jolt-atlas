@@ -225,9 +225,12 @@ impl Weighted {
             v: vec![],
         }
     }
-    pub(super) fn add_shift(&mut self, mu: E) {
-        for v in &mut self.r {
-            *v += mu;
+    pub(super) fn add_shift(&mut self, mu: E, first: usize) {
+        let t = self.r.len() / 16;
+        for head in self.r.chunks_exact_mut(t) {
+            for v in &mut head[first..] {
+                *v += mu;
+            }
         }
     }
     fn bracket(&self, h: usize, i: usize, j: usize) -> E {
@@ -363,6 +366,7 @@ pub(super) struct Book {
     pub(super) goal: E,
     address: Option<Pick>,
     high: Vec<HighRange>,
+    carry: Option<(Vec<E>, E)>,
     scale_time: [Vec<E>; 2],
     forms: Vec<Form>,
     trig: Vec<E>,
@@ -378,6 +382,7 @@ impl Book {
             factors: None,
             address: None,
             high: vec![],
+            carry: None,
             scale_time: Default::default(),
             forms: (0..U + t / 16).map(|_| Form::default()).collect(),
             trig: vec![],
@@ -420,6 +425,9 @@ impl Book {
         let c = sc::equality(&x[..7]);
         let a = sc::equality(&x[7..n]);
         self.goal += mix * target;
+        if d.expanded && offset == 128 {
+            self.carry = Some((x.to_vec(), mix));
+        }
         let mut planes = vec![];
         for (j, v) in sc::equality(&x[n..]).into_iter().enumerate() {
             let weight = v * mix;
@@ -669,6 +677,7 @@ impl Book {
         prover: bool,
         row: Option<&mut RowCheck>,
         high: Option<&[E]>,
+        mut coeff: Option<&mut [E]>,
     ) -> E {
         let mut check = E::zero();
         let mut scaled = [E::zero(); 24];
@@ -707,6 +716,9 @@ impl Book {
             if (Y..A).contains(&j) {
                 a += f.rot * self.trig[0]
             }
+            if let Some(v) = coeff.as_deref_mut() {
+                v[j] = a;
+            }
             check += a * x;
         }
         if let Some(row) = row {
@@ -718,6 +730,8 @@ impl Book {
         check
     }
 }
+
+include!("linear_planes.inc");
 
 pub(super) fn finish(
     ch: &mut impl ProofChannel,
@@ -763,6 +777,7 @@ pub(super) fn finish(
     if let Some(table) = slots {
         let mut terms = vec![];
         for (i, b) in books.iter_mut().enumerate() {
+            claim += table.carry_terms(i, b.carry.as_ref(), &mut terms)?;
             for h in b.high.drain(..) {
                 let mut term = SlotTerm::new(&h.time);
                 for (j, k) in h.planes {
@@ -860,7 +875,8 @@ pub(super) fn finish(
         None
     };
     let mut val = vec![E::zero(); width * BODY];
-    let mut close = |v: &mut [E]| {
+    let mut coeff = if q.linear { vec![E::zero(); val.len()] } else { vec![] };
+    let mut close = |v: &mut [E], a: &mut [E]| {
         books
             .iter()
             .zip(&q.layers)
@@ -875,25 +891,48 @@ pub(super) fn finish(
                     prover,
                     row.as_deref_mut(),
                     high.as_ref().map(|v| &v[i * U..][..U]),
+                    a.get_mut(i * width..(i + 1) * width),
                 )
             })
     };
     if prover {
-        claim -= close(&mut val)
+        claim -= close(&mut val, &mut coeff)
     }
-    exchange_extension_group::<F, E, _>(ch, site(9001, 0), &mut val)?;
-    if !prover {
-        claim -= close(&mut val)
-    }
+    let values = if q.linear {
+        let mut h = if prover {
+            header(&val, &coeff, width)
+        } else {
+            vec![E::zero(); RAW_PLANES * BODY + 1]
+        };
+        exchange_extension_group::<F, E, _>(ch, site(9001, 0), &mut h)?;
+        let l = h.pop().ok_or("missing linear terminal")?;
+        if !prover {
+            // F1073. The zero suffix leaves the high corrections in
+            // close. Add only the missing low contribution.
+            for (v, r) in val.chunks_exact_mut(width).zip(h.chunks_exact(RAW_PLANES)) {
+                v[..RAW_PLANES].copy_from_slice(r);
+            }
+            claim -= close(&mut val, &mut coeff) + l;
+        }
+        let (point, packed) = linear_planes(ch, width, &val, &coeff, l, prover)?;
+        pt.extend(point);
+        packed
+    } else {
+        exchange_extension_group::<F, E, _>(ch, site(9001, 0), &mut val)?;
+        if !prover {
+            claim -= close(&mut val, &mut coeff)
+        }
+        let high = ext_challenges::<E, _>(ch, site(9001, 1), 2)?;
+        let a = sc::equality(&high);
+        pt.extend(high);
+        val.chunks_exact(4).map(|v| dot(&a, v)).collect()
+    };
     if let Some(row) = row {
         row.target = claim;
     } else if claim != E::zero() {
         return Err("qa terminal equation".into());
     }
-    let high = ext_challenges::<E, _>(ch, site(9001, 1), 2)?;
-    let a = sc::equality(&high);
-    pt.extend(high);
-    Ok((pt, val.chunks_exact(4).map(|v| dot(&a, v)).collect()))
+    Ok((pt, values))
 }
 
 #[cfg(test)]

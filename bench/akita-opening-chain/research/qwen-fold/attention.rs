@@ -21,11 +21,93 @@ fn rotated(x: &[i64], trig: &[i64], heads: usize) -> Result<Vec<Row>> {
         .map(|(i, a)| Ok(rotate(a, trig, i / heads)?.map(|z| z as i32)))
         .collect()
 }
+// I0185. The omitted high part is a public shift in quotient units.
+// For every escaped gap, the retained quotient lies on the zero tail.
+pub(super) fn gap_words(g: i64, enabled: bool) -> Result<(u32, u32)> {
+    if let Ok(word) = u32::try_from(g) {
+        return Ok((word, 0));
+    }
+    if !enabled || !(1i64 << 32..1i64 << 33).contains(&g) {
+        return Err("attention gap outside witness bounds".into());
+    }
+    let delta = if g < 3i64 << 31 { 32768 } else { 65536 };
+    Ok(((g - (i64::from(delta) << 16)) as u32, delta))
+}
+
 #[cfg(feature = "metal")]
 pub(super) struct Records {
+    pub(super) shifts: Vec<(usize, u32)>,
     pub(super) gaps: Vec<u32>,
     pub(super) slacks: Vec<u32>,
     pub(super) winners: Vec<u32>,
+    pub(super) carries: Vec<(usize, [u8; 256])>,
+}
+
+#[cfg(feature = "metal")]
+impl Records {
+    fn unpack(&mut self, batch: &QueryBatch, height: usize, enabled: bool) -> Result<()> {
+        for (q, p) in self.winners.iter_mut().enumerate() {
+            let escape = *p & (1 << 30) != 0;
+            *p &= !(1 << 30);
+            if *p >> 31 != 0 {
+                let z = (*p & 0x7fff_ffff) >> 10;
+                if z <= 32768 || z > 127 * (q as u32 / 16 + 1) {
+                    return Err("attention denominator outside prefix".into());
+                }
+                *p &= 1023;
+                let mut row = [0u8; 256];
+                for (c, word) in self.slacks[q * 128..][..128].iter_mut().enumerate() {
+                    let a = *word;
+                    let b = (2 * z - 1).checked_sub(a).ok_or("bad full slack")?;
+                    row[c] = (a >> 16) as u8;
+                    row[128 + c] = (b >> 16) as u8;
+                    *word = (a & 65535) | (b << 16);
+                }
+                if row.iter().any(|&e| e != 0) {
+                    self.carries.push((q, row));
+                }
+            }
+            // The unmarked prefix length is the invalid gap sentinel.
+            if *p as usize > q / 16 {
+                return Err("attention gap, slack or winner outside witness bounds".into());
+            }
+            if escape {
+                if !enabled {
+                    return Err("attention gap exceeds 32 bits".into());
+                }
+                let (i, h) = (q / 16, q % 16);
+                let high = i >= height / 2;
+                let r = if high { height - 1 - i } else { i };
+                let dot = |j: usize| {
+                    batch.q[q]
+                        .iter()
+                        .zip(&batch.k[j * 8 + h / 2])
+                        .map(|(&a, &b)| i64::from(a) * i64::from(b))
+                        .sum::<i64>()
+                };
+                let top = dot(*p as usize);
+                let count = self.shifts.len();
+                for j in 0..i + usize::from(!high) {
+                    let s = if high { height - 1 - j } else { j };
+                    let k = (h * (height / 2) + r) * height + s;
+                    if self.gaps[k] != u32::MAX {
+                        continue;
+                    }
+                    let source = if high && j == *p as usize { i } else { j };
+                    let (lo, delta) = gap_words(top - dot(source), true)?;
+                    self.gaps[k] = lo;
+                    if delta != 0 {
+                        self.shifts.push((k, delta));
+                    }
+                }
+                if count == self.shifts.len() {
+                    return Err("missing escaped gap".into());
+                }
+            }
+        }
+        self.shifts.sort_unstable();
+        Ok(())
+    }
 }
 
 impl QueryBatch {
@@ -151,6 +233,11 @@ impl QueryBatch {
 
     #[cfg(feature = "metal")]
     pub(super) fn dispatch(&self, wide: bool, height: usize) -> Result<(Vec<i64>, Records)> {
+        self.capture(wide, height, false)
+    }
+
+    #[cfg(feature = "metal")]
+    pub(super) fn capture(&self, wide: bool, height: usize, enabled: bool) -> Result<(Vec<i64>, Records)> {
         if height != 0 && (height < self.q.len() / 16 || height > 1024 || height % 2 != 0) {
             return Err("invalid attention height".into());
         }
@@ -176,9 +263,11 @@ impl QueryBatch {
         let code = include_bytes!("attention.metal");
         let mut v = vec![i32::MIN; 128 * self.q.len()];
         let mut records = Records {
+            shifts: vec![],
             gaps: vec![0; 8 * height * height],
             slacks: vec![0; if height == 0 { 0 } else { v.len() }],
             winners: vec![0; if height == 0 { 0 } else { self.q.len() }],
+            carries: vec![],
         };
         // SAFETY: The synchronous bridge writes one output and optional
         // slack per channel, one winner per query and 8*T*T packed gaps.
@@ -205,11 +294,7 @@ impl QueryBatch {
         {
             return Err("integer attention execution".into());
         }
-        // A value past the end of the prefix signals an overflow in
-        // that threadgroup. Reject the entire capture before using it.
-        if records.winners.iter().enumerate().any(|(q, &p)| p as usize > q / 16) {
-            return Err("attention gap, slack or winner outside witness bounds".into());
-        }
+        records.unpack(self, height, enabled)?;
         Ok((v.into_iter().map(i64::from).collect(), records))
     }
 }
@@ -250,6 +335,96 @@ pub(super) fn replay(y: &[Vec<i64>], gq: &[i64], gk: &[i64], trig: &[i64], exp: 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gap_edges() -> Result<()> {
+        for g in [
+            0,
+            1,
+            (1i64 << 32) - 1,
+            1i64 << 32,
+            (3i64 << 31) - 1,
+            3i64 << 31,
+            (1i64 << 33) - 1,
+        ] {
+            let (word, shift) = gap_words(g, true)?;
+            assert_eq!(g, i64::from(word) + (i64::from(shift) << 16));
+            assert_eq!(gap_words(g, false).is_ok(), shift == 0);
+            assert!(shift == 0 || word >= 1 << 31);
+        }
+        assert!(gap_words(-1, true).is_err());
+        assert!(gap_words(1i64 << 33, true).is_err());
+        Ok(())
+    }
+
+    #[cfg(feature = "metal")]
+    #[test]
+    fn escaped_gaps() -> Result<()> {
+        if std::env::var_os("AKITA_TEST_DEVICE").is_none() {
+            return Ok(());
+        }
+        // Simultaneous exact u32 end point and overflow in a reflected
+        // row, including the winner moved to the omitted diagonal.
+        let mut exp = vec![0; 4096];
+        exp[0] = 127;
+        let mut q = vec![[0; 128]; 64];
+        let mut k = vec![[0; 128]; 32];
+        for i in [1, 3] {
+            q[16 * i][0] = 1 << 21;
+            q[16 * i][1] = 1;
+        }
+        k[8][0] = -2048;
+        k[16][0] = -2048;
+        k[16][1] = 1;
+        k[24][0] = -3072;
+        let mut b = QueryBatch::new(q, k, vec![[0; 128]; 32], &exp)?;
+        for wide in [false, true] {
+            let (_, w) = b.capture(wide, 4, true)?;
+            assert_eq!(w.shifts, [(2, 32768), (3, 65536), (5, 32768)]);
+            assert_eq!(w.gaps[1], u32::MAX);
+            assert_eq!([w.gaps[2], w.gaps[3], w.gaps[5]], [1 << 31; 3]);
+            assert!(b.dispatch(wide, 4).is_err());
+        }
+        b.k[24][0] = -4096;
+        assert!(b.capture(false, 4, true).is_err());
+        Ok(())
+    }
+
+    #[cfg(feature = "metal")]
+    #[test]
+    fn wide_slacks() -> Result<()> {
+        if std::env::var_os("AKITA_TEST_DEVICE").is_none() {
+            return Ok(());
+        }
+        let t = 1024;
+        let batch = QueryBatch::new(
+            vec![[0; 128]; 16 * t],
+            vec![[0; 128]; 8 * t],
+            vec![[0; 128]; 8 * t],
+            &[127; 4096],
+        )?;
+        let (out, mut records) = batch.dispatch(false, t)?;
+        assert!(out.iter().all(|&x| x == 0));
+        assert!(records.gaps.iter().all(|&x| x == 0));
+        assert!(records.winners.iter().all(|&x| x == 0));
+        let mut rows = records.carries.iter();
+        for (q, row) in records.slacks.chunks_exact(128).enumerate() {
+            let z = 127 * (q as u32 / 16 + 1);
+            assert!(row.iter().all(|&p| p == ((z & 65535) | ((z - 1) << 16))));
+            if z >= 65536 {
+                let (key, hi) = rows.next().ok_or("missing carries")?;
+                assert_eq!(*key, q);
+                assert!(hi[..128].iter().all(|&x| x == (z >> 16) as u8));
+                assert!(hi[128..].iter().all(|&x| x == ((z - 1) >> 16) as u8));
+            }
+        }
+        assert!(rows.next().is_none());
+        for word in [1, 0x8000_0000, 0x9000_0000] {
+            records.winners[0] = word;
+            assert!(records.unpack(&batch, t, true).is_err());
+        }
+        Ok(())
+    }
+
     #[cfg(feature = "metal")]
     #[test]
     fn packed_forward() -> Result<()> {
@@ -349,7 +524,10 @@ mod tests {
             vec![[0; 128]; 8 * rows],
             &exp,
         )?;
-        assert!(b.dispatch(false, 1024).is_err());
+        let (_, w) = b.dispatch(false, 1024)?;
+        assert_eq!(w.carries.len(), 16);
+        assert_eq!(w.carries[0], (516 * 16, [1; 256]));
+        assert_eq!(w.slacks[516 * 16 * 128], 123 | (122 << 16));
         Ok(())
     }
     #[test]

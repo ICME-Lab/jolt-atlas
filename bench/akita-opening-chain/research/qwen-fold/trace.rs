@@ -337,7 +337,13 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
             | "joined"
             | "split"
             | "wide"
-            | "wideall")
+            | "wideall"
+            | "linear"
+            | "linearall"
+            | "cut"
+            | "cutall"
+            | "paired"
+            | "chunked")
     );
     let capture = (norm_rows || std::env::var("AKITA_QA").as_deref() == Ok("grouped"))
         && std::env::var("AKITA_STATE").as_deref() == Ok("1")

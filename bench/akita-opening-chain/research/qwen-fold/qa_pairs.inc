@@ -229,6 +229,7 @@ mod key_tests {
                     _ => (i * 1731 + lane * 491) as i16,
                 }));
                 a.words = Arc::new(words);
+                a.shifts = vec![(0, 1008), (1, 32768), (7 + lane, 65536), (8 * t * t - 1 - lane, 1008)];
                 let w = &mut tables[lane];
                 let vec = |n, offset| (0..n * t).map(|k| e(k + offset + lane * 101)).collect();
                 w.s = vec(16, 7);
@@ -253,6 +254,30 @@ mod key_tests {
                 suffix.push(a);
                 assert_eq!(literal.leading(&suffix, rho), four.leading(&suffix, rho));
                 assert_eq!(literal.folded(2 * pairs, a), four.folded(2 * pairs, a));
+                if t <= 64 {
+                    let beta = e(977);
+                    let marked = Marked {
+                        inner: &four,
+                        layers: &l,
+                        size: 8 * t * t,
+                        beta,
+                    };
+                    let full = |i: usize| {
+                        let mut v = literal(i);
+                        for (j, x) in v.iter_mut().enumerate() {
+                            let layer = (i / (8 * t * t)) * 2 + j;
+                            if l[layer].shifts.iter().any(|&(k, _)| k == i % (8 * t * t)) {
+                                x.0 += beta;
+                            }
+                        }
+                        v
+                    };
+                    for i in 0..4 * pairs {
+                        assert_eq!(full(i), marked.at(i));
+                    }
+                    assert_eq!(full.leading(&suffix, rho), marked.leading(&suffix, rho));
+                    assert_eq!(full.folded(2 * pairs, a), marked.folded(2 * pairs, a));
+                }
             }
         }
     }

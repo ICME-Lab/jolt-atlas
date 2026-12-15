@@ -70,9 +70,13 @@ kernel void integer_prefix(
         for (uint j=tid;j<(high ? row : count);j+=128) {
             uint s=high ? t-1-j : j;
             long dscore=m-scores[high && j==pick ? row : j];
-            if (dscore<0 || dscore>4294967295L)
-                atomic_store_explicit(&invalid, 1u, memory_order_relaxed);
-            gap[(h*(t/2)+r)*t+s]=uint(dscore);
+            // Escape only the affected query. Recover exact wide
+            // values on the host, including a displaced winner.
+            if (dscore<0 || dscore>8589934591L)
+                atomic_fetch_or_explicit(&invalid, 1u, memory_order_relaxed);
+            else if (dscore>4294967295L)
+                atomic_fetch_or_explicit(&invalid, 2u, memory_order_relaxed);
+            gap[(h*(t/2)+r)*t+s]=uint(min(dscore,4294967295L));
         }
     }
     long den=totals[0]+totals[1]+totals[2]+totals[3];
@@ -94,10 +98,17 @@ kernel void integer_prefix(
     out[128*query+tid]=int(rounded);
     if (t) {
         long lo=n-den*rounded, hi=den-1-lo;
-        if (lo<0 || hi<0 || lo>65535 || hi>65535)
-            atomic_store_explicit(&invalid, 1u, memory_order_relaxed);
-        slack[128*query+tid]=uint(lo) | (uint(hi)<<16);
+        if (lo<0 || hi<0 || den>254L*count)
+            atomic_fetch_or_explicit(&invalid, 1u, memory_order_relaxed);
+        // I0183. Keep both original buffers. For wide rows the second
+        // slack is 2*Z-1-lo. The top bit marks a denominator and a key.
+        bool extra=den>65536L;
+        slack[128*query+tid]=extra ? uint(lo) : uint(lo) | (uint(hi)<<16);
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        if (tid==0) winner[query]=atomic_load_explicit(&invalid,memory_order_relaxed) ? count : pick;
+        if (tid==0) {
+            uint code=extra ? 0x80000000u | (uint(den/2)<<10) | pick : pick;
+            uint flags=atomic_load_explicit(&invalid,memory_order_relaxed);
+            winner[query]=(flags & 1u) ? count : (code | ((flags & 2u)<<29));
+        }
     }
 }

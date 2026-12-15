@@ -38,6 +38,7 @@ struct SlotTable {
     // Channel and slot in canonical plane-major order.
     planes: Vec<Vec<(usize, usize)>>,
     links: Vec<(usize, usize)>,
+    carries: Vec<Vec<(usize, usize, usize)>>, // per layer (head, tile, first of two slots)
     active: usize,
     bits: usize,
     hist: [u32; LEVELS],
@@ -62,6 +63,7 @@ impl SlotTable {
         let mut table = Self {
             planes: vec![],
             links: vec![],
+            carries: vec![vec![]; BODY],
             active: 0,
             bits,
             hist: [0; LEVELS],
@@ -107,6 +109,61 @@ impl SlotTable {
         Ok(table)
     }
 
+    // I0183. Offsets 48..63 in each QA mask were forbidden. Decode
+    // them separately, without ever creating Q/K remainder corrections.
+    fn carry_byte(layer: usize, id: usize) -> usize {
+        BASE_QA * (K / 8) + (120 * layer + 48) * 16 + id / 8
+    }
+    fn expanded(mask: &[u8], bits: usize, enabled: bool) -> Result<Self> {
+        if !enabled || bits != 20 || mask.len() != DIR_SIZE {
+            return Self::layout(mask, bits);
+        }
+        let mut clean = mask.to_vec();
+        for i in 0..BODY {
+            let j = Self::carry_byte(i, 0);
+            clean[j..j + 256].fill(0);
+        }
+        let mut table = Self::layout(&clean, bits)?;
+        for i in 0..BODY {
+            for id in 0..2048 {
+                if mask[Self::carry_byte(i, id)] & (1 << (id % 8)) != 0 {
+                    table.carries[i].push((id / 128, id % 128, table.active));
+                    table.active += 2;
+                }
+            }
+        }
+        if table.active + table.links.len() > table.extent() {
+            return Err("carry difference capacity".into());
+        }
+        table.reserve_scales()?;
+        Ok(table)
+    }
+
+    // F1101. The slot has 7 channel bits and 3 time bits, followed
+    // by 7 tile bits. Return the public 127 shift for occupied cells.
+    fn carry_terms(&self, i: usize, point: Option<&(Vec<E>, E)>, terms: &mut Vec<SlotTerm>) -> Result<E> {
+        if self.carries[i].is_empty() {
+            return Ok(E::zero());
+        }
+        let (x, mix) = point.ok_or("missing slack projection")?;
+        if x.len() != 23 || self.bits != 20 {
+            return Err("slack projection width".into());
+        }
+        let mut term = SlotTerm::new(&sc::equality(&x[..10]));
+        let blocks = sc::equality(&x[10..17]);
+        let heads = sc::equality(&x[17..]);
+        let mut shift = E::zero();
+        for &(head, block, first) in &self.carries[i] {
+            for side in 0..2 {
+                let k = *mix * el(65536) * blocks[block] * heads[16 + 16 * side + head];
+                term.coeff.push((first + side, 0, k));
+                shift += k * el(127);
+            }
+        }
+        terms.push(term);
+        Ok(shift)
+    }
+
     fn make(steps: &[Step], q: &qa::Context, bits: usize, side: &mut Vec<u8>) -> Result<Self> {
         let data = steps
             .iter()
@@ -117,6 +174,9 @@ impl SlotTable {
         let mut offset = 0;
         for (j, plane) in data.iter().enumerate() {
             let width = if j < BASE_QA { K } else { 128 };
+            if j >= BASE_QA && (48..72).contains(&((j - BASE_QA) % 120)) && !plane.is_empty() {
+                return Err("forbidden high channel".into());
+            }
             for &e in *plane {
                 let c = idx(e) % width;
                 mask[offset + c / 8] |= 1 << (c % 8);
@@ -126,7 +186,10 @@ impl SlotTable {
         if offset != DIR_SIZE {
             return Err("high plane count".into());
         }
-        let mut table = Self::layout(&mask, bits)?;
+        for (i, id, _) in q.carries() {
+            mask[Self::carry_byte(i, id)] |= 1 << (id % 8);
+        }
+        let mut table = Self::expanded(&mask, bits, qa::expanded())?;
         let t = table.height();
         let mut words = vec![0i16; slot_width(bits) << bits];
         for (j, (plane, map)) in data.into_iter().zip(&table.planes).enumerate() {
@@ -137,6 +200,14 @@ impl SlotTable {
             }
             for &e in plane {
                 words[indices[idx(e) % width] * t + idx(e) / width] = val(e) as i16;
+            }
+        }
+        for ((i, id, row), &(h, g, first)) in q.carries().zip(table.carries.iter().flatten()) {
+            if h * 128 + g != id || row.len() != 2 * t || table.carries[i].is_empty() {
+                return Err("slack carry layout".into());
+            }
+            for (v, &d) in words[first * t..][..2 * t].iter_mut().zip(row) {
+                *v = i16::from(d) - 127;
             }
         }
         table.words = Some(Arc::new(words));
@@ -153,9 +224,9 @@ impl SlotTable {
         Ok(table)
     }
 
-    fn read(src: &mut &[u8], bits: usize, p: GroupCommitPhaseParams) -> Result<Self> {
+    fn read(src: &mut &[u8], bits: usize, p: GroupCommitPhaseParams, expanded: bool) -> Result<Self> {
         let mask = src.split_off(..DIR_SIZE).ok_or("short high directory")?;
-        let mut table = Self::layout(mask, bits)?;
+        let mut table = Self::expanded(mask, bits, expanded)?;
         for d in &mut table.hist {
             *d = u32::from_le_bytes(pop(src)?);
         }
@@ -501,4 +572,74 @@ fn directory_exclusions() {
     }
     assert!(SlotTable::layout(&mask, 18).is_err());
     assert_eq!(SlotTable::layout(&mask, 20).unwrap().links.len(), 11 * K);
+}
+
+#[test]
+fn slack_tiles() -> Result<()> {
+    let mut mask = vec![0u8; DIR_SIZE];
+    let set = |m: &mut [u8], h: usize, g: usize| {
+        let id = h * 128 + g;
+        m[SlotTable::carry_byte(3, id)] |= 1 << (id % 8);
+    };
+    mask[2 * (K / 8) + 1] = 1;
+    for (h, g) in [(0, 0), (5, 64), (15, 127)] {
+        set(&mut mask, h, g);
+    }
+    assert!(SlotTable::expanded(&mask, 20, false).is_err());
+    assert!(SlotTable::expanded(&mask, 18, true).is_err());
+    let mut d = SlotTable::expanded(&mask, 20, true)?;
+    assert_eq!(d.active, 7);
+    assert_eq!(d.carries[3], [(0, 0, 1), (5, 64, 3), (15, 127, 5)]);
+    assert!(d.planes[BASE_QA + 3 * 120 + 48..BASE_QA + 3 * 120 + 72]
+        .iter()
+        .all(Vec::is_empty));
+    let pt = ((0..23).map(|j| el(2 * j - 9)).collect::<Vec<_>>(), el(-19));
+    let mut terms = vec![];
+    assert!(d.carry_terms(3, None, &mut terms).is_err());
+    assert_eq!(d.carry_terms(0, None, &mut terms)?, E::zero());
+    let shift = d.carry_terms(3, Some(&pt), &mut terms)?;
+    assert_eq!(terms.len(), 1);
+    // Rebuild the sum directly, using the unsplit address and
+    // unsigned digits. Include a pair of identically zero carries.
+    let mut words = vec![0i16; d.active * 1024];
+    let mut direct = E::zero();
+    let weight = |i: usize| {
+        pt.0.iter().enumerate().fold(E::one(), |u, (j, &x)| {
+            u * if i & (1 << j) == 0 { E::one() - x } else { x }
+        })
+    };
+    for &(h, g, s) in &d.carries[3] {
+        for side in 0..2 {
+            for j in 0..1024 {
+                let digit = if h == 0 { 0 } else { ((j * 89 + h + side) % 255) as i16 };
+                words[(s + side) * 1024 + j] = digit - 127;
+                let addr = (16 + h + side * 16) * 131072 + g * 1024 + j;
+                direct += weight(addr) * pt.1 * el(65536 * i64::from(digit));
+            }
+        }
+    }
+    let got = terms[0].coeff.iter().fold(shift, |v, &(s, id, k)| {
+        assert_eq!(id, 0);
+        v + k * slot_dot(&words[s * 1024..][..1024], &terms[0].time)
+    });
+    assert_eq!(got, direct);
+    d.words = Some(Arc::new(words));
+    d.each(|_, _| {})?;
+    Arc::get_mut(d.words.as_mut().unwrap()).unwrap()[1024] = 128;
+    assert!(d.each(|_, _| {}).is_err());
+    mask[SlotTable::carry_byte(3, 2048)] = 1;
+    assert!(SlotTable::expanded(&mask, 20, true).is_err());
+    // Physical slots and the separate virtual difference extent.
+    for (count, layers) in [(8, 3), (12, 3)] {
+        let mut mask = vec![0u8; DIR_SIZE];
+        for j in 1..=count {
+            mask[2 * j * (K / 8)..(2 * j + 1) * (K / 8)].fill(255);
+        }
+        for i in 0..layers {
+            let k = SlotTable::carry_byte(i, 0);
+            mask[k..k + 256].fill(255);
+        }
+        assert!(SlotTable::expanded(&mask, 20, true).is_err());
+    }
+    Ok(())
 }

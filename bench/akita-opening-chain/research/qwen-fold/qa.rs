@@ -5,6 +5,8 @@
 use super::*;
 include!("fraction.inc");
 include!("late.inc");
+include!("saturated.inc");
+include!("fraction_cut.inc");
 #[path = "qa_interval.rs"]
 mod interval;
 #[path = "qa_reads.rs"]
@@ -78,7 +80,15 @@ pub(super) enum Format {
     Reciprocals,
 }
 
+pub(super) fn expanded() -> bool {
+    matches!(
+        std::env::var("AKITA_QA").as_deref(),
+        Ok("linear" | "linearall" | "cut" | "cutall" | "paired" | "chunked")
+    )
+}
+
 struct Data {
+    expanded: bool,
     bands: bool,
     weighted: bool,
     grouped: bool,
@@ -103,6 +113,8 @@ struct Layer {
     words: Arc<Vec<i16>>,
     rem: Vec<u16>,
     slack: Vec<u16>,
+    shifts: Vec<(usize, u32)>,
+    carries: std::collections::BTreeMap<usize, Vec<u8>>,
 }
 impl Layer {
     fn new(gain: Vec<i64>) -> Self {
@@ -116,6 +128,16 @@ impl Layer {
             words: Arc::default(),
             rem: vec![],
             slack: vec![],
+            shifts: vec![],
+            carries: Default::default(),
+        }
+    }
+    // Zero-initialize the entire pair, including unobserved rows and
+    // the other slack. The signed offset is applied at commitment time.
+    fn carry(cells: &mut std::collections::BTreeMap<usize, Vec<u8>>, h: usize, i: usize, row: &[u8; 2 * D]) {
+        let tile = cells.entry(128 * h + i / 8).or_insert_with(|| vec![0; 2048]);
+        for (dst, src) in tile.chunks_exact_mut(1024).zip(row.chunks_exact(D)) {
+            dst[(i % 8) * D..][..D].copy_from_slice(src);
         }
     }
     fn data(&self, t: usize, j: usize) -> &[i16] {
@@ -277,6 +299,7 @@ impl Layer {
                 let mut gaps = vec![0i64; t * t / 2];
                 let mut o = vec![0; n];
                 let mut slack = vec![0u16; 2 * n];
+                let mut carries = vec![];
                 for i in 0..d.rows {
                     let out = &mut o[i * D..][..D];
                     let den = batch.products(i * 16 + h, false, &mut [0i64; 1024], out, |peak, scores| {
@@ -294,21 +317,37 @@ impl Layer {
                             }
                         }
                     });
+                    let mut row = [0u8; 2 * D];
                     for (c, v) in out.iter_mut().enumerate() {
                         let a = 2 * *v + den;
                         *v = a.div_euclid(2 * den);
                         let l = a - 2 * den * *v;
-                        slack[i * D + c] = u16::try_from(l).map_err(|_| "lower rounding slack")?;
-                        slack[n + i * D + c] = u16::try_from(2 * den - 1 - l).map_err(|_| "upper rounding slack")?;
+                        let r = 2 * den - 1 - l;
+                        if l < 0 || r < 0 || den > 127 * t as i64 {
+                            return Err("rounding slack bounds");
+                        }
+                        slack[i * D + c] = l as u16;
+                        slack[n + i * D + c] = r as u16;
+                        row[c] = (l >> 16) as u8;
+                        row[D + c] = (r >> 16) as u8;
+                    }
+                    if row.iter().any(|&e| e != 0) {
+                        if !d.expanded {
+                            return Err("rounding slack exceeds one word");
+                        }
+                        carries.push((i, row));
                     }
                 }
-                Ok::<_, &'static str>((p, gaps, o, slack))
+                Ok::<_, &'static str>((p, gaps, o, slack, carries))
             })
             .collect();
         let words = Arc::get_mut(&mut self.words).ok_or("qa layer already shared")?;
         self.slack = vec![0; 32 * n];
         for (h, output) in outputs.into_iter().enumerate() {
-            let (p, gaps, o, slack) = output?;
+            let (p, gaps, o, slack, carries) = output?;
+            for (i, row) in carries {
+                Self::carry(&mut self.carries, h, i, &row);
+            }
             self.peak.extend(p);
             for (i, x) in o.into_iter().enumerate() {
                 Self::put(&mut words[(OUT + h) * n..], &mut self.high[OUT + h], i, x)?;
@@ -319,12 +358,17 @@ impl Layer {
                 hist[x as usize] += 1
             }
             for (j, gap) in gaps.into_iter().enumerate() {
-                let gap = u32::try_from(gap).map_err(|_| "attention gap exceeds 32 bits")?;
+                let (gap, delta) = attention::gap_words(gap, d.expanded)?;
+                if delta != 0 {
+                    self.shifts.push((h * t * t / 2 + j, delta));
+                }
                 let u = (gap >> 16) as usize;
                 words[U * n + h * t * t / 2 + j] = (u as i64 - H) as i16;
                 self.rem.push(gap as u16);
                 hist[gap as u16 as usize] += 1;
-                m[u] += 1
+                if !m.is_empty() {
+                    m[u] += 1;
+                }
             }
         }
         for &x in &self.words[..U * n] {
@@ -395,6 +439,7 @@ impl Capture {
         let bands = format != Format::Raw;
         let mut bytes = &model[BODY * 9216 + 4096..];
         let d = Data {
+            expanded: format == Format::Reciprocals && expanded(),
             bands,
             weighted: format >= Format::Weighted,
             grouped: format >= Format::Grouped,
@@ -424,7 +469,13 @@ impl Capture {
         }
         let blocks = if t == 1024 { 4 } else { 1 };
         let hist = vec![vec![0u32; B]; blocks];
-        let m = vec![0u32; B];
+        let m = if format == Format::Reciprocals
+            && matches!(std::env::var("AKITA_QA").as_deref(), Ok("paired" | "chunked"))
+        {
+            vec![]
+        } else {
+            vec![0u32; B]
+        };
 
         Ok(Self {
             d,
@@ -443,7 +494,21 @@ impl Capture {
             t,
             if matches!(
                 std::env::var("AKITA_QA").as_deref(),
-                Ok("reciprocals" | "batched" | "single" | "late" | "lateall" | "joined" | "split" | "wide" | "wideall")
+                Ok("reciprocals"
+                    | "batched"
+                    | "single"
+                    | "late"
+                    | "lateall"
+                    | "joined"
+                    | "split"
+                    | "wide"
+                    | "wideall"
+                    | "linear"
+                    | "linearall"
+                    | "cut"
+                    | "cutall"
+                    | "paired"
+                    | "chunked")
             ) {
                 Format::Reciprocals
             } else if std::env::var("AKITA_QA").as_deref() == Ok("packed") {
@@ -470,7 +535,14 @@ impl Capture {
         let group = self.filled * self.hist.len() / BODY;
         let hist = &mut self.hist[group];
         let batch = a.inputs(&self.d, tiles, hist)?;
-        let (out, records) = batch.dispatch(false, t)?;
+        let (out, records) = batch.capture(false, t, self.d.expanded)?;
+        a.shifts = records.shifts;
+        if !self.d.expanded && !records.carries.is_empty() {
+            return Err("rounding slack exceeds one word".into());
+        }
+        for (query, row) in records.carries {
+            Layer::carry(&mut a.carries, query % 16, query / 16, &row);
+        }
         // Unwritten padded positions have zero slacks and select key zero.
         let words = Arc::get_mut(&mut a.words).ok_or("qa layer already shared")?;
         a.peak = vec![0; 16 * t];
@@ -502,7 +574,9 @@ impl Capture {
             let lo = gap as u16;
             a.rem.push(lo);
             hist[lo as usize] += 1;
-            self.m[u] += 1;
+            if !self.m.is_empty() {
+                self.m[u] += 1;
+            }
         }
         self.filled += 1;
         Ok(out)
@@ -513,6 +587,9 @@ pub(super) struct Context {
     late: bool,
     joined: bool,
     wide: bool,
+    cut: bool,
+    linear: bool,
+    chunked: bool,
     #[cfg(test)]
     fault: &'static str,
     pub(super) norm: Option<NormRows>,
@@ -530,6 +607,12 @@ pub(super) struct Context {
     output: Vec<E>,
 }
 impl Context {
+    pub(super) fn carries(&self) -> impl Iterator<Item = (usize, usize, &[u8])> {
+        self.layers
+            .iter()
+            .enumerate()
+            .flat_map(|(i, l)| l.carries.iter().map(move |(&id, row)| (i, id, row.as_slice())))
+    }
     pub(super) fn high_words(&self) -> impl Iterator<Item = &[u32]> {
         self.layers.iter().flat_map(|l| l.high.iter().map(Vec::as_slice))
     }
@@ -546,7 +629,15 @@ impl Context {
         self.d.weighted
     }
     pub(super) fn tag(&self) -> &'static [u8] {
-        if self.wide {
+        if self.cut {
+            b"atlas/qwen3-q10/qa-winner/cut-trees/v1"
+        } else if self.chunked {
+            b"atlas/qwen3-q10/qa-winner/chunked-residues/v1"
+        } else if self.late && self.m.is_empty() {
+            b"atlas/qwen3-q10/qa-winner/paired-slacks/v1"
+        } else if self.linear {
+            b"atlas/qwen3-q10/qa-winner/linear-planes/v1"
+        } else if self.wide {
             b"atlas/qwen3-q10/qa-winner/wide-roots/v1"
         } else if self.joined {
             b"atlas/qwen3-q10/qa-winner/joined-roots/v1"
@@ -616,6 +707,9 @@ impl Context {
             Some(c) if prove && c.d.grouped && c.d.format == format && c.d.t == t && c.d.rows == rows => c,
             _ => return Err("unexpected attention capture".into()),
         };
+        if m.is_empty() && !late {
+            return Err("missing quotient count table".into());
+        }
         if traced && filled != BODY {
             return Err("incomplete attention capture".into());
         }
@@ -633,6 +727,21 @@ impl Context {
                     a.generate(&d, &mut src, &mut m, &mut hist[l * blocks / BODY])?;
                 }
             }
+            // Optional full-packet control for a normally empty block.
+            // The verifier needs no flag or special path for this test.
+            if let Some(mode) = std::env::var_os("AKITA_SLACK_EXAMPLE") {
+                if !d.expanded || layers[0].carries.contains_key(&0) {
+                    return Err("slack control needs an empty first tile".into());
+                }
+                let mut row = [0; 2 * D];
+                row[0] = match mode.to_str() {
+                    Some("zero") => 0,
+                    Some("wrong") => 1,
+                    _ => return Err("unknown slack control".into()),
+                };
+                Layer::carry(&mut layers[0].carries, 0, 0, &row);
+            }
+            shift_example(&mut layers, &d, &mut m)?;
             if d.norm {
                 if steps.len() != if format == Format::Reciprocals { STAGES } else { 0 } {
                     return Err("residual certificate count".into());
@@ -661,6 +770,7 @@ impl Context {
             for a in &layers {
                 a.write(&mut side, &d)
             }
+            write_shifts(&layers, &d, &mut side)?;
             columns::footprint("qa_prepare", 0);
             let prepared = start.elapsed().as_nanos();
             let backend = host_for(batch, &setup)?;
@@ -710,6 +820,13 @@ impl Context {
             for a in &mut layers {
                 a.read(&mut src, &d)?;
             }
+            if d.expanded && late {
+                let expected = 8 * profile.outer_compression_plan()?.terminal_coefficients();
+                let len = src.len().checked_sub(expected).ok_or("short QA commitment")?;
+                let (shifts, rest) = src.split_at(len);
+                read_shifts(&mut layers, t, rows, &d.exp, shifts)?;
+                src = rest;
+            }
             parse(profile, src)?;
             (src.to_vec(), None)
         };
@@ -720,7 +837,7 @@ impl Context {
         };
         let count = |v: &[u32]| v.iter().map(|&x| x as usize).sum::<usize>();
         if (prove || !d.counted)
-            && (count(&m) != BODY * 8 * t * t
+            && ((!m.is_empty() && count(&m) != BODY * 8 * t * t)
                 || hist.iter().enumerate().any(|(j, v)| {
                     count(v)
                         != (BODY / blocks) * (200 * t * D + 8 * t * t)
@@ -745,9 +862,25 @@ impl Context {
             joined: late
                 && matches!(
                     std::env::var("AKITA_QA").as_deref(),
-                    Ok("joined" | "split" | "wide" | "wideall")
+                    Ok("joined"
+                        | "split"
+                        | "wide"
+                        | "wideall"
+                        | "linear"
+                        | "linearall"
+                        | "cut"
+                        | "cutall"
+                        | "paired"
+                        | "chunked")
                 ),
-            wide: late && matches!(std::env::var("AKITA_QA").as_deref(), Ok("wide" | "wideall")),
+            chunked: late && t == 1024 && std::env::var("AKITA_QA").as_deref() == Ok("chunked"),
+            linear: late && expanded(),
+            cut: late && t == 1024 && matches!(std::env::var("AKITA_QA").as_deref(), Ok("cut" | "cutall")),
+            wide: late
+                && matches!(
+                    std::env::var("AKITA_QA").as_deref(),
+                    Ok("wide" | "wideall" | "linear" | "linearall" | "cut" | "cutall" | "paired" | "chunked")
+                ),
             #[cfg(test)]
             fault: "",
             addresses,
@@ -900,7 +1033,8 @@ impl Context {
         let mut acc = vec![E::one(); blocks];
         let mut books = vec![];
         let mut tables = vec![];
-        let mut weighted = vec![E::zero(); if prover { B } else { 0 }];
+        let chunk_count = if self.chunked { CHUNKS_QA } else { 1 };
+        let mut weighted = vec![E::zero(); if prover { B * chunk_count } else { 0 }];
         let mut gap_ns = 0;
         let packed = self.d.format >= Format::Packed;
         if packed {
@@ -920,7 +1054,8 @@ impl Context {
             gap_ns = self.packed_ranges(ch, &roots, &mut acc, &mut books, &mut tables)?;
             for (j, l) in self.layers.iter().enumerate() {
                 if prover {
-                    tables[j].bins(l, &mut weighted);
+                    let chunk = if self.chunked { j / 4 } else { 0 };
+                    tables[j].bins(l, &mut weighted[chunk * B..][..B]);
                 }
                 tables[j].restore(l, &mut books[j], el(self.d.exp[0]));
             }
@@ -1051,29 +1186,54 @@ impl Context {
         }
         columns::footprint("qa_ranges", 0);
         let ranges = timer.elapsed().as_nanos();
-        let (z, want, bins, late) = if self.late {
+        let mut deferred = None;
+        // The support, the range points and the original application
+        // claim are fixed. Only now draw the extra nonnegative-sum test.
+        let beta = if self.layers.iter().any(|l| !l.shifts.is_empty()) {
+            if !self.linear || !packed {
+                return Err("gap shifts with unsupported lookup".into());
+            }
+            let beta: E = ext_challenge(ch, site(12601, 0))?;
+            if prover {
+                for (j, l) in self.layers.iter().enumerate() {
+                    let base = if self.chunked { j / 4 * B } else { 0 };
+                    for &(k, _) in &l.shifts {
+                        let u = (i64::from(l.words[U * t * D + k]) + H) as usize;
+                        weighted[base + u] += beta;
+                    }
+                }
+            }
+            beta
+        } else {
+            E::zero()
+        };
+        let (z, mut want, bins, mut late) = if self.late {
             #[cfg(test)]
             if self.fault == "residue" {
                 weighted[0] += E::one();
                 weighted[1] -= E::one();
             }
-            let (w, shift, z, value, root) = self.table_side(ch, &weighted)?;
-            books[0].goal -= value;
-            // F0950. The correction for maxima and E were fixed before
-            // this shift. Only the folded fraction leaves receive it.
-            for t in &mut tables {
-                t.add_shift(shift);
+            let bound = self.bind_bins(ch, &weighted)?;
+            let (z, shift) = (bound.z, bound.mu);
+            books[0].goal -= bound.value;
+            // The correction for maxima and E were fixed earlier.
+            // F1054 shifts only the padded suffix of every head.
+            let first = if self.m.is_empty() { self.d.rows } else { 0 };
+            for table in &mut tables {
+                table.add_shift(shift, first);
             }
-            (
-                z,
-                root,
-                if prover {
+            if self.chunked {
+                deferred = Some(bound);
+                (z, Frac(E::zero(), E::one()), 0, None)
+            } else {
+                let (w, root) = self.table_side(ch, &weighted, bound, &[])?;
+                let bins = if prover {
                     self.m.iter().filter(|&&v| v > 0).count()
                 } else {
                     0
-                },
-                Some(w),
-            )
+                };
+                (z, root, bins, Some(w))
+            }
         } else {
             let occupied: Vec<usize> = (0..B).filter(|&i| self.m[i] != 0).collect();
             let mut send: Vec<_> = occupied
@@ -1090,6 +1250,7 @@ impl Context {
             (z, Frac(want, E::one()), send.len(), None)
         };
         let mut product = Frac(E::zero(), E::one());
+        let mut roots = Vec::new();
         let stride = if packed {
             4
         } else if self.d.grouped {
@@ -1098,34 +1259,63 @@ impl Context {
             1
         };
         let bits = (8 * t * t).ilog2() as usize;
+        let boundary = if self.cut {
+            Some(self.fraction_cut(ch, z, beta, &tables, bits + 2)?)
+        } else {
+            None
+        };
         for j in (0..BODY).step_by(stride) {
             let st = 6100 + 64 * j as u32;
             if self.d.grouped {
                 let layers = &self.layers[j..j + stride];
                 let w = &tables[j..j + stride];
-                let (pair, quad);
+                let (pair, quad, marked);
                 let source: &dyn FractionPairs = if packed {
                     quad = reads::KeyQuad::new(t, z, layers, w);
-                    &quad
+                    if layers.iter().any(|l| !l.shifts.is_empty()) {
+                        marked = Marked {
+                            inner: &quad,
+                            layers,
+                            size: 8 * t * t,
+                            beta,
+                        };
+                        &marked
+                    } else {
+                        &quad
+                    }
                 } else {
                     pair = reads::KeyPair::new(t, z, layers, w);
                     &pair
                 };
-                let (x, _, root, children) = fraction_tree(
-                    ch,
-                    None,
-                    prover.then_some(source),
-                    st,
-                    bits + 1 + usize::from(packed),
-                    false,
-                    true,
-                )?;
-                product = product.merge(root);
+                let (x, _, root, children) = if let Some(cut) = &boundary {
+                    fraction_lower(ch, cut, j / 4, st, prover.then_some(source))?
+                } else {
+                    fraction_tree(
+                        ch,
+                        None,
+                        prover.then_some(source),
+                        st,
+                        bits + 1 + usize::from(packed),
+                        false,
+                        true,
+                    )?
+                };
+                if self.chunked {
+                    roots.push(root);
+                } else {
+                    product = product.merge(root);
+                }
                 let coins = ext_challenges::<E, _>(ch, site(st + 32, 0), 4)?;
                 let blends = sc::equality(&x[bits + 1..]);
                 for i in 0..stride {
                     let k = j + i;
                     let lane = i % 2;
+                    if !self.layers[k].shifts.is_empty() {
+                        books[k].goal -= coins[2 * lane]
+                            * blends[i / 2]
+                            * beta
+                            * sparse_read(&self.layers[k], &x[1..bits + 1], false);
+                    }
                     tables[k].authenticate(
                         &self.layers[k],
                         &mut books[k],
@@ -1142,6 +1332,17 @@ impl Context {
                 let coins = ext_challenges::<E, _>(ch, site(st + 32, 0), 2)?;
                 tables[j].authenticate(&self.layers[j], &mut books[j], &x, leaf, z, [coins[0], coins[1]]);
             }
+        }
+        if let Some(bound) = deferred {
+            // F1068. No coefficient is available until all seven root
+            // pairs are fixed. The eighth input group is empty.
+            let gamma = sc::equality(&ext_challenges::<E, _>(ch, site(12523, 0), CHUNK_BITS)?);
+            for (f, &g) in roots.into_iter().zip(&gamma) {
+                product = product.merge(Frac(g * f.0, f.1));
+            }
+            let (w, root) = self.table_side(ch, &weighted, bound, &gamma)?;
+            late = Some(w);
+            want = root;
         }
         if !self.late {
             if self.d.counted {

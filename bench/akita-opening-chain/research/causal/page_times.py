@@ -77,7 +77,7 @@ with (out/"reader.csv").open("x") as dst, (out/"claims.csv").open("x") as checks
         assert not one(case,0,1,"stock","compare")
         a=one(case,0,2,"reference","compare")
         b=one(case,0,3,"audit","compare")
-        assert len(a)==(7 if scheme in ("single","lateall","joined","wideall") else 14) and len(b)==7 and a[-7:]==b,case
+        assert len(a)==(7 if scheme in ("single","lateall","joined","wideall","linearall","cutall") else 14) and len(b)==7 and a[-7:]==b,case
         for i in range(4 if case in ("p1001","wiki00") else 1):
             for order,(setup,digits) in enumerate(pairs[i:]+pairs[:i],1):
                 one(case,i+1,order,setup,digits)

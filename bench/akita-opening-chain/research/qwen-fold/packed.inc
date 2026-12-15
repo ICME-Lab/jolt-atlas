@@ -70,6 +70,8 @@ fn block_layout(t: usize, blocks: usize, joined: bool, wide: bool) -> Vec<(usize
     out
 }
 
+include!("cut.inc");
+
 impl Context {
     fn packed_ranges(
         &self,
@@ -83,7 +85,29 @@ impl Context {
         let prover = self.private.is_some();
         let mut gap_ns = 0;
         let mut stage = 15000;
-        for (h, groups, calls) in block_layout(t, roots.len(), self.joined, self.wide) {
+        let blocks = block_layout(t, roots.len(), self.joined, self.wide);
+        let restarts = if self.cut {
+            let top = 28 - LOCAL_LEVELS;
+            let layout = pieces(&blocks, top, LOCAL_LEVELS)?;
+            let begin = Instant::now();
+            let cells = prover.then(|| self.upper_cells(roots, top, LOCAL_LEVELS));
+            let prepared = begin.elapsed().as_nanos();
+            let (products, restarts) = upper_proof(ch, top, &layout, cells)?;
+            for (dst, p) in acc.iter_mut().zip(products) {
+                *dst *= p;
+            }
+            eprintln!(
+                "range cut {} cells {} upper {} units {}",
+                LOCAL_LEVELS,
+                prepared,
+                begin.elapsed().as_nanos() - prepared,
+                restarts.len()
+            );
+            Some(restarts)
+        } else {
+            None
+        };
+        for (i, (h, groups, calls)) in blocks.into_iter().enumerate() {
             let shifts = &roots[h..h + groups];
             let size = calls.iter().map(|c| c.len).sum::<usize>();
             let words = prover.then(|| {
@@ -101,8 +125,12 @@ impl Context {
                 }
                 buf
             });
-            let (x, claim, result, _) =
-                forest(ch, stage, size.ilog2() as usize, shifts, words.as_deref(), true, false)?;
+            let n = size.ilog2() as usize;
+            let (x, claim, result, _) = if let Some(r) = &restarts {
+                lower_proof(ch, stage, n, &r[i], shifts, words.as_deref())?
+            } else {
+                forest(ch, stage, n, shifts, words.as_deref(), true, false)?
+            };
             drop(words);
             for (i, val) in result.into_iter().enumerate() {
                 acc[h + i] *= val;
@@ -135,9 +163,10 @@ impl Context {
                 let (pt, address) = x.split_at(c.len.ilog2() as usize);
                 let a = mix * sc::equality(address)[pos / c.len];
                 if c.start == GAP {
-                    // R = G - 2^16 (Q + 2^15). The later opening
-                    // reads signed Q at exactly the same local point.
-                    books[j].goal -= a * (gaps.next().unwrap() - el(65536 * H));
+                    // R = G - 2^16 (Q + 2^15 + delta). Apply the public
+                    // shift at the very same point as the signed read.
+                    let shift = sparse_read(&self.layers[j], pt, true);
+                    books[j].goal -= a * (gaps.next().unwrap() - el(65536) * (el(H) + shift));
                     books[j].quotient(t, pt, -a * el(65536));
                 } else {
                     books[j].range(&self.d, &self.layers[j], c.start, pt, E::zero(), a, &mut tables[j]);

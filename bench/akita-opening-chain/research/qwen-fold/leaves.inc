@@ -199,10 +199,10 @@ fn pair_delta(p: &[u16], z: E) -> E {
     el(c * d - a * b) - z * el((c + d) - (a + b))
 }
 
-fn upper_tree(words: &[u16], shifts: &[E]) -> (Vec<Vec<E>>, E) {
+fn quad_products(words: &[u16], shifts: &[E]) -> Vec<E> {
     let bits = (words.len() / 4 / shifts.len()).ilog2();
     let squares: Vec<_> = shifts.iter().map(|&z| (z, z * z)).collect();
-    let quads = words
+    words
         .par_chunks_exact(4)
         .with_min_len(1024)
         .enumerate()
@@ -210,8 +210,10 @@ fn upper_tree(words: &[u16], shifts: &[E]) -> (Vec<Vec<E>>, E) {
             let (z, zz) = squares[i >> bits];
             shifted_pair(p, z, zz) * shifted_pair(&p[2..], z, zz)
         })
-        .collect();
-    let (mut levels, root) = tree(quads);
+        .collect()
+}
+fn upper_tree(words: &[u16], shifts: &[E]) -> (Vec<Vec<E>>, E) {
+    let (mut levels, root) = tree(quad_products(words, shifts));
     // Preserve the depth numbering used to select the roots.
     levels.insert(0, Vec::new());
     (levels, root)

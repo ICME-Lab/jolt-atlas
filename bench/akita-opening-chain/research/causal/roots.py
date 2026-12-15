@@ -14,7 +14,7 @@ from traffic import trial
 
 before, after, out = map(Path, sys.argv[1:4])
 mode = sys.argv[4]
-groups = {"batched":3, "single":5, "late":4, "lateall":6,"joined":6, "split":4, "wide":4, "wideall":6}[mode]
+groups = {"batched":3, "single":5, "late":4, "lateall":6,"joined":6, "split":4, "wide":4, "wideall":6, "linear":4, "linearall":6, "cut":4, "cutall":6, "paired":4, "chunked":4}[mode]
 late = groups in (4,6)
 single = groups >= 5
 blosc.set_nthreads(4)
@@ -34,7 +34,7 @@ def check(row):
     newq = (new/"qa").read_bytes()
     assert len(oldq)==8448 and newq==oldq[8192*late:]
     occupied = int.from_bytes(oldq[:8192],"little").bit_count()
-    assert occupied==int(row["nonempty_bins"])
+    assert (0 if mode in ("paired","chunked") else occupied)==int(row["nonempty_bins"])
     assert int(row["checked_bins"])==(0 if late else occupied)
     old_s, s = ((p/"state").read_bytes() for p in (old,new))
     # Channel mask and counts are public, then the high and state commitments.
@@ -50,9 +50,18 @@ def check(row):
     def diff(name):
         return size(old,name)-size(new,name)
     assert diff("reduction")==0
-    shared = 97168 if mode in ("joined","split","wide","wideall") and n==20 else 0
-    if n==20 and mode in ("wide","wideall"):
+    shared = 97168 if mode in ("joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked") and n==20 else 0
+    if n==20 and mode in ("wide","wideall","linear","linearall","cut","cutall","paired","chunked"):
         shared += 70096
+    if mode in ("linear","linearall","cut","cutall","paired","chunked"):
+        width=120+(1<<(n-14))
+        shared += (28*width-28*24-5-28*((width-24)//4))*16
+    if mode in ("cut","cutall") and n==20:
+        shared += 59568 + 44016
+    if mode in ("paired","chunked"):
+        shared += 2*16
+    if mode=="chunked" and n==20:
+        shared -= 6*16
     assert diff("qa-products")==late*16*(occupied+448-350)+shared
     assert diff("products")==late*16*((32*65536)>>n)
     wire = packet(new)

@@ -8,9 +8,9 @@ from portable import FILES, sha, verify
 
 exe, root, out = (Path(arg).resolve() for arg in sys.argv[1:4])
 scheme = sys.argv[4]
-assert scheme in ("weighted", "linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall")
+assert scheme in ("weighted", "linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked")
 cases = {"p54", "p54-jp", "p1001"}
-if scheme in ("linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall"):
+if scheme in ("linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked"):
     cases.add("wiki00")
 export = sys.argv[5:] == ["export"]
 with (out / "compare.csv").open() as src:
@@ -23,18 +23,18 @@ for name in sorted(rows if export else cases):
     base = root / "short-label" / name / "public" if export else root / "interval" / name / "public"
     records.append(verify(exe, here, rows[name], scheme))
     changed = {p.name for p in here.iterdir() if p.read_bytes() != (base / p.name).read_bytes()}
-    common = {"bits"} if scheme in ("rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall") else {"state", "qa", "bits"}
-    if scheme in ("linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall") and rows[name]["panel"] != "cover":
+    common = {"bits"} if scheme in ("rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked") else {"state", "qa", "bits"}
+    if scheme in ("linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked") and rows[name]["panel"] != "cover":
         assert (base / "hints").read_bytes()[int(rows[name]["T"]) * 2048:] == (here / "hints").read_bytes()
     else:
         common.add("hints")
     expected = set(FILES) - common
-    if scheme in ("rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall"):
+    if scheme in ("rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked"):
         n = {"54": 16, "216": 18}.get(rows[name]["panel"], 20)
         expected.add(f"state-{n}.akita")
-    if scheme in ("batched","single","late","lateall","joined","split","wide","wideall"):
+    if scheme in ("batched","single","late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked"):
         removed = {"qa-opening", f"qa-{n-1}.akita"}
-        if scheme in ("single","lateall","joined","wideall"):
+        if scheme in ("single","lateall","joined","wideall","linearall","cutall"):
             removed.add("opening")
         assert {f.name for f in base.iterdir()} - {f.name for f in here.iterdir()} == removed
         expected -= removed

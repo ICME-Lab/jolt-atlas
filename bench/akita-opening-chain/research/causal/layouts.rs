@@ -1,4 +1,4 @@
-// I0168, I0171, I0172. Run against the plain Q10 build's Akita dependencies.
+// I0168, I0171, I0172, I0180, I0181. Run against the plain Q10 build's Akita dependencies.
 use akita_config::{policy_of, proof_optimized::fp64, CommitmentConfig, TrustedScheduleCatalog};
 use akita_params::{
     sis::CommittedSourceClass, ChunkedWitnessCfg, CommittedGroupBatchProfile, DecompositionParams,
@@ -14,8 +14,7 @@ struct Signed<const B: u32>;
 impl<const B: u32> CommitmentConfig for Signed<B> {
     type Field = fp64::Field;
     type ExtField = fp64::ExtensionField;
-    const RING_DIMENSION_SCHEDULE: akita_schedules::RingDimensionSchedule =
-        fp64::Dense::RING_DIMENSION_SCHEDULE;
+    const RING_DIMENSION_SCHEDULE: akita_schedules::RingDimensionSchedule = fp64::Dense::RING_DIMENSION_SCHEDULE;
     fn decomposition() -> DecompositionParams {
         DecompositionParams {
             log_basis: 3,
@@ -105,19 +104,17 @@ fn measure<C: CommitmentConfig>(
             fs::write(format!("{label}-{n}.akita"), bytes)?;
         }
     }
-    Ok(PrecommittedProducer::try_new(
-        profile,
-        C::committed_source_contract()?,
-    )?)
+    Ok(PrecommittedProducer::try_new(profile, C::committed_source_contract()?)?)
 }
 fn plans() -> Result<()> {
     println!(
         "case,num_vars,final_width,groups,recursive_steps,root_outputs,total_outputs,setup_fields,estimated_payload_B"
     );
     match std::env::args().nth(1).as_deref() {
-        Some("roots") => return grouped(false),
-        Some("late") => return grouped(true),
-        Some(_) => return Err("expected roots, late or no argument".into()),
+        Some("roots") => return grouped(false, false),
+        Some("late") => return grouped(true, false),
+        Some("paired") => return grouped(true, true),
+        Some(_) => return Err("expected roots, late, paired or no argument".into()),
         None => (),
     }
     for (n, slots) in [(16, 8), (18, 12), (20, 20)] {
@@ -158,10 +155,15 @@ fn read<C: CommitmentConfig>(path: &str) -> Result<CommittedGroupBatchProfile> {
 
 // Keep the model, attention and high commitment profiles byte-compatible
 // with their original generation. Do not search again for those profiles.
-fn grouped(late: bool) -> Result<()> {
+fn grouped(late: bool, paired: bool) -> Result<()> {
     type Coef = Signed<16>;
     let bins = if late {
-        Some(measure::<Coef>(16, "bins", 10, vec![])?)
+        Some(measure::<Coef>(16, "bins", if paired { 8 } else { 10 }, vec![])?)
+    } else {
+        None
+    };
+    let parts = if paired {
+        Some(measure::<Coef>(19, "bins", 8, vec![])?)
     } else {
         None
     };
@@ -174,17 +176,19 @@ fn grouped(late: bool) -> Result<()> {
         (20, "1024"),
         (20, "cover"),
     ]) {
+        if paired && !panel.is_empty() {
+            continue;
+        }
         let a = read::<Coef>(&format!("qa-{}.akita", n - 1))?;
         let b = read::<Coef>(&format!("old-{n}.akita"))?;
         let q = PrecommittedProducer::try_new(a.final_group, Coef::committed_source_contract()?)?;
-        let h = PrecommittedProducer::try_new(
-            b.precommitteds[0],
-            Signed::<8>::committed_source_contract()?,
-        )?;
+        let h = PrecommittedProducer::try_new(b.precommitteds[0], Signed::<8>::committed_source_contract()?)?;
         let width = b.final_group.group.num_polynomials() - usize::from(late) * ((32 * 65536) >> n);
         let mut prev = vec![];
         let label = if panel.is_empty() {
-            if late {
+            if paired {
+                "paired".into()
+            } else if late {
                 "late".into()
             } else {
                 "state".into()
@@ -202,6 +206,11 @@ fn grouped(late: bool) -> Result<()> {
             format!("{}-{panel}", if late { "late" } else { "all" })
         };
         prev.extend([q, h]);
+        if n == 20 && paired {
+            let mut chunked = prev.clone();
+            chunked.extend(parts);
+            measure::<Coef>(n, "chunked", width, chunked)?;
+        }
         prev.extend(bins);
         measure::<Coef>(n, &label, width, prev)?;
     }
@@ -211,11 +220,7 @@ fn grouped(late: bool) -> Result<()> {
 fn describe<C: CommitmentConfig>(s: &str) -> Result<()> {
     let a = TrustedScheduleCatalog::<C>::from_artifact_bytes(&fs::read(s)?, CHUNKS)?;
     let r = a.rows().next().ok_or("missing row")?;
-    let name = std::path::Path::new(s)
-        .file_name()
-        .unwrap()
-        .to_str()
-        .unwrap();
+    let name = std::path::Path::new(s).file_name().unwrap().to_str().unwrap();
     for (i, g) in r.schedule().root.params.groups().iter().enumerate() {
         let d = g.profile.inner.matrix.ring_dimension();
         let w = g.opening_method().physical_coefficient_width(2, d)?;
@@ -246,8 +251,8 @@ fn inspect() -> Result<()> {
 
 fn capacity<C: CommitmentConfig>(s: &str) -> Result<()> {
     use akita_params::{
-        accumulate_terminal_matrix_field_elements as size,
-        verifier_setup_matrix_capacity_for_schedule as need, SetupMode,
+        accumulate_terminal_matrix_field_elements as size, verifier_setup_matrix_capacity_for_schedule as need,
+        SetupMode,
     };
     let cat = TrustedScheduleCatalog::<C>::from_artifact_bytes(&fs::read(s)?, CHUNKS)?;
     let row = cat.rows().next().ok_or("missing profile")?;
@@ -257,11 +262,7 @@ fn capacity<C: CommitmentConfig>(s: &str) -> Result<()> {
     let m = need(sch, &layout, SetupMode::Defer)?.num_field_elements;
     let mut k = 0;
     size(&sch.terminal, &mut k)?;
-    let name = std::path::Path::new(s)
-        .file_name()
-        .unwrap()
-        .to_str()
-        .unwrap();
+    let name = std::path::Path::new(s).file_name().unwrap().to_str().unwrap();
     let steps = 1 + sch.recursive_folds.len();
     println!("{name},{steps},{n},{m},{k}");
     Ok(())

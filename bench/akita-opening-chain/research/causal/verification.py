@@ -17,7 +17,7 @@ out.mkdir(exist_ok=True,parents=True)
 with (data/"compare.csv").open() as table:
     original={r["case"]:r for r in csv.DictReader(table)}
 modes=[("full","fold"),("prefix","fold"),("prefix","terminal"),("full","terminal")]
-groups={"packed":[2,1,2],"reciprocals":[2,1,2],"batched":[2,3],"single":[5],"late":[2,4],"lateall":[6],"joined":[6],"split":[2,4],"wide":[2,4],"wideall":[6]}[mode]
+groups={"packed":[2,1,2],"reciprocals":[2,1,2],"batched":[2,3],"single":[5],"late":[2,4],"lateall":[6],"joined":[6],"split":[2,4],"wide":[2,4],"wideall":[6],"linear":[2,4],"linearall":[6],"paired":[2,4],"chunked":[2,4]}[mode]
 with (out/"verification.csv").open("x") as dest:
     w=csv.writer(dest,lineterminator="\n")
     w.writerow(("case scheme block order setup reader groups full_fields used_fields setup_ns "

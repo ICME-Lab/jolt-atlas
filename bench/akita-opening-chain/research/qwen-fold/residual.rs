@@ -522,7 +522,7 @@ impl State {
             Ok("weighted" | "linked") => Some(qa::Format::Weighted),
             Ok("0") | Err(std::env::VarError::NotPresent) => None,
             _ => return Err(
-                "AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows, selected, counts, slots, packed, reciprocals, batched, single, late, lateall, joined or split"
+                "AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows, selected, counts, slots, packed, reciprocals, batched, single, late, lateall, joined, split, wide, wideall, linear, linearall, paired or chunked"
                     .into(),
             ),
         };
@@ -749,7 +749,7 @@ impl State {
                 }
             }
             if let Some(p) = hp {
-                let table = SlotTable::read(&mut src, bits, p)?;
+                let table = SlotTable::read(&mut src, bits, p, late && qa::expanded())?;
                 if reciprocals {
                     table.reserve_scales()?;
                 }
@@ -916,14 +916,17 @@ fn fill_words(step: &Step, out: &mut [u16]) {
         }
     });
 }
+fn parent_row(a: &[E]) -> Vec<E> {
+    if a.len() >= 16384 {
+        a.par_chunks_exact(2).with_min_len(1024).map(|v| v[0] * v[1]).collect()
+    } else {
+        a.chunks_exact(2).map(|v| v[0] * v[1]).collect()
+    }
+}
 fn tree(mut a: Vec<E>) -> (Vec<Vec<E>>, E) {
     let mut layers = vec![];
     while a.len() > 1 {
-        let next = if a.len() >= 16384 {
-            a.par_chunks_exact(2).with_min_len(1024).map(|v| v[0] * v[1]).collect()
-        } else {
-            a.chunks_exact(2).map(|v| v[0] * v[1]).collect()
-        };
+        let next = parent_row(&a);
         layers.push(a);
         a = next;
     }
@@ -1038,13 +1041,49 @@ fn forest_mode(
     if prover && n >= 22 {
         columns::footprint("range_levels", n);
     }
-    let (mut x, mut claim, result, mut last) = if k > 0 {
+    let (x, claim, result, last) = if k > 0 {
         join_roots(ch, first, &mut layers, prover, n, k, counted)?
     } else {
         let mut r = vec![root];
         exchange_extension_group::<F, E, _>(ch, site(first, 0), &mut r)?;
         (vec![], r[0], r, [E::zero(); 2])
     };
+    let (x, claim, last) = descend(
+        ch,
+        first,
+        n,
+        shifts,
+        leaves,
+        weighted,
+        skip,
+        prover,
+        layers,
+        x,
+        claim,
+        last,
+        |_, _| {},
+    )?;
+    Ok((x, claim, result, last))
+}
+
+// Shared by the original forest, the common upper proof and the local restarts.
+// A real prover may receive extension cells directly instead of short leaves.
+fn descend(
+    ch: &mut impl ProofChannel,
+    first: u32,
+    n: usize,
+    shifts: &[E],
+    leaves: Option<&[u16]>,
+    weighted: bool,
+    skip: bool,
+    prover: bool,
+    mut layers: Vec<Vec<E>>,
+    mut x: Vec<E>,
+    mut claim: E,
+    mut last: [E; 2],
+    mut tap: impl FnMut(usize, &[E]),
+) -> Result<(Vec<E>, E, [E; 2])> {
+    let z = shifts.first().copied().unwrap_or_else(E::zero);
     for depth in x.len()..n {
         let stage = first + 1 + depth as u32;
         let mut parent = claim;
@@ -1121,6 +1160,9 @@ fn forest_mode(
                 prefix *= p * x[k] + (E::one() - p) * (E::one() - x[k]);
             }
             y.push(p);
+            if prover && depth + 1 == n {
+                tap(k + 1, &v);
+            }
         }
         let mut pair = if prover { [v[0], v[1]] } else { [E::zero(); 2] };
         exchange_extension_group::<F, E, _>(ch, site(stage, depth), &mut pair)?;
@@ -1133,7 +1175,7 @@ fn forest_mode(
         y.insert(0, u);
         x = y;
     }
-    Ok((x, claim, result, last))
+    Ok((x, claim, last))
 }
 
 fn product(ch: &mut impl ProofChannel, j: usize, n: usize, group: &[Step], z: E, weighted: bool) -> Result<(End, E)> {

@@ -10,12 +10,17 @@ import tempfile
 
 exe, root, out = map(lambda v: Path(v).resolve(), sys.argv[1:4])
 mode = sys.argv[4]
-assert mode in ("1", "interval", "weighted", "linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall")
-late = mode in ("late","lateall","joined","split","wide","wideall")
-joined = mode in ("joined","split","wide","wideall")
-wide = mode in ("wide","wideall")
-single = mode in ("single","lateall","joined","wideall")
+assert mode in ("1", "interval", "weighted", "linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked")
+late = mode in ("late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked")
+joined = mode in ("joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked")
+wide = mode in ("wide","wideall","linear","linearall","cut","cutall","paired","chunked")
+single = mode in ("single","lateall","joined","wideall","linearall","cutall")
 joint = single or mode=="batched" or late
+linear = mode in ("linear","linearall","cut","cutall","paired","chunked")
+chunked = mode=="chunked"
+cut = mode in ("cut","cutall")
+def plane_size(width):
+    return 28*24+5+28*((width-24)//4) if linear else 28*width
 panels = 64 if late else 96
 first, other = (root / name / "public" for name in ("p54","p54-jp"))
 env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_") or k in ("AKITA_PUBLIC_SETUP","AKITA_QA_READER","AKITA_DIGIT_READER","AKITA_PAGES")}
@@ -110,7 +115,7 @@ if slots:
     for k,label in [(1,"last_state_high"),(a,"first_state_high"),(a+3*16+1,"state_high_sum")]:
         flip("products",label,-16*(suffix+182+panels+k))
     for k,label in [(1,"last_qa_high"),(b,"first_qa_high"),(b+2*7+3*6+1,"qa_high_sum")]:
-        flip("qa-products",label,-16*(868*4+k))
+        flip("qa-products",label,-16*(plane_size(124)+k))
     add("products","missing_slot_reduction",files["products"][:-16*suffix])
 if late:
     add("qa","unexpected_support",bytes(8192)+files["qa"])
@@ -203,8 +208,12 @@ if not slots:
     replace("outside",change,struct.pack("<I",(8192<<8)+129))
     replace("duplicate",change+4,src[change:change+4])
 flip("qa","commitment",-256)
-flip("qa-products","first_packed_plane",-16*868*4)
+flip("qa-products","first_packed_plane",-16*plane_size(124))
 flip("qa-products","last_packed_plane",-16)
+if linear:
+    for label,j in [("last_raw",671),("linear_scalar",672),("first_zero",673),("first_two",674),
+                    ("second_zero",675),("second_two",676),("first_linear",677)]:
+        flip("qa-products",label,16*(j-plane_size(124)))
 
 
 def check(d,name,label,opt,expected=False,state="1"):
@@ -246,6 +255,10 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
     if joint:
         tbl.writerow(check(d,"encoding","two_local_openings","reciprocals"))
         tbl.writerow(check(d,"encoding","other_schedule","batched" if single else "single"))
+        if mode in ("paired","chunked"):
+            tbl.writerow(check(d,"encoding","count_planes","linear"))
+        if linear:
+            tbl.writerow(check(d,"encoding","all_terminal_planes","wideall" if single else "wide"))
         if joined:
             tbl.writerow(check(d,"encoding","separate_roots","lateall" if single else "late"))
         if late:
@@ -270,7 +283,8 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
         env["AKITA_PANELS"] = "prefix"
         tbl.writerow(check(d, "p1001", "control", mode, True))
         if late:
-            occupied = 16+1+(2+4*16+15**2)+32+10
+            limbs = 8 if mode in ("paired","chunked") else 10
+            occupied = 17 if chunked else 17+(2+4*16+15**2)+32+limbs
         elif counts:
             occupied = int.from_bytes((d/"qa").read_bytes()[:8192],"little").bit_count()
         else:
@@ -289,20 +303,23 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
             gap = 1+2*17+32
             stride = [scalar(d)+n*gap for d,n in zip((26,26,26,25,22,21,20),(0,1,4,2,0,0,0))]
             block = sum(stride)
-            head = 4*block - 4889*joined - 4381*wide
+            head = 4*block - 4889*joined - 4381*wide - 3723*cut
             frac = 25*25+2*25+3
         fractions = head+(scalar(23)+scalar(22)+1 if rows else 4*scalar(19))+occupied
         forest = 32+21*21-5*5 if counts else 0
         panels_size=608 if joined else 4*forest
         fractions += panels_size
-        select = fractions+(7 if packed else 14)*frac+(0 if late else forest)
+        select = fractions+(1995 if cut else (7 if packed else 14)*frac)+(0 if late else forest)
+        if chunked:
+            select += 291+32+6+limbs
+            tbl.writerow(check(d,"encoding","no_chunk_axis","paired"))
         extra = 300 if selected else 0
         state_high = qa_high = tail_fields = 0
         if slots:
             a,b = active((d/"state").read_bytes(),1024)
             state_high,qa_high = a+1,b+1
             tail_fields = scalar(25)+2*20+20
-        assert (d/"qa-products").stat().st_size == 16*(select+extra+2*7+3*10+28*184+qa_high)
+        assert (d/"qa-products").stat().st_size == 16*(select+extra+2*7+3*10+plane_size(184)+qa_high)
 
         def swap(file, label, end, width):
             raw = (d/file).read_bytes()
@@ -313,6 +330,12 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
             tbl.writerow(check(d, file, label, mode))
             (d/file).write_bytes(raw)
 
+        if linear:
+            end = len((d/"qa-products").read_bytes())//16
+            at = end-plane_size(184)
+            swap("qa-products","raw_qa_group",at+8,4)
+            swap("qa-products","high_coordinate_rounds",at+677,2)
+            swap("qa-products","terminal_linear_groups",end,1)
         if counts:
             depths = [26,26,26,25,22] if packed else [24]*14+[22]
             s0 = sum(map(scalar,depths))
@@ -363,15 +386,19 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
             file.write_bytes(raw)
             swap("qa-products","exchange_address_bits",select+extra,1)
         if late:
-            # The entire right side precedes the seven key trees.
+            # Only the chunked path projects the late table after the input roots.
             at=fractions-occupied
             file=d/"qa-products"
             raw=file.read_bytes()
-            swap("qa-products","late_fraction_children",at+16+1+291,2)
-            swap("qa-products","late_read_pair",fractions-10,1)
-            for label,k in [("late_commitment",0), ("late_value",16), ("late_numerator",17),
-                            ("late_denominator",18), ("late_sample",17+291),
-                            *((f"late_limb_{i}",occupied-10+i) for i in range(10))]:
+            start = fractions+7*frac if chunked else at+17
+            finish = select if chunked else fractions
+            swap("qa-products","late_fraction_children",start+291,2)
+            swap("qa-products","late_read_pair",finish-limbs,1)
+            if chunked:
+                swap("qa-products","table_high_rounds",finish-limbs,2)
+            for label,k in [("late_commitment",0), ("late_value",16), ("late_numerator",start-at),
+                            ("late_denominator",start-at+1), ("late_sample",start-at+291),
+                            *((f"late_limb_{i}",finish-at-limbs+i) for i in range(limbs))]:
                 pos=16*(at+k)
                 file.write_bytes(raw[:pos]+bytes([raw[pos]^1])+raw[pos+1:])
                 tbl.writerow(check(d,"qa-products",label,mode))
@@ -380,20 +407,37 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
             tbl.writerow(check(d,"encoding","unpacked","slots"))
             for i in range(len(depths)):
                 swap("products", f"state_children_{i}",sum(map(scalar,depths[:i+1])),1)
-            for i in range(7):
-                swap("qa-products", f"fraction_children_{i}", fractions+(i+1)*frac, 2)
+            if cut:
+                swap("qa-products","fraction_upper_endpoints",fractions+623,2)
+                for i in range(7):
+                    swap("qa-products",f"fraction_root_{i}",fractions+2*i+2,1)
+                    swap("qa-products",f"fraction_cut_{i}",fractions+623+4*i+4,2)
+                    swap("qa-products",f"fraction_children_{i}",fractions+651+(i+1)*192,2)
+            else:
+                for i in range(7):
+                    swap("qa-products", f"fraction_children_{i}", fractions+(i+1)*frac, 2)
             start=0
+            if cut:
+                tbl.writerow(check(d,"encoding","without_cut","linearall" if single else "linear"))
+                swap("qa-products","cut_root_swap",2,1)
+                swap("qa-products","cut_parent_swap",625,1)
+                for i in range(10):
+                    swap("qa-products",f"cut_pair_{i}",625+2*i+2,1)
+                swap("qa-products","cut_exchange",645,2)
+                start=645
             for h in range(4):
                 for i,dpth in enumerate([26,26,26,25,22,21,20]):
                     bits=min(2,26+wide-dpth) if joined else 0
                     g=1<<bits
                     if h%g:
                         continue
-                    if bits:
+                    if bits and not cut:
                         swap("qa-products",f"joined_roots_{h}_{i}",start+2,1)
                         if bits==2:
                             swap("qa-products",f"joined_halves_{h}_{i}",start+4,2)
                     width=(dpth+bits)**2-bits**2+g if bits else scalar(dpth)
+                    if cut:
+                        width=(dpth+bits)**2-(dpth+bits-5)**2
                     end = start+width
                     swap("qa-products", f"packed_children_{h}_{i}", end,1)
                     for k in range(g*(stride[i]-scalar(dpth))//gap):

@@ -1,0 +1,5 @@
+case,num_vars,final_width,groups,recursive_steps,root_outputs,total_outputs,setup_fields,estimated_payload_B
+paired,16,246,4,6,55724032,63488128,14665728,79576
+chunked,20,194,4,6,104494080,113650304,29016064,79693
+paired,20,194,4,6,102683648,111761024,29016064,79693
+paired,18,199,4,6,65375232,73691264,21446656,79576

@@ -18,13 +18,15 @@ impl Batch {
         let (all, late) = match mode.as_deref() {
             Ok("batched") => (false, false),
             Ok("single") => (true, false),
-            Ok("late" | "split" | "wide") => (false, true),
-            Ok("lateall" | "joined" | "wideall") => (true, true),
+            Ok("late" | "split" | "wide" | "cut" | "linear" | "paired" | "chunked") => (false, true),
+            Ok("lateall" | "joined" | "wideall" | "cutall" | "linearall") => (true, true),
             _ => return Ok(None),
         };
         let bits = (columns::layout().positions.next_power_of_two() * K).ilog2() as usize;
         let key = match (all, late) {
             (false, false) => "state".into(),
+            (false, true) if mode.as_deref() == Ok("chunked") && bits == 20 => "chunked".into(),
+            (false, true) if matches!(mode.as_deref(), Ok("paired" | "chunked")) => "paired".into(),
             (false, true) => "late".into(),
             (true, false) => std::env::var("AKITA_PANELS")?,
             (true, true) => format!("late-{}", std::env::var("AKITA_PANELS")?),
@@ -33,6 +35,10 @@ impl Batch {
             ("state", 16) => "b9c6c65a7b528106e7390f48d93d2fef81b542c0584a9968cdfe6b2efb9aeb8c",
             ("state", 18) => "7748bf0d00cd25e8298c3d71e48e7983f7d1bbff63d0de7e3b8a23b68c2be75f",
             ("state", 20) => "bd7da0c5b653164a47159307220ee8dae4763c0813a6f87d7e5c2c09c7eb6585",
+            ("chunked", 20) => "339878999cdbf234765b09c4ae85b7ed5dd7b29a4fd78a4a6c55f1d0218da468",
+            ("paired", 16) => "ceea1a3096d721bf8cec70f4d82f98b3523a189500acc3d0feeb15ff3207a5fb",
+            ("paired", 18) => "1e48e3524f50e25666715043ea757ad5b194a874fa39a21569c9af4de91dd718",
+            ("paired", 20) => "f71f49d7b0adc75357c6ed5a8df5981d41f89fcb8cb18af652d0b743b6904811",
             ("late", 16) => "007e2b146b6d7dd5ae113e0f608950015a4c5b03b3be8917496afc9cbbd08771",
             ("late", 18) => "7a4c4aab9e1ea57dc24e1bb7c4f73176300e9e33938615f2b51633f79cc0286c",
             ("late", 20) => "d7aaa52df2fdf62b82b385b3608e05291d44397638058089b0e859f2c4ef9368",

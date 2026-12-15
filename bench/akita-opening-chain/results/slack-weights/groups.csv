@@ -1,0 +1,17 @@
+name,order,polys,d,positions,blocks,width,packing_bits,tail_bits
+paired-16.akita,0,868,256,64,2,256,1,7
+paired-16.akita,1,8,512,64,2,256,2,7
+paired-16.akita,2,8,512,64,2,256,2,7
+paired-16.akita,3,246,1024,32,2,256,3,7
+paired-18.akita,0,952,256,256,2,128,2,6
+paired-18.akita,1,12,512,256,2,256,2,7
+paired-18.akita,2,8,512,64,2,256,2,7
+paired-18.akita,3,199,1024,128,2,128,4,6
+paired-20.akita,0,1288,1024,256,2,256,3,7
+paired-20.akita,1,20,1024,256,4,256,3,7
+paired-20.akita,2,8,512,64,2,256,2,7
+paired-20.akita,3,194,256,2048,2,256,1,7
+chunked-20.akita,0,1288,1024,256,2,256,3,7
+chunked-20.akita,1,20,1024,256,4,256,3,7
+chunked-20.akita,2,8,1024,64,8,256,3,7
+chunked-20.akita,3,194,256,2048,2,256,1,7

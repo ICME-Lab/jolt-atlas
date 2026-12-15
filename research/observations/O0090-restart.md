@@ -6,7 +6,7 @@ keywords: [model registration, Network Volume, H100, startup cost, compressed we
 
 # Reusing calibration and registration on a different worker
 
-After the worker in [O0089](O0089-maverick-products.md) was deleted, a new Pod mounted the same 300 GB standard Network Volume in US-CA-2. The [second read](../../bench/akita-opening-chain/results/maverick-products/restart/volume.json) delivered all 232,134,674,688 original bytes at 5.184 GB/s. Five ordered hashers finished 45.088 s from submission. The public worker archive supplied the expected hashes, pinned calibration and previous registration receipt. No original file was downloaded again.
+After the worker in [O0089](O0089-maverick-products.md) was deleted, a new Pod mounted the same 300 GB high-performance Network Volume in US-CA-2. The [second read](../../bench/akita-opening-chain/results/maverick-products/restart/volume.json) delivered all 232,134,674,688 original bytes at 5.184 GB/s. Five ordered hashers finished 45.088 s from submission. The public worker archive supplied the expected hashes, pinned calibration and previous registration receipt. No original file was downloaded again.
 
 | Seconds | Full preparation | [Restart](../../bench/akita-opening-chain/results/maverick-products/restart) |
 |---|---:|---:|

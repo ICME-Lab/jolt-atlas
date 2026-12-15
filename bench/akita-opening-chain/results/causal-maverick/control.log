@@ -1,0 +1,6 @@
+matched gaps and rejected wrong weights at 360754 inputs including both invalid endpoints, exact starts, overlaps and zero tail
+matched two mirrors and all six scatter corrections on 12 heads including 5-way KV boundaries, padded heads and diagonal choices
+matched four independent key and address extensions
+matched the 60-role mask, virtual amounts and 17 authenticated reads, rejected 67 changed signed planes
+matched all causal keys in 1024 rows for both 2:1 and 5:1 query sharing, 55836 tied maxima
+checked hidden index membership and order, padded heads, nonbinary digits and both rounding boundaries

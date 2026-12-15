@@ -1,0 +1,35 @@
+new Pod 2026-12-15T14:41:15Z
+watching v26 2026-12-15T14:41:15Z
+fetched 0 2026-12-15T14:45:16Z
+stopped idle 2026-12-15T14:45:25Z
+reusing stopped Pod 2026-12-15T14:46:56Z
+watching v27 2026-12-15T14:46:57Z
+resumed 2026-12-15T14:46:58Z
+fetched 0 2026-12-15T14:54:55Z
+stopped idle 2026-12-15T14:55:04Z
+reusing stopped Pod 2026-12-15T14:56:59Z
+watching v28 2026-12-15T14:57:01Z
+resumed 2026-12-15T14:57:02Z
+fetched 0 2026-12-15T15:05:43Z
+stopped idle 2026-12-15T15:05:51Z
+reusing stopped Pod 2026-12-15T15:12:18Z
+watching v29 2026-12-15T15:12:19Z
+resumed 2026-12-15T15:12:21Z
+fetched 0 2026-12-15T15:14:45Z
+stopped idle 2026-12-15T15:14:53Z
+reusing stopped Pod 2026-12-15T15:15:49Z
+watching v30 2026-12-15T15:15:50Z
+resumed 2026-12-15T15:15:52Z
+fetched 0 2026-12-15T15:25:22Z
+stopped idle 2026-12-15T15:25:30Z
+reusing stopped Pod 2026-12-15T15:43:22Z
+watching v31 2026-12-15T15:43:23Z
+start declined, no free GPU on original host
+stopped idle 2026-12-15T15:43:29Z
+2026-12-15T15:43:23+00:00 watching
+2026-12-15T15:43:28+00:00 stopped
+2026-12-15T15:45:31+00:00 delete after idle 1201
+2026-12-15T15:45:36+00:00 absent
+2026-12-15T15:45:44+00:00 checked absent and original 300 GB volume retained US-CA-2
+stopped at 2026-12-15T15:25:29.832+00:00
+observed seconds stopped through confirmed absence 1205.194

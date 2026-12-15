@@ -802,5 +802,30 @@
     "retained": true,
     "storage_usd": 0.39,
     "upper_usd": 20.91712154
+  },
+  {
+    "outcome": "Causal proof restart declined at the volume site, original idle interval retained",
+    "previous_usd": 20.52712154,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "proof",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T15:43:22Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 7.59,
+    "end": "2026-12-15T15:43:29Z",
+    "guarded_usd": 20.57932965,
+    "reconciled_usd": 20.57932917,
+    "compute_usd": 20.57932965,
+    "retained": true,
+    "storage_usd": 0.39,
+    "upper_usd": 20.96932965
   }
 ]

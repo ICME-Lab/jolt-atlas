@@ -1,0 +1,5 @@
+'Akita.ParityPair.guard' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ParityPair.sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ParityPair.complete' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ParityPair.wrong' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ParityPair.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]

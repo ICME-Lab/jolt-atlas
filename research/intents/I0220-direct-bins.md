@@ -24,3 +24,5 @@ At the terminal y compute Pⱼ(y) as the multilinear evaluation of the public re
 ## Algebra
 
 [F1497–F1508](../Akita/DirectBins.lean) establish the nonzero-denominator requirement, scan inversion, column contraction, terminal, fresh affine test and two ordering counterexamples. They predict removal of 274 application draws and 8,832 application payload bytes at this shape. They leave the opening and nonlinear oracle work to measurement. [Axiom inspection](../../bench/akita-opening-chain/results/direct-bins/axioms.log) covered every statement.
+
+[O0072](../observations/O0072-direct-bins.md) records the five completed public replays and packet differences.

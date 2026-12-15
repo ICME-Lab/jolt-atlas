@@ -1,0 +1,13 @@
+'Akita.ChallengeRuns.reorder' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChallengeRuns.right' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChallengeRuns.disjoint' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChallengeRuns.affine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChallengeRuns.project' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChallengeRuns.rows' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChallengeRuns.fixedBit' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChallengeRuns.constantRows' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChallengeRuns.line' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChallengeRuns.stage' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChallengeRuns.residual' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChallengeRuns.shared' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChallengeRuns.sizes' does not depend on any axioms

@@ -1,0 +1,30 @@
+case,part,change,offset,result
+w1g1-direct-120,qa-products,root 14700 copy 0,0,"Error: ""incorrect product reduction"""
+w1g1-direct-120,qa-products,root 14700 copy 1,64,"Error: ""incorrect product reduction"""
+w1g1-direct-120,qa-products,root 8300 copy 0,52640,"Error: ""incorrect product reduction"""
+w1g1-direct-120,qa-products,root 8300 copy 1,52656,"Error: ""incorrect product reduction"""
+w1g1-direct-120,qa-products,root 8340 copy 0,61488,"Error: ""incorrect product reduction"""
+w1g1-direct-120,qa-products,root 8340 copy 1,61504,"Error: ""incorrect product reduction"""
+w1g1-direct-120,qa-products,root 9700 copy 0,69616,"Error: ""incorrect product reduction"""
+w1g1-direct-120,qa-products,root 9700 copy 1,71664,"Error: ""incorrect product reduction"""
+w1g1-direct-120,qa-products,late commitment,81632,"Error: ""fraction tree terminal"""
+w1g1-direct-120,qa-products,root 13800 copy 0,81904,"Error: ""fraction tree terminal"""
+w1g1-direct-120,qa-products,root 13800 copy 1,82128,"Error: ""fraction tree terminal"""
+w1g1-direct-120,qa-products,weighted sum limb,93408,"Error: ""qa weighted lookup direct terminal"""
+w1g1-direct-120,qa-products,count limb,93536,"Error: ""qa weighted lookup direct terminal"""
+w1g1-direct-120,products,root 100 copy 0,0,"Error: ""incorrect product reduction"""
+w1g1-direct-120,products,root 100 copy 1,16,"Error: ""incorrect product reduction"""
+w1g1-direct-120,products,root 3100 copy 0,13008,"Error: ""incorrect product reduction"""
+w1g1-direct-120,products,root 3100 copy 1,13520,"Error: ""incorrect product reduction"""
+w1g1-direct-120,products,root 12001 copy 0,26384,"Error: ""incorrect product reduction"""
+w1g1-direct-120,products,root 12001 copy 1,26400,"Error: ""incorrect product reduction"""
+w1g1-direct-120,reduction,short reduction,,Error: InvalidProof
+w1g1-direct-120,qa-products,short qa-products,,Error: InvalidProof
+w1g1-direct-120,products,short products,,Error: InvalidProof
+w1g1-direct-120,state-opening,short state-opening,,Error: InvalidProof
+w1g1-direct-120,state,short state,,"Error: ""commit length"""
+w1g1-direct-120,state-20.akita,short state-20.akita,,"Error: ""grouped catalog pin"""
+w1g1-direct-120,request,changed output,-1,"Error: ""prompt boundary or ID"""
+w1g1-direct-120,,changed work level,,Error: InvalidProof
+w1g1-direct-120,,different gap policy,,"Error: ""gate projection endpoint"""
+w1g1-direct-120,,different table reduction,,"Error: ""gate projection endpoint"""

@@ -12,9 +12,9 @@ def variants():
         yield 'w1g1-direct',t
     yield 'w1g1-directgt',120
 
-def outputs(area,old,out,build,mode):
+def outputs(area,old,out,build,mode,cases):
     checks=[]
-    for v,t in variants():
+    for v,t in cases:
         case=f'{v}-{t}'
         if mode=='first' and t!=120:break
         prior=old/case.replace('direct','twin')
@@ -50,6 +50,7 @@ def outputs(area,old,out,build,mode):
             previous_terminal_ns=a['terminal_ns'],direct_terminal_ns=b['terminal_ns']))
         if mode=='first':break
     audit.save(out,'difference',checks)
+    if mode=='checkpoint':return
     # Rotate the same reader on both public directories, including its event recording.
     reader=build/'check/run'
     rows=[]
@@ -69,10 +70,16 @@ def outputs(area,old,out,build,mode):
     print('compared',len(checks),'reader trials',len(rows),flush=True)
 
 def main(root,build,profiles,control,area,out,old,mode):
-    experiment.variants=variants
+    cases=list(variants())
+    if mode=='checkpoint':
+        cases=cases[:5]
+        for v,t in cases:
+            if not (area/f'{v}-{t}/results/compare.csv').is_file():
+                raise FileNotFoundError(f'missing completed trial {v}-{t}')
+    experiment.variants=lambda:iter(cases)
     experiment.main(root,build,profiles,control,area,out,mode)
     if mode=='read':return
-    if mode!='first':
+    if mode not in ('first','checkpoint'):
         d=area/'changed-late'
         if not d.exists():run.prove(root,build,profiles,d,'w1g1-direct',120,'late')
         log=(d/'p1001/infer.log').read_text()
@@ -80,6 +87,6 @@ def main(root,build,profiles,control,area,out,old,mode):
         assert a!=b and n==m=='234881024' and 'qa weighted lookup direct terminal' in log
         audit.save(out,'regenerated',[dict(case='w1g1-direct-120',source=a,target=b,
             before=n,after=m,rejected='qa weighted lookup direct terminal')])
-    outputs(area,old,out,build,mode)
+    outputs(area,old,out,build,mode,cases)
 
 if __name__=='__main__':main(*(Path(a).resolve() for a in sys.argv[1:8]),sys.argv[8])

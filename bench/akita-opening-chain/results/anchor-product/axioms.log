@@ -1,0 +1,5 @@
+'Akita.AnchorProduct.survives' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchorProduct.root' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchorProduct.missing' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchorProduct.degrees' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchorProduct.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

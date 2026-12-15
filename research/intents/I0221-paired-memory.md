@@ -21,3 +21,7 @@ Compare with the previously materialized transitions in an otherwise identical p
 ## Algebra
 
 [F1509–F1517](../Akita/PairedMemory.lean) give the two checks, reconstruction order and size calculation. The [axioms](../../bench/akita-opening-chain/results/paired-memory/axioms.log) cover all nine proofs. On the largest paired residual proof the restored array and first result together would occupy 1.5 GiB in place of 3 GiB. The actual time, program footprint and overlap with other allocations require independent measurements.
+
+## Full request
+
+[O0075](../observations/O0075-paired-memory.md) checks the entire request under all three policies. The large policy cut the median peak by 1,601,998,144 bytes while preserving every public file. The result is specific to the measured host and producer.

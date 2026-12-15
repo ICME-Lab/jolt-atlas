@@ -1,0 +1,8 @@
+'Akita.AffineLookup.project' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineLookup.mismatch' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineLookup.guard' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineLookup.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineLookup.columns' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineLookup.pending' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineLookup.repair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineLookup.prices' depends on axioms: [propext]

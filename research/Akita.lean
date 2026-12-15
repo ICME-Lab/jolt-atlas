@@ -196,3 +196,4 @@ import Akita.SelectorSize
 import Akita.DigitObstruction
 import Akita.PhysicalKeys
 import Akita.AttentionRows
+import Akita.AffineLookup

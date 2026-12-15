@@ -35,9 +35,9 @@ This does not establish all internal integer ranges or that normalization, atten
 ### Acceptance Criteria
 
 - [x] Check the integer and projection identities in Lean, including the delay requirement. Verify a queued two-registration sparse control on the actual catalog with independent verification.
-- [ ] Check the public last-row norm and embedding layout independently. Test changed claims and registrations, repeated token indices, endpoint padding, signed values, a last-row change that preserves the head input and a changed request.
-- [ ] Reproduce all 24 tokens, projected values and routes with two endpoint proofs, 47 internal links, 48 trace openings and a single large matrix proof. Verify individual slots without peer requests or model arrays.
-- [ ] Report the costs of both registrations, fresh worker load, online and exposed work, packet bytes and peak resources. State the remaining conditions for a complete inference proof.
+- [x] Check the public last-row norm and embedding layout independently. Test changed claims and registrations, repeated token indices, endpoint padding, signed values, a last-row change that preserves the head input and a changed request.
+- [x] Reproduce all 24 tokens, projected values and routes with two endpoint proofs, 47 internal links, 48 trace openings and a single large matrix proof. Verify individual slots without peer requests or model arrays.
+- [x] Report the costs of both registrations, fresh worker load, online and exposed work, packet bytes and peak resources. State the remaining conditions for a complete inference proof.
 
 ### Testing Strategy
 

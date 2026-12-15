@@ -609,5 +609,33 @@
     "retained": true,
     "storage_usd": 0.325,
     "upper_usd": 17.19914483
+  },
+  {
+    "outcome": "Resumed stopped worker with delayed trace openings, registered embedding and last-row normalization. Collected and stopped automatically.",
+    "previous_usd": 16.87414483,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "proof",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T14:20:36Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 405.219,
+    "end": "2026-12-15T14:27:22Z",
+    "guarded_usd": 17.47861544,
+    "reconciled_usd": 17.47861528,
+    "compute_usd": 17.47861544,
+    "retained": true,
+    "storage_usd": 0.325,
+    "upper_usd": 17.80361544
   }
 ]

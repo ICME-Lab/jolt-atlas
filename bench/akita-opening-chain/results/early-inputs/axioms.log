@@ -1,0 +1,5 @@
+'Akita.EarlyInput.transpose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EarlyInput.overlap' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EarlyInput.dispatched' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EarlyInput.address' depends on axioms: [propext, Quot.sound]
+'Akita.EarlyInput.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

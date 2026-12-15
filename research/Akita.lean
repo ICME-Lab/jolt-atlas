@@ -202,3 +202,4 @@ import Akita.AsymmetricLeaf
 import Akita.ProjectedFractions
 import Akita.ReverseQuotient
 import Akita.TiledPlateau
+import Akita.DeficitLookup

@@ -1,0 +1,8 @@
+'Akita.SortedAxes.secant' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SortedAxes.bound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SortedAxes.ties' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SortedAxes.total' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SortedAxes.segment' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SortedAxes.width' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SortedAxes.room' depends on axioms: [propext]
+'Akita.SortedAxes.staircase' depends on axioms: [propext, Classical.choice, Quot.sound]

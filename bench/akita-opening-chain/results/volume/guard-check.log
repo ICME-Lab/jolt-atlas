@@ -1,0 +1,8 @@
+2026-12-15T11:25:21+00:00 stop requested
+2026-12-15T11:25:21+00:00 stopped
+2026-12-15T11:25:21+00:00 external state change
+2026-12-15T11:25:21+00:00 stop requested
+2026-12-15T11:25:21+00:00 stopped
+2026-12-15T11:25:21+00:00 delete after idle 1200
+2026-12-15T11:25:21+00:00 absent
+passed timeout, fetch, 1199.999 s hold, 1200 s expiry, stale owner, external restart, identity checks, deletion confirmation

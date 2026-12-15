@@ -1,0 +1,58 @@
+1.067 start compressed preparation 13 250999996416
+9.825 restored 64 7.972
+14.482 restored 128 12.629
+21.388 restored 192 19.535
+26.681 restored 256 24.828
+33.378 restored 320 31.525
+38.732 restored 384 36.879
+network volume {'bytes': 232134674688, 'range_B': 201326592, 'read_block_B': 4194304, 'shared': True, 'workers': 12, 'blocks': 1155, 'index_s': 0.5580042889341712, 'read_s': 39.083835368044674, 'GB_s': 5.939403656320679, 'hash_s': 39.58184806024656, 'shard_s': [38.97322775423527, 38.97041292116046, 39.083835368044674, 38.90354936523363, 27.361379974987358]}
+44.673 shards verified, exponents inherited 434 42.82
+45.845 paired transfer comparisons passed
+time setup 0.658369 1079209984
+time inner 3.316158 3476955136
+time eight-direct 1.963267 4006600704
+time registration 6.316191 4091068416
+52.837 cached registration accepted 37891bd32838bb113b00f02de067a51e9159991d2fe6e67b130e15daa3e885c5
+58.428 inference 4 5.578 42.924
+62.875 inference 8 10.025 42.924
+67.367 inference 12 14.516 42.924
+71.786 inference 16 18.935 42.924
+76.117 inference 20 23.267 42.924
+82.038 inference 24 29.187 42.924
+86.859 inference 28 34.008 42.924
+91.137 inference 32 38.286 42.924
+97.78 inference 36 44.929 42.924
+104.052 inference 40 51.201 42.924
+109.728 inference 44 56.876 43.547
+115.264 inference 48 62.412 43.828
+115.343 raw products and tokens 62290263552 24 62.491
+115.686 all low terminals passed 17 24 0.342
+121.101 inference 4 5.339 63.734
+125.573 inference 8 9.811 63.734
+130.942 inference 12 15.18 63.734
+137.199 inference 16 21.437 63.734
+143.151 inference 20 27.388 63.734
+147.862 inference 24 32.1 63.734
+153.502 inference 28 37.74 63.734
+159.379 inference 32 43.617 63.734
+163.813 inference 36 48.051 63.734
+168.297 inference 40 52.534 63.734
+173.952 inference 44 58.19 64.357
+179.807 inference 48 64.043 64.639
+179.953 raw products and tokens 62290263552 24 64.189
+179.954 all 24 transitions verified
+192.298 trial 0 first scan
+192.455 all slot outputs agree
+192.522 submitted real opening 12.441
+202.205 real response 1 -534998 649396 8.903
+time response 8.985171 7439691776
+time authenticated 15.684647 8603516928
+callbacks 1 1 78826
+208.175 proof received 78826 28.129
+time setup 0.671629 1079156736
+time ready 0.675249 1081221120
+time verify 0.053673 1122430976
+time six-rejections 0.134791 1133379584
+verified 1 rejected 6
+230.112 all real-data controls passed 155.326
+FINAL=0

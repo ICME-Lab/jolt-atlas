@@ -1,0 +1,36 @@
+1.056 start compressed preparation 13 250999996416
+10.276 restored 64 8.47
+15.315 restored 128 13.509
+21.927 restored 192 20.121
+27.279 restored 256 25.473
+34.189 restored 320 32.383
+39.675 restored 384 37.869
+network volume {'bytes': 232134674688, 'range_B': 201326592, 'read_block_B': 4194304, 'shared': True, 'workers': 12, 'blocks': 1155, 'index_s': 0.5213064816780388, 'read_s': 39.792159708216786, 'GB_s': 5.83367870430179, 'hash_s': 40.11302936496213, 'shard_s': [39.71785044716671, 39.792159708216786, 39.77020319690928, 39.75122772017494, 28.34778596414253]}
+45.148 shards verified, exponents inherited 434 43.342
+46.338 paired transfer comparisons passed
+time setup 0.656453 1079201792
+time inner 3.159461 3476447232
+time eight-direct 1.823234 4005421056
+time registration 6.031223 4088688640
+53.041 cached registration accepted 37891bd32838bb113b00f02de067a51e9159991d2fe6e67b130e15daa3e885c5
+58.609 inference 4 5.556 42.924
+62.947 inference 8 9.894 42.924
+67.299 inference 12 14.246 42.924
+71.587 inference 16 18.535 42.924
+75.963 inference 20 22.91 42.924
+82.241 inference 24 29.188 42.924
+88.416 inference 28 35.363 42.924
+93.835 inference 32 40.782 42.924
+100.5 inference 36 47.447 42.924
+107.201 inference 40 54.147 42.924
+112.786 inference 44 59.733 43.547
+118.724 inference 48 65.67 43.828
+118.804 raw products and tokens 62290263552 24 65.75
+Traceback (most recent call last):
+  File "/tmp/worker/h100.py", line 166, in <module>
+    expected=sweep.before(store,pin)
+             ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/sweep.py", line 99, in before
+    a[2*L*N:].copy_(d.gpu_e(j.coefficients(j.origin)))
+RuntimeError: Inplace update to inference tensor outside InferenceMode is not allowed.You can make a clone to get a normal tensor before doing inplace update.See https://github.com/pytorch/rfcs/pull/17 for more details.
+FINAL=1

@@ -1,0 +1,7 @@
+matched original registration, 5 shards, 24 tokens and route digest in both passes
+matched 59265515520 low sites, 24 transitions, 1248 terminal inputs, 78826 proof bytes
+matched 24 packets, sizes [90974, 92222] rejected 432
+verified 1 rejected 6
+accepted slot 0 92222 external 880 session 8b149acbcd8a9f7eed038f7ff75d201b2ca8d35f31f4d107bee02ae1a3450a0e
+verified 1 rejected 6
+accepted slot 23 90974 external 880 session 8b149acbcd8a9f7eed038f7ff75d201b2ca8d35f31f4d107bee02ae1a3450a0e

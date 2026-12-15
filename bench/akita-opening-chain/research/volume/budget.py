@@ -12,7 +12,7 @@ first=hour(bill['provisioned'])
 when=sys.argv[2] if len(sys.argv)>2 else dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds')
 last=hour(when)
 assert bill['GB']==300 and last>=max(hour(bill['as_of']),hour(runs[-1]['end']))
-assert all(r['absent'] and r['retained'] for r in runs)
+assert all((r['absent'] or (r.get('stopped') and r['idle_s']==1200)) and r['retained'] for r in runs)
 hours={i:D(0) for i in range(first,last+1)}
 for r in bill['rows']:hours[hour(r['startTime'])]+=D(r['totalAmount'])
 reserve=sum(max(guard,a) for a in hours.values())

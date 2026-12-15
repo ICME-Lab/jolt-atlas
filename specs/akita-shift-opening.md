@@ -39,11 +39,11 @@ The starting fields and the terminal trace reads remain trusted. Proving the loo
 
 ### Acceptance Criteria
 
-- [ ] Check the lift, fraction normalization and shared endpoint identities. Check the CUDA source with an independent host control for rotations, both shift classes, signed values, routing and the partial head.
-- [ ] Both 48-layer passes reproduce the 24 predictions and 589,824 routing entries by digest. Cover 59,265,515,520 shifted sites, 7,247,757,312 Q/K sites and the final head. Check the 24 transitions after 17 rounds.
-- [ ] Verify the 20 column rounds, 1,248 direct input reads, model column and response samples and an actual Akita proof at the new point. Require the original registration. Verify an isolated client on an independent host.
-- [ ] Reconstruct every client packet, exercise both inclusion depths and reject changes to the slot, external terms, paths, rounds, shared values and proof. Reject noncanonical elements, truncation and trailing bytes.
-- [ ] Record volume, preparation, replay and proof timings, actual bytes and bounded memory counters separately. Preserve only the small outputs and required public material.
+- [x] Check the lift, fraction normalization and shared endpoint identities. Check the CUDA source with an independent host control for rotations, both shift classes, signed values, routing and the partial head.
+- [x] Both 48-layer passes reproduce the 24 predictions and 589,824 routing entries by digest. Cover 59,265,515,520 shifted sites, 7,247,757,312 Q/K sites and the final head. Check the 24 transitions after 17 rounds.
+- [x] Verify the 20 column rounds, 1,248 direct input reads, model column and response samples and an actual Akita proof at the new point. Require the original registration. Verify an isolated client on an independent host.
+- [x] Reconstruct every client packet, exercise both inclusion depths and reject changes to the slot, external terms, paths, rounds, shared values and proof. Reject noncanonical elements, truncation and trailing bytes.
+- [x] Record volume, preparation, replay and proof timings, actual bytes and bounded memory counters separately. Preserve only the small outputs and required public material.
 
 ### Testing Strategy
 

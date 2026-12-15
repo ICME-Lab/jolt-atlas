@@ -1,0 +1,10 @@
+dense.py: OK
+fixed.py: OK
+joint.py: OK
+sweep.py: OK
+host coordinates 287168 checked all per-channel sums, normalized keys, signs and slots
+2.457 all low terminals passed 17 24 0.401
+native full shape sweep confirmed
+constant columns preserve the arithmetic but change the Akita statement
+reconstructed 24 client statements, rejected 432 mutations
+packet sizes [90948, 92196] external 880 dummy proof bytes 78800

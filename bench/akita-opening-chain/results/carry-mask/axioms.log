@@ -1,0 +1,8 @@
+'Akita.CarryMask.wrap' depends on axioms: [propext, Quot.sound]
+'Akita.CarryMask.geometric' depends on axioms: [propext, Quot.sound]
+'Akita.CarryMask.contract' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CarryMask.powerWrap' depends on axioms: [propext, Quot.sound]
+'Akita.CarryMask.crossing' depends on axioms: [propext, Quot.sound]
+'Akita.CarryMask.advance' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CarryMask.roll' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CarryMask.transpose' depends on axioms: [propext, Classical.choice, Quot.sound]

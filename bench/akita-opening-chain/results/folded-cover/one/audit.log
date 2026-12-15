@@ -1,0 +1,6 @@
+head row norms 310 959.0 1414
+positions 1001 labels 132 roots 693 other 308 norms 430 cross 308
+full Q10 logits 152087936 checked dense 105291648 short 40656 body planes 1204224 gate tables 114
+all winners and rounded ties agree, all norm buckets, gaps, Gram entries, body, gate digits and padding match
+hints bytes 11910 padding bytes 10129536 max norm 42374695615 max abs cross 42084340914
+packed SHA256 7af4140a9506a86d7b5828a101cc7dae1778de71739118494b0e3edf8073429f

@@ -7,6 +7,7 @@ mod digit_reader {
     pub(super) struct Plan {
         runs: Vec<(usize, usize, usize, usize, E)>,
         selected: Vec<E>,
+        extra: Vec<E>,
         live: usize,
         gamma: E,
         time: Vec<E>,
@@ -77,6 +78,10 @@ mod digit_reader {
                 self.push(start + 9 * t * self.selected.len(), 9, 0, self.selected.len(), tag);
             }
         }
+        pub(super) fn extra(&mut self, weights: Vec<E>, tag: E) {
+            self.push(self.live, 9, 0, weights.len(), tag);
+            self.extra = weights;
+        }
         pub(super) fn check_size(&self, used: usize, capacity: usize) -> Result<()> {
             if self.live != used || used > capacity {
                 return Err("digit run length".into());
@@ -95,7 +100,12 @@ mod digit_reader {
             for &(start, l, a, b, tag) in &self.runs {
                 if l == 9 && !self.selected.is_empty() {
                     // The cover has an irregular subset of time positions.
-                    for (s, &weight) in self.selected.iter().enumerate() {
+                    let weights = if !self.extra.is_empty() && start + 9 * self.extra.len() == self.live {
+                        &self.extra
+                    } else {
+                        &self.selected
+                    };
+                    for (s, &weight) in weights.iter().enumerate() {
                         let v = start + 9 * s;
                         for k in 0..9 {
                             out[(v + k) / PLANES][0] +=

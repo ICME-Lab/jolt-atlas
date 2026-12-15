@@ -76,7 +76,7 @@ def trial(name, folder):
         key = {"single":f"all-{panel}-{n}.akita", "late":f"late-{n}.akita", "split":f"late-{n}.akita", "wide":f"late-{n}.akita", "cut":f"late-{n}.akita", "cutall":f"late-{panel}-{n}.akita", "window":f"window-{n}.akita", "windowall":f"window-{panel}-{n}.akita", "compact":f"window-{n}.akita", "compactall":f"window-{panel}-{n}.akita", "stage":f"window-{n}.akita", "stageall":f"window-{panel}-{n}.akita", "scores":f"window-{n}.akita", "scoresall":f"window-{panel}-{n}.akita", "linear":f"late-{n}.akita", "linearall":f"late-{panel}-{n}.akita", "paired":f"paired-{n}.akita", "chunked":("chunked-20.akita" if n==20 else f"paired-{n}.akita"), "wideall":f"late-{panel}-{n}.akita",
                "lateall":f"late-{panel}-{n}.akita","joined":f"late-{panel}-{n}.akita"}.get(variant,f)
         shutil.copyfile(work / "keys" / key, a / f)
-    for flag in ("AKITA_TREE_EDGE","AKITA_TREE_SUFFIX","AKITA_SHIFT_WORK"):
+    for flag in ("AKITA_TREE_EDGE","AKITA_TREE_SUFFIX","AKITA_SHIFT_WORK","AKITA_COVER"):
         if flag in os.environ:
             env[flag]=os.environ[flag]
     check = dict(env, AKITA_PANELS=panel, AKITA_ATTN="host")
@@ -92,6 +92,8 @@ def trial(name, folder):
         if flag in os.environ:
             prove[flag]=os.environ[flag]
     if panel == "cover":
+        if "AKITA_TRACE_DUMP" in os.environ:
+            prove["AKITA_TRACE_DUMP"]=os.environ["AKITA_TRACE_DUMP"]
         prove.update(AKITA_HEAD_MAXIMA=str(root / "maxima.bin"))
     s, ptime, pp = run(a, "infer", prove)
     for f in fixed + ["request"] + plans + packet:
@@ -103,7 +105,8 @@ def trial(name, folder):
     assert "phase,attention," not in v
     sizes = [(b / f).stat().st_size for f in packet]
     assert sum(sizes) == int(re.search(r"proof bytes (\d+)", s)[1])
-    for key in ("request", "bits"):
+    folded=check.get("AKITA_COVER")=="folded"
+    for key in (("request",) if folded else ("request", "bits")):
         assert sha(b / key) == sha(src / key)
         if name in control:
             assert sha(b / key) == row[key + "_sha256"]
@@ -114,7 +117,14 @@ def trial(name, folder):
     with (src / "hints").open("rb") as original:
         data = b"" if variant in ("linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked") and panel != "cover" else original.read(count)
         original.seek(-tail, 2)
-        assert data + original.read() == (b / "hints").read_bytes()
+        hints=(b/"hints").read_bytes()
+        if folded:
+            assert name=="pmax" and panel=="cover" and hints[:tail]==original.read()
+            with (root/"p1001"/"hints").open("rb") as exact:
+                exact.seek(-4*r,2)
+                assert hints[tail:tail+4*r]==exact.read()
+        else:
+            assert data + original.read() == hints
     timing = {k: int(ns) for k, ns in re.findall(r"^phase,(\w+),0,(\d+)$", s, re.M)}
     timing = [timing[k] for k in phases]
     chain = r"qa ranges (\d+) gap (\d+) fractions (\d+) reads (\d+) bins (\d+)"

@@ -342,6 +342,7 @@ pub(super) struct State {
     hist: Vec<u32>,
     side: Vec<u8>,
     head: Vec<i64>,
+    cover: Option<CoverRead>,
     weights: Vec<E>,
     channel: Vec<E>,
     time: Vec<E>,
@@ -426,6 +427,11 @@ pub(super) fn bind(orig: [u8; 32], s: &Option<State>) -> [u8; 32] {
         None => orig,
         Some(p) => {
             let key = digest(&[p.tag(), &orig, &p.side]);
+            let key = if cover::folded() {
+                digest(&[b"atlas/q10/folded-cover/v1", &key])
+            } else {
+                key
+            };
             // Public verifier choice. A malformed profile also fails in check.
             let key = match ShiftWork::read() {
                 Ok(Some(w)) => digest(&[b"atlas/q10/shift-work/v1", &[w.joint as u8, w.bits as u8], &key]),
@@ -533,8 +539,14 @@ impl State {
         let grouped = norm_rows || matches!(mode.as_deref(), Ok("grouped"));
         let mut capture = capture;
         let mut early = None;
-        let linked = matches!(mode.as_deref(), Ok("linked")) || (grouped && !columns::certified());
-        if linked && columns::certified() {
+        let folded = cover::folded();
+        if std::env::var_os("AKITA_COVER").is_some()
+            && !(folded && batch.is_some() && std::env::var("AKITA_QA").as_deref() == Ok("scoresall"))
+        {
+            return Err("folded cover requires the covered scoresall registration".into());
+        }
+        let linked = matches!(mode.as_deref(), Ok("linked")) || (grouped && (!columns::certified() || folded));
+        if linked && columns::certified() && !folded {
             return Err("cover needs the public input rows".into());
         }
         let format = match mode.as_deref() {
@@ -572,7 +584,7 @@ impl State {
         let ids = statement(model, req, height, true)?;
         let rows = ids[0] + ids[1] - 1;
         let prefix = if linked && !prove { 0 } else { 2 * rows * K };
-        if rows > height || hints.len() < prefix || (linked && !prove && hints.len() != 4 * ids[1]) {
+        if rows > height || hints.len() < prefix || (linked && !prove && !folded && hints.len() != 4 * ids[1]) {
             return Err("residual size".into());
         }
         let start = ids[0] - 1;
@@ -656,7 +668,7 @@ impl State {
                     for (a, v) in x.iter_mut().zip(d) {
                         *a = checked(*a + v, 24)?
                     }
-                } else if columns::certified() {
+                } else if columns::certified() && !folded {
                     for y in s.full(1) {
                         head.push(i64::from(y));
                         side.extend_from_slice(&y.to_le_bytes())
@@ -777,7 +789,7 @@ impl State {
                 }
                 layers.push(s);
             }
-            if columns::certified() {
+            if columns::certified() && !folded {
                 for _ in 0..height * K {
                     let val = i64::from(i32::from_le_bytes(pop(&mut src)?));
                     head.push(checked(val, 24)?);
@@ -828,6 +840,7 @@ impl State {
             hist,
             side,
             head,
+            cover: None,
             weights: vec![],
             channel: vec![],
             time: vec![],
@@ -885,7 +898,11 @@ impl State {
             vec![E::zero(); K]
         } else if j + 1 == STAGES {
             let mut mask = self.time.clone();
-            mask[..self.start].fill(E::zero());
+            for (i, w) in mask.iter_mut().enumerate() {
+                if !self.active_head(i) {
+                    *w = E::zero();
+                }
+            }
             self.layers[j].projection(1, &mask)
         } else {
             retained.project(&self.time, self.rows, K, || {
@@ -995,6 +1012,7 @@ fn plus<const M: usize>(a: [E; M], b: [E; M]) -> [E; M] {
 include!("endpoints.inc");
 include!("leaves.inc");
 include!("stage_product.inc");
+include!("cover_read.inc");
 include!("shift_work.inc");
 include!("norm_rows.inc");
 include!("key_bits.inc");
@@ -1394,7 +1412,7 @@ impl Forms {
         let mut t = Vec::with_capacity(s.time.len());
         for (i, &b) in s.time.iter().enumerate() {
             let w = mix * end.time[i];
-            let proj = if j + 1 == STAGES && (i < s.start || !s.head.is_empty()) {
+            let proj = if j + 1 == STAGES && !s.active_head(i) {
                 E::zero()
             } else {
                 b
@@ -1643,6 +1661,10 @@ impl State {
                 row.squares(&mut forms);
             }
         }
+        if self.cover.is_some() != cover::folded() {
+            return Err("missing cover reduction".into());
+        }
+        let mut proof = self.cover.as_ref().map(|r| r.begin(self, ch, &mut goal)).transpose()?;
         let start_window = Instant::now();
         let mut windows: Vec<_> = if prover && self.grouped {
             forms
@@ -1669,6 +1691,11 @@ impl State {
             } else {
                 [E::zero(); 3]
             };
+            if let Some(r) = &proof {
+                if prover {
+                    msgs = plus(msgs, r.message(&forms));
+                }
+            }
             let [a, b, c, d] = digits.as_mut().map_or([E::zero(); 4], CountCheck::message);
             if let Some(row) = &pending {
                 row.add_message(&mut msgs, k, goal - a - b);
@@ -1676,6 +1703,9 @@ impl State {
             msgs = plus(msgs, [a, c, d]);
             let n = if k < 10 && pending.is_none() { 2 } else { 3 };
             let p = sc::round(ch, base + 1, k, &mut msgs[..n], &mut goal)?;
+            if let Some(r) = &mut proof {
+                r.step(p);
+            }
             if let Some(cnt) = &mut digits {
                 cnt.step(p);
             }
@@ -1753,6 +1783,12 @@ impl State {
         }
         if let Some(row) = &pending {
             goal -= row.close(&value[GROUP..end], &c, &time);
+        }
+        if let Some(r) = proof {
+            goal -= r.close(
+                value[0] + corrections[0][0],
+                value[GROUP - 2] + corrections[STAGES - 1][1],
+            );
         }
         match &self.embed {
             Embedding::Public(rows) if value[0] != read_at(rows, &c, &time) => {

@@ -18,7 +18,7 @@ def sha(file):
 
 
 def verify(exe, directory, row, name):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_") or k in ("AKITA_PUBLIC_SETUP","AKITA_QA_READER","AKITA_DIGIT_READER","AKITA_PAGES","AKITA_TREE_EDGE","AKITA_TREE_SUFFIX","AKITA_SHIFT_WORK")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_") or k in ("AKITA_PUBLIC_SETUP","AKITA_QA_READER","AKITA_DIGIT_READER","AKITA_PAGES","AKITA_TREE_EDGE","AKITA_TREE_SUFFIX","AKITA_SHIFT_WORK","AKITA_COVER")}
     env.update(AKITA_QA=name if name in ("interval","weighted","linked","grouped","rows","selected","counts","slots","packed","reciprocals","batched","single","late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked") else "1",
                AKITA_STATE="1", AKITA_ATTN="host", AKITA_BASIS="shared",
                AKITA_PANELS=row["panel"], RAYON_NUM_THREADS="4", RUST_MIN_STACK="67108864")

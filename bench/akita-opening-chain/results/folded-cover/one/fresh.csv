@@ -1,0 +1,10 @@
+change,offset,digit_commit,new_transcript,outcome,identical
+nonroot norm,1904294594,1,1,exception or cover Gram product,0
+owner product,1904298034,1,1,exception or cover Gram product,0
+full winner,1904290590,1,1,terminal identity,0
+short winner,1904292078,1,1,terminal identity,0
+known full gap,462422016,1,1,terminal identity,0
+known short gap,819278208,1,1,terminal identity,0
+unknown full gap,819274895,1,1,terminal identity,0
+last label,4104,1,1,terminal identity,0
+honest,0,1,1,accept,8

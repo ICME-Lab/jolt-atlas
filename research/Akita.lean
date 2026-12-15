@@ -134,3 +134,5 @@ import Akita.DeviceLevel
 import Akita.DirectEdges
 import Akita.ShiftWork
 import Akita.DuplexWork
+import Akita.FoldedCover
+import Akita.BinCheckpoint

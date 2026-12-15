@@ -11,7 +11,7 @@ exe, standard, base, data, out = map(lambda s: Path(s).resolve(), sys.argv[1:6])
 scheme=sys.argv[6]
 source = {r["case"]:r for r in csv.DictReader((data/"compare.csv").open())}
 baseline = {k:v for k,v in os.environ.items() if not k.startswith("AKITA_")}
-for flag in ("AKITA_TREE_EDGE","AKITA_TREE_SUFFIX","AKITA_SHIFT_WORK"):
+for flag in ("AKITA_TREE_EDGE","AKITA_TREE_SUFFIX","AKITA_SHIFT_WORK","AKITA_COVER"):
     if flag in os.environ:
         baseline[flag]=os.environ[flag]
 baseline.update(AKITA_STATE="1",AKITA_QA=scheme,AKITA_ATTN="host",AKITA_BASIS="shared",AKITA_PUBLIC_SETUP="prefix",
@@ -38,7 +38,9 @@ def one(case,block,pos,setup,digits):
     assert len(runs)==int(digits!="fold")
     if runs:
         live,polys,num,cache,reps,elapsed,check=map(int,runs[0])
-        assert num==28*12+149 and live==28*42*int(row["T"])+149*9*(reps or int(row["R"]))
+        short=int(env.get("AKITA_COVER")=="folded")
+        assert num==28*12+149+short
+        assert live==28*42*int(row["T"])+149*9*(reps or int(row["R"]))+short*9*(int(row["R"])-reps)
         assert live<=polys*16384 and cache>0 and check==int(digits=="compare")
     else:
         live,polys,num,cache,reps,elapsed=[""]*6

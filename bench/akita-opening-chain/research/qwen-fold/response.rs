@@ -606,7 +606,13 @@ fn inputs<const L: usize, const C: usize>(
     let time = ext_challenges::<E, _>(ch, site(0, 2), row_bits)?;
     let b = sc::equality(&time);
     let tau = ext_challenges::<E, _>(ch, site(0, 3), VARS)?;
-    let tag_at = if columns::certified() { N_OPS } else { N_OPS + answer };
+    let tag_at = if cover::folded() {
+        N_OPS + answer + 1
+    } else if columns::certified() {
+        N_OPS
+    } else {
+        N_OPS + answer
+    };
     let key_count = tag_at + (if first.is_some() { 1 } else { rows }) + count + 1;
     let all = ext_challenges::<E, _>(
         ch,
@@ -781,7 +787,28 @@ fn inputs<const L: usize, const C: usize>(
         }
     }
     retained.finish()?;
-    let head_rows = if columns::certified() {
+    let head_rows = if cover::folded() {
+        let h = cover::Evidence::read(data, &ids)?;
+        let s = state.as_deref_mut().ok_or("missing cover state")?;
+        let f = s.exceptions(ch, &h, &a, &b)?;
+        let output = s.projected(BODY * 2, &mut hold::Retained::default())?;
+        selector.input(&mut xp, BODY * TILES, &output, &tags[N_BODY..N_OPS]);
+        let (y, next) = h.terms(
+            cover::buckets(model)?,
+            &ids,
+            &a,
+            &b,
+            tags,
+            &mut lo,
+            &mut quad,
+            &mut sparse,
+            terminal.as_mut(),
+            u,
+        )?;
+        goal += y - tags[N_OPS + answer] * f;
+        u = next;
+        h.head.reps.len()
+    } else if columns::certified() {
         let x = if let Some(s) = state.as_deref() {
             s.final_rows().to_vec()
         } else {
@@ -871,6 +898,7 @@ fn inputs<const L: usize, const C: usize>(
         } else {
             BODY * rows * 54
         }) + head_rows * HEAD_TILES * 9
+            + if cover::folded() { 9 * (answer - head_rows) } else { 0 }
     );
     let projected = if let Some(f) = first {
         selector.tied(&mut xp, &f, &a, tag);

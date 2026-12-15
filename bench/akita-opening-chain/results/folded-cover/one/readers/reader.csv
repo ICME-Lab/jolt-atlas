@@ -1,0 +1,8 @@
+case,scheme,block,order,setup,digits,live_planes,tables,runs,carry_vectors,selected,digit_ns,direct_fields,compression_fields,terminal_fields,cache_B,sampled_fields,max_compiler_B,claims_ns,peak_B,verifier_s
+pmax,scoresall,0,1,stock,compare,2136309,132,486,2,693,8581792,,,,,,,,344606976,0.82
+pmax,scoresall,0,2,reference,compare,2136309,132,486,2,693,8597542,,,,,,,,345541056,0.77
+pmax,scoresall,0,3,audit,compare,2136309,132,486,2,693,7171292,40370176,65536,98304,1376256,45132288,8394928,435943667,376687168,0.60
+pmax,scoresall,1,1,direct,fold,,,,,,,,,,,,,,349718976,0.29
+pmax,scoresall,1,2,direct,terminal,2136309,132,486,2,693,7225083,,,,,,,,350537664,0.23
+pmax,scoresall,1,3,on,terminal,2136309,132,486,2,693,7177750,40370176,65536,98304,1376256,45132288,8394928,156610666,41027008,0.23
+pmax,scoresall,1,4,on,fold,,,,,,,40370176,65536,98304,1376256,45132288,8394928,160290081,233571776,0.30

@@ -461,7 +461,7 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
             low: &mut low,
             hints: &mut hints,
         };
-        head.covered(&x, &known, cover::buckets(model)?)?
+        head.covered(&x, &known, cover::buckets(model)?, ids, &input_rows)?
     } else {
         let mut check_scores =
             (columns::next_only() && std::env::var_os("AKITA_PHASES").is_some()).then(Sha3_256::new);
@@ -523,8 +523,8 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
         }
         (r, r)
     };
-    if low.used != 42 * BODY * n + 9 * HEAD_TILES * head_rows
-        || ops.raw != n * BODY * 12 * K + products * VOCAB
+    let extra = if cover::folded() { 9 * (r - head_rows) } else { 0 };
+    if low.used != 42 * BODY * n + 9 * HEAD_TILES * head_rows + extra || ops.raw != n * BODY * 12 * K + products * VOCAB
     {
         return Err("trace count".into());
     }
@@ -568,7 +568,14 @@ struct Produce<'a, 'b, 'c> {
 }
 
 impl Produce<'_, '_, '_> {
-    fn covered(&mut self, x: &[i64], known: &cover::Known, bins: &[u8]) -> Result<(usize, usize)> {
+    fn covered(
+        &mut self,
+        x: &[i64],
+        known: &cover::Known,
+        bins: &[u8],
+        ids: &[usize],
+        input_rows: &[i64],
+    ) -> Result<(usize, usize)> {
         let mut clock = columns::Clock::start();
         let source = std::env::var_os("AKITA_HEAD_ASSIGNMENT");
         let maxima = std::env::var_os("AKITA_HEAD_MAXIMA");
@@ -596,7 +603,19 @@ impl Produce<'_, '_, '_> {
             top.choose(x, known)?
         };
         let head = cover::Head::new(&owners, x, known)?;
-        self.hints.extend_from_slice(&owners);
+        let extra = if cover::folded() {
+            let begin = self.hints.len();
+            cover::Evidence::write(self.hints, &owners, x, known)?;
+            let h = cover::Evidence::read(&self.hints[begin..], ids)?;
+            if h.head.reps != head.reps || h.head.upper != head.upper {
+                return Err("different cover geometry".into());
+            }
+            Some(h)
+        } else {
+            self.hints.extend_from_slice(&owners);
+            None
+        };
+        let labels = &ids[cover::PROMPT..];
         let n = head.reps.len();
         let mut query = Vec::new();
         if supplied {
@@ -631,7 +650,11 @@ impl Produce<'_, '_, '_> {
                     for (k, y) in row.iter_mut().enumerate() {
                         let id = t * K + k;
                         *y = if known.known(id) {
-                            0
+                            if extra.is_some() {
+                                known.targets[j] + 1024 * i64::from(id >= labels[j]) - *y
+                            } else {
+                                0
+                            }
                         } else {
                             head.upper[j][bins[id] as usize] - *y
                         };
@@ -660,6 +683,10 @@ impl Produce<'_, '_, '_> {
                 }
                 self.low.write(n, 9, |i| block(&pad, 1, 0, i))?
             }
+        }
+        if let Some(h) = extra {
+            let gaps = h.exceptions(labels, input_rows, x)?;
+            self.low.write(cover::R - n, 9, |i| block(&gaps, 1, 0, i))?;
         }
         clock.step("head_gaps", 0);
         eprintln!(

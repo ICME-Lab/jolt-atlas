@@ -39,7 +39,10 @@ fn check_known(raw: i64, target: i64, id: usize, winner: usize) -> Result<()> {
     Ok(())
 }
 
+include!("cover_claims.inc");
+
 pub(super) struct Known {
+    raw: Vec<i64>,
     pub(super) slot: Vec<usize>,
     pub(super) targets: Vec<i64>,
 }
@@ -49,22 +52,16 @@ impl Known {
         if ids.len() != PROMPT + R || x.len() != R * K || embedding.len() != (PROMPT + R - 1) * K {
             return Err("cover geometry".into());
         }
-        let mut slot = vec![EMPTY; VOCAB];
-        for (i, &w) in ids[..ids.len() - 1].iter().enumerate() {
-            if slot[w] == EMPTY {
-                slot[w] = i
-            }
-        }
+        let slot = map(ids)?;
+        let mut raw = Vec::with_capacity(R);
         let mut targets = Vec::with_capacity(R);
         for (row, &w) in x.as_chunks::<K>().0.iter().zip(&ids[PROMPT..]) {
             let pos = slot[w];
-            if pos == EMPTY {
-                return Err("winner not among input tokens".into());
-            }
             let product = dot_int(&embedding[pos * K..][..K], row);
+            raw.push(product);
             targets.push(cutoff(i64::from(i32::try_from(product)?)));
         }
-        Ok(Self { slot, targets })
+        Ok(Self { slot, targets, raw })
     }
     pub(super) fn known(&self, id: usize) -> bool {
         self.slot[id] != EMPTY
@@ -101,7 +98,7 @@ pub(super) struct Head {
     pub(super) upper: Vec<Upper>,
 }
 impl Head {
-    pub(super) fn new(owners: &[u8], x: &[i64], known: &Known) -> Result<Self> {
+    fn owners(owners: &[u8]) -> Result<Vec<usize>> {
         if owners.len() != 2 * R {
             return Err("cover assignment length".into());
         }
@@ -114,18 +111,28 @@ impl Head {
         if id.iter().any(|&j| j >= R || id[j] != j) {
             return Err("cover assignment must point to a root".into());
         }
+        Ok(id)
+    }
+    pub(super) fn new(owners: &[u8], x: &[i64], known: &Known) -> Result<Self> {
+        let id = Self::owners(owners)?;
+        let rows = x.as_chunks::<K>().0;
+        Self::from_dots(&id, known, |i, j| {
+            let (a, b) = (&rows[j], &rows[i]);
+            (dot_int(a, a), dot_int(b, b), dot_int(a, b))
+        })
+    }
+    fn from_dots(id: &[usize], known: &Known, read: impl Fn(usize, usize) -> (i64, i64, i64)) -> Result<Self> {
         let reps: Vec<_> = (0..R).filter(|&i| id[i] == i).collect();
         if reps.is_empty() || reps.len() > LIMIT {
             return Err("cover capacity".into());
         }
         let mut upper: Vec<_> = known.targets.iter().map(|&t| [t; GROUPS]).collect();
-        let rows = x.as_chunks::<K>().0;
         for (i, &j) in id.iter().enumerate() {
             if i == j {
                 continue;
             }
-            let (a, b) = (&rows[j], &rows[i]);
-            let (h, d) = parameters(dot_int(a, a), dot_int(b, b), dot_int(a, b)).ok_or("invalid cover scale")?;
+            let (aa, xx, ax) = read(i, j);
+            let (h, d) = parameters(aa, xx, ax).ok_or("invalid cover scale")?;
             tighten(&mut upper[j], known.targets[i], h, d);
         }
         Ok(Self { reps, upper })

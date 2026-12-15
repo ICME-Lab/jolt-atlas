@@ -1,0 +1,7 @@
+'Akita.DummyDigits.products' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DummyDigits.forced' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DummyDigits.positions' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DummyDigits.read' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DummyDigits.exactCounts' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DummyDigits.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DummyDigits.adapt' depends on axioms: [propext, Classical.choice, Quot.sound]

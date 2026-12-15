@@ -1,0 +1,6 @@
+'Akita.CellConflicts.crossed' depends on axioms: [propext, Quot.sound]
+'Akita.CellConflicts.necessary' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CellConflicts.allocate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CellConflicts.criterion' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CellConflicts.nesting' depends on axioms: [propext, Quot.sound]
+'Akita.CellConflicts.classes' depends on axioms: [propext, Classical.choice, Quot.sound]

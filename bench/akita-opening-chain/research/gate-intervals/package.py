@@ -76,6 +76,13 @@ def driver(raw):
     coeff=gpu([a+b+y[1]+z0[1]+g[1] for a,b,y,z0,g in zip(ctrl,extra,routers,links,typed,strict=True)])'''),
         ('+z0[2] for tc,y,z0 in zip(tables,routers,links,strict=True)',
          '+z0[2]+sum((eq(v0) for v0 in g[2]),[]) for tc,y,z0,g in zip(tables,routers,links,typed,strict=True)'),
+        ('30*L*N','13*L*N'),('30*size','13*size'),
+        ("        d.launch('setupD',4096,L,w,vector,gpu([line[2] for line in decision]),left)",
+         """        binaryD=gpu([line[2] for line in decision])
+        d.launch('setupD',4096,L,w,vector,binaryD,left)"""),
+        ("d.launch('evalD',chunks,L*degree,left,size","d.launch('evalD',chunks,L*degree,left,binaryD,size"),
+        ("d.launch('evalD',1,L*degree,None,size","d.launch('evalD',1,L*degree,None,None,size"),
+        ('    folded=sync()','    torch.cuda.empty_cache()\n    folded=sync()'),
         ('    mask=ONE','''    mask=ONE
     publicG=entries.repeat((8,1))
     otherG=d.alloc(N//2)'''),
@@ -115,7 +122,9 @@ def package(prior,work):
         live.gateProof(l,model)
         torch.cuda.empty_cache()
         live.delay(l,model)'''))
-    files['trace.py']=edit(files['trace.py'],('        model.raw.zero_()', '''        if layer:
+    files['trace.py']=edit(files['trace.py'],('        model.raw.zero_()\n        store.load(layer)', '''        torch.cuda.empty_cache()
+        store.load(layer)
+        if layer:
             model.raw=torch.empty((24,50<<20),dtype=torch.int64,device='cuda')
             model.compact=torch.empty((24,20480*1024),dtype=torch.int16,device='cuda')
             model.wide=torch.empty((24,16384*1024),dtype=torch.int64,device='cuda')

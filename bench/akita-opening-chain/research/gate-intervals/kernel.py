@@ -59,6 +59,31 @@ edit('            sum=sum+low*read+mass*totalC+bit*test;', '''            sum=su
             }
             sum=sum+keys*pairT(x,80,n,k)+factorG*readG+mass*massG+binary*testG;''')
 
+# All head bit masks share a common binary weight, and only two linear masks.
+edit('a+=U(s)*30*N+i;', 'a+=U(s)*13*N+i;')
+edit('''    for(int j=0;j<10;j++){
+        a[(3*j)*N]=wordT(w[j*N]);
+        a[(3*j+1)*N]=j<9?scale(x,1LL<<(4*j)):y;
+        a[(3*j+2)*N]=bit*mix[j];
+    }''', '''    for(int j=0;j<10;j++)a[j*N]=wordT(w[j*N]);
+    a[10*N]=x;
+    a[11*N]=y;
+    a[12*N]=bit;''')
+edit('evalD(const E *data,int n,','evalD(const E *data,const E *mix,int n,')
+edit('data+=s*30*n;','data+=s*13*n;mix+=10*s;')
+edit('''            for(int h=0;h<30;h+=3){
+                E v=pairT(row,h,n,k),a=pairT(row,h+1,n,k),b=pairT(row,h+2,n,k);
+                sum=sum+v*(a+b*(v-tOne));
+            }''','''            E x=pairT(row,10,n,k),y=pairT(row,11,n,k),bit=pairT(row,12,n,k);
+            E top={},binary={};
+            for(int h=0;h<10;h++){
+                E v=pairT(row,h,n,k);
+                if(h<9)top=top+scale(v,1LL<<(4*h));
+                else sum=sum+v*y;
+                binary=binary+mix[h]*(v*(v-tOne));
+            }
+            sum=sum+top*x+binary*bit;''')
+
 # The new product uses the same layout and descent, with a public extension key per index.
 low=(here.parent/'low-products/low.cu').read_text()
 def function(text,op):

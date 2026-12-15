@@ -6,7 +6,10 @@ out=Path(sys.argv[1])
 subprocess.run([sys.executable,'-B',str(here.parent/'state-link/reader.py'),str(out)],check=True)
 for mod,fn in [('queries.py',package.queries),('router.py',package.router)]:
     (out/mod).write_bytes(fn((out/mod).read_bytes()))
-(out/'gate.py').write_bytes((here/'gate.py').read_bytes())
+# Reproduce the frozen worker byte for byte. Only the CPU verifier uses this block.
+gate=(here/'gate.py').read_text()
+assert gate.count('            last=pt.pop()')==1
+(out/'gate.py').write_text(gate.replace('            last=pt.pop()', '            a,b=poles\n            last=pt.pop()'))
 a=(out/'read.py').read_text()
 def replace(old,new):
     global a

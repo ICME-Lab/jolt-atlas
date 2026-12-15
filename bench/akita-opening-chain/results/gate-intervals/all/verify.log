@@ -1,0 +1,193 @@
+matched registration, 5 shards, 434 entries, 24 predictions and expert digest
+matched 576 dense count digests, 576 changed routed counts
+matched 589824 route scores and 3019898880 scaled input entries during capture
+trace layers [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47] total proof bytes 3611410
+matched 19327352832 gate and up pairs, 2304 gate table products, two direct CPU histogram pairs
+matched 24 token lookups, 1128 adjacent links, 24 last rows with exact integer norms and projected head inputs
+matched 2304 occurrence and weighted table products, two direct CPU histogram pairs
+24 isolated checks, 1248 model inputs, 373 columns, 52 responses, shared trace and embedding statements 49 CPU seconds 47.427
+time setup 0.066692 0
+time ready 0.071530 0
+time verify 0.018966 0
+time six-rejections 0.020447 0
+time verify 0.012126 0
+time verify 0.010258 0
+time verify 0.010886 0
+time verify 0.010464 0
+time verify 0.010100 0
+time verify 0.011796 0
+time verify 0.010484 0
+time verify 0.010070 0
+time verify 0.010379 0
+time verify 0.010235 0
+time verify 0.010700 0
+time verify 0.011656 0
+time verify 0.010398 0
+time verify 0.011965 0
+time verify 0.013080 0
+time verify 0.010352 0
+time verify 0.010497 0
+time verify 0.016556 0
+time verify 0.011992 0
+time verify 0.013408 0
+time verify 0.011960 0
+time verify 0.010531 0
+time verify 0.011916 0
+time verify 0.011792 0
+time verify 0.010210 0
+time verify 0.011976 0
+time verify 0.010190 0
+time verify 0.012487 0
+time verify 0.010450 0
+time verify 0.010226 0
+time verify 0.012124 0
+time verify 0.010843 0
+time verify 0.012003 0
+time verify 0.012139 0
+time verify 0.011591 0
+time verify 0.010258 0
+time verify 0.012005 0
+time verify 0.010449 0
+time verify 0.012630 0
+time verify 0.010645 0
+time verify 0.011617 0
+time verify 0.013661 0
+time verify 0.012283 0
+time verify 0.010005 0
+time verify 0.017240 0
+time verify 0.010707 0
+time verify 0.011291 0
+time verify 0.010623 0
+verified 49 rejected 6
+all trace openings verified, projected local claims including the head 7824
+trace intervals {'encode_s': 1.782393, 'histogram_s': 19.610119, 'setup_s': 0.000495, 'transform_s': 3.343891, 'commit_s': 12.86127, 'before_s': 37.598169, 'gate_occurrence_s': 46.813458, 'gate_count_s': 4.739676, 'boundary_s': 0.489097, 'table_s': 4.873954, 'equation_s': 21.142806, 'head_masks_s': 0.08626, 'local_s': 18.898208, 'packed_s': 4.174153, 'opening_s': 35.913548, 'request_s': 7.603887, 'overlap_s': 60.348318, 'wait_s': 28.309661, 'after_s': 85.088929, 'extra_s': 122.687097}
+other block seconds including early projections {'make_keys_s': 0.368981, 'low_s': 38.093092, 'public_s': 2.128132, 'correction_s': 3.509804, 'local_s': 2.659584, 'retain_s': 13.427406, 'total_s': 59.818019}
+source read GB/s 5.704802849448528 setup 44.05635766219348 registration 6.72004417469725
+common 2.8468455323018134 model opening 31.328724153805524 online 339.8584876419045 worker 428.6308340039104
+max allocated, reserved, cgroup bytes 79008668160 81082187776 245346488320
+time setup 0.060224 0
+time ready 0.060771 0
+time verify 0.013370 0
+time six-rejections 0.020027 0
+time verify 0.011993 0
+time verify 0.010494 0
+time verify 0.010702 0
+time verify 0.010333 0
+time verify 0.011575 0
+time verify 0.010925 0
+time verify 0.010243 0
+time verify 0.011466 0
+time verify 0.011798 0
+time verify 0.010518 0
+time verify 0.010635 0
+time verify 0.010314 0
+time verify 0.011137 0
+time verify 0.012163 0
+time verify 0.009953 0
+time verify 0.010471 0
+time verify 0.010755 0
+time verify 0.011285 0
+time verify 0.011828 0
+time verify 0.016316 0
+time verify 0.010328 0
+time verify 0.010530 0
+time verify 0.010327 0
+time verify 0.013996 0
+time verify 0.010913 0
+time verify 0.010329 0
+time verify 0.011579 0
+time verify 0.010638 0
+time verify 0.010250 0
+time verify 0.010336 0
+time verify 0.010397 0
+time verify 0.010685 0
+time verify 0.012100 0
+time verify 0.010083 0
+time verify 0.010726 0
+time verify 0.010270 0
+time verify 0.011680 0
+time verify 0.011905 0
+time verify 0.010494 0
+time verify 0.010171 0
+time verify 0.010633 0
+time verify 0.011514 0
+time verify 0.011973 0
+time verify 0.010631 0
+time verify 0.011661 0
+time verify 0.010578 0
+time verify 0.010593 0
+time verify 0.010622 0
+verified 49 rejected 6
+rejected 7 router score and framing changes
+rejected 28 token, embedding, shared scalar, registration or last-row changes, same normalized row at 0
+rejected 19 gate packets including a product-preserving change
+time setup 0.617048 0
+time ready 0.625051 0
+time verify 0.069945 0
+time six-rejections 0.123149 0
+verified 1 rejected 6
+slot 0 id 7283 score 718640 rejected 5 decision changes 14 table changes and 414 trace changes
+bytes packet 979427 trace 4372690 side 5216 tables 440832 score 8 routes 49152 edges 768 last 40960 embedding 83357 gates 1019136 total 6991546 trusted projections 0
+time setup 0.054442 0
+time ready 0.054956 0
+time verify 0.011178 0
+time six-rejections 0.022031 0
+time verify 0.011121 0
+time verify 0.010447 0
+time verify 0.010158 0
+time verify 0.012353 0
+time verify 0.012112 0
+time verify 0.011543 0
+time verify 0.010644 0
+time verify 0.010196 0
+time verify 0.011758 0
+time verify 0.010785 0
+time verify 0.010229 0
+time verify 0.010872 0
+time verify 0.012239 0
+time verify 0.010312 0
+time verify 0.012010 0
+time verify 0.010467 0
+time verify 0.010752 0
+time verify 0.010378 0
+time verify 0.011398 0
+time verify 0.010733 0
+time verify 0.011834 0
+time verify 0.018052 0
+time verify 0.011721 0
+time verify 0.011992 0
+time verify 0.010566 0
+time verify 0.010523 0
+time verify 0.010342 0
+time verify 0.010387 0
+time verify 0.010861 0
+time verify 0.010684 0
+time verify 0.011584 0
+time verify 0.011721 0
+time verify 0.010998 0
+time verify 0.010229 0
+time verify 0.010242 0
+time verify 0.013171 0
+time verify 0.011969 0
+time verify 0.010533 0
+time verify 0.010291 0
+time verify 0.010886 0
+time verify 0.012166 0
+time verify 0.010091 0
+time verify 0.010500 0
+time verify 0.010476 0
+time verify 0.010297 0
+time verify 0.010548 0
+time verify 0.010003 0
+time verify 0.012226 0
+verified 49 rejected 6
+rejected 7 router score and framing changes
+rejected 28 token, embedding, shared scalar, registration or last-row changes, same normalized row at 0
+rejected 19 gate packets including a product-preserving change
+time setup 0.608436 0
+time ready 0.609841 0
+time verify 0.065180 0
+time six-rejections 0.135261 0
+verified 1 rejected 6
+slot 23 id 220 score 1499001 rejected 5 decision changes 14 table changes and 414 trace changes
+bytes packet 928227 trace 4317394 side 5216 tables 440832 score 8 routes 49152 edges 768 last 40960 embedding 82749 gates 1019136 total 6884442 trusted projections 0

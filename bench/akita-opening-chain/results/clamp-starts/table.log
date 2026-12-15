@@ -1,0 +1,9 @@
+SiLU reference 66da37f871fda9e76d3e675d8e967fc02a3959c007f3705ffa1fb725d4a87e6f 15872 low and 16128 high saturated endpoints
+public rows 7e554a7d4916418f03e41085dd2ddd8d7b30f514c4b9c4d46ac8fcce36984b43 131072 128569 effective
+covered 8388608 inputs, representations per key ignoring free central T 1 3
+tail pairs checked 13866496 central codes 33280 scalar inputs 65408 duplicate padding 2503
+wrong upper start rejected, full typed table including padding defined
+aligned Q K V shifts [23 21 11] [28 25 13] rotary layers 36
+checked 133955584 signed packed inputs for factor 2048
+checked 65408 signed packed inputs for factor 1
+distinct typed V residuals, no gaps, all widths and singleton boundaries

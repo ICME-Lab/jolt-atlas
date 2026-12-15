@@ -1,0 +1,18 @@
+matched registration, 5 shards, 434 entries, 24 predictions and expert digest
+matched 576 dense count digests, 576 changed routed counts
+matched 589824 route scores and 3019898880 scaled input entries during capture
+trace layers [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47] total proof bytes 3611410
+Traceback (most recent call last):
+  File "cpu/read.py", line 485, in <module>
+    audit(Path(root),bytes.fromhex(pin),layers,Path(pool),Path(schedule),Path(out),bytes.fromhex(pin2),Path(request))
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "cpu/read.py", line 412, in audit
+    (stmt,sig),late,opens=parse(pin,s,packet,side,layers,extras,tables,choice,context)
+                          ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "cpu/read.py", line 152, in parse
+    args.append(gt.verify(tr.scope(origin,i,reg[i]),s,gated[i*gt.SIZE:(i+1)*gt.SIZE]))
+                ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "cpu/gate.py", line 76, in verify
+    assert value==mul(x,y),('gate level',level)
+           ^^^^^^^^^^^^^^^
+AssertionError: ('gate level', 25)

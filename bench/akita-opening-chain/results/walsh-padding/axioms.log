@@ -1,0 +1,8 @@
+'Akita.WalshPadding.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WalshPadding.near' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WalshPadding.encode' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WalshPadding.even' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WalshPadding.determined' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WalshPadding.capacity' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WalshPadding.count' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WalshPadding.exampleCount' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -1,0 +1,6 @@
+'Akita.GatedLabels.weight' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GatedLabels.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GatedLabels.counts' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GatedLabels.marked' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GatedLabels.keep' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GatedLabels.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

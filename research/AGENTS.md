@@ -1,6 +1,6 @@
-# Writing Intents, Facts and Observations
+# Writing Intents, Facts, Observations and Events
 
-Record a research question as an Intent, a proved proposition as a Fact and a result observed under specific conditions as an Observation. Keep the original nodes and their relationships in Git. Search and aggregate them as needed. The IDs below illustrate the format and reserve no numbers.
+Record a research question as an Intent, a proved proposition as a Fact and a result observed under specific conditions as an Observation. Record research activity as Events. Keep the original nodes and their relationships in Git. Search and aggregate them as needed. The IDs below illustrate the format and reserve no numbers.
 
 ## Choosing a direction
 
@@ -9,11 +9,23 @@ Actively investigate existing discoveries, inventions and methods to avoid reinv
 ## Language and metadata
 
 - Write titles, descriptions and other research prose in English. Preserve technical identifiers, equations, source links and literal data.
-- Use only `id`, `from` and `keywords` in that order. Give each node a nonempty, single-line list of English search terms separated by a comma and a space. Keep commas and brackets out of individual terms. Choose specific operations, methods, mathematical properties or alternative names a researcher would search for. Reuse established spellings where applicable. Keywords have no effect on graph edges.
+- For Intents, Facts and Observations, use only `id`, `from` and `keywords` in that order. Give each of these nodes a nonempty, single-line list of English search terms separated by a comma and a space. Keep commas and brackets out of individual terms. Choose specific operations, methods, mathematical properties or alternative names a researcher would search for. Reuse established spellings where applicable. Keywords have no effect on graph edges.
 - Assign consecutive IDs separately from `I0001`, `F0001` and `O0001`. Keep IDs when renaming files or theorems. Never reuse an ID.
 - Pad each positive decimal number to at least four digits in filenames, text, links and check output. After 9,999, expand the number as in `I10000`. Parse the type and the entire digit string, then compare, sort and allocate IDs by integer value. Avoid fixed-width slicing and lexicographic filename order.
-- In `from` list the existing IDs that inspired this node. Any of the three types can be a parent. Use `[]`, `[I0001]` or, for example, `[I0001, F0002, O0001]`. Avoid duplicates, self-references and cycles. Derive children by searching `from`.
+- In `from` list the existing IDs that inspired this node. Any of the four types can be a parent. Use `[]`, `[I0001]` or, for example, `[I0001, F0002, O0001]`. Avoid duplicates, self-references and cycles. Derive children by searching `from`.
 - When a measurement inspires a new question, link the Observation to the original Intent and the new Intent to that Observation. Inspect Lean proof terms for actual lemma dependencies. Keep empirical conditions distinct from proved properties.
+
+## Event
+
+Maintain the [technical decision log](../decision-log/LOG.md) as a single append-only file. Record technical choices, reasons, sources, measurements and open issues as they become known. Choose the granularity appropriate to the work. Save each entry immediately, without waiting for a report or the end of the task. Commit the additions.
+
+Write one English bullet per line, without headings, dates or keywords. For example:
+
+```markdown
+- E00001 from: [I0001, O0001] The measurement motivates testing a smaller table.
+```
+
+Use the next consecutive Event ID, padded to at least five digits. List only direct sources in `from`. Use `[]` when none are known. File order records chronology, so link an earlier Event only when it informed the work. E00001 through E01875 were numbered retrospectively and their empty lists indicate unknown provenance. Preserve all earlier entries and append corrections or changes of direction as new Events.
 
 ## Intent
 

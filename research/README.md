@@ -14,6 +14,8 @@ On a new machine install [Elan](https://github.com/leanprover/elan) and run `lak
 
 ## Working with the files
 
+- Append Events to [the decision log](../decision-log/LOG.md) using the [Event rules](AGENTS.md#event). Read recent activity with `tail -30 ../decision-log/LOG.md`.
+
 - Edit Intent and Observation Markdown directly. Use English throughout the graph. Search `keywords` and the source text, then follow `from` in both directions. No dedicated command or database is required.
 - Write Facts by topic in `Akita/<Topic>.lean` and import the required modules in each file. `lake build` also checks submodules outside the imports of [Akita.lean](Akita.lean). Add modules there to expose them through `import Akita`.
 - The build treats warnings as errors. When registering a Fact, also check indirect dependencies manually with `#print axioms`.
@@ -133,7 +135,7 @@ rg -i '^keywords: .*RMSNorm' intents observations Akita
 rg -i 'sum of squares|row energy' intents observations Akita ../decision-log/LOG.md
 ```
 
-Read a node's `from` list to find its parents. To see which nodes cite O0001 as a source of ideas, run `rg '^from: .*\bO0001\b' intents observations Akita`. Only `from` defines these edges. Inspect the Lean proof terms for theorem dependencies.
+Read a node's `from` list to find its parents. To see which nodes cite O0001 as a source of ideas, run `rg '^(?:- E[0-9]+ )?from: \[[^]]*\bO0001\b' intents observations Akita ../decision-log/LOG.md`. Only `from` defines these edges. Inspect the Lean proof terms for theorem dependencies.
 
 Parse the ID type and number separately. Run this one-off check from `research/` to detect duplicate or missing IDs, broken references, duplicate parents, cycles, missing or repeated keywords and filename mismatches.
 
@@ -144,9 +146,10 @@ import re
 from graphlib import TopologicalSorter
 
 def key(text):
-    kind, digits = re.fullmatch(r"([IFO])([0-9]+)", text).groups()
+    kind, digits = re.fullmatch(r"([IFOE])([0-9]+)", text).groups()
     n = int(digits)
-    assert n > 0 and text == f"{kind}{n:04d}", text
+    width = 5 if kind == "E" else 4
+    assert n > 0 and text == f"{kind}{n:0{width}d}", text
     return kind, n
 
 assert key("I0999") < key("I1000") < key("I9999") < key("I10000")
@@ -171,6 +174,14 @@ for kind, pattern in (("I", "intents/*.md"), ("O", "observations/*.md"), ("F", "
     nums = sorted(n for k, n in nodes if k == kind)
     assert nums == list(range(1, len(nums) + 1)), kind
     print(kind, len(nums))
+from related import _events
+for i, event in enumerate(_events(), 1):
+    k = key(event.id)
+    assert k == ("E", i), event.id
+    parents = list(map(key, event.parents))
+    assert len(parents) == len(set(parents)), event.id
+    nodes[k] = parents
+print("E", sum(k == "E" for k, n in nodes))
 assert all(p in nodes for ps in nodes.values() for p in ps)
 TopologicalSorter(nodes).prepare()
 print(len(nodes), "nodes", sum(map(len, nodes.values())), "edges")

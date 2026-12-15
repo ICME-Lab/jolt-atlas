@@ -6,6 +6,8 @@
         print(child, graph[child].title, scores[child]["relevance"])
 """
 
+from __future__ import annotations
+
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -25,6 +27,20 @@ class _Node:
     children: list[str] = field(default_factory=list)
 
 
+def _events():
+    path = Path(__file__).resolve().parents[1] / "decision-log/LOG.md"
+    pattern = re.compile(r"- (E[0-9]+) from: \[([^\]]*)\] (.+)")
+    for line, text in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not text:
+            continue
+        match = pattern.fullmatch(text)
+        if not match:
+            raise ValueError(f"Malformed Event at {path}:{line}")
+        node, links, body = match.groups()
+        parents = tuple(links.split(", ")) if links else ()
+        yield _Node(node, path, line, body.split(". ", 1)[0], (), parents, body)
+
+
 def _entries():
     root = Path(__file__).resolve().parent
     header = re.compile(
@@ -35,17 +51,21 @@ def _entries():
         for path in root.glob(pattern):
             source = path.read_text(encoding="utf-8")
             for match in header.finditer(source):
-                yield match[1], tuple(re.findall(r"[IFO]\d+", match[2])), path, match
+                yield match[1], tuple(re.findall(r"[IFOE]\d+", match[2])), path, match
 
 
 def load_graph() -> dict[str, _Node]:
     """Read a fresh ID-to-node mapping. Parents and children are IDs from 'from'.
 
     Paths are absolute. Lines are one-based at the Markdown heading or Lean
-    theorem. A Fact's title is its qualified name and its text contains the
+    theorem or Event bullet. Event text excludes the ID and parent list. A Fact's title is its qualified name and its text contains the
     description and theorem statement. Markdown text follows the heading.
     """
     nodes = {}
+    for event in _events():
+        if event.id in nodes:
+            raise ValueError(f"Duplicate ID {event.id} in {event.path}")
+        nodes[event.id] = event
     heading = re.compile(r"^# (.+)$", re.MULTILINE)
     theorem = re.compile(r"^theorem (\S+).*?(?=^\S|\Z)", re.MULTILINE | re.DOTALL)
     for node, parents, path, header in _entries():
@@ -97,7 +117,8 @@ def relevance(
         raise ValueError("Provide at least one seed ID")
 
     if graph is None:
-        parents = {node: links for node, links, _, _ in _entries()}
+        parents = {event.id: event.parents for event in _events()}
+        parents.update((node, links) for node, links, _, _ in _entries())
     else:
         parents = {node: entry.parents for node, entry in graph.items()}
 

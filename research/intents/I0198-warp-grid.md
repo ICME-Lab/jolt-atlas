@@ -21,3 +21,7 @@ The reference is not an unknown witness. For each first bit, the verifier alread
 One 16-word group spans exactly one aligned 32-byte sector under the [CUDA access model](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#coalesced-access-to-global-memory). A warp has 32 lanes. The coincidence suggests distributing moments across lanes. It proves neither full coalescing for a specific instruction nor high occupancy. Compare a load per lane with an explicit transpose, reductions within and across warps, registers, spills, kernel boundaries and temporary partial sums. [Hopper limits](https://docs.nvidia.com/cuda/hopper-tuning-guide/index.html) are ceilings. Distinguish requested bytes, physical memory traffic, elapsed time and cached data. Count reruns of word generation, not just visits to already prepared words. Include a two-round control fused with the next message and a control which replays raw words instead of writing the second-round result.
 
 A reduction of CUDA workspace does not imply faster generation. Neither a CPU replay nor a GPU kernel alone establishes a speedup for the full request or parity with FlashProve.
+
+## Device comparison
+
+[O0051](../observations/O0051-warp-grid.md) compares the same restored field values and messages on an H100. It separates arithmetic and storage from the remaining transcript and proof work.

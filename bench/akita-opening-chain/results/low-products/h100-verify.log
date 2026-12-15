@@ -1,0 +1,13 @@
+predictions and route digest match 24 11fab670d4e38ce2443ed5f56462948be0eb8149bed484d560c929140a2b5495
+active 59265515520 padded 77309411328 dummy 18043895808
+archived bytes 13953024 per slot proof, counts, trusted 579072 25165824 768
+batch proof, counts, trusted 13897728 603979776 18432
+replayed against recorded roots, digest and trusted read 1152 3.01571 s
+terminal digest c46b5980c6a909247763cf0c89c718beb4a8cf533605870fde7d47c50d2f9558
+independent public counts 0 0 51380224 32768 0.39128 s
+independent public counts 1 23 51511296 65536 0.73079 s
+changed messages or inputs rejected 38
+product seconds {"count_s": 2.520365057978779, "table_s": 0.07048631785437465, "build_s": 4.327505545224994, "upper_s": 12.998772292397916, "bottom_s": 4.397959608118981, "direct_s": 4.873276709811762, "write_s": 0.017363996477797627, "total_s": 29.205737595213577}
+inference phases including key initialization and taps 62.811151704518124
+reader seconds, GB/s 40.96165622281842 5.667121305478005
+measured and worker seconds, allocated and reserved bytes 92.89741648407653 140.41243828996085 60828452352 65563262976

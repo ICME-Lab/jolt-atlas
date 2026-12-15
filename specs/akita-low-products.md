@@ -35,10 +35,10 @@ The histogram is public. This test does not authenticate the source of the trust
 
 ### Acceptance Criteria
 
-- [ ] Pass the schedule, weighted-round, pole and padding controls of [O0096](../research/observations/O0096-late-scale.md) and a synthetic descent including message changes and independent public checks.
-- [ ] Verify all 24 predictions and 589,824 selected expert indices by digest on a single H100. Count all live and padded keys. Produce both roots and one final normalized read for each of 1,152 layer-slot pairs.
-- [ ] Check every count product and every direct endpoint on the worker. Replay all 1,152 transcripts on an independent CPU against their recorded boundaries. Check at least two instances from public counts on that host. Reject changed inputs and proof components.
-- [ ] Report elapsed work, reader behavior, peak counters, wire sizes, additional public storage and the assumptions needed to continue into the common model proof.
+- [x] Pass the schedule, weighted-round, pole and padding controls of [O0096](../research/observations/O0096-late-scale.md) and a synthetic descent including message changes and independent public checks.
+- [x] Verify all 24 predictions and 589,824 selected expert indices by digest on a single H100. Count all live and padded keys. Produce both roots and one final normalized read for each of 1,152 layer-slot pairs.
+- [x] Check every count product and every direct endpoint on the worker. Replay all 1,152 transcripts on an independent CPU against their recorded boundaries. Check at least two instances from public counts on that host. Reject changed inputs and proof components.
+- [x] Report elapsed work, reader behavior, peak counters, wire sizes, additional public storage and the assumptions needed to continue into the common model proof.
 
 ### Testing Strategy
 

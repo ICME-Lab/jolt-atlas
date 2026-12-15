@@ -1,0 +1,7 @@
+sweep.py: OK
+layout.csv: OK
+low.py: OK
+worker.py: OK
+checked 30 kernel names, signed rounding sites 408 cells 2411520 arithmetic fixtures 64
+48 paired product descents, public roots and direct endpoints, rejected 768
+transcript bytes 1728 for 3 row/time bits and 12064 for 20

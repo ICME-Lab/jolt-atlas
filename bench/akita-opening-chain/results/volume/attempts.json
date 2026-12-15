@@ -226,5 +226,33 @@
     "retained": true,
     "storage_usd": 0.13,
     "upper_usd": 11.53587917
+  },
+  {
+    "outcome": "48 layers of paired public low-digit products over 24 requests, both roots and all direct reads agreed",
+    "previous_usd": 11.40587917,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "proof",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T11:55:58Z",
+    "guard_hourly": 5,
+    "resume": false,
+    "actual_hourly": 4.39,
+    "host GB": 287,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 289.851,
+    "end": "2026-12-15T12:00:48Z",
+    "guarded_usd": 11.85011671,
+    "reconciled_usd": 11.85011667,
+    "compute_usd": 11.85011671,
+    "retained": true,
+    "storage_usd": 0.195,
+    "upper_usd": 12.04511671
   }
 ]

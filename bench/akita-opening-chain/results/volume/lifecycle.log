@@ -1,0 +1,14 @@
+fetched 0 2026-12-15T11:23:02Z
+stopped idle 2026-12-15T11:23:06Z
+reusing stopped Pod 2026-12-15T11:31:49Z
+watching v09 2026-12-15T11:31:52Z
+resumed 2026-12-15T11:31:53Z
+fetched 0 2026-12-15T11:35:12Z
+stopped idle 2026-12-15T11:35:21Z
+2026-12-15T11:31:52+00:00 watching
+2026-12-15T11:35:16+00:00 stop requested
+2026-12-15T11:55:21+00:00 delete after idle 1201
+2026-12-15T11:55:26+00:00 absent
+2026-12-15T11:55:32+00:00 checked absent and original 300 GB volume retained US-CA-2
+stopped at 2026-12-15T11:35:20.099+00:00
+observed seconds stopped through confirmed absence 1205.539

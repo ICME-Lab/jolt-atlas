@@ -1,0 +1,10 @@
+'Akita.RoundPrices.restore' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RoundPrices.compressed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RoundPrices.allRepaired' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RoundPrices.anyRepaired' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RoundPrices.echo' depends on axioms: [propext, Quot.sound]
+'Akita.RoundPrices.deferred' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RoundPrices.independentRead' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RoundPrices.scaled' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RoundPrices.adaptive' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RoundPrices.census' does not depend on any axioms

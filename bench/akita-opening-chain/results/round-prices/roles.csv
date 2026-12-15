@@ -1,0 +1,32 @@
+role,calls,message_degree,fallback,primary,side,independent,tensor
+channel selector,1,0,32,10,0,10,10
+input tags,1,0,1024,1,0,1,6
+embedding round,10,20,320,20,10,30,30
+shared time reserve,1,0,32,32,0,32,32
+digit point reserve,1,0,32,32,0,32,32
+model tags,1,0,9510,1,0,1,7
+model round,24,216,768,216,0,216,216
+weight transfer,1,0,84,1,0,1,1
+gate round,9,81,288,81,0,81,81
+lane transfer,1,0,32,1,0,1,1
+energy split,1,0,32,1,0,1,1
+bin transfer,1,0,32,1,0,1,1
+bin round,16,32,512,32,0,32,32
+scatter round,19,57,608,57,0,57,57
+address selector,1,0,32,19,0,19,19
+address identities,1,0,32,1,0,1,1
+address round,19,228,608,228,0,228,228
+address reads,1,0,32,1,0,1,1
+attention source,1,0,32,1,0,1,1
+attention outputs,28,0,896,28,0,28,28
+attention round,17,44,544,44,0,44,44
+plane round,2,4,64,4,0,4,4
+counter tags,1,0,255,17,0,17,13
+state stamp,1,0,32,1,0,1,1
+stage mix,57,0,1824,57,0,57,57
+time tags,1,0,1024,1,0,1,6
+row mix,1,0,32,1,0,1,1
+address parity,1,0,32,2,0,2,2
+residual round,20,60,640,60,0,60,60
+slot tags,1,0,719,1,0,1,5
+slot round,20,40,640,40,0,40,40

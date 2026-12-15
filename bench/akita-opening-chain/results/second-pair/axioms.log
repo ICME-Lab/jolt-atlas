@@ -1,0 +1,8 @@
+'Akita.SecondPair.normal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SecondPair.gaps' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SecondPair.mismatch' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SecondPair.center' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SecondPair.reaches' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SecondPair.noMirror' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SecondPair.outer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SecondPair.twice' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -170,3 +170,4 @@ import Akita.BinaryTrace
 import Akita.LastDecision
 import Akita.RouterRanges
 import Akita.StateLink
+import Akita.GateIntervals

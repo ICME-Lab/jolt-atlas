@@ -1,0 +1,84 @@
+4.0 start compressed preparation 13 250999996416
+13.14 restored 64 8.317
+18.025 restored 128 13.202
+24.751 restored 192 19.928
+30.169 restored 256 25.346
+36.687 restored 320 31.864
+41.927 restored 384 37.103
+network volume {'bytes': 232134674688, 'range_B': 201326592, 'read_block_B': 4194304, 'shared': True, 'workers': 12, 'blocks': 1155, 'index_s': 0.174535877071321, 'read_s': 39.689724881667644, 'GB_s': 5.848734789170108, 'hash_s': 40.279342154972255, 'shard_s': [39.385964781977236, 39.689724881667644, 39.49383027572185, 39.2620485839434, 28.1718209348619]}
+47.105 shards verified, exponents inherited 434 42.282
+48.258 paired transfer comparisons passed
+time setup 0.671328 1079177216
+time inner 3.326487 3476623360
+time eight-direct 2.127555 4006952960
+time registration 6.703064 4090351616
+55.65 cached registration accepted 37891bd32838bb113b00f02de067a51e9159991d2fe6e67b130e15daa3e885c5
+time setup 0.068460 99057664
+time inner 0.290203 316649472
+time registration 0.397844 342335488
+61.901 embedding registration 4.998 8959033344
+time inner 0.136383 353415168
+time registration 0.280265 384499712
+63.385 trace commitment 0 0.76 38.698
+63.624 low layer 0 0.225 308281344 51.025
+63.794 low layer 0 0.167 308281344 51.025
+63.961 low layer 0 0.164 308281344 51.025
+64.127 low layer 0 0.163 308281344 51.025
+64.412 early read 0 5 0.096 51.025
+64.413 reunite 0 1.027 51.025
+65.463 gate checked 0 402653184 1.041 51.025
+time response 0.102518 765661184
+time authenticated 1.917029 918466560
+callbacks 1 1 75209
+67.47 embedding opening 1.985 75209
+69.033 route checked 1 24576 125829120 -131 1247
+time inner 0.136660 918466560
+time registration 0.265988 918466560
+69.789 trace commitment 1 0.799 70.777
+69.985 low layer 1 0.193 252182528 78.271
+70.11 low layer 1 0.122 252182528 78.271
+70.244 low layer 1 0.132 252182528 78.271
+70.368 low layer 1 0.122 252182528 78.271
+70.495 low layer 1 0.125 252182528 78.271
+70.63 low layer 1 0.132 252182528 78.271
+71.262 early read 1 7 0.446 78.271
+71.262 reunite 1 1.473 78.271
+72.328 gate checked 1 402653184 1.046 78.271
+time response 0.094009 918466560
+time authenticated 1.686035 957939712
+callbacks 1 1 75327
+75.026 trace opening 0 75327 2.823 78.271
+time inner 0.140367 957939712
+time registration 0.262743 957939712
+75.779 trace commitment 2 0.742 78.271
+76.003 low layer 2 0.221 308281344 78.271
+76.172 low layer 2 0.165 308281344 78.271
+76.34 low layer 2 0.166 308281344 78.271
+76.508 low layer 2 0.165 308281344 78.271
+76.787 early read 2 5 0.099 78.271
+76.787 reunite 2 1.008 78.271
+77.863 gate checked 2 402653184 1.067 78.271
+time response 0.099264 957939712
+Traceback (most recent call last):
+  File "/tmp/worker/h100.py", line 183, in <module>
+    v,anchor=trace.capture(store)
+             ^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/torch/utils/_contextlib.py", line 158, in inference_mode
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/trace.py", line 183, in capture
+    store.load(layer)
+  File "/tmp/worker/source.py", line 158, in load
+    if l==layer:self.bank[name]=self.tensor(key)
+                                ^^^^^^^^^^^^^^^^
+  File "/tmp/worker/source.py", line 151, in tensor
+    w=torch.empty((ne,y,x),device="cuda",dtype=torch.int32 if emb else torch.int16)
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 10.00 GiB. GPU 0 has a total capacity of 79.18 GiB of which 8.61 GiB is free. Including non-PyTorch memory, this process has 70.56 GiB memory in use. Of the allocated memory 57.44 GiB is allocated by PyTorch, and 12.40 GiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)
+time authenticated 1.621059 958242816
+callbacks 1 1 75166
+
+thread 'main' (400) panicked at src/bin/pool.rs:159:17:
+called `Result::unwrap()` on an `Err` value: Os { code: 32, kind: BrokenPipe, message: "Broken pipe" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FINAL=1

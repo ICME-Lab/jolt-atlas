@@ -1,0 +1,5 @@
+SiLU reference 66da37f871fda9e76d3e675d8e967fc02a3959c007f3705ffa1fb725d4a87e6f 2 x 256 endpoints
+public rows ec0a7f305ac15df307c94039df8f42c4fd53bad0df5e3c5c0802fc0e24dd9b8b 131072 130644 effective
+covered 8388608 inputs, representations per key ignoring free central T 1 3
+tail pairs checked 13866496 central codes 65024 scalar inputs 65408 duplicate padding 428
+wrong upper start rejected, full typed table including padding defined

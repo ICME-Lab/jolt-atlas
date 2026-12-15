@@ -166,6 +166,7 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [ ] [Gate projection](../research/intents/I0191-gate-projection.md) should reduce the gate totals at the existing low point, preserve all signed openings and independent replay, and test both interpolation and the degree bound.
 - [ ] [One residual product](../research/intents/I0192-stage-product.md) should preserve the genuine count, authenticate the zero stages, reconstruct the same proof from short words and check space, communication and verifier cost.
 - [ ] [Score batches](../research/intents/I0193-block-scores.md) should preserve original call weights and selected keys while ending each tree's score checks at two values. Test partial batches, invalid endpoints, time and peak storage.
+- [ ] [Last two levels](../research/intents/I0196-shared-suffix.md) should keep large round tables local, batch unequal suffix points with a cubic, switch to a common quadratic for the last level and authenticate all separate terminal pairs. Compare genuine packets, altered tails, shared storage and repeat scans.
 
 ### Testing Strategy
 

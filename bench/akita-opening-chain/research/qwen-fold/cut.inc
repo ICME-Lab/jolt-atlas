@@ -18,7 +18,14 @@ struct Piece {
 fn pieces(blocks: &[(usize, usize, Vec<Call>)], top: usize, levels: usize) -> Result<Vec<Piece>> {
     let mut next = [0usize; 4];
     let mut out = vec![];
-    for (h, g, calls) in blocks {
+    // The transcript visits the first histogram pair, then shared
+    // tails, then the second pair. Every source histogram is packed
+    // by decreasing local span, independent of this traversal.
+    let mut order: Vec<_> = blocks.iter().enumerate().collect();
+    order.sort_by_key(|(_, (_, g, calls))| {
+        std::cmp::Reverse(calls.iter().map(|c| c.len).sum::<usize>() / (*g).max(1))
+    });
+    for (i, (h, g, calls)) in order {
         let size = calls.iter().map(|c| c.len).sum::<usize>();
         if !size.is_power_of_two() || !g.is_power_of_two() || h % g != 0 || h + g > 4 || (size / g) < 4 << levels {
             return Err("product cut geometry".into());
@@ -31,14 +38,15 @@ fn pieces(blocks: &[(usize, usize, Vec<Call>)], top: usize, levels: usize) -> Re
             }
             *p += span;
         }
-        out.push(Piece {
+        out.push((i, Piece {
             first: *h,
             groups: *g,
             low: span.ilog2() as usize,
             offset: start / span,
-        });
+        }));
     }
-    Ok(out)
+    out.sort_by_key(|p| p.0);
+    Ok(out.into_iter().map(|(_, p)| p).collect())
 }
 
 fn write_cells(dest: &mut [E], words: &[u16], z: E, levels: usize) {
@@ -203,6 +211,23 @@ fn lower_proof(
 #[cfg(test)]
 #[test]
 fn mixed_depth_cut() -> Result<()> {
+    let full = block_layout(1024, 4, true, true);
+    let plan = pieces(&full, 28 - LOCAL_LEVELS, LOCAL_LEVELS)?;
+    assert_eq!(plan.len(), 10);
+    for h in 0..4 {
+        let rows = forest_layout(1024, 7 * h, 7);
+        let mut start = 0;
+        for row in rows {
+            let size: usize = row.iter().map(|c| c.len).sum();
+            let p = plan.iter().find(|p| {
+                p.first <= h && h < p.first + p.groups &&
+                    1 << (p.low + LOCAL_LEVELS) == size && p.offset * size == start
+            });
+            assert!(p.is_some());
+            start += size;
+        }
+        assert_eq!(start, 242_221_056);
+    }
     let tag = b"cut heights";
     let shifts = (0..4)
         .map(|i| E::new(scalar(5 + 19 * i), scalar(17 - 11 * i)))
@@ -211,7 +236,7 @@ fn mixed_depth_cut() -> Result<()> {
         let block = 1usize << bits;
         let top = bits - local;
         let mut blocks = vec![];
-        for (first, groups, scale) in [(0, 2, 1), (2, 2, 1), (0, 4, 2), (0, 4, 3)] {
+        for (first, groups, scale) in [(0, 2, 1), (0, 4, 2), (0, 4, 3), (2, 2, 1)] {
             blocks.push((
                 first,
                 groups,

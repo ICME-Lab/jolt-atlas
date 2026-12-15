@@ -69,6 +69,7 @@ def collect(mode, case, row, raw):
     tall = t == 1024 and mode in ("cutall", "cut", "windowall", "window", "compact", "compactall",
                                  "stage", "stageall", "scores", "scoresall")
     budget, step_cost, wire, roots, last, count = 0, [0, 0], 0, 0, 0, [0, 0]
+    links = 0
     for kind, first, k, n in trees:
         f = int(kind == "fraction")
         count[f] += 1
@@ -77,6 +78,10 @@ def collect(mode, case, row, raw):
         restart = tall and (first >= 15000 or 6100 <= first < 8000)
         assert k < n and (not restart or n-k == 5-f)
         h = 0 if restart else k
+        residual_link = int(bool(f and 6100 <= first < 8000))
+        if residual_link:
+            consume(part, first+32, [draw(0, 4)])
+            links += 1
         terminal = int(not upper)
         head = [proof(0, (1+f)*((1 << h)-int(f and upper)))]
         if h:
@@ -100,8 +105,8 @@ def collect(mode, case, row, raw):
         last += terminal
         step_cost[f] += local
         budget += local+h+terminal
-        rows.append(prefix+[part,kind,first,k,n,h,terminal,local,fields])
-    assert budget == sum(step_cost)+roots+last
+        rows.append(prefix+[part,kind,first,k,n,h,terminal-residual_link,residual_link,local,fields])
+    assert links == 7 and budget == sum(step_cost)+roots+last
     score_cost = score_fields = batches = 0
     if mode in ("scoresall", "scores"):
         for stage in sorted(i for p,i in sites if p == q and i >= 20000 and i%2 == 0):
@@ -123,7 +128,7 @@ def collect(mode, case, row, raw):
         assert score_fields*16 == {64:2064,256:1568,1024:3952}[t]
         if t == 1024:
             assert (count,step_cost,roots,last,wire,budget,score_cost) == ([17,9],[6018,2111],17,24,8466,8170,237)
-    totals.append(prefix+[t,*count,*step_cost,roots,last,wire,budget,batches,score_fields,score_cost])
+    totals.append(prefix+[t,*count,*step_cost,roots,last-links,links,wire,budget,batches,score_fields,score_cost])
     print(mode, case, "descent costs", *step_cost, "total", budget, "scores", score_cost)
 
 
@@ -134,9 +139,9 @@ for mode in modes:
         collect(mode, case, cases[case], saved / f"{mode}-{case}.log")
 dest.mkdir(parents=True, exist_ok=True)
 for name, header, data in [
-    ("levels", "file kind first start end join_units final_units level_units level_fields", rows),
+    ("levels", "file kind first start end join_units final_fold_units child_link_units level_units level_fields", rows),
     ("application", "file proof_B squeezes ext squeezed_B", sections),
-    ("sums", "height scalar_trees fraction_trees scalar_units fraction_units join_units final_units "
+    ("sums", "height scalar_trees fraction_trees scalar_units fraction_units join_units final_fold_units child_link_units "
              "level_fields tree_units score_batches score_fields score_units", totals),
     ("scores", "stage low high fields units", scores),
 ]:

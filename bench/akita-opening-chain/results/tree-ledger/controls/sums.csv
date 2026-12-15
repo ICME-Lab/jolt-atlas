@@ -1,7 +1,7 @@
-scheme,case,height,scalar_trees,fraction_trees,scalar_units,fraction_units,join_units,final_units,level_fields,tree_units,score_batches,score_fields,score_units
-paired,p54,64,23,8,9636,2279,10,31,12686,11956,0,0,0
-paired,p216,256,24,8,12024,3343,10,32,16262,15409,0,0,0
-paired,p1001,1024,20,8,11870,4631,26,28,17370,16555,0,0,0
-linearall,p54,64,23,8,9636,2279,10,31,12686,11956,0,0,0
-linearall,p216,256,24,8,12024,3343,10,32,16262,15409,0,0,0
-linearall,p1001,1024,20,8,11870,4631,26,28,17370,16555,0,0,0
+scheme,case,height,scalar_trees,fraction_trees,scalar_units,fraction_units,join_units,final_fold_units,child_link_units,level_fields,tree_units,score_batches,score_fields,score_units
+paired,p54,64,23,8,9636,2279,10,24,7,12686,11956,0,0,0
+paired,p216,256,24,8,12024,3343,10,25,7,16262,15409,0,0,0
+paired,p1001,1024,20,8,11870,4631,26,21,7,17370,16555,0,0,0
+linearall,p54,64,23,8,9636,2279,10,24,7,12686,11956,0,0,0
+linearall,p216,256,24,8,12024,3343,10,25,7,16262,15409,0,0,0
+linearall,p1001,1024,20,8,11870,4631,26,21,7,17370,16555,0,0,0

@@ -1,0 +1,8 @@
+'Akita.AnchoredTags.extra' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchoredTags.spaced' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchoredTags.room' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchoredTags.paired' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchoredTags.counts' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchoredTags.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchoredTags.diameter' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchoredTags.localGap' depends on axioms: [propext, Quot.sound]

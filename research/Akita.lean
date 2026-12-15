@@ -226,3 +226,4 @@ import Akita.VisibleComponent
 import Akita.WalshDistance
 import Akita.OrbitMoments
 import Akita.WalshPadding
+import Akita.AnchoredTags

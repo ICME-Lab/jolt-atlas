@@ -1,0 +1,3 @@
+model values synthetic route layer 3 slot 23 experts 97 gate families 2
+synthetic cells 1048576 rounds 20 message bytes 2080 input reads 11 mutations rejected 32
+composed selector differs from interpolated lookup, accepted 8434b1719117b9a253f9d443206f5df7b3887b9899a01ec16821efc160fc122b

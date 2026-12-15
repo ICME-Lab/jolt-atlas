@@ -1,0 +1,8 @@
+{"first": 620, "workers": 12, "MiB": 1, "storage": "shmem", "bytes": 2415919104, "seconds": 0.9134049019776285, "GB_s": 2.6449596436030203, "checked_s": 1.098333802074194}
+{"first": 636, "workers": 12, "MiB": 1, "storage": "numpy", "bytes": 2415919104, "seconds": 24.68033983465284, "GB_s": 0.09788840511052804, "checked_s": 24.842866580933332}
+{"first": 652, "workers": 12, "MiB": 4, "storage": "shmem", "bytes": 2415919104, "seconds": 0.6080224071629345, "GB_s": 3.973404722488451, "checked_s": 0.7361339842900634}
+{"first": 668, "workers": 12, "MiB": 192, "storage": "numpy", "bytes": 2415919104, "seconds": 26.126006359700114, "GB_s": 0.0924718103003528, "checked_s": 26.25771791068837}
+{"first": 684, "workers": 12, "MiB": 192, "storage": "shmem", "bytes": 2415919104, "seconds": 0.5300137172453105, "GB_s": 4.558219958072935, "checked_s": 0.6631639143452048}
+{"first": 700, "workers": 12, "MiB": 1, "storage": "allocated", "bytes": 2415919104, "seconds": 0.5514024929143488, "GB_s": 4.381407656013758, "checked_s": 0.7264710320159793}
+{"first": 716, "workers": 16, "MiB": 1, "storage": "shmem", "bytes": 3221225472, "seconds": 0.7621485060080886, "GB_s": 4.226506312886237, "checked_s": 0.9184858538210392}
+{"first": 732, "workers": 4, "MiB": 1, "storage": "shmem", "bytes": 805306368, "seconds": 0.27837458113208413, "GB_s": 2.8928875787617097, "checked_s": 0.40530506102368236}

@@ -1,0 +1,32 @@
+resume 0 0 remaining 1155
+ranges 40 stored 8053063680 seconds 29.766 errors 0
+ranges 80 stored 16106127360 seconds 46.017 errors 0
+ranges 120 stored 24159191040 seconds 63.633 errors 0
+ranges 160 stored 32212254720 seconds 79.139 errors 0
+ranges 200 stored 40265318400 seconds 95.862 errors 0
+ranges 240 stored 48318382080 seconds 111.04 errors 0
+ranges 280 stored 56371445760 seconds 127.9 errors 0
+ranges 320 stored 64424509440 seconds 145.175 errors 0
+ranges 360 stored 72477573120 seconds 162.759 errors 0
+ranges 400 stored 80530636800 seconds 179.343 errors 0
+ranges 440 stored 88583700480 seconds 196.489 errors 0
+ranges 480 stored 96636764160 seconds 212.07 errors 0
+ranges 520 stored 104689827840 seconds 229.162 errors 0
+ranges 560 stored 112742891520 seconds 245.59 errors 0
+ranges 600 stored 120795955200 seconds 263.327 errors 0
+ranges 640 stored 128849018880 seconds 279.511 errors 0
+ranges 680 stored 136902082560 seconds 296.026 errors 0
+ranges 720 stored 144955146240 seconds 312.817 errors 0
+ranges 760 stored 153008209920 seconds 328.809 errors 0
+ranges 800 stored 160997585216 seconds 346.585 errors 0
+ranges 840 stored 169050648896 seconds 363.163 errors 0
+ranges 880 stored 177103712576 seconds 380.523 errors 0
+ranges 920 stored 185156776256 seconds 398.125 errors 0
+ranges 960 stored 193209839936 seconds 416.683 errors 0
+ranges 1000 stored 201262903616 seconds 437.985 errors 0
+ranges 1040 stored 209315967296 seconds 457.379 errors 0
+ranges 1080 stored 217369030976 seconds 478.342 errors 0
+ranges 1120 stored 225202028800 seconds 498.112 errors 0
+ranges 1155 stored 232134674688 seconds 527.209 errors 0
+complete {'before_B': 0, 'written_B': 232134674688, 'stored_B': 232134674688, 'seconds': 527.2157508991659, 'workers': 50, 'blocks': 1155, 'errors': 0, 'range_B': 201326592, 'layout_B': 1005908, 'serial_write_time_sum_s': 355.06864194059744}
+FINAL=0

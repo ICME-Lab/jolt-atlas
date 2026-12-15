@@ -27,3 +27,9 @@ Place the external ranges.txt in the [product build directory](../maverick-produ
 Omit reuse.json on first registration. After a complete validation, save the independent results/reuse.json off the volume. Include that receipt under WORK on subsequent builds for the same catalog and layout. The reader checks the key, byte counts, both hashes and the recomputed registration pin. The saved data are derived from fixed inputs, never client traces or responses to fresh challenges.
 
 For the small offline check use `python3 -B /absolute/path/to/volume/check.py` in a disposable copy of the extracted product archive with NumPy. It uses a temporary directory and a synthetic transport. It does not check device arithmetic or measure network throughput.
+
+## Diagnosing a slow reader
+
+Use pilot.py and fresh.py only as additional experiments in an extracted worker with the same reference files and mount. The pilot rereads the first twelve requested intervals, so later passes can hit the client's cache. The second control reads disjoint, previously untouched ranges, records wall time to the last byte and checks the hashes. Its records include the end of the final independent digest as checked_s. In this test the full reader was active concurrently. Initial allocation of the bytearray is outside the measured interval. The operating system may fault pages of empty arrays and new mappings during the read. The control cannot attribute a speed difference to a single OS or storage mechanism.
+
+The initial full reader used fresh NumPy arrays. It was stopped early. The revised reader fills anonymous shared mappings with at most 4 MiB per call. Report a complete new-worker read before comparing to the initial fill. Treat raw delivered bytes per wall second as an application measurement. It does not isolate network traffic from filesystem caching and conversion.

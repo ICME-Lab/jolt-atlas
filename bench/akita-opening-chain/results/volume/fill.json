@@ -1,0 +1,12 @@
+{
+  "before_B": 0,
+  "written_B": 232134674688,
+  "stored_B": 232134674688,
+  "seconds": 527.2157508991659,
+  "workers": 50,
+  "blocks": 1155,
+  "errors": 0,
+  "range_B": 201326592,
+  "layout_B": 1005908,
+  "serial_write_time_sum_s": 355.06864194059744
+}

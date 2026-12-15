@@ -1,6 +1,6 @@
 """Read only from the attached volume. Release each extent after ordered SHA-256."""
 import concurrent.futures as cf
-import hashlib,json,os,queue,time
+import hashlib,json,mmap,os,queue,time
 from pathlib import Path
 import numpy as np
 import cache
@@ -19,7 +19,7 @@ def start():
     assert len(files)==len(chunks)
     text="".join(f"{files[i,a].name} {n}\n" for i,a,n in chunks)
     assert text==(cache.root/"ranges.txt").read_text()==Path("ranges.txt").read_text()
-    data=[np.empty(n,dtype="u1") for n in LENGTH]
+    data=[np.frombuffer(mmap.mmap(-1,n),dtype="u1") for n in LENGTH]
     events=queue.Queue()
     threads=12
     io=cf.ThreadPoolExecutor(threads)
@@ -28,7 +28,7 @@ def start():
         view=memoryview(data[i])[a:a+n]
         with files[i,a].open("rb",buffering=0) as f:
             while view:
-                count=f.readinto(view)
+                count=f.readinto(view[:4<<20])
                 if not count:raise EOFError((i,a,n))
                 view=view[count:]
             end=clock()
@@ -56,7 +56,7 @@ def start():
         completed=[f.result() for f in hashes]
         io.shutdown()
         sha.shutdown()
-        metrics=dict(bytes=sum(LENGTH),range_B=cache.STEP,workers=threads,blocks=len(reads),
+        metrics=dict(bytes=sum(LENGTH),range_B=cache.STEP,read_block_B=4<<20,shared=True,workers=threads,blocks=len(reads),
                      index_s=tick-init,read_s=end-tick,GB_s=sum(LENGTH)/(end-tick)/1e9,
                      hash_s=max(t for h,t in completed)-tick,
                      shard_s=[max(f.result() for (j,a),f in reads.items() if j==i)-tick

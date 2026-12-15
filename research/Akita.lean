@@ -185,3 +185,4 @@ import Akita.ColumnLookup
 import Akita.CodedRows
 import Akita.GapAlphabet
 import Akita.PlateauDegree
+import Akita.GroupedAddress

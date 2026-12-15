@@ -1,0 +1,16 @@
+'Akita.GroupedAddress.transpose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupedAddress.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupedAddress.heads' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupedAddress.boolean' depends on axioms: [propext]
+'Akita.GroupedAddress.fuse' depends on axioms: [propext, Quot.sound]
+'Akita.GroupedAddress.correction' depends on axioms: [propext, Quot.sound]
+'Akita.GroupedAddress.cross' depends on axioms: [propext, Quot.sound]
+'Akita.GroupedAddress.productDegree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupedAddress.edgeDegree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupedAddress.ordered' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupedAddress.flags' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupedAddress.shift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupedAddress.carry' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupedAddress.maverick' does not depend on any axioms
+'Akita.GroupedAddress.slices' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupedAddress.qwen' does not depend on any axioms

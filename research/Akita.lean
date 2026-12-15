@@ -222,3 +222,4 @@ import Akita.SharedFibers
 import Akita.PivotPack
 import Akita.BalancedWalk
 import Akita.LatticeReturns
+import Akita.VisibleComponent

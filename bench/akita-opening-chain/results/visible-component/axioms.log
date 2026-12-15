@@ -1,0 +1,8 @@
+'Akita.VisibleComponent.distinct' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VisibleComponent.visible' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VisibleComponent.witness' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VisibleComponent.root' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VisibleComponent.evaluates' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VisibleComponent.force' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VisibleComponent.miss' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VisibleComponent.wrong' depends on axioms: [propext, Classical.choice, Quot.sound]

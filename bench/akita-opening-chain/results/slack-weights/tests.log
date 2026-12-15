@@ -51,4 +51,4 @@ test response::residual::shared::signed_slices_match_owned ... ok
 test response::residual::slack_tiles ... ok
 test response::rotation::three_openings ... ignored, requires both packed sources from rotation.py
 
-test result: ok. 47 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 26.40s
+test result: ok. 47 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 26.32s

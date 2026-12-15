@@ -167,6 +167,8 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [ ] [One residual product](../research/intents/I0192-stage-product.md) should preserve the genuine count, authenticate the zero stages, reconstruct the same proof from short words and check space, communication and verifier cost.
 - [ ] [Score batches](../research/intents/I0193-block-scores.md) should preserve original call weights and selected keys while ending each tree's score checks at two values. Test partial batches, invalid endpoints, time and peak storage.
 - [ ] [Last two levels](../research/intents/I0196-shared-suffix.md) should keep large round tables local, batch unequal suffix points with a cubic, switch to a common quadratic for the last level and authenticate all separate terminal pairs. Compare genuine packets, altered tails, shared storage and repeat scans.
+- [ ] [Head factors](../research/intents/I0197-head-factors.md) should evaluate the shared time weights once per layer before applying distinct score and fraction gains. Preserve both shifts, the selected-key terminal and all Akita claims. Compare the two readers on genuine and mutated packets.
+- [ ] [CUDA product grid](../research/intents/I0198-warp-grid.md) should derive and check all three messages and the restored table from short words. Compare against fused two-round and short replay controls with the same field, shape and endpoints. Account for launch dependencies, traffic, occupancy and recomputation separately.
 
 ### Testing Strategy
 

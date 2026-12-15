@@ -54,9 +54,18 @@ edit(verifier/"setup_contribution/scan/mod.rs",
 
 fn evaluate_reduced_direct"""))
 shutil.copyfile(Path(__file__).with_name("pages.inc"),dst / "src/pages.inc")
+call = "verifier.batched_verify(proof, domain, statement, BasisMode::Lagrange, SetupPolicy::Check(None))?;"
+if call not in (dst / "src/residual.rs").read_text():
+    call = """verifier.batched_verify(
+            proof,
+            domain,
+            statement,
+            BasisMode::Lagrange,
+            SetupPolicy::Check(None),
+        )?;"""
 edit(dst / "src/residual.rs",
      ('include!("joint.inc");','include!("joint.inc");\ninclude!("pages.inc");'),
      ('let verifier = judge.verifier(setup.verifier(judge)?)?;',
       'let verifier = pages::Reader::new(setup,judge)?;'),
-     ('verifier.batched_verify(proof, domain, statement, BasisMode::Lagrange, SetupPolicy::Check(None))?;',
+     (call,
       'verifier.verify(proof,domain,statement)?;'))

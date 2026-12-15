@@ -1,0 +1,15 @@
+'Akita.HeadFactors.planes' depends on axioms: [propext, Quot.sound]
+'Akita.HeadFactors.slack' depends on axioms: [propext, Quot.sound]
+'Akita.HeadFactors.later' depends on axioms: [propext, Quot.sound]
+'Akita.HeadFactors.maskMatters' does not depend on any axioms
+'Akita.HeadFactors.unequalTime' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadFactors.onePull' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadFactors.oneOutput' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadFactors.constants' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadFactors.fraction' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadFactors.restore' depends on axioms: [propext, Quot.sound]
+'Akita.HeadFactors.paired' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadFactors.projection' depends on axioms: [propext, Quot.sound]
+'Akita.HeadFactors.terminal' depends on axioms: [propext, Quot.sound]
+'Akita.HeadFactors.work' depends on axioms: [propext, Quot.sound]
+'Akita.HeadFactors.dimensions' does not depend on any axioms

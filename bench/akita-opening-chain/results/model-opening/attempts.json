@@ -1,0 +1,20 @@
+[
+  {
+    "outcome": "complete registration, two verified openings",
+    "previous_usd": 4.97208194,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "volume_GB": 0,
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T09:07:11Z",
+    "guard_hourly": 5,
+    "actual_hourly": 4.39,
+    "absent": true,
+    "elapsed_s": 89.007,
+    "end": "2026-12-15T09:08:40Z",
+    "guarded_usd": 5.13736884,
+    "reconciled_usd": 5.13736944,
+    "upper_usd": 5.13736944
+  }
+]

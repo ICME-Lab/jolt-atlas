@@ -35,10 +35,10 @@ This measurement excludes real quantized weights, embedding, request-specific tr
 
 ### Acceptance criteria
 
-- [ ] Verify representative coefficients of the two full A rows directly. Record all image sizes and the fixed commitment.
-- [ ] Register all 373 polynomials and use a genuine Akita transcript to open them together. Count all response passes and specify the timed boundaries.
-- [ ] Verify from public files in an independent process. Reproduce the local claim checks for every slot and reject mutations to the session, point, claims, commitment and proof. Retain a replayable public sample and tested instructions.
-- [ ] Separate setup, preprocessing, online arithmetic, recursive proof and verification as far as the public API permits. Preserve process and GPU memory measurements and state any unmeasured overlap.
+- [x] Verify representative coefficients of the two full A rows directly. Record all image sizes and the fixed commitment.
+- [x] Register all 373 polynomials and use a genuine Akita transcript to open them together. Count all response passes and specify the timed boundaries.
+- [x] Verify from public files in an independent process. Reproduce the local claim checks for every slot and reject mutations to the session, point, claims, commitment and proof. Retain a replayable public sample and tested instructions.
+- [x] Separate setup, preprocessing, online arithmetic, recursive proof and verification as far as the public API permits. Preserve process and GPU memory measurements and state any unmeasured overlap.
 
 ### Testing strategy
 

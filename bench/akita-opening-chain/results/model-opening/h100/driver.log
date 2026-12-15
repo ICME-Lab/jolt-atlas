@@ -1,0 +1,36 @@
+0.765 start fixed model 22
+time setup 0.592157 1079517184
+4.197 keys ready 2.752
+5.746 registered transforms 64 1.55
+7.299 registered transforms 128 3.102
+8.852 registered transforms 192 4.655
+10.405 registered transforms 256 6.208
+11.957 registered transforms 320 7.761
+time inner 14.655703 3477970944
+time eight-direct 0.126028 3478769664
+time registration 15.895205 4074053632
+17.263 registration accepted b43070582f53beba0bd52321f5fcf17ced4a2d2d35150220681c682b171bda3e
+18.771 trial 0 first scan
+19.073 submitted 0 1.794
+23.582 returned response 0 1 -7683517 7998516
+time response 3.722574 7479967744
+time authenticated 10.029902 8632623104
+callbacks 1 1 78756
+29.369 opening complete 0 78756 11.746
+30.788 trial 1 first scan
+31.098 submitted 1 1.724
+35.228 returned response 1 1 -7872868 7834218
+time response 3.595319 8632623104
+time authenticated 10.112953 8632623104
+callbacks 1 1 78684
+41.502 opening complete 1 78684 11.712
+local checks 0 24 96 78756 8c444a65551a5f645d60ccfec18f87513456577ea8fe7490f6b88cfc3423a893
+local checks 1 24 96 78684 ec50a7fd5a7ff654bc9c42353895cae8f721f0531334d2a3a5dbc8b7fa59a948
+time setup 0.581703 1079451648
+time ready 0.585599 1081507840
+time verify 0.059426 1122357248
+time six-rejections 0.198328 1127596032
+time verify 0.117105 1127596032
+verified 2 rejected 6
+43.125 all public replays passed
+FINAL=0

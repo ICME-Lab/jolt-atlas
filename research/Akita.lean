@@ -192,3 +192,4 @@ import Akita.MomentTail
 import Akita.DiagonalRouter
 import Akita.FourRouter
 import Akita.TopSet
+import Akita.SelectorSize

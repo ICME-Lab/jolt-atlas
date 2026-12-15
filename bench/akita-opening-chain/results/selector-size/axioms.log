@@ -1,0 +1,12 @@
+'Akita.SelectorSize.budget' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SelectorSize.allPowers' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SelectorSize.packed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SelectorSize.legal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SelectorSize.regular' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SelectorSize.simplex' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SelectorSize.support' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SelectorSize.symbol' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SelectorSize.unique' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SelectorSize.project' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SelectorSize.ternary' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SelectorSize.concrete' does not depend on any axioms

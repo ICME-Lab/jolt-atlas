@@ -34,10 +34,10 @@ The proof is conditional. It does not authenticate the trace, high words, route 
 
 ### Acceptance Criteria
 
-- [ ] Verify the contraction and conditional error calculations, including zero sensitivities and arbitrary layer-specific role coefficients. Test packing, rotation and the summation order independently on the host.
-- [ ] Confirm 24 tokens and the route digest, all 1,152 live low proofs and high corrections, 49 local claims per slot including the head, 14 shared row and role rounds and 20 column rounds in one replay. Confirm an exact match with the prior low proof archive.
-- [ ] Verify every client's common statement, all direct inputs and the Akita proof. Exercise two isolated readers with complete public counts for their sampled layers and explicit boundaries elsewhere. Reject altered statements, claims, messages, paths, framing and Akita proofs.
-- [ ] Report actual memory, reader and phase times, independent verification and communication. Identify remaining assumptions and compare with separate measurements without double counting.
+- [x] Verify the contraction and conditional error calculations, including zero sensitivities and arbitrary layer-specific role coefficients. Test packing, rotation and the summation order independently on the host.
+- [x] Confirm 24 tokens and the route digest, all 1,152 live low proofs and high corrections, 49 local claims per slot including the head, 14 shared row and role rounds and 20 column rounds in one replay. Confirm an exact match with the prior low proof archive.
+- [x] Verify every client's common statement, all direct inputs and the Akita proof. Exercise two isolated readers with complete public counts for their sampled layers and explicit boundaries elsewhere. Reject altered statements, claims, messages, paths, framing and Akita proofs.
+- [x] Report actual memory, reader and phase times, independent verification and communication. Identify remaining assumptions and compare with separate measurements without double counting.
 
 ### Testing Strategy
 

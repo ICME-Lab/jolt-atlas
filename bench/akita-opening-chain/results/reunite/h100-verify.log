@@ -1,0 +1,24 @@
+matched registration, five shards, 434 entries, 24 predictions and expert digest
+matched all 1152 occurrence records including both public samples 0fbb623fdc07916c189083a9987cd5527067e76f508129ae8fcf4b01b0d01814
+matched 24 model anchors, 1248 direct input terminals, 373 column samples and 52 response entries
+24 isolated transcripts imply one identical statement and proof, seconds 3.17153
+packet sizes [679524, 680676] trusted archive 4688 with public counts 25167440 Akita opening 78800
+negative changes rejected across two slot layouts 52
+block seconds {'make_keys_s': 0.350954, 'low_s': 30.346001, 'public_s': 2.125841, 'correction_s': 3.77783, 'local_s': 2.6674, 'retain_s': 0.880257, 'total_s': 39.797329}
+included occurrence seconds {'count_s': 2.50899, 'table_s': 0.074148, 'build_s': 3.211166, 'upper_s': 14.57577, 'bottom_s': 4.520325, 'direct_s': 4.744737, 'write_s': 0.029543, 'total_s': 29.664693}
+inference including raw capture 68.9459948616568
+reader GB/s 6.395099464407805 source preparation 40.02667048596777 registration 7.791561180027202
+common 3.364711868111044 columns 36.211917837150395 online 145.95697047794238 worker 221.32373462896794
+max allocated, reserved, cgroup bytes 79277550592 82619400192 246224031744
+time setup 0.591235 0
+time ready 0.598519 0
+time verify 0.077309 0
+time six-rejections 0.126691 0
+verified 1 rejected 6
+isolated slot 0 public layer 0 rejected changed counts, bytes 680676 4688 session 402c23e56f7b9e6839490cac0685b52de9de3f0148d54141e4ef329f15b7e669
+time setup 0.576970 0
+time ready 0.578212 0
+time verify 0.060876 0
+time six-rejections 0.119666 0
+verified 1 rejected 6
+isolated slot 23 public layer 1 rejected changed counts, bytes 679524 4688 session 402c23e56f7b9e6839490cac0685b52de9de3f0148d54141e4ef329f15b7e669

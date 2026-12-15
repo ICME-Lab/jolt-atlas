@@ -1,0 +1,16 @@
+p54 scalar unavoidable 211040
+p54 rotary unavoidable 172623
+p54 eight unavoidable 100841
+p54 liveRotary unavoidable 143412
+p54 nested unavoidable 15655
+p1024 scalar unavoidable 80795072
+p1024 rotary unavoidable 57753836
+p1024 eight unavoidable 28432334
+p1024 liveRotary unavoidable 39450043
+p1024 nested unavoidable 3271963
+wiki23 scalar unavoidable 101148352
+wiki23 rotary unavoidable 73885745
+wiki23 eight unavoidable 34170203
+wiki23 liveRotary unavoidable 53134275
+wiki23 nested unavoidable 2782497
+ok 1344

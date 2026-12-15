@@ -189,3 +189,4 @@ import Akita.GroupedAddress
 import Akita.MarkedMaximum
 import Akita.MarkedRead
 import Akita.MomentTail
+import Akita.DiagonalRouter

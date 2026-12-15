@@ -1,0 +1,7 @@
+'Akita.DiagonalRouter.capacity' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DiagonalRouter.lower' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DiagonalRouter.squares' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DiagonalRouter.diagonal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DiagonalRouter.fits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DiagonalRouter.earlier' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DiagonalRouter.project' depends on axioms: [propext, Classical.choice, Quot.sound]

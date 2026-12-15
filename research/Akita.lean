@@ -215,3 +215,4 @@ import Akita.DerivedCommitment
 import Akita.CarryMask
 import Akita.HeadImages
 import Akita.DigitAxis
+import Akita.ShiftRank

@@ -1,0 +1,8 @@
+'Akita.CubicKeys.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicKeys.fixed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicKeys.bounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicKeys.five' depends on axioms: [propext]
+'Akita.CubicKeys.lift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicKeys.square' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicKeys.noCollision' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicKeys.dictionary' depends on axioms: [propext, Classical.choice, Quot.sound]

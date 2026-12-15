@@ -246,3 +246,4 @@ import Akita.UnionTerminal
 import Akita.BandPrice
 import Akita.PairedKeys
 import Akita.PairedProduct
+import Akita.CubicKeys

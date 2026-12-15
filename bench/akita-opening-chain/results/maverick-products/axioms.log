@@ -1,0 +1,5 @@
+'Akita.MaverickProducts.selected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MaverickProducts.down' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MaverickProducts.inverse' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MaverickProducts.retained' depends on axioms: [propext]
+'Akita.MaverickProducts.raw' depends on axioms: [propext, Classical.choice, Quot.sound]

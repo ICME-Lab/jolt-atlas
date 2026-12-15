@@ -153,3 +153,4 @@ import Akita.ScaleScreen
 import Akita.SingleRoot
 import Akita.ModelResponse
 import Akita.ModelOpening
+import Akita.MaverickProducts

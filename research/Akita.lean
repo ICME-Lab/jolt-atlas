@@ -231,3 +231,4 @@ import Akita.TaggedProducts
 import Akita.FiberCover
 import Akita.MarkerResidues
 import Akita.GatedLabels
+import Akita.DirectGaps

@@ -1,0 +1,6 @@
+'Akita.DirectGaps.encode' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectGaps.honest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectGaps.mask' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectGaps.product' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectGaps.lift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectGaps.recover' depends on axioms: [propext, Classical.choice, Quot.sound]

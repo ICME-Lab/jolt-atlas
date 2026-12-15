@@ -11,8 +11,11 @@ exe, standard, base, data, out = map(lambda s: Path(s).resolve(), sys.argv[1:6])
 scheme=sys.argv[6]
 source = {r["case"]:r for r in csv.DictReader((data/"compare.csv").open())}
 baseline = {k:v for k,v in os.environ.items() if not k.startswith("AKITA_")}
+for flag in ("AKITA_TREE_EDGE","AKITA_TREE_SUFFIX","AKITA_SHIFT_WORK"):
+    if flag in os.environ:
+        baseline[flag]=os.environ[flag]
 baseline.update(AKITA_STATE="1",AKITA_QA=scheme,AKITA_ATTN="host",AKITA_BASIS="shared",AKITA_PUBLIC_SETUP="prefix",
-                AKITA_QA_READER="terminal",RAYON_NUM_THREADS="4",RUST_MIN_STACK="67108864",AKITA_PHASES="1")
+                AKITA_QA_READER=os.environ.get("AKITA_QA_READER","terminal"),RAYON_NUM_THREADS="4",RUST_MIN_STACK="67108864",AKITA_PHASES="1")
 out.mkdir(parents=True,exist_ok=True)
 cases=sys.argv[7:] or list(source)
 pairs=[("direct","fold"),("direct","terminal"),("on","terminal"),("on","fold")]
@@ -77,7 +80,7 @@ with (out/"reader.csv").open("x") as dst, (out/"claims.csv").open("x") as checks
         assert not one(case,0,1,"stock","compare")
         a=one(case,0,2,"reference","compare")
         b=one(case,0,3,"audit","compare")
-        assert len(a)==(7 if scheme in ("single","lateall","joined","wideall","linearall","cutall") else 14) and len(b)==7 and a[-7:]==b,case
+        assert len(a)==(7 if scheme in ("single","lateall","joined","wideall","linearall","cutall","windowall","compactall","stageall","scoresall") else 14) and len(b)==7 and a[-7:]==b,case
         for i in range(4 if case in ("p1001","wiki00") else 1):
             for order,(setup,digits) in enumerate(pairs[i:]+pairs[:i],1):
                 one(case,i+1,order,setup,digits)

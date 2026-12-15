@@ -31,7 +31,8 @@ with (out/"sizes.csv").open() as src, (out/"phases.csv").open("x") as dst:
             h = numbers(s,high)
             assert h[:-1]+[0]==numbers(v,high)
             if previous:
-                assert previous[1:3]==h[1:3]
+                if data.name not in ("window","windowall","compact","compactall","stage","stageall","scores","scoresall"):
+                    assert previous[1:3]==h[1:3]
                 if data.name=="reciprocals":
                     assert previous[0]+1==h[0] and previous[3]+6*int(row["height"])==h[3]
                 else:

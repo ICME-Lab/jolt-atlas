@@ -10,15 +10,19 @@ import tempfile
 
 exe, root, out = map(lambda v: Path(v).resolve(), sys.argv[1:4])
 mode = sys.argv[4]
-assert mode in ("1", "interval", "weighted", "linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked")
-late = mode in ("late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked")
-joined = mode in ("joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked")
-wide = mode in ("wide","wideall","linear","linearall","cut","cutall","paired","chunked")
-single = mode in ("single","lateall","joined","wideall","linearall","cutall")
+assert mode in ("1", "interval", "weighted", "linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked")
+late = mode in ("late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked")
+joined = mode in ("joined","split","wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked")
+wide = mode in ("wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked")
+single = mode in ("single","lateall","joined","wideall","linearall","cutall","windowall","compactall","stageall","scoresall")
 joint = single or mode=="batched" or late
-linear = mode in ("linear","linearall","cut","cutall","paired","chunked")
+linear = mode in ("linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked")
 chunked = mode=="chunked"
-cut = mode in ("cut","cutall")
+cut = mode in ("cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall")
+short = mode in ("window","windowall","compact","compactall","stage","stageall","scores","scoresall")
+gate = mode in ("compact","compactall","stage","stageall","scores","scoresall")
+stage = mode in ("stage","stageall","scores","scoresall")
+scores = mode in ("scores","scoresall")
 def plane_size(width):
     return 28*24+5+28*((width-24)//4) if linear else 28*width
 panels = 64 if late else 96
@@ -73,7 +77,11 @@ linked = grouped or mode=="linked"
 
 def active(data,t):
     pos = 0 if hidden else 57*8*t
-    p = data[pos:pos+68352]
+    if short:
+        from quarter import windows
+        p = windows(data,t)[0]
+    else:
+        p = data[pos:pos+68352]
     assert len(p) == 68352
     n = 114*128
     count = lambda m,d: sum(any(m[i:i+d]) for i in range(0,len(m),d))
@@ -85,38 +93,74 @@ if slots:
     s = files["state"]
     start = 0 if hidden else 57*8*64
     a,b = active(s,64)
-    suffix = 20*20+2 + 2*16+8
-    hi = start+68352
-    assert len(files["qa"]) == (256 if late else 8192+256)
-    assert len(s) == hi+255*4+2*256
-    for offset,label in [(start,"input_channel"),(start+114*128+48*16,"remainder"),
-                         (hi,"histogram_total"),(hi+255*4,"high_commitment")]:
-        flip("state",label,offset)
-    add("state","missing_directory",s[:start]+s[hi:])
-    z = bytearray(s)
-    z[start+128:start+10*128]=b"\xff"*(9*128)
-    add("state","high_capacity",z)
-    if hidden:
-        # 8022 active columns fit the unreserved catalog but consume
-        # one of the 171 slots that hold the reciprocal copy.
-        invalid = (((1 << 8022)-1) << 1024).to_bytes(68352, "little")
-        add("state","reserve_171",invalid+s[hi:])
+    if short:
+        from quarter import windows, pack
+        mask,first_mask,hi,slots_used,transitions,carries = windows(s,64)
+        assert not carries and len(s)==hi+1532
+        suffix = 19*19+2+2*16+4
+        for offset,label in [(0,"directory_root"),(133,"directory_padding"),(134,"first_byte"),
+                             (first_mask,"window_mark"),(hi,"histogram_total"),(hi+255*4,"high_commitment")]:
+            flip("state",label,offset)
+        add("state","empty_bits",s[:134]+bytes(1)+s[135:])
+        add("state","missing_directory",s[hi:])
+        add("state","empty_window",s[:first_mask]+bytes([s[first_mask]&240])+s[first_mask+1:])
+        add("state","extra_window",s[:hi]+bytes(1)+s[hi:])
+        if int.from_bytes(mask,"little").bit_count()%2:
+            add("state","window_padding",s[:hi-1]+bytes([s[hi-1] | 16])+s[hi:])
+        for j,label in [(0,"input_channel"),(114*128+48*16,"remainder")]:
+            invalid=mask[:j]+bytes([1])+mask[j+1:]
+            add("state",label,pack(invalid)+bytes([0xff])*(int.from_bytes(invalid,"little").bit_count()//2)+s[hi:])
+        for count,reason in [(4097,"high_capacity"),(3926,"reserve_171")]:
+            invalid=(((1<<count)-1)<<1024).to_bytes(68352,"little")
+            add("state",reason,pack(invalid)+bytes([255])*(count//2)+bytes([15])*(count%2)+s[hi:])
         add("state","unexpected_energies",bytes(57*8*64)+s)
+    else:
+        suffix = 20*20+2 + 2*16+8
+        hi = start+68352
+        assert len(files["qa"]) == (256 if late else 8192+256)
+        assert len(s) == hi+255*4+2*256
+        for offset,label in [(start,"input_channel"),(start+114*128+48*16,"remainder"),
+                             (hi,"histogram_total"),(hi+255*4,"high_commitment")]:
+            flip("state",label,offset)
+        add("state","missing_directory",s[:start]+s[hi:])
+        z = bytearray(s)
+        z[start+128:start+10*128]=b"\xff"*(9*128)
+        add("state","high_capacity",z)
+        if hidden:
+            # 8022 active columns fit the unreserved catalog but consume
+            # one of the 171 slots that hold the reciprocal copy.
+            invalid = (((1 << 8022)-1) << 1024).to_bytes(68352, "little")
+            add("state","reserve_171",invalid+s[hi:])
+            add("state","unexpected_energies",bytes(57*8*64)+s)
     z=bytearray(s)
     p=hi+4*127
     for k,delta in ((p,-1),(p+4,1)):
         struct.pack_into("<I",z,k,struct.unpack_from("<I",z,k)[0]+delta)
     add("state","changed_signed_histogram",z)
-    for j in range(8):
-        flip("products",f"high_plane_{j}",-16*(8-j))
+    width = 4 if short else 8
+    for j in range(width):
+        flip("products",f"high_plane_{j}",-16*(width-j))
     # Offsets below refer to the earlier state and QA terminals.
-    for k,label in [(0,"high_product"),(402,"first_time"),(414,"first_slot")]:
+    nodes = 363 if short else 402
+    for k,label in [(0,"high_product"),(nodes,"first_time"),(nodes+2*(4 if short else 6),"first_slot")]:
         flip("products",label,16*(k-suffix))
     for k,label in [(1,"last_state_high"),(a,"first_state_high"),(a+3*16+1,"state_high_sum")]:
         flip("products",label,-16*(suffix+182+panels+k))
     for k,label in [(1,"last_qa_high"),(b,"first_qa_high"),(b+2*7+3*6+1,"qa_high_sum")]:
         flip("qa-products",label,-16*(plane_size(124)+k))
     add("products","missing_slot_reduction",files["products"][:-16*suffix])
+if stage:
+    for j,label in [(0,"root"),(1,"left_child"),(2,"right_child"),(24*24,"last_left"),(24*24+1,"last_right")]:
+        flip("products","all_stages_"+label,16*j)
+if gate:
+    # Linked p54 sends 418 fields before the gate scalar, six
+    # ordinary digit reads and six tile reads after all six rounds.
+    assert len(files["reduction"])==16*(418+1+45+21+54+6+6)
+    for j,what in [(418,"gate_total"),(419,"first_piece"),(463,"last_piece"),
+                   (464,"first_lane"),(484,"last_lane"),(485,"transfer_round"),
+                   (-6,"first_tile"),(-1,"last_tile")]:
+        flip("reduction",what,16*j)
+    add("reduction","without_tiles",files["reduction"][:-16*6])
 if late:
     add("qa","unexpected_support",bytes(8192)+files["qa"])
 if counts and not late:
@@ -252,6 +296,14 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
         tbl.writerow(check(d,"encoding","public_lists","counts"))
     if hidden:
         tbl.writerow(check(d,"encoding","exposed","packed"))
+    if scores:
+        tbl.writerow(check(d,"encoding","individual_scores","stageall" if single else "stage"))
+    if stage:
+        tbl.writerow(check(d,"encoding","five_products","compactall" if single else "compact"))
+    if gate:
+        tbl.writerow(check(d,"encoding","old_planes","windowall" if single else "window"))
+    if short:
+        tbl.writerow(check(d,"encoding","full_channels","cutall" if single else "cut"))
     if joint:
         tbl.writerow(check(d,"encoding","two_local_openings","reciprocals"))
         tbl.writerow(check(d,"encoding","other_schedule","batched" if single else "single"))
@@ -303,7 +355,7 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
             gap = 1+2*17+32
             stride = [scalar(d)+n*gap for d,n in zip((26,26,26,25,22,21,20),(0,1,4,2,0,0,0))]
             block = sum(stride)
-            head = 4*block - 4889*joined - 4381*wide - 3723*cut
+            head = 4*block - 4889*joined - 4381*wide - 3723*cut - 1629*scores
             frac = 25*25+2*25+3
         fractions = head+(scalar(23)+scalar(22)+1 if rows else 4*scalar(19))+occupied
         forest = 32+21*21-5*5 if counts else 0
@@ -318,7 +370,7 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
         if slots:
             a,b = active((d/"state").read_bytes(),1024)
             state_high,qa_high = a+1,b+1
-            tail_fields = scalar(25)+2*20+20
+            tail_fields = scalar(24 if short else 25)+2*20+(12 if short else 20)
         assert (d/"qa-products").stat().st_size == 16*(select+extra+2*7+3*10+plane_size(184)+qa_high)
 
         def swap(file, label, end, width):
@@ -330,6 +382,11 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
             tbl.writerow(check(d, file, label, mode))
             (d/file).write_bytes(raw)
 
+        if gate:
+            assert (d/"reduction").stat().st_size == 16*(418+1+81+21+54+156+114)
+            for end,label in [(428,"first_gate_round"),(500,"last_gate_round"),
+                              (521,"projected_lanes"),(575,"last_gate_transfer"),(845,"gate_tiles")]:
+                swap("reduction",label,end,1)
         if linear:
             end = len((d/"qa-products").read_bytes())//16
             at = end-plane_size(184)
@@ -337,15 +394,16 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
             swap("qa-products","high_coordinate_rounds",at+677,2)
             swap("qa-products","terminal_linear_groups",end,1)
         if counts:
-            depths = [26,26,26,25,22] if packed else [24]*14+[22]
+            depths = [28] if stage else [26,26,26,25,22] if packed else [24]*14+[22]
             s0 = sum(map(scalar,depths))
             planes=10 if late else 12
             assert (d/"products").stat().st_size == 16*(s0+forest+3*20+184+planes+state_high+tail_fields)
             if slots:
                 top=(d/"products").stat().st_size//16
-                swap("products","high_range_children",top-60,1)
-                swap("products","high_time_round",top-58,1)
-                swap("products","high_slot_round",top-38,1)
+                last = top - (52 if short else 60)
+                swap("products","high_range_children",last,1)
+                swap("products","high_time_round",last+2,1)
+                swap("products","high_slot_round",last+(18 if short else 22),1)
             tab = fractions-occupied-panels_size
             for j,w in enumerate([("products",s0),*(("qa-products",tab+i*forest) for i in range(0 if joined else 4)),
                                   *([] if late else [("qa-products",select-forest)])]):
@@ -440,10 +498,17 @@ with tempfile.TemporaryDirectory() as tmp,(out/"rejections.csv").open("x") as ds
                         width=(dpth+bits)**2-(dpth+bits-5)**2
                     end = start+width
                     swap("qa-products", f"packed_children_{h}_{i}", end,1)
-                    for k in range(g*(stride[i]-scalar(dpth))//gap):
-                        # Exchange the submitted gap with the first round field.
-                        swap("qa-products",f"gap_read_{h}_{i}_{k}",end+k*gap+2,1)
-                    start=end+g*(stride[i]-scalar(dpth))
+                    size = g*(stride[i]-scalar(dpth))
+                    if scores and size:
+                        count = size//gap
+                        assert count in (2,8)
+                        size = 3+2*(17+4+(count-1).bit_length())
+                        for label,k in [("total",2),("last_low",35),("first_high",37),("last_high",size-2),("ends",size)]:
+                            swap("qa-products",f"score_{h}_{i}_{label}",end+k,1)
+                    else:
+                        for k in range(size//gap):
+                            swap("qa-products",f"gap_read_{h}_{i}_{k}",end+k*gap+2,1)
+                    start=end+size
             assert start==head
         else:
             for i in (0,13):

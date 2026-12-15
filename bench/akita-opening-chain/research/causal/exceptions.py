@@ -17,6 +17,11 @@ import tarfile
 import tempfile
 
 
+short = sys.argv[1] == "windows"
+if short:
+    del sys.argv[1]
+    from quarter import windows, pack
+
 here = Path(__file__).resolve().parent
 gpu, stock, pages, root, qa, work, out = map(lambda s: Path(s).resolve(), sys.argv[1:])
 clean = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_")}
@@ -33,6 +38,23 @@ examples = [
     ("chunked", "p1001", "wrong", ""),
     ("cutall", "p1001", "", "wrong"),
 ]
+
+
+if short:
+    examples = [
+        ("compact", "p54", "zero", ""),
+        ("windowall", "p54-jp", "zero", ""),
+        ("compactall", "p1001", "zero", "zero"),
+        ("window", "p1001", "zero", "zero"),
+        ("compact", "p54", "wrong", ""),
+        ("windowall", "p54-jp", "wrong", ""),
+        ("compactall", "p1001", "", "wrong"),
+        ("window", "p1001", "wrong", ""),
+        ("stage", "p1001", "zero", "zero"),
+        ("scoresall", "p1001", "zero", "zero"),
+        ("stage", "p1001", "", "wrong"),
+        ("scoresall", "p1001", "wrong", ""),
+    ]
 
 
 def replay(d, mode, case, change, expected):
@@ -64,9 +86,19 @@ def test(valid, mode, case, slack):
     assert len(control["qa"]) == 256 and len(q) > 256 and len(q) % 4 == 0
     marks = struct.unpack(f"<{(len(q)-256)//4}I", q[:-256])
     assert len(marks) > 1 and list(marks) == sorted(set(marks)) and all(a % 4 == 3 for a in marks)
-    assert len(h) == len(control["state"]) == 69884
     flag = 114 * 128 + 48 * 16
-    assert h[flag] - control["state"][flag] == int(bool(slack))
+    if short:
+        t = 1024 if case == "p1001" else 64
+        mask, end, hi, _, _, carries = windows(h, t)
+        old, end0, hi0, _, _, prior = windows(control["state"], t)
+        assert carries-prior == int(bool(slack))
+        assert len(h)-hi == len(control["state"])-hi0 == 1532
+        assert h[end:hi] == control["state"][end0:hi0]
+    else:
+        assert len(h) == len(control["state"]) == 69884
+        old, mask = control["state"], h
+    assert mask == old[:flag] + bytes([old[flag] + int(bool(slack))]) + old[flag+1:] if short else (
+        h[flag]-old[flag] == int(bool(slack)))
     for f in got:
         if got[f] != control[f]:
             edits[f"{mode}/{case}/public/{f}"] = got[f]
@@ -88,7 +120,8 @@ def test(valid, mode, case, slack):
             replay(d, mode, case, label, False)
         (d/"qa").write_bytes(q)
         for label, data in [("omit digit", 1), ("relocate digit", 3), ("allocate extra", 2)] if slack else []:
-            (d/"state").write_bytes(h[:flag]+bytes([h[flag]^data])+h[flag+1:])
+            flags = mask[:flag]+bytes([mask[flag]^data])+mask[flag+1:]
+            (d/"state").write_bytes(pack(flags)+h[end:] if short else flags)
             replay(d, mode, case, label, False)
         (d/"state").write_bytes(h)
         replay(d, mode, case, "restored", True)
@@ -111,7 +144,11 @@ if gpu.name == "replay":
                 dst = saved[mode, case][0]/name
                 assert dst.is_file() and not dst.is_symlink()
                 dst.write_bytes(tar.extractfile(entry).read())
-        expected = {(r["scheme"], r["case"]): r for r in csv.DictReader((out/"exceptions.csv").open())}
+        # Deliberate wrong witnesses share the scheme and case of a valid packet.
+        with (out/"exceptions.csv").open() as stream:
+            valid = [r for r in csv.DictReader(stream) if r["outcome"] == "verified"]
+        expected = {(r["scheme"], r["case"]): r for r in valid}
+        assert len(valid) == len(expected) and expected.keys() == saved.keys()
         for (mode, case), (dst, slack) in saved.items():
             row = expected[mode, case]
             values = tuple(row[k] for k in ("marks", "qa_B", "qa_sha256", "state_sha256"))

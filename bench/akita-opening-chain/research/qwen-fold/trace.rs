@@ -131,7 +131,10 @@ impl Low<'_> {
         while plane < n * limbs {
             let start = self.used % PLANES;
             let count = (n * limbs - plane).min(PLANES - start);
-            let t = self.tables.get_mut(self.used / PLANES).ok_or("low trace capacity")?;
+            let t = self
+                .tables
+                .get_mut(self.used / PLANES)
+                .ok_or("low trace capacity")?;
             rows_mut(t)[start..start + count]
                 .par_iter_mut()
                 .enumerate()
@@ -204,7 +207,13 @@ fn gate(g: i64, u: i64) -> [u8; 19] {
 
 fn initialize(s: &mut Slab) {
     let zero = gate(0, 0);
-    for (i, lane) in rows_mut(s).as_chunks_mut::<256>().0.iter_mut().take(63).enumerate() {
+    for (i, lane) in rows_mut(s)
+        .as_chunks_mut::<256>()
+        .0
+        .iter_mut()
+        .take(63)
+        .enumerate()
+    {
         // Top pairs start with the two high bits for a raw zero.
         lane.fill([pack([zero.get(i % 21).copied().unwrap_or(3); 8]); ROW]);
     }
@@ -342,6 +351,14 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
             | "linearall"
             | "cut"
             | "cutall"
+            | "window"
+            | "windowall"
+            | "compact"
+            | "stage"
+            | "scores"
+            | "compactall"
+            | "stageall"
+            | "scoresall"
             | "paired"
             | "chunked")
     );
@@ -446,7 +463,8 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
         };
         head.covered(&x, &known, cover::buckets(model)?)?
     } else {
-        let mut check_scores = (columns::next_only() && std::env::var_os("AKITA_PHASES").is_some()).then(Sha3_256::new);
+        let mut check_scores =
+            (columns::next_only() && std::env::var_os("AKITA_PHASES").is_some()).then(Sha3_256::new);
         let mut wins = Vec::with_capacity(r);
         for (row, &id) in x.as_chunks::<K>().0.iter().zip(labels) {
             let w = embedding(store, id);
@@ -462,21 +480,23 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
                     hash.update(i32::try_from((v + 512) >> 10)?.to_le_bytes());
                 }
             }
-            gaps.par_chunks_exact_mut(width).enumerate().try_for_each(|(i, row)| {
-                let w = labels[i];
-                let threshold = 1024 * ((wins[i] + 512) >> 10) + 511;
-                for (j, a) in row.iter_mut().enumerate() {
-                    let id = t * K + j;
-                    if id == w && *a != wins[i] {
-                        return Err("trace head diagonal");
+            gaps.par_chunks_exact_mut(width)
+                .enumerate()
+                .try_for_each(|(i, row)| {
+                    let w = labels[i];
+                    let threshold = 1024 * ((wins[i] + 512) >> 10) + 511;
+                    for (j, a) in row.iter_mut().enumerate() {
+                        let id = t * K + j;
+                        if id == w && *a != wins[i] {
+                            return Err("trace head diagonal");
+                        }
+                        *a = threshold - 1024 * i64::from(id < w) - *a;
+                        if !(0..1 << 27).contains(a) {
+                            return Err("trace label or gap bound");
+                        }
                     }
-                    *a = threshold - 1024 * i64::from(id < w) - *a;
-                    if !(0..1 << 27).contains(a) {
-                        return Err("trace label or gap bound");
-                    }
-                }
-                Ok(())
-            })?;
+                    Ok(())
+                })?;
             if width.is_multiple_of(K) {
                 for c in 0..width / K {
                     low.write(r, 9, |i| block(&gaps, width / K, c, i))?;
@@ -486,7 +506,12 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
                     return Err("trace final tile".into());
                 }
                 let mut pad = vec![4 * ((1i64 << 27) - 1) / 7; r * K];
-                for (dst, src) in pad.as_chunks_mut::<K>().0.iter_mut().zip(gaps.chunks_exact(width)) {
+                for (dst, src) in pad
+                    .as_chunks_mut::<K>()
+                    .0
+                    .iter_mut()
+                    .zip(gaps.chunks_exact(width))
+                {
                     dst[..width].copy_from_slice(src);
                 }
                 low.write(r, 9, |i| block(&pad, 1, 0, i))?;
@@ -498,7 +523,9 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
         }
         (r, r)
     };
-    if low.used != 42 * BODY * n + 9 * HEAD_TILES * head_rows || ops.raw != n * BODY * 12 * K + products * VOCAB {
+    if low.used != 42 * BODY * n + 9 * HEAD_TILES * head_rows
+        || ops.raw != n * BODY * 12 * K + products * VOCAB
+    {
         return Err("trace count".into());
     }
     clock.step("trace_head", 0);
@@ -519,9 +546,17 @@ pub(super) fn generate(store: &Store, model: &[u8], req: &[u8]) -> Result<Witnes
     }
     retained.report();
     if pending.is_some() && std::env::var_os("AKITA_PHASES").is_some() {
-        eprintln!("qa forward {BODY} rows {n} recorded {recorded} bridge {}", hints.len());
+        eprintln!(
+            "qa forward {BODY} rows {n} recorded {recorded} bridge {}",
+            hints.len()
+        );
     }
-    Ok((witness.into_iter().map(Arc::new).collect(), hints, retained, pending))
+    Ok((
+        witness.into_iter().map(Arc::new).collect(),
+        hints,
+        retained,
+        pending,
+    ))
 }
 
 // A supplied assignment is untrusted. The same integer bound and the same
@@ -579,11 +614,14 @@ impl Produce<'_, '_, '_> {
             } else {
                 let block = cached.next().ok_or("missing head cache tile")?;
                 let mut table = vec![0i64; width * n];
-                table.par_chunks_exact_mut(width).zip(&head.reps).for_each(|(out, &j)| {
-                    for (dest, &v) in out.iter_mut().zip(&block[j * width..][..width]) {
-                        *dest = i64::from(v)
-                    }
-                });
+                table
+                    .par_chunks_exact_mut(width)
+                    .zip(&head.reps)
+                    .for_each(|(out, &j)| {
+                        for (dest, &v) in out.iter_mut().zip(&block[j * width..][..width]) {
+                            *dest = i64::from(v)
+                        }
+                    });
                 table
             };
             values
@@ -612,7 +650,12 @@ impl Produce<'_, '_, '_> {
                     return Err("cover final tile".into());
                 }
                 let mut pad = vec![BIAS; n * K];
-                for (dst, src) in pad.as_chunks_mut::<K>().0.iter_mut().zip(values.chunks_exact(width)) {
+                for (dst, src) in pad
+                    .as_chunks_mut::<K>()
+                    .0
+                    .iter_mut()
+                    .zip(values.chunks_exact(width))
+                {
                     dst[..width].copy_from_slice(src)
                 }
                 self.low.write(n, 9, |i| block(&pad, 1, 0, i))?

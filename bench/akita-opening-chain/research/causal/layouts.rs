@@ -1,4 +1,4 @@
-// I0168, I0171, I0172, I0180, I0181. Run against the plain Q10 build's Akita dependencies.
+// I0168, I0171, I0172, I0180, I0181, I0190. Run against the plain Q10 build's Akita dependencies.
 use akita_config::{policy_of, proof_optimized::fp64, CommitmentConfig, TrustedScheduleCatalog};
 use akita_params::{
     sis::CommittedSourceClass, ChunkedWitnessCfg, CommittedGroupBatchProfile, DecompositionParams,
@@ -111,10 +111,11 @@ fn plans() -> Result<()> {
         "case,num_vars,final_width,groups,recursive_steps,root_outputs,total_outputs,setup_fields,estimated_payload_B"
     );
     match std::env::args().nth(1).as_deref() {
-        Some("roots") => return grouped(false, false),
-        Some("late") => return grouped(true, false),
-        Some("paired") => return grouped(true, true),
-        Some(_) => return Err("expected roots, late, paired or no argument".into()),
+        Some("roots") => return grouped(false, false, false),
+        Some("late") => return grouped(true, false, false),
+        Some("paired") => return grouped(true, true, false),
+        Some("window") => return grouped(true, false, true),
+        Some(_) => return Err("expected roots, late, paired, window or no argument".into()),
         None => (),
     }
     for (n, slots) in [(16, 8), (18, 12), (20, 20)] {
@@ -153,9 +154,9 @@ fn read<C: CommitmentConfig>(path: &str) -> Result<CommittedGroupBatchProfile> {
     Ok(row.profiles().clone())
 }
 
-// Keep the model, attention and high commitment profiles byte-compatible
-// with their original generation. Do not search again for those profiles.
-fn grouped(late: bool, paired: bool) -> Result<()> {
+// Reuse the model and attention profiles. Only the quarter-window
+// layout needs a different high-word commitment.
+fn grouped(late: bool, paired: bool, window: bool) -> Result<()> {
     type Coef = Signed<16>;
     let bins = if late {
         Some(measure::<Coef>(16, "bins", if paired { 8 } else { 10 }, vec![])?)
@@ -167,6 +168,14 @@ fn grouped(late: bool, paired: bool) -> Result<()> {
     } else {
         None
     };
+    // I0190. Do not change the commitment to the attention group.
+    // Reuse each signed-eight window profile across all panels of a height.
+    let mut short = std::collections::BTreeMap::new();
+    if window {
+        for (n, w) in [(16, 4), (18, 6), (20, 12)] {
+            short.insert(n, measure::<Signed<8>>(n, "bins", w, vec![])?);
+        }
+    }
     let heights = if late { [16, 20, 18] } else { [16, 18, 20] };
     for (n, panel) in heights.map(|n| (n, "")).into_iter().chain([
         (16, "54"),
@@ -182,11 +191,17 @@ fn grouped(late: bool, paired: bool) -> Result<()> {
         let a = read::<Coef>(&format!("qa-{}.akita", n - 1))?;
         let b = read::<Coef>(&format!("old-{n}.akita"))?;
         let q = PrecommittedProducer::try_new(a.final_group, Coef::committed_source_contract()?)?;
-        let h = PrecommittedProducer::try_new(b.precommitteds[0], Signed::<8>::committed_source_contract()?)?;
+        let h = if window {
+            short[&n]
+        } else {
+            PrecommittedProducer::try_new(b.precommitteds[0], Signed::<8>::committed_source_contract()?)?
+        };
         let width = b.final_group.group.num_polynomials() - usize::from(late) * ((32 * 65536) >> n);
         let mut prev = vec![];
         let label = if panel.is_empty() {
-            if paired {
+            if window {
+                "window".into()
+            } else if paired {
                 "paired".into()
             } else if late {
                 "late".into()
@@ -203,7 +218,16 @@ fn grouped(late: bool, paired: bool) -> Result<()> {
                 w.final_group,
                 Signed::<3>::committed_source_contract()?,
             )?);
-            format!("{}-{panel}", if late { "late" } else { "all" })
+            format!(
+                "{}-{panel}",
+                if window {
+                    "window"
+                } else if late {
+                    "late"
+                } else {
+                    "all"
+                }
+            )
         };
         prev.extend([q, h]);
         if n == 20 && paired {

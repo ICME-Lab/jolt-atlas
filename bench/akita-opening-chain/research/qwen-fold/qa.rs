@@ -7,6 +7,7 @@ include!("fraction.inc");
 include!("late.inc");
 include!("saturated.inc");
 include!("fraction_cut.inc");
+include!("pooled.inc");
 #[path = "qa_interval.rs"]
 mod interval;
 #[path = "qa_reads.rs"]
@@ -83,7 +84,20 @@ pub(super) enum Format {
 pub(super) fn expanded() -> bool {
     matches!(
         std::env::var("AKITA_QA").as_deref(),
-        Ok("linear" | "linearall" | "cut" | "cutall" | "paired" | "chunked")
+        Ok("linear"
+            | "linearall"
+            | "cut"
+            | "cutall"
+            | "window"
+            | "windowall"
+            | "compact"
+            | "stage"
+            | "scores"
+            | "compactall"
+            | "stageall"
+            | "scoresall"
+            | "paired"
+            | "chunked")
     )
 }
 
@@ -268,7 +282,8 @@ impl Layer {
                     words[(A + h) * n + z] = (((num >> 8) & 65535) - H) as i16;
                     hist[((num & 255) << 8) as usize] += 1;
                     let k = i * 64 + c % 64;
-                    let trig = y[z] * d.trig[k] + y[z ^ 64] * d.trig[64 * t + k] * if c < 64 { -1 } else { 1 };
+                    let trig =
+                        y[z] * d.trig[k] + y[z ^ 64] * d.trig[64 * t + k] * if c < 64 { -1 } else { 1 };
                     hist[(((trig + 8) & 15) << 12) as usize] += 1;
                 }
             }
@@ -289,7 +304,9 @@ impl Layer {
     fn generate(&mut self, d: &Data, src: &mut &[u8], m: &mut [u32], hist: &mut [u32]) -> Result<()> {
         let t = d.t;
         let n = t * D;
-        let a = (0..4).map(|_| bridge(src, 24, d.rows)).collect::<Result<Vec<_>>>()?;
+        let a = (0..4)
+            .map(|_| bridge(src, 24, d.rows))
+            .collect::<Result<Vec<_>>>()?;
         let batch = self.inputs(d, &a, hist)?;
         // Never round a score or mask a bad row to fit a lookup.
         let outputs: Vec<_> = (0..16)
@@ -507,6 +524,14 @@ impl Capture {
                     | "linearall"
                     | "cut"
                     | "cutall"
+                    | "window"
+                    | "windowall"
+                    | "compact"
+                    | "stage"
+                    | "scores"
+                    | "compactall"
+                    | "stageall"
+                    | "scoresall"
                     | "paired"
                     | "chunked")
             ) {
@@ -629,7 +654,16 @@ impl Context {
         self.d.weighted
     }
     pub(super) fn tag(&self) -> &'static [u8] {
-        if self.cut {
+        match (Edge::selected(), self.pooling()) {
+            (Edge::Direct, false) => return b"atlas/qwen3-q10/qa-winner/direct/v1",
+            (Edge::Reduced, false) => return b"atlas/qwen3-q10/qa-winner/reduced/v1",
+            (Edge::Direct, true) => return b"atlas/qwen3-q10/qa-winner/direct/16/v1",
+            (Edge::Reduced, true) => return b"atlas/qwen3-q10/qa-winner/reduced/16/v1",
+            _ => {}
+        }
+        if self.pooling() {
+            b"atlas/qwen3-q10/qa-winner/shared-suffix/16/v1"
+        } else if self.cut {
             b"atlas/qwen3-q10/qa-winner/cut-trees/v1"
         } else if self.chunked {
             b"atlas/qwen3-q10/qa-winner/chunked-residues/v1"
@@ -683,7 +717,13 @@ impl Context {
         let poly = BODY * (U + t / 16) / 4;
         let late = batch.is_some_and(|b| b.late);
         let (judge, setup, profile) = if let Some(b) = batch {
-            let p = b.judge.schedules().rows().next().ok_or("grouped attention")?.profiles();
+            let p = b
+                .judge
+                .schedules()
+                .rows()
+                .next()
+                .ok_or("grouped attention")?
+                .profiles();
             let profile = p.precommitteds[if b.all { 2 } else { 0 }];
             if !prove {
                 omitted(dir, &format!("qa-{n}.akita"))?;
@@ -692,7 +732,13 @@ impl Context {
         } else {
             let judge = plan(n)?;
             let setup = Material::new(&judge, prove, n, poly)?;
-            let profile = judge.schedules().rows().next().ok_or("qa plan")?.profiles().final_group;
+            let profile = judge
+                .schedules()
+                .rows()
+                .next()
+                .ok_or("qa plan")?
+                .profiles()
+                .final_group;
             (judge, setup, profile)
         };
         let traced = capture.is_some();
@@ -870,16 +916,53 @@ impl Context {
                         | "linearall"
                         | "cut"
                         | "cutall"
+                        | "window"
+                        | "windowall"
+                        | "compact"
+                        | "stage"
+                        | "scores"
+                        | "compactall"
+                        | "stageall"
+                        | "scoresall"
                         | "paired"
                         | "chunked")
                 ),
             chunked: late && t == 1024 && std::env::var("AKITA_QA").as_deref() == Ok("chunked"),
             linear: late && expanded(),
-            cut: late && t == 1024 && matches!(std::env::var("AKITA_QA").as_deref(), Ok("cut" | "cutall")),
+            cut: late
+                && t == 1024
+                && matches!(
+                    std::env::var("AKITA_QA").as_deref(),
+                    Ok("cut"
+                        | "cutall"
+                        | "window"
+                        | "windowall"
+                        | "compact"
+                        | "stage"
+                        | "scores"
+                        | "compactall"
+                        | "stageall"
+                        | "scoresall")
+                ),
             wide: late
                 && matches!(
                     std::env::var("AKITA_QA").as_deref(),
-                    Ok("wide" | "wideall" | "linear" | "linearall" | "cut" | "cutall" | "paired" | "chunked")
+                    Ok("wide"
+                        | "wideall"
+                        | "linear"
+                        | "linearall"
+                        | "cut"
+                        | "cutall"
+                        | "window"
+                        | "windowall"
+                        | "compact"
+                        | "stage"
+                        | "scores"
+                        | "compactall"
+                        | "stageall"
+                        | "scoresall"
+                        | "paired"
+                        | "chunked")
                 ),
             #[cfg(test)]
             fault: "",
@@ -893,7 +976,13 @@ impl Context {
             output: vec![],
         })
     }
-    pub(super) fn initial(&mut self, ch: &mut impl ProofChannel, c: &[E], time: &[E], tags: &[E]) -> Result<E> {
+    pub(super) fn initial(
+        &mut self,
+        ch: &mut impl ProofChannel,
+        c: &[E],
+        time: &[E],
+        tags: &[E],
+    ) -> Result<E> {
         let t = self.d.t;
         let mut a = [E::zero()];
         if self.private.is_some() {
@@ -916,7 +1005,12 @@ impl Context {
         self.raw = a[0];
         Ok(a[0])
     }
-    pub(super) fn projected(&mut self, l: usize, time: &[E], retained: &mut hold::Retained) -> Result<Vec<E>> {
+    pub(super) fn projected(
+        &mut self,
+        l: usize,
+        time: &[E],
+        retained: &mut hold::Retained,
+    ) -> Result<Vec<E>> {
         if self.private.is_none() {
             return Ok(vec![E::zero(); 2 * K]);
         }
@@ -934,7 +1028,13 @@ impl Context {
         self.output.extend_from_slice(&r);
         Ok(r)
     }
-    pub(super) fn lift(&mut self, ch: &mut impl ProofChannel, c: &[E], tags: &[E], xp: &mut [E]) -> Result<()> {
+    pub(super) fn lift(
+        &mut self,
+        ch: &mut impl ProofChannel,
+        c: &[E],
+        tags: &[E],
+        xp: &mut [E],
+    ) -> Result<()> {
         let mut x = if self.private.is_some() {
             self.output.chunks_exact(K).map(|v| dot(c, v)).collect::<Vec<_>>()
         } else {
@@ -957,12 +1057,14 @@ impl Context {
 }
 
 fn read(data: &[i32], time: &[E], col: &[E]) -> E {
-    data.chunks_exact(col.len()).zip(time).fold(E::zero(), |s, (x, &a)| {
-        s + a * x
-            .iter()
-            .zip(col)
-            .fold(E::zero(), |y, (&v, &b)| y + el(i64::from(v)) * b)
-    })
+    data.chunks_exact(col.len())
+        .zip(time)
+        .fold(E::zero(), |s, (x, &a)| {
+            s + a * x
+                .iter()
+                .zip(col)
+                .fold(E::zero(), |y, (&v, &b)| y + el(i64::from(v)) * b)
+        })
 }
 impl Context {
     // Planes 192..200 contain only the last eight output words.
@@ -1020,7 +1122,7 @@ impl Context {
     }
     fn check(
         &self,
-        ch: &mut impl ProofChannel,
+        ch: &mut impl ShiftChannel,
         anchor: &[u8],
         s: &State,
     ) -> Result<(Vec<E>, Vec<E>, Option<RowCheck>, Option<Late>)> {
@@ -1029,7 +1131,15 @@ impl Context {
         let t = self.d.t;
         let prover = self.private.is_some();
         let blocks = self.hist.len();
-        let roots = ext_challenges::<E, _>(ch, site(0, 1), blocks)?;
+        let (roots, extra) = if let Some(w) = ShiftWork::read()? {
+            let slots = s.slots.as_ref().ok_or("missing bound slots")?;
+            if !self.d.norm || !self.late || self.chunked || !s.reciprocals || slots.height() != t {
+                return Err("guarded comparison layout".into());
+            }
+            w.early(ch, t, blocks, slots.extent() * slots.lanes())?
+        } else {
+            (ext_challenges::<E, _>(ch, site(0, 1), blocks)?, None)
+        };
         let mut acc = vec![E::one(); blocks];
         let mut books = vec![];
         let mut tables = vec![];
@@ -1041,6 +1151,7 @@ impl Context {
             let style = std::env::var("AKITA_QA_READER");
             let reader = match style.as_deref() {
                 _ if prover => None,
+                Ok("heads") if self.d.selected => Some(false),
                 Ok("terminal") => Some(false),
                 Ok("compare") => Some(true),
                 Ok("fold") | Err(std::env::VarError::NotPresent) => None,
@@ -1050,13 +1161,18 @@ impl Context {
                 Some(check) => Book::terminal(t, check),
                 None => Book::new(t),
             });
-            tables.resize_with(BODY, || Weighted::new(t));
+            if !prover && style.as_deref() == Ok("heads") {
+                tables.resize_with(BODY, Weighted::shared);
+            } else {
+                tables.resize_with(BODY, || Weighted::new(t));
+            }
             gap_ns = self.packed_ranges(ch, &roots, &mut acc, &mut books, &mut tables)?;
             for (j, l) in self.layers.iter().enumerate() {
                 if prover {
                     let chunk = if self.chunked { j / 4 } else { 0 };
                     tables[j].bins(l, &mut weighted[chunk * B..][..B]);
                 }
+                tables[j].layout(t, &books[j])?;
                 tables[j].restore(l, &mut books[j], el(self.d.exp[0]));
             }
         } else {
@@ -1132,13 +1248,16 @@ impl Context {
             // F0852. Split the low-distance claim before mixing its
             // energy part into the previously bound Q/K reduction.
             let mut row = RowCheck::ranges(ch, t, roots[0], self.norm.as_ref(), &mut acc[0])?;
+            row.high.early_shifts = extra;
             let factor = el(32) * (row.low.weights[0] - row.low.weights[1]);
             let mut energy = [E::zero()];
             if prover {
                 for j in 0..24 * BODY {
                     let a = &self.layers[j / 24].energy[(j % 24) * t..][..t];
-                    energy[0] +=
-                        row.low.col[j] * a.iter().zip(&row.low.time).fold(E::zero(), |v, (&x, &u)| v + u * el(x));
+                    energy[0] += row.low.col[j]
+                        * a.iter()
+                            .zip(&row.low.time)
+                            .fold(E::zero(), |v, (&x, &u)| v + u * el(x));
                 }
                 energy[0] *= factor;
             }
@@ -1159,7 +1278,8 @@ impl Context {
             }
             None
         };
-        let total = |i: usize| (BODY / blocks) * (200 * t * D + 8 * t * t) + if i == 0 { 12 * K * t } else { 0 };
+        let total =
+            |i: usize| (BODY / blocks) * (200 * t * D + 8 * t * t) + if i == 0 { 12 * K * t } else { 0 };
         if self.joined && blocks == 4 {
             let totals = (0..blocks).map(total).collect::<Vec<_>>();
             pending.as_mut().ok_or("joined range needs state")?.counts =
@@ -1178,7 +1298,11 @@ impl Context {
                         acc[i],
                         prover,
                     )?;
-                    pending.as_mut().ok_or("counted range needs state")?.counts.push(check);
+                    pending
+                        .as_mut()
+                        .ok_or("counted range needs state")?
+                        .counts
+                        .push(check);
                 } else if acc[i] != eval_hist(&self.hist[i], roots[i]) {
                     return Err("qa scalar range product".into());
                 }
@@ -1264,41 +1388,54 @@ impl Context {
         } else {
             None
         };
+        let mut shared = if self.pooling() {
+            Some(
+                self.fraction_tails(ch, boundary.as_ref().ok_or("missing fraction cut")?, z, beta, &tables)?
+                    .into_iter(),
+            )
+        } else {
+            None
+        };
         for j in (0..BODY).step_by(stride) {
             let st = 6100 + 64 * j as u32;
             if self.d.grouped {
-                let layers = &self.layers[j..j + stride];
-                let w = &tables[j..j + stride];
-                let (pair, quad, marked);
-                let source: &dyn FractionPairs = if packed {
-                    quad = reads::KeyQuad::new(t, z, layers, w);
-                    if layers.iter().any(|l| !l.shifts.is_empty()) {
-                        marked = Marked {
-                            inner: &quad,
-                            layers,
-                            size: 8 * t * t,
-                            beta,
-                        };
-                        &marked
+                let (x, _, root, children) = if let Some(ends) = &mut shared {
+                    let (x, value, pair) = ends.next().ok_or("missing fraction result")?;
+                    (x, value, boundary.as_ref().unwrap().roots[j / 4], pair)
+                } else {
+                    let layers = &self.layers[j..j + stride];
+                    let w = &tables[j..j + stride];
+                    let (pair, quad, marked);
+                    let source: &dyn FractionPairs = if packed {
+                        quad = reads::KeyQuad::new(t, z, layers, w);
+                        if layers.iter().any(|l| !l.shifts.is_empty()) {
+                            marked = Marked {
+                                inner: &quad,
+                                layers,
+                                size: 8 * t * t,
+                                beta,
+                            };
+                            &marked
+                        } else {
+                            &quad
+                        }
                     } else {
-                        &quad
+                        pair = reads::KeyPair::new(t, z, layers, w);
+                        &pair
+                    };
+                    if let Some(cut) = &boundary {
+                        fraction_lower(ch, cut, j / 4, st, prover.then_some(source))?
+                    } else {
+                        fraction_tree(
+                            ch,
+                            None,
+                            prover.then_some(source),
+                            st,
+                            bits + 1 + usize::from(packed),
+                            false,
+                            true,
+                        )?
                     }
-                } else {
-                    pair = reads::KeyPair::new(t, z, layers, w);
-                    &pair
-                };
-                let (x, _, root, children) = if let Some(cut) = &boundary {
-                    fraction_lower(ch, cut, j / 4, st, prover.then_some(source))?
-                } else {
-                    fraction_tree(
-                        ch,
-                        None,
-                        prover.then_some(source),
-                        st,
-                        bits + 1 + usize::from(packed),
-                        false,
-                        true,
-                    )?
                 };
                 if self.chunked {
                     roots.push(root);
@@ -1346,7 +1483,8 @@ impl Context {
         }
         if !self.late {
             if self.d.counted {
-                let check = CountRead::reduce(ch, 9900, &self.m, true, BODY * 8 * t * t, z, product.1, prover)?;
+                let check =
+                    CountRead::reduce(ch, 9900, &self.m, true, BODY * 8 * t * t, z, product.1, prover)?;
                 pending
                     .as_mut()
                     .ok_or("counted fractions need state")?
@@ -1564,7 +1702,8 @@ fn inconsistent_reads() -> Result<()> {
 fn row_coupling() -> Result<()> {
     columns::pick(false, "")?;
     let batch = if std::env::var("AKITA_QA").as_deref() == Ok("late") {
-        let cat = TrustedScheduleCatalog::<Signed<3>>::from_artifact_bytes(&fs::read("joint.akita")?, CHUNKS)?;
+        let cat =
+            TrustedScheduleCatalog::<Signed<3>>::from_artifact_bytes(&fs::read("joint.akita")?, CHUNKS)?;
         let row = cat.rows().next().ok_or("missing test schedule")?;
         Batch::load(true, row.profiles())?
     } else {
@@ -1587,7 +1726,12 @@ fn row_coupling() -> Result<()> {
     let a = ext_challenges::<E, _>(&mut ch, site(3, 0), 36 + N_OPS)?;
     let live = ext_challenges::<E, _>(&mut ch, site(3, 1), s.rows)?;
     s.input_claim(&mut ch, &sc::equality(&a[..10]), &live)?;
-    s.initial(&mut ch, &sc::equality(&a[10..20]), &sc::equality(&a[20..26]), &a[36..])?;
+    s.initial(
+        &mut ch,
+        &sc::equality(&a[10..20]),
+        &sc::equality(&a[20..26]),
+        &a[36..],
+    )?;
     let mut retained = hold::Retained::default();
     for j in 0..STAGES {
         s.projected(j, &mut retained)?;
@@ -1649,7 +1793,9 @@ fn row_coupling() -> Result<()> {
         for p in norm.low.chunks_exact_mut(n) {
             p.swap(NORM_START, NORM_START + 1);
         }
-        let why = check(&s, &q, "wrong residual certificate").unwrap_err().to_string();
+        let why = check(&s, &q, "wrong residual certificate")
+            .unwrap_err()
+            .to_string();
         assert_eq!(why, "high terminal equation");
         eprintln!("wrong residual certificate rejected by {why}");
         return Ok(());
@@ -1675,8 +1821,15 @@ fn row_coupling() -> Result<()> {
         return Ok(());
     }
     if let Some(table) = &s.slots {
-        let state = table.planes[..BASE_QA].iter().position(|v| !v.is_empty()).unwrap();
-        let qa = BASE_QA + table.planes[BASE_QA..].iter().position(|v| !v.is_empty()).unwrap();
+        let state = table.planes[..BASE_QA]
+            .iter()
+            .position(|v| !v.is_empty())
+            .unwrap();
+        let qa = BASE_QA
+            + table.planes[BASE_QA..]
+                .iter()
+                .position(|v| !v.is_empty())
+                .unwrap();
         // Rebuild both reductions after changing the packed witness.
         // Swap a pair inside one slot so that its absolute histogram
         // and the public directory both stay fixed.
@@ -1752,7 +1905,11 @@ fn row_coupling() -> Result<()> {
         let base = 2 * PANEL;
         let i = 1 + w[base + 1..base + B].iter().position(|&x| x == 1).unwrap();
         let j = 1 + w[base + 1..base + B].iter().position(|&x| x == 0).unwrap();
-        reject(&mut s, &[(base + i, -1), (base + j, 1)], "state count permutation")?;
+        reject(
+            &mut s,
+            &[(base + i, -1), (base + j, 1)],
+            "state count permutation",
+        )?;
         return Ok(());
     }
     if s.selected {

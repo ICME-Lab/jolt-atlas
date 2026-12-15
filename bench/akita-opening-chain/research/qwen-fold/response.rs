@@ -1681,6 +1681,7 @@ fn reduce_layout<const L: usize, const C: usize>(
     };
     let mut common = shared.map(|s| s.at(&[])).transpose()?;
     let mut u = Vec::with_capacity(VARS);
+    let mut transfer: Option<mlp::Transfer> = None;
     let mut ends = vec![(vec![], E::zero()); nw + count];
     let probe = std::env::var_os("AKITA_PROBE_DIR").filter(|_| witness.is_some());
     let mut range_check = z.tables[0].tau.clone();
@@ -1724,11 +1725,17 @@ fn reduce_layout<const L: usize, const C: usize>(
                 }
             }
         }
+        if let Some(t) = &transfer {
+            t.add(&mut msg);
+        }
         clock.step("gate", j);
         if j < 14 {
             common = None;
         }
         let p = high_round(ch, j, &mut msg, &mut goal)?;
+        if let Some(t) = &mut transfer {
+            t.advance(p);
+        }
         u.push(p);
         if j < 14 {
             z.selector.advance(j, &mut xp, p)?
@@ -1769,7 +1776,11 @@ fn reduce_layout<const L: usize, const C: usize>(
                 mlp::Gate::columns(&mut z.gates, ch, w, &mut xp, &mut goal, compact)?
             }
             if j == 17 {
-                mlp::Gate::retire(&mut z.gates, ch, &mut goal)?
+                if mlp::projected() {
+                    transfer = Some(mlp::Transfer::start(&mut z.gates, witness.is_some(), ch, &mut goal)?);
+                } else {
+                    mlp::Gate::retire(&mut z.gates, ch, &mut goal)?
+                }
             }
         }
         if let Some((_, ds)) = &witness {
@@ -1937,11 +1948,15 @@ fn reduce_layout<const L: usize, const C: usize>(
         goal -= polynomial(y, linear, quad, table.beta * sc::product_point(&table.tau, &u), true);
         ends[nw + i] = (u.clone(), y);
     }
+    if let Some(t) = transfer {
+        t.finish(ch, &u, &mut goal, &mut ends)?;
+    } else {
+        for gate in z.gates {
+            gate.bind(&u, &mut ends)
+        }
+    }
     if goal != E::zero() {
         return Err("terminal identity".into());
-    }
-    for gate in z.gates {
-        gate.bind(&u, &mut ends)
     }
     if matches!(kind, Mode::Aligned | Mode::Columns | Mode::Six) {
         for (i, (point, _)) in ends.iter_mut().enumerate() {

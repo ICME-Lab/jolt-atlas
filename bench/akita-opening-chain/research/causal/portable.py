@@ -18,18 +18,18 @@ def sha(file):
 
 
 def verify(exe, directory, row, name):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_") or k in ("AKITA_PUBLIC_SETUP","AKITA_QA_READER","AKITA_DIGIT_READER","AKITA_PAGES")}
-    env.update(AKITA_QA=name if name in ("interval","weighted","linked","grouped","rows","selected","counts","slots","packed","reciprocals","batched","single","late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked") else "1",
+    env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_") or k in ("AKITA_PUBLIC_SETUP","AKITA_QA_READER","AKITA_DIGIT_READER","AKITA_PAGES","AKITA_TREE_EDGE","AKITA_TREE_SUFFIX","AKITA_SHIFT_WORK")}
+    env.update(AKITA_QA=name if name in ("interval","weighted","linked","grouped","rows","selected","counts","slots","packed","reciprocals","batched","single","late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked") else "1",
                AKITA_STATE="1", AKITA_ATTN="host", AKITA_BASIS="shared",
                AKITA_PANELS=row["panel"], RAYON_NUM_THREADS="4", RUST_MIN_STACK="67108864")
     n = {"54": 16, "216": 18}.get(row["panel"], 20)
     fixed = ["model", "registered", "joint.akita", f"state-{n}.akita", f"qa-{n-1}.akita"]
     files = list(FILES)
-    if name in ("batched", "single", "late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked"):
+    if name in ("batched", "single", "late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked"):
         env["AKITA_CHECK_ORDER"]="1"
         fixed.pop()
         files.remove("qa-opening")
-    if name in ("single","lateall","joined","wideall","linearall","cutall"):
+    if name in ("single","lateall","joined","wideall","linearall","cutall","windowall","compactall","stageall","scoresall"):
         files.remove("opening")
     supplied = [*fixed, "request", *files]
     assert sorted(supplied) == sorted(f.name for f in directory.iterdir())
@@ -43,7 +43,7 @@ def verify(exe, directory, row, name):
     assert f"accepted {row['R']} greedy prediction(s), 28 layers, 151936 candidates each" in result.stdout
     assert "verified 448 attention heads" in result.stderr and "verified 57 normalized" in result.stderr
     if "AKITA_CHECK_ORDER" in env:
-        groups = {"batched":3, "single":5, "late":4, "lateall":6,"joined":6, "split":4, "wide":4, "wideall":6, "linear":4, "linearall":6, "cut":4, "cutall":6, "paired":4, "chunked":4}[name]
+        groups = {"batched":3, "single":5, "late":4, "lateall":6,"joined":6, "split":4, "wide":4, "wideall":6, "linear":4, "linearall":6, "cut":4, "cutall":6, "window":4, "windowall":6, "compact":4, "compactall":6, "stage":4, "stageall":6, "scores":4, "scoresall":6, "paired":4, "chunked":4}[name]
         assert f"rejected point, evaluation and order for each of {groups} groups" in result.stderr
         print("checked point, value and order for",groups,"groups", flush=True)
     print(name, row["case"], row["T"], row["R"], "accepted", flush=True)

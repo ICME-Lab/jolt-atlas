@@ -28,7 +28,11 @@ fn count_words<'a>(hist: impl Iterator<Item = (&'a [u32], bool)>) -> Arc<Vec<i16
 
 fn occupied_bitmap(m: &[u32]) -> Vec<u8> {
     m.chunks_exact(8)
-        .map(|v| v.iter().enumerate().fold(0, |a, (k, &n)| a | (u8::from(n != 0) << k)))
+        .map(|v| {
+            v.iter()
+                .enumerate()
+                .fold(0, |a, (k, &n)| a | (u8::from(n != 0) << k))
+        })
         .collect()
 }
 
@@ -439,17 +443,15 @@ impl Counter {
         let m = if self.read.support.is_empty() {
             self.coins[1]
         } else {
-            let off =
-                sc::equality(low)
-                    .into_iter()
-                    .enumerate()
-                    .fold(E::zero(), |a, (i, v)| if self.read.off(i) { a + v } else { a });
+            let off = sc::equality(low)
+                .into_iter()
+                .enumerate()
+                .fold(E::zero(), |a, (i, v)| if self.read.off(i) { a + v } else { a });
             self.coins[1] + self.coins[2] * off
         };
-        let z = low
-            .iter()
-            .zip(&self.coins[3..19])
-            .fold(E::one(), |p, (&a, &b)| p * ((E::one() - a) * (E::one() - b) + a * b));
+        let z = low.iter().zip(&self.coins[3..19]).fold(E::one(), |p, (&a, &b)| {
+            p * ((E::one() - a) * (E::one() - b) + a * b)
+        });
         let hi = sc::equality(&x[16..]);
         self.cols
             .chunks_exact(hi.len())
@@ -655,7 +657,7 @@ fn joined_products() -> Result<()> {
             let mut other = new_prover_channel(domain);
             assert_eq!(
                 proof,
-                forest_mode(&mut other, 381, low + k, &zs, Some(&words), true, false, true)?
+                forest_mode(&mut other, 381, low + k, &zs, Some(&words), true, false, 2)?
             );
             assert_eq!(other.narg_string(), c.narg_string());
             let (x, val, roots, _) = &proof;
@@ -666,15 +668,17 @@ fn joined_products() -> Result<()> {
                 .collect::<Vec<_>>();
             assert_eq!(roots, &actual);
             let point = sc::equality(x);
-            let ext = words
-                .iter()
-                .enumerate()
-                .fold(E::zero(), |a, (i, &u)| a + point[i] * (zs[i >> low] - el(i64::from(u))));
+            let ext = words.iter().enumerate().fold(E::zero(), |a, (i, &u)| {
+                a + point[i] * (zs[i >> low] - el(i64::from(u)))
+            });
             assert_eq!(*val, ext);
             let mut v = new_verifier_channel(domain, c.narg_string());
             assert_eq!(proof, forest(&mut v, 381, low + k, &zs, None, true, false)?);
             v.check_eof()?;
-            assert_eq!(c.narg_string().len(), 16 * ((1 << k) + (low + k) * (low + k) - k * k));
+            assert_eq!(
+                c.narg_string().len(),
+                16 * ((1 << k) + (low + k) * (low + k) - k * k)
+            );
             let mut raw = c.narg_string().to_vec();
             raw[..32].rotate_left(16);
             let mut v = new_verifier_channel(domain, &raw);
@@ -702,7 +706,11 @@ fn joined_counts() -> Result<()> {
         .iter()
         .map(|h| h.iter().map(|&x| x as usize).sum::<usize>())
         .collect::<Vec<_>>();
-    let keys = hist.iter().zip(&zs).map(|(h, &z)| eval_hist(h, z)).collect::<Vec<_>>();
+    let keys = hist
+        .iter()
+        .zip(&zs)
+        .map(|(h, &z)| eval_hist(h, z))
+        .collect::<Vec<_>>();
     let mut c = new_prover_channel(domain);
     let p = CountRead::together(&mut c, &hist, &ns, &zs, &keys, true)?;
     let mut v = new_verifier_channel(domain, c.narg_string());

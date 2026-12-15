@@ -111,6 +111,64 @@ fn fraction_tree(
     Ok((x, claim, start, previous))
 }
 
+// At a nonzero gate send both denominators and the numerator that
+// multiplies the other denominator. A zero gate has the original width.
+fn fraction_edge(
+    ch: &mut impl ProofChannel,
+    stage: u32,
+    j: usize,
+    mode: Edge,
+    parent: E,
+    rho: E,
+    values: Option<[Frac; 2]>,
+) -> Result<[Frac; 2]> {
+    let [a, b] = values.unwrap_or([Frac(E::zero(), E::zero()); 2]);
+    if mode != Edge::Reduced || parent == E::zero() {
+        let mut pair = [a.0, a.1, b.0, b.1];
+        exchange_extension_group::<F, E, _>(ch, site(stage, j), &mut pair)?;
+        return Ok([Frac(pair[0], pair[1]), Frac(pair[2], pair[3])]);
+    }
+    let mut fields = [a.1, b.1, if b.1 == E::zero() { a.0 } else { b.0 }];
+    exchange_extension_group::<F, E, _>(ch, site(stage, j), &mut fields)?;
+    if let Some(pair) = values {
+        return Ok(pair);
+    }
+    let [d, w, c] = fields;
+    let solve = |x: E, y: E| -> Result<E> {
+        let inv = jolt_field::Field::inverse(&y).ok_or("two zero fraction pivots")?;
+        Ok((parent - x * (c + rho * y)) * inv)
+    };
+    if w == E::zero() {
+        Ok([Frac(c, d), Frac(solve(w, d)?, w)])
+    } else {
+        Ok([Frac(solve(d, w)?, d), Frac(c, w)])
+    }
+}
+
+#[test]
+fn fraction_edge_decoding() -> Result<()> {
+    let tag = b"interior/fraction/read";
+    let rho = E::new(scalar(2), scalar(3));
+    for d in 0..3 {
+        for w in 0..3 {
+            let pair = [Frac(el(3), el(d)), Frac(el(11), el(w))];
+            let p = pair[0].merge(pair[1]).mix(rho);
+            for mode in [Edge::Line, Edge::Direct, Edge::Reduced] {
+                let mut writer = new_prover_channel(tag);
+                assert_eq!(fraction_edge(&mut writer, 6, 2, mode, p, rho, Some(pair))?, pair);
+                let bytes = writer.narg_string();
+                assert_eq!(bytes.len(), if mode == Edge::Reduced && p != E::zero() { 48 } else { 64 });
+                let mut reader = new_verifier_channel(tag, bytes);
+                assert_eq!(fraction_edge(&mut reader, 6, 2, mode, p, rho, None)?, pair);
+                reader.check_eof()?;
+            }
+        }
+    }
+    let mut r = new_verifier_channel(tag, &[0; 48]);
+    assert!(fraction_edge(&mut r, 6, 2, Edge::Reduced, E::one(), rho, None).is_err());
+    Ok(())
+}
+
 // The starting point can be empty or a verified boundary inside the tree.
 fn fraction_rounds(
     ch: &mut impl ProofChannel,
@@ -125,6 +183,7 @@ fn fraction_rounds(
     mut previous: [Frac; 2],
     mut tap: impl FnMut(usize, &[Frac]),
 ) -> Result<(Vec<E>, Frac, [Frac; 2])> {
+    let edges = Edge::selected();
     for depth in x.len()..depth_bits {
         let stage = first + 1 + depth as u32;
         let rho = ext_challenge(ch, site(stage, 0))?;
@@ -173,19 +232,13 @@ fn fraction_rounds(
             }
             y.push(a)
         }
-        let mut pair = if prover {
-            [v[0].0, v[0].1, v[1].0, v[1].1]
-        } else {
-            [E::zero(); 4]
-        };
-        exchange_extension_group::<F, E, _>(ch, site(stage, depth + 1), &mut pair)?;
-        let left = Frac(pair[0], pair[1]);
-        let right = Frac(pair[2], pair[3]);
+        let mode = edges.interior(weighted, depth + 1 == depth_bits);
+        let [left, right] = fraction_edge(ch, stage, depth + 1, mode, sum, rho, prover.then(|| [v[0], v[1]]))?;
         let weight = if weighted { E::one() } else { sc::product_point(&x, &y) };
         if sum != weight * left.merge(right).mix(rho) {
             return Err("fraction tree terminal".into());
         }
-        let a = ext_challenge(ch, site(stage, depth + 2))?;
+        let a = mode.coordinate(ch, stage, depth + 2)?;
         previous = [left, right];
         claim = left.line(right, a);
         y.insert(0, a);

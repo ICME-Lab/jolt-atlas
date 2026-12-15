@@ -189,7 +189,14 @@ impl Step {
             words: Arc::default(),
         })
     }
-    fn generate(&mut self, x: &[i64], m: &mut [u32], wire: &mut Vec<u8>, slots: bool, reciprocals: bool) -> Result<()> {
+    fn generate(
+        &mut self,
+        x: &[i64],
+        m: &mut [u32],
+        wire: &mut Vec<u8>,
+        slots: bool,
+        reciprocals: bool,
+    ) -> Result<()> {
         let n = x.len();
         let mut words = vec![0_i16; 3 * n];
         let mut pos = 0;
@@ -349,7 +356,13 @@ pub(super) struct State {
     table: Option<qa::Context>,
 }
 
-fn schedule(n: usize, rows: bool, selected: bool, counted: bool, slots: bool) -> Result<AkitaCommitmentScheme<Coef>> {
+fn schedule(
+    n: usize,
+    rows: bool,
+    selected: bool,
+    counted: bool,
+    slots: bool,
+) -> Result<AkitaCommitmentScheme<Coef>> {
     let pin = if slots {
         match n {
             16 => "30e91e41bb6b45f3b77346a746721c6fc61c2108c8db47db3df36af28c247a44",
@@ -413,6 +426,11 @@ pub(super) fn bind(orig: [u8; 32], s: &Option<State>) -> [u8; 32] {
         None => orig,
         Some(p) => {
             let key = digest(&[p.tag(), &orig, &p.side]);
+            // Public verifier choice. A malformed profile also fails in check.
+            let key = match ShiftWork::read() {
+                Ok(Some(w)) => digest(&[b"atlas/q10/shift-work/v1", &[w.joint as u8, w.bits as u8], &key]),
+                _ => key,
+            };
             match &p.table {
                 Some(a) => digest(&[a.tag(), &key, &a.side]),
                 None => key,
@@ -427,7 +445,17 @@ impl State {
     }
 
     fn tag(&self) -> &'static [u8] {
-        if self.reciprocals {
+        if self.reciprocals && block_scores() {
+            match Edge::selected() {
+                Edge::Line => b"atlas/qwen3-q10/57-norm-product-residual/s16/block-scores/v1",
+                Edge::Direct => b"atlas/qwen3-q10/57-norm-product-residual/s16/direct/v1",
+                Edge::Reduced => b"atlas/qwen3-q10/57-norm-product-residual/s16/reduced/v1",
+            }
+        } else if self.reciprocals && one_stage_product() {
+            b"atlas/qwen3-q10/57-norm-product-residual/s16/stage-product/v1"
+        } else if self.reciprocals && mlp::projected() {
+            b"atlas/qwen3-q10/57-norm-product-residual/s16/gate-projection/v1"
+        } else if self.reciprocals {
             b"atlas/qwen3-q10/57-norm-product-residual/s16/reciprocals/v1"
         } else if self.packed {
             b"atlas/qwen3-q10/57-norm-product-residual/s16/packed/v1"
@@ -522,7 +550,7 @@ impl State {
             Ok("weighted" | "linked") => Some(qa::Format::Weighted),
             Ok("0") | Err(std::env::VarError::NotPresent) => None,
             _ => return Err(
-                "AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows, selected, counts, slots, packed, reciprocals, batched, single, late, lateall, joined, split, wide, wideall, linear, linearall, paired or chunked"
+                "AKITA_QA expects 0, 1, interval, weighted, linked, grouped, rows, selected, counts, slots, packed, reciprocals, batched, single, late, lateall, joined, split, wide, wideall, linear, linearall, cut, cutall, window, windowall, compact, compactall, stage, stageall, scores, scoresall, paired or chunked"
                     .into(),
             ),
         };
@@ -663,7 +691,10 @@ impl State {
             }
             let committing = Instant::now();
             let backend = host_for(batch, &setup)?;
-            let mut polys: Vec<_> = layers.iter().flat_map(|s| shared::chunks(&s.words, bits)).collect();
+            let mut polys: Vec<_> = layers
+                .iter()
+                .flat_map(|s| shared::chunks(&s.words, bits))
+                .collect();
             if let Some(q) = &early {
                 let row = q.norm.as_ref().ok_or("missing QK row words")?;
                 polys.extend(shared::chunks(&row.words, bits));
@@ -679,8 +710,12 @@ impl State {
             }
             let high = if let Some(p) = hp {
                 let start = Instant::now();
-                let mut table =
-                    SlotTable::make(&layers, early.as_ref().ok_or("missing QA high words")?, bits, &mut side)?;
+                let mut table = SlotTable::make(
+                    &layers,
+                    early.as_ref().ok_or("missing QA high words")?,
+                    bits,
+                    &mut side,
+                )?;
                 if reciprocals {
                     table.store_scales(&layers)?;
                 }
@@ -854,7 +889,11 @@ impl State {
             self.layers[j].projection(1, &mask)
         } else {
             retained.project(&self.time, self.rows, K, || {
-                Ok(self.layers[j].full(1).take(self.rows * K).map(i64::from).collect())
+                Ok(self.layers[j]
+                    .full(1)
+                    .take(self.rows * K)
+                    .map(i64::from)
+                    .collect())
             })?
         };
         if self.private.is_some() {
@@ -918,7 +957,10 @@ fn fill_words(step: &Step, out: &mut [u16]) {
 }
 fn parent_row(a: &[E]) -> Vec<E> {
     if a.len() >= 16384 {
-        a.par_chunks_exact(2).with_min_len(1024).map(|v| v[0] * v[1]).collect()
+        a.par_chunks_exact(2)
+            .with_min_len(1024)
+            .map(|v| v[0] * v[1])
+            .collect()
     } else {
         a.chunks_exact(2).map(|v| v[0] * v[1]).collect()
     }
@@ -952,6 +994,8 @@ fn plus<const M: usize>(a: [E; M], b: [E; M]) -> [E; M] {
 }
 include!("endpoints.inc");
 include!("leaves.inc");
+include!("stage_product.inc");
+include!("shift_work.inc");
 include!("norm_rows.inc");
 include!("key_bits.inc");
 include!("counts.inc");
@@ -990,7 +1034,16 @@ fn forest(
         && shifts.len() > 1
         && leaves.is_some()
         && std::env::var("AKITA_PAIR_LEVEL").as_deref() != Ok("retain");
-    forest_mode(ch, first, n, shifts, leaves, weighted, counted, skip)
+    forest_mode(
+        ch,
+        first,
+        n,
+        shifts,
+        leaves,
+        weighted,
+        counted,
+        if skip { 2 } else { 1 },
+    )
 }
 fn forest_mode(
     ch: &mut impl ProofChannel,
@@ -1000,8 +1053,9 @@ fn forest_mode(
     leaves: Option<&[u16]>,
     weighted: bool,
     counted: bool,
-    skip: bool,
+    stored_level: usize,
 ) -> Result<(Vec<E>, E, Vec<E>, [E; 2])> {
+    let skip = stored_level >= 2;
     let prover = leaves.is_some();
     if !shifts.len().is_power_of_two() || n < 2 || leaves.is_some_and(|a| a.len() != 1 << n) {
         return Err("bad product size".into());
@@ -1018,7 +1072,14 @@ fn forest_mode(
             if !weighted || n < top + 3 || n < k + 2 {
                 return Err("unaligned checkpoint".into());
             }
-            upper_tree(a, shifts)
+            if stored_level == 3 {
+                if shifts.len() != 1 || n < 6 {
+                    return Err("octet checkpoint".into());
+                }
+                octet_tree(a, z)
+            } else {
+                upper_tree(a, shifts)
+            }
         } else {
             let zz = z * z;
             let pairs = a.par_chunks_exact(2).with_min_len(1024);
@@ -1066,6 +1127,45 @@ fn forest_mode(
     Ok((x, claim, result, last))
 }
 
+fn scalar_edge(
+    ch: &mut impl ProofChannel,
+    stage: u32,
+    depth: usize,
+    mode: Edge,
+    parent: E,
+    values: Option<[E; 2]>,
+) -> Result<[E; 2]> {
+    let mut pair = values.unwrap_or([E::zero(); 2]);
+    let short = mode == Edge::Reduced && parent != E::zero();
+    let width = if short { 1 } else { 2 };
+    exchange_extension_group::<F, E, _>(ch, site(stage, depth), &mut pair[..width])?;
+    if short && values.is_none() {
+        pair[1] = parent * jolt_field::Field::inverse(&pair[0]).ok_or("zero nonzero-product pivot")?;
+    }
+    Ok(pair)
+}
+
+#[test]
+fn scalar_edge_decoding() -> Result<()> {
+    let tag = b"interior/scalar/read";
+    for [a, b] in [[2, 3], [2, 0], [0, 3], [0, 0]] {
+        let pair = [el(a), el(b)];
+        let p = pair[0] * pair[1];
+        for mode in [Edge::Line, Edge::Direct, Edge::Reduced] {
+            let mut w = new_prover_channel(tag);
+            assert_eq!(scalar_edge(&mut w, 2, 1, mode, p, Some(pair))?, pair);
+            let bytes = w.narg_string();
+            assert_eq!(bytes.len(), if mode == Edge::Reduced && p != E::zero() { 16 } else { 32 });
+            let mut r = new_verifier_channel(tag, bytes);
+            assert_eq!(scalar_edge(&mut r, 2, 1, mode, p, None)?, pair);
+            r.check_eof()?;
+        }
+    }
+    let mut r = new_verifier_channel(tag, &[0; 16]);
+    assert!(scalar_edge(&mut r, 2, 1, Edge::Reduced, E::one(), None).is_err());
+    Ok(())
+}
+
 // Shared by the original forest, the common upper proof and the local restarts.
 // A real prover may receive extension cells directly instead of short leaves.
 fn descend(
@@ -1084,12 +1184,19 @@ fn descend(
     mut tap: impl FnMut(usize, &[E]),
 ) -> Result<(Vec<E>, E, [E; 2])> {
     let z = shifts.first().copied().unwrap_or_else(E::zero);
+    let edges = Edge::selected();
     for depth in x.len()..n {
         let stage = first + 1 + depth as u32;
         let mut parent = claim;
         let mut v = layers.pop().unwrap_or_default();
         let mut y = vec![];
         let mut prefix = E::one();
+        if skip && prover && depth + 3 == n && v.is_empty() {
+            v = quad_products(leaves.ok_or("missing checkpoint words")?, shifts);
+            if n >= 22 {
+                columns::footprint("restore_four", n);
+            }
+        }
         if skip && depth + 2 == n {
             if let Some(words) = leaves {
                 let (r, folded) = resume_products(ch, stage, words, shifts, &x, last, &mut parent)?;
@@ -1104,7 +1211,9 @@ fn descend(
                 let r = grid
                     .first(last, x[1])
                     .round(ch, stage, 0, true, x[0], Some(last), &mut parent)?;
-                let t = grid.second(r).round(ch, stage, 1, true, x[1], None, &mut parent)?;
+                let t = grid
+                    .second(r)
+                    .round(ch, stage, 1, true, x[1], None, &mut parent)?;
                 let ready = begin.elapsed().as_nanos();
                 v = restore_pairs(words, r, t, shifts);
                 if std::env::var_os("AKITA_PHASES").is_some() {
@@ -1164,12 +1273,12 @@ fn descend(
                 tap(k + 1, &v);
             }
         }
-        let mut pair = if prover { [v[0], v[1]] } else { [E::zero(); 2] };
-        exchange_extension_group::<F, E, _>(ch, site(stage, depth), &mut pair)?;
+        let mode = edges.interior(weighted, depth + 1 == n);
+        let pair = scalar_edge(ch, stage, depth, mode, parent, prover.then(|| [v[0], v[1]]))?;
         if prefix * pair[0] * pair[1] != parent {
             return Err("incorrect product reduction".into());
         }
-        let u = ext_challenge(ch, site(stage, depth + 1))?;
+        let u = mode.coordinate(ch, stage, depth + 1)?;
         claim = pair[0] + u * (pair[1] - pair[0]);
         last = pair;
         y.insert(0, u);
@@ -1178,9 +1287,19 @@ fn descend(
     Ok((x, claim, last))
 }
 
-fn product(ch: &mut impl ProofChannel, j: usize, n: usize, group: &[Step], z: E, weighted: bool) -> Result<(End, E)> {
-    let len = group.len();
-    debug_assert!(len.is_power_of_two());
+fn product(
+    ch: &mut impl ProofChannel,
+    j: usize,
+    n: usize,
+    group: &[Step],
+    z: E,
+    weighted: bool,
+) -> Result<(End, E)> {
+    let len = group.len().next_power_of_two();
+    let pad = len != group.len();
+    if pad && (group.len() != STAGES || j != 0 || !weighted) {
+        return Err("stage product geometry".into());
+    }
     let leaves = (!group[0].words.is_empty()).then(|| {
         let mut buf = vec![0u16; len << (n + 2)];
         for (s, dst) in group.iter().zip(buf.chunks_exact_mut(1 << (n + 2))) {
@@ -1188,18 +1307,24 @@ fn product(ch: &mut impl ProofChannel, j: usize, n: usize, group: &[Step], z: E,
         }
         buf
     });
-    let (x, claim, root, _) = product_tree(
-        ch,
-        100 + (j as u32) * 32,
-        n + 2 + len.ilog2() as usize,
-        z,
-        leaves.as_deref(),
-        weighted,
-    )?;
+    let (x, claim, root) = if pad {
+        let keep = std::env::var("AKITA_STAGE_LEVEL").as_deref() == Ok("keep");
+        stage_tree(ch, n + 8, z, leaves.as_deref(), keep)?
+    } else {
+        let (x, claim, root, _) = product_tree(
+            ch,
+            100 + (j as u32) * 32,
+            n + 2 + len.ilog2() as usize,
+            z,
+            leaves.as_deref(),
+            weighted,
+        )?;
+        (x, claim, root)
+    };
     Ok((
         End {
             claim,
-            stages: sc::equality(&x[n + 2..]),
+            stages: stage_weights(&x[n + 2..], group.len()),
             plane: sc::equality(&x[..2]).try_into().unwrap(),
             col: sc::equality(&x[2..12]),
             time: sc::equality(&x[12..n + 2]),
@@ -1360,23 +1485,36 @@ impl Forms {
 
 fn read_at<T: Copy + Into<i64>>(table: &[T], c: &[E], t: &[E]) -> E {
     table.chunks_exact(K).zip(t).fold(E::zero(), |v, (row, &w)| {
-        v + w * row.iter().zip(c).fold(E::zero(), |a, (&x, &p)| a + el(x.into()) * p)
+        v + w * row
+            .iter()
+            .zip(c)
+            .fold(E::zero(), |a, (&x, &p)| a + el(x.into()) * p)
     })
 }
 impl State {
     fn check(
         &self,
-        ch: &mut impl ProofChannel,
+        ch: &mut impl ShiftChannel,
         anchor: &[u8],
         mut pending: Option<RowCheck>,
     ) -> Result<(Vec<E>, Vec<E>, Option<SlotPoint>)> {
-        if self.norm_rows != pending.is_some() || self.selected != pending.as_ref().is_some_and(|r| r.address.is_some())
+        if self.norm_rows != pending.is_some()
+            || self.selected != pending.as_ref().is_some_and(|r| r.address.is_some())
         {
             return Err("missing or unexpected row claims".into());
         }
         let start = Instant::now();
         public_bytes(ch, site(0, 0), anchor)?;
-        let z = ext_challenge(ch, site(0, 1))?;
+        let z = match ShiftWork::read()? {
+            Some(w) if w.joint => pending.as_ref().and_then(|r| r.high.early_shifts)
+                .ok_or("missing early residual shift")?[0],
+            w => {
+                if let Some(job) = w {
+                    job.charge(ch, "residual", 4 * STAGES * (1 << self.bits))?;
+                }
+                ext_challenge(ch, site(0, 1))?
+            }
+        };
         let mut acc = E::one();
         let mut ends = vec![];
         let width = if self.packed {
@@ -1389,9 +1527,20 @@ impl State {
         let mut routes = Vec::with_capacity(STAGES);
         while routes.len() < STAGES {
             let pos = routes.len();
-            let len = 1usize << (STAGES - pos).min(width).ilog2();
+            let len = if pos == 0 && self.reciprocals && one_stage_product() {
+                STAGES
+            } else {
+                1usize << (STAGES - pos).min(width).ilog2()
+            };
             let group = ends.len();
-            let (e, x) = product(ch, group, self.bits, &self.layers[pos..pos + len], z, self.weighted())?;
+            let (e, x) = product(
+                ch,
+                group,
+                self.bits,
+                &self.layers[pos..pos + len],
+                z,
+                self.weighted(),
+            )?;
             acc *= x;
             routes.extend((0..len).map(|i| (group, i)));
             ends.push(e);
@@ -1496,14 +1645,21 @@ impl State {
         }
         let start_window = Instant::now();
         let mut windows: Vec<_> = if prover && self.grouped {
-            forms.par_iter().zip(&self.layers).map(|(a, s)| a.window(s)).collect()
+            forms
+                .par_iter()
+                .zip(&self.layers)
+                .map(|(a, s)| a.window(s))
+                .collect()
         } else {
             vec![]
         };
         let project_ns = start_window.elapsed().as_nanos();
         for k in 0..self.bits {
             let mut msgs = if !windows.is_empty() {
-                windows.iter().map(EnergyWindow::message).fold([E::zero(); 3], plus)
+                windows
+                    .iter()
+                    .map(EnergyWindow::message)
+                    .fold([E::zero(); 3], plus)
             } else if prover {
                 forms
                     .par_iter()
@@ -1543,7 +1699,11 @@ impl State {
                         .for_each(|(a, s)| a.restore(s, &eq));
                     windows.clear();
                     if std::env::var_os("AKITA_PHASES").is_some() {
-                        eprintln!("state window {} reload {}", project_ns, reload.elapsed().as_nanos());
+                        eprintln!(
+                            "state window {} reload {}",
+                            project_ns,
+                            reload.elapsed().as_nanos()
+                        );
                         columns::footprint("state_restore", k);
                     }
                 } else {
@@ -1564,7 +1724,13 @@ impl State {
         } else {
             self.layers
                 .iter()
-                .map(|s| [s.corrections(0, &c, &time), s.corrections(1, &c, &time), E::zero()])
+                .map(|s| {
+                    [
+                        s.corrections(0, &c, &time),
+                        s.corrections(1, &c, &time),
+                        E::zero(),
+                    ]
+                })
                 .collect::<Vec<_>>()
         };
         if prover {
@@ -1595,10 +1761,17 @@ impl State {
             Embedding::Pending => return Err("missing input projection".into()),
             _ => (),
         }
-        if !self.head.is_empty() && value[GROUP - 2] + corrections[STAGES - 1][1] != read_at(&self.head, &c, &time) {
+        if !self.head.is_empty()
+            && value[GROUP - 2] + corrections[STAGES - 1][1] != read_at(&self.head, &c, &time)
+        {
             return Err("residual output not tied to cover".into());
         }
-        for (j, ((v, f), corr)) in value[..GROUP].chunks_exact(3).zip(&forms).zip(&corrections).enumerate() {
+        for (j, ((v, f), corr)) in value[..GROUP]
+            .chunks_exact(3)
+            .zip(&forms)
+            .zip(&corrections)
+            .enumerate()
+        {
             let x = std::array::from_fn(|i| v[i] + corr[i]);
             let mut t = f.t[0];
             if self.reciprocals {
@@ -1621,7 +1794,12 @@ impl State {
         let extra = self.slots.as_ref().map(|t| high.reduce(ch, t)).transpose()?;
         Ok((u, value, extra))
     }
-    pub(super) fn prove(&mut self, dir: &Path, anchor: &[u8], mut prefix: Openings<Produced>) -> Result<usize> {
+    pub(super) fn prove(
+        &mut self,
+        dir: &Path,
+        anchor: &[u8],
+        mut prefix: Openings<Produced>,
+    ) -> Result<usize> {
         let prior = if self.norm_rows {
             let q = self.table.take().ok_or("missing shared attention")?;
             Some(q.prove(dir, anchor, self, &mut prefix)?)
@@ -1767,7 +1945,13 @@ fn verify_group<'a>(
             claims.push(PolynomialGroupClaims::new(x.as_slice(), y.clone(), g)?);
         }
         let statement = GroupBatchStatement::new(row.selection(), OpeningClaims::from_groups(claims)?)?;
-        verifier.batched_verify(proof, domain, statement, BasisMode::Lagrange, SetupPolicy::Check(None))?;
+        verifier.batched_verify(
+            proof,
+            domain,
+            statement,
+            BasisMode::Lagrange,
+            SetupPolicy::Check(None),
+        )?;
         Ok(())
     };
     let mut points: Vec<_> = prefix.into_iter().map(|(_, p)| p).collect();
@@ -1808,7 +1992,9 @@ fn residual_views() -> Result<()> {
     // The centered low word may change sign even when the corrected
     // value does not. Include both extreme high parts and an empty row.
     let mut a = Step::new(&vec![0; K * 4], 0)?;
-    a.g = (0..K).map(|k| if k % 2 == 0 { 211_057 } else { -193_913 }).collect();
+    a.g = (0..K)
+        .map(|k| if k % 2 == 0 { 211_057 } else { -193_913 })
+        .collect();
     let x = (0..3 * K)
         .map(|i| {
             if i / K == 1 {
@@ -1861,7 +2047,9 @@ fn residual_views() -> Result<()> {
     let e = |i: usize| E::new(scalar(i as i64 * 19 - 37), scalar(29 - i as i64 * 47));
     let mut control = Forms {
         c: (0..K).map(|j| std::array::from_fn(|k| e(j * 7 + k))).collect(),
-        t: (0..3).map(|j| std::array::from_fn(|k| e(971 + j * 6 + k))).collect(),
+        t: (0..3)
+            .map(|j| std::array::from_fn(|k| e(971 + j * 6 + k)))
+            .collect(),
         wires: vec![],
     };
     let mut early = Forms {
@@ -1960,14 +2148,21 @@ fn input_binding() -> Result<()> {
     assert_eq!(s.input_claim(&mut ch, &h, &live)?, expected);
     assert!(s.input_claim(&mut ch, &h, &live).is_err());
     let mut retained = hold::Retained::default();
-    s.initial(&mut ch, &sc::equality(&a[10..20]), &sc::equality(&a[20..26]), &a[36..])?;
+    s.initial(
+        &mut ch,
+        &sc::equality(&a[10..20]),
+        &sc::equality(&a[20..26]),
+        &a[36..],
+    )?;
     for j in 0..STAGES {
         s.projected(j, &mut retained)?;
     }
     s.lift(&mut ch, &a[26..36], &mut [])?;
     let check = |ctx: &State, role: &[u8]| ctx.check(&mut new_prover_channel(ctx.tag()), role, None);
     check(&s, b"control")?;
-    let Embedding::Linked(p) = &s.embed else { unreachable!() };
+    let Embedding::Linked(p) = &s.embed else {
+        unreachable!()
+    };
     assert_eq!(p.tags.len(), 64);
     for (name, delta) in [
         ("wrong value", E::one()),

@@ -14,7 +14,7 @@ from traffic import trial
 
 before, after, out = map(Path, sys.argv[1:4])
 mode = sys.argv[4]
-groups = {"batched":3, "single":5, "late":4, "lateall":6,"joined":6, "split":4, "wide":4, "wideall":6, "linear":4, "linearall":6, "cut":4, "cutall":6, "paired":4, "chunked":4}[mode]
+groups = {"batched":3, "single":5, "late":4, "lateall":6,"joined":6, "split":4, "wide":4, "wideall":6, "linear":4, "linearall":6, "cut":4, "cutall":6, "window":4, "windowall":6, "compact":4, "compactall":6, "stage":4, "stageall":6, "scores":4, "scoresall":6, "paired":4, "chunked":4}[mode]
 late = groups in (4,6)
 single = groups >= 5
 blosc.set_nthreads(4)
@@ -39,7 +39,14 @@ def check(row):
     old_s, s = ((p/"state").read_bytes() for p in (old,new))
     # Channel mask and counts are public, then the high and state commitments.
     cover = 4 * 1024 * int(row["T"]) if row["panel"]=="cover" else 0
-    assert len(s)==len(old_s)==69884+cover and old_s[:-256]==s[:-256]
+    short = mode in ("window","windowall","compact","compactall","stage","stageall","scores","scoresall")
+    if short:
+        from quarter import windows
+        mask,_,end,*_ = windows(s[cover:],1<<(n-10))
+        assert old_s[:cover+68352]==s[:cover]+mask and len(s)==cover+end+1532
+        assert sum(int.from_bytes(s[i:i+4],"little") for i in range(cover+end,len(s)-512,4)) == 1<<{16:19,18:21,20:24}[n]
+    else:
+        assert len(s)==len(old_s)==69884+cover and old_s[:-256]==s[:-256]
     # The final group gets a freshly planned outer map, even for unchanged columns.
     def size(p,name):
         return (p/name).stat().st_size
@@ -49,23 +56,30 @@ def check(row):
         return sum(size(p,name) for name in ("opening","qa-opening","state-opening") if (p/name).exists())
     def diff(name):
         return size(old,name)-size(new,name)
-    assert diff("reduction")==0
-    shared = 97168 if mode in ("joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked") and n==20 else 0
-    if n==20 and mode in ("wide","wideall","linear","linearall","cut","cutall","paired","chunked"):
+    panels = {16:2,18:8,20:38}[n]
+    gate = mode in ("compact","compactall","stage","stageall","scores","scoresall")
+    assert diff("reduction")==16*gate*(189*panels-(1+9*(9*panels-1).bit_length()+21+3*panels))
+    shared = 97168 if mode in ("joined","split","wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked") and n==20 else 0
+    if n==20 and mode in ("wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked"):
         shared += 70096
-    if mode in ("linear","linearall","cut","cutall","paired","chunked"):
+    if mode in ("linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked"):
         width=120+(1<<(n-14))
         shared += (28*width-28*24-5-28*((width-24)//4))*16
-    if mode in ("cut","cutall") and n==20:
+    if mode in ("cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall") and n==20:
         shared += 59568 + 44016
+    if mode in ("scores","scoresall"):
+        shared += {16:24368,18:26656,20:26064}[n]
     if mode in ("paired","chunked"):
         shared += 2*16
     if mode=="chunked" and n==20:
         shared -= 6*16
     assert diff("qa-products")==late*16*(occupied+448-350)+shared
-    assert diff("products")==late*16*((32*65536)>>n)
+    depth = 25 if n==20 else n+4
+    tail = short*(2*depth-1+{16:4,18:6,20:8}[n])
+    residual = {16:26384,18:31824,20:37776}[n] if mode in ("stage","stageall","scores","scoresall") else 0
+    assert diff("products")==16*(late*((32*65536)>>n)+tail)+residual
     wire = packet(new)
-    saving = diff("qa")+diff("qa-products")+diff("products")
+    saving = diff("qa")+diff("qa-products")+diff("products")+diff("state")+diff("reduction")
     assert wire==int(row["packet_B"])==packet(old)-saving-opening(old)+opening(new)
     total = sum(p.stat().st_size for p in new.iterdir())
     request = size(new,"request")

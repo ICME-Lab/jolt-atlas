@@ -24,7 +24,7 @@ fn scale_digits(mut q: i64) -> Result<[i16; 3]> {
 
 impl SlotTable {
     fn reserve_scales(&self) -> Result<()> {
-        if self.active + 3 * STAGES > slot_width(self.bits) * K {
+        if self.active + 3 * STAGES * self.parts() > self.width() * K * self.parts() {
             return Err("reciprocal slot capacity".into());
         }
         Ok(())
@@ -32,11 +32,12 @@ impl SlotTable {
     fn store_scales(&mut self, steps: &[Step]) -> Result<()> {
         self.reserve_scales()?;
         let t = self.height();
+        let start = self.active * self.lanes();
         let words = self.words.as_mut().and_then(Arc::get_mut).ok_or("private slots")?;
         for (j, step) in steps.iter().enumerate() {
             for (i, &q) in step.q.iter().enumerate() {
                 for (d, value) in scale_digits(q)?.into_iter().enumerate() {
-                    words[(self.active + 3 * j + d) * t + i] = value;
+                    words[start + (3 * j + d) * t + i] = value;
                 }
             }
         }
@@ -45,9 +46,10 @@ impl SlotTable {
 }
 
 impl SlotTerm {
-    fn scale(&mut self, first: usize, j: usize, id: usize, k: E) {
+    fn scale(&mut self, table: &SlotTable, j: usize, id: usize, k: E) {
         for (d, base) in [1, SCALE_RADIX, SCALE_RADIX * SCALE_RADIX].into_iter().enumerate() {
-            self.coeff.push((first + 3 * j + d, id, k * el(base)));
+            self.coeff
+                .push((table.active + (3 * j + d) * table.parts(), id, k * el(base)));
         }
     }
 }
@@ -67,7 +69,7 @@ impl RowCheck {
         let time = ext_challenges::<E, _>(ch, site(3020, 0), table.height())?;
         let mut term = SlotTerm::new(&time);
         for (j, &u) in rows.iter().enumerate() {
-            term.scale(table.active, j, 0, u);
+            term.scale(table, j, 0, u);
         }
         terms.push(term);
         let shift = el(SCALE_OFFSET) * mass(&time) * mass(&rows);
@@ -98,10 +100,10 @@ impl SlotReads {
             };
             let n = e.stages.len();
             for j in at..at + n {
-                term.scale(table.active, j, id, coeff[j]);
+                term.scale(table, j, id, coeff[j]);
             }
             target -= el(SCALE_OFFSET) * mass(&term.time) * mass(&coeff[at..at + n]);
-            self.terms.push(term);
+            self.terms.extend(table.partition(vec![term]));
             at += n;
         }
         debug_assert_eq!(at, STAGES);

@@ -14,8 +14,8 @@ import sys
 import hashlib
 
 exe, root, work, out = (Path(p).resolve() for p in sys.argv[1:5])
-variant = sys.argv[5] if sys.argv[5:6] in (["interval"], ["weighted"], ["linked"], ["grouped"], ["rows"], ["selected"], ["counts"], ["slots"], ["packed"], ["reciprocals"], ["batched"], ["single"], ["late"], ["lateall"], ["joined"], ["split"], ["wide"], ["wideall"], ["linear"], ["linearall"], ["cut"], ["cutall"], ["paired"], ["chunked"]) else "1"
-joint = variant in ("batched","single","late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked")
+variant = sys.argv[5] if sys.argv[5:6] in (["interval"], ["weighted"], ["linked"], ["grouped"], ["rows"], ["selected"], ["counts"], ["slots"], ["packed"], ["reciprocals"], ["batched"], ["single"], ["late"], ["lateall"], ["joined"], ["split"], ["wide"], ["wideall"], ["linear"], ["linearall"], ["cut"], ["cutall"], ["window"], ["windowall"], ["compact"], ["compactall"], ["stage"], ["stageall"], ["scores"], ["scoresall"], ["paired"], ["chunked"]) else "1"
+joint = variant in ("batched","single","late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked")
 names = sys.argv[6:] if variant != "1" else sys.argv[5:]
 env = {k: v for k, v in os.environ.items() if not k.startswith("AKITA_")}
 env.update(RAYON_NUM_THREADS="4", RUST_MIN_STACK="67108864", AKITA_PHASES="1",
@@ -24,7 +24,7 @@ fixed = ["registered", "model", "joint.akita"]
 packet = "hints bits reduction opening state products state-opening qa qa-products qa-opening".split()
 if joint:
     packet.remove("qa-opening")
-if variant in ("single","lateall","joined","wideall","linearall","cutall"):
+if variant in ("single","lateall","joined","wideall","linearall","cutall","windowall","compactall","stageall","scoresall"):
     packet.remove("opening")
 phases = "request trace commit_digits bind application claims opening write".split()
 ref = Path(__file__).resolve().parents[2] / "results/normal/compare.csv"
@@ -73,9 +73,12 @@ def trial(name, folder):
     if joint:
         plans.pop()
     for f in plans:
-        key = {"single":f"all-{panel}-{n}.akita", "late":f"late-{n}.akita", "split":f"late-{n}.akita", "wide":f"late-{n}.akita", "cut":f"late-{n}.akita", "cutall":f"late-{panel}-{n}.akita", "linear":f"late-{n}.akita", "linearall":f"late-{panel}-{n}.akita", "paired":f"paired-{n}.akita", "chunked":("chunked-20.akita" if n==20 else f"paired-{n}.akita"), "wideall":f"late-{panel}-{n}.akita",
+        key = {"single":f"all-{panel}-{n}.akita", "late":f"late-{n}.akita", "split":f"late-{n}.akita", "wide":f"late-{n}.akita", "cut":f"late-{n}.akita", "cutall":f"late-{panel}-{n}.akita", "window":f"window-{n}.akita", "windowall":f"window-{panel}-{n}.akita", "compact":f"window-{n}.akita", "compactall":f"window-{panel}-{n}.akita", "stage":f"window-{n}.akita", "stageall":f"window-{panel}-{n}.akita", "scores":f"window-{n}.akita", "scoresall":f"window-{panel}-{n}.akita", "linear":f"late-{n}.akita", "linearall":f"late-{panel}-{n}.akita", "paired":f"paired-{n}.akita", "chunked":("chunked-20.akita" if n==20 else f"paired-{n}.akita"), "wideall":f"late-{panel}-{n}.akita",
                "lateall":f"late-{panel}-{n}.akita","joined":f"late-{panel}-{n}.akita"}.get(variant,f)
         shutil.copyfile(work / "keys" / key, a / f)
+    for flag in ("AKITA_TREE_EDGE","AKITA_TREE_SUFFIX","AKITA_SHIFT_WORK"):
+        if flag in os.environ:
+            env[flag]=os.environ[flag]
     check = dict(env, AKITA_PANELS=panel, AKITA_ATTN="host")
     prove = dict(check, AKITA_RESIDENT="1", AKITA_KEYS=str(root / "keys"),
                  AKITA_PARTIALS="reuse", AKITA_ROW_SPLIT="7", AKITA_DIGIT_DEPTH="7",
@@ -83,9 +86,9 @@ def trial(name, folder):
                  AKITA_BINS="wide", AKITA_WEIGHT_FOLD="short", AKITA_DIGIT_FOLD="packed",
                  AKITA_INNER="probe" if n == 20 else "stock", AKITA_GRID="both",
                  AKITA_HOLD=os.environ.get("AKITA_HOLD", "full"), AKITA_ATTN="metal")
-    if variant in ("wide","wideall","linear","linearall","cut","cutall","paired","chunked"):
+    if variant in ("wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked"):
         prove["AKITA_PAIR_LEVEL"]=os.environ.get("AKITA_PAIR_LEVEL","resume")
-    for flag in ("AKITA_GAP_EXAMPLE","AKITA_SLACK_EXAMPLE"):
+    for flag in ("AKITA_GAP_EXAMPLE","AKITA_SLACK_EXAMPLE","AKITA_STAGE_LEVEL"):
         if flag in os.environ:
             prove[flag]=os.environ[flag]
     if panel == "cover":
@@ -109,7 +112,7 @@ def trial(name, folder):
     count = 2*t*1024
     tail = (2 if panel == "cover" else 4)*r
     with (src / "hints").open("rb") as original:
-        data = b"" if variant in ("linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","paired","chunked") and panel != "cover" else original.read(count)
+        data = b"" if variant in ("linked", "grouped", "rows", "selected", "counts", "slots", "packed", "reciprocals", "batched", "single", "late","lateall","joined","split","wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked") and panel != "cover" else original.read(count)
         original.seek(-tail, 2)
         assert data + original.read() == (b / "hints").read_bytes()
     timing = {k: int(ns) for k, ns in re.findall(r"^phase,(\w+),0,(\d+)$", s, re.M)}

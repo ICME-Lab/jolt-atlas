@@ -159,29 +159,7 @@ fn fraction_lower(
 ) -> Result<(Vec<E>, Frac, Frac, [Frac; 2])> {
     let d = cut.point.len();
     let n = d + LOCAL_FRACTION;
-    let mut levels = vec![];
-    if let Some(s) = source {
-        levels.push(
-            (0..1usize << (n - 1))
-                .into_par_iter()
-                .with_min_len(1024)
-                .map(|i| {
-                    let [a, b] = s.at(i);
-                    a.merge(b)
-                })
-                .collect::<Vec<_>>(),
-        );
-        while levels.len() < LOCAL_FRACTION - 1 {
-            let w = levels
-                .last()
-                .unwrap()
-                .par_chunks_exact(2)
-                .with_min_len(1024)
-                .map(|v| v[0].merge(v[1]))
-                .collect();
-            levels.push(w);
-        }
-    }
+    let levels = fraction_rows(n, source);
     let pair = cut.children[j];
     let claim = pair[0].line(pair[1], cut.point[0]);
     let (x, value, children) = fraction_rounds(
@@ -252,4 +230,31 @@ fn raw_fraction_cut() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn fraction_rows(n: usize, source: Option<&dyn FractionPairs>) -> Vec<Vec<Frac>> {
+    let mut levels = vec![];
+    if let Some(s) = source {
+        levels.push(
+            (0..1usize << (n - 1))
+                .into_par_iter()
+                .with_min_len(1024)
+                .map(|i| {
+                    let [a, b] = s.at(i);
+                    a.merge(b)
+                })
+                .collect::<Vec<_>>(),
+        );
+        while levels.len() < LOCAL_FRACTION - 1 {
+            let w = levels
+                .last()
+                .unwrap()
+                .par_chunks_exact(2)
+                .with_min_len(1024)
+                .map(|v| v[0].merge(v[1]))
+                .collect();
+            levels.push(w);
+        }
+    }
+    levels
 }

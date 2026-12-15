@@ -9,9 +9,7 @@ mod gates;
 // layout pairs signed top limbs in lanes 19 and 20 with four more weights.
 const LINES: usize = 256;
 const EACH: usize = K * LINES;
-const ALL: [usize; 21] = [
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
-];
+const ALL: [usize; 21] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
 const NARROW: [usize; 7] = [0, 1, 2, 13, 15, 19, 20];
 type Values<const L: usize> = [E; L];
 type Coeff<const C: usize> = [E; C];
@@ -511,3 +509,5 @@ impl<const L: usize, const C: usize> Gate<L, C> {
         }
     }
 }
+
+include!("gate_projection.inc");

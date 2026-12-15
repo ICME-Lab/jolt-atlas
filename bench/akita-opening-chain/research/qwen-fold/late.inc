@@ -130,7 +130,7 @@ fn bin_read(
 }
 
 impl Context {
-    fn bind_bins(&self, ch: &mut impl ProofChannel, c: &[E]) -> Result<BoundBins> {
+    fn bind_bins(&self, ch: &mut impl ShiftChannel, c: &[E]) -> Result<BoundBins> {
         let timer = Instant::now();
         let p = self
             .judge
@@ -188,6 +188,9 @@ impl Context {
             .collect();
         exchange_extension_group::<F, E, _>(ch, site(12500, 1), std::slice::from_mut(&mut value))?;
         let committed = timer.elapsed().as_nanos();
+        if let Some(w) = ShiftWork::read()? {
+            w.charge(ch, "lookup", BODY * 8 * self.d.t * self.d.t + B)?;
+        }
         let mu: E = ext_challenge(ch, site(12500, 2))?;
         let z: E = ext_challenge(ch, site(12500, 3))?;
         Ok(BoundBins {

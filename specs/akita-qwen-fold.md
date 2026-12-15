@@ -173,6 +173,7 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [Device transcript](../research/intents/I0200-cuda-leaves.md) should preserve the ordered Akita messages through the last scalar level. Check independent host acceptance and rejection, equal proof bytes between schedules and the cost of small rounds on CUDA.
 - [ ] [Eliminate redundant internal edge draws](../research/intents/I0201-direct-edges.md) Check weighted interior edges, ordered scalar and raw fraction decoding, zero fallbacks, fresh projections, independent verification and costs.
 - [ ] [Price high-degree challenges](../research/intents/I0202-shift-work.md) Compare local rates above 100 bits, adaptive retries and work charged to each challenge with separate GPU and verifier costs.
+- [x] [CUDA challenge cost](../research/intents/I0203-cuda-duplex.md) should preserve the transcript and canonical least hit across serial and parallel schedules. Check compatibility on the stock host and measure the GPU cost over a range of prices.
 
 ### Testing Strategy
 

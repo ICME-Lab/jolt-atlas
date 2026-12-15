@@ -1,0 +1,70 @@
+running 67 tests
+test response::aligned::inner::tests::reach_requires_both_endpoints ... ok
+test response::aligned::inner::tests::signed_lift ... ok
+test response::aligned::sparse::tests::mixed_digit_signs ... ok
+test response::aligned::sparse::tests::shape_guard ... ok
+test response::attention::tests::escaped_gaps ... ok
+test response::attention::tests::gap_edges ... ok
+test response::attention::tests::large_and_tied ... ok
+test response::attention::tests::packed_forward ... ok
+test response::attention::tests::wide_slacks ... ok
+test response::cover::tests::tied_candidates_and_budgets ... ok
+test response::digit_reader::tests::affine_planes ... ok
+test response::hold::tests::signed_extremes ... ok
+test response::low::tests::late_sum ... ok
+test response::low::tests::suffix_order ... ok
+test response::mlp::gates::tests::centered_degrees ... ok
+test response::mlp::projected_gate_claims ... ok
+test response::rational::tests::grid_basis ... ok
+test response::residual::count_forest ... ok
+test response::residual::count_reader ... ok
+test response::residual::directory_exclusions ... ok
+test response::residual::grouped_product_reads ... ok
+test response::residual::high_queries ... ok
+test response::residual::input_binding ... ignored, run alone with the p54 raw hints and both catalogs
+test response::residual::joined_counts ... ok
+test response::residual::joined_products ... ok
+test response::residual::maximum_gram ... ok
+test response::residual::padded_stage_product ... ok
+test response::residual::product_leaf_messages ... ok
+test response::residual::qa::common_pole ... ok
+test response::residual::qa::endpoint_tests::endpoints_and_singular_coordinates ... ok
+test response::residual::qa::endpoint_tests::paired_fraction_reads ... ok
+test response::residual::qa::fraction_edge_decoding ... ok
+test response::residual::qa::inconsistent_reads ... ignored, run alone in the p54 residual example with qa-15.akita
+test response::residual::qa::interval::tests::edges_and_gaps ... ok
+test response::residual::qa::joined_blocks ... ok
+test response::residual::qa::mixed_depth_cut ... ok
+test response::residual::qa::packed_calls ... ok
+test response::residual::qa::padding_count ... ok
+test response::residual::qa::padding_fraction ... ok
+test response::residual::qa::paired_bins ... ok
+test response::residual::qa::raw_fraction_cut ... ok
+test response::residual::qa::reads::address_tests::eligibility_and_degree ... ok
+test response::residual::qa::reads::address_tests::selected_projection ... ok
+test response::residual::qa::reads::channel_tests::full_channel_switch ... ok
+test response::residual::qa::reads::key_tests::mirrored_pairs ... ok
+test response::residual::qa::reads::key_tests::signed_limit ... ok
+test response::residual::qa::reads::linear_packing ... ok
+test response::residual::qa::reads::paired_rotation ... ok
+test response::residual::qa::reads::plane_tests::maximum_dot ... ok
+test response::residual::qa::reads::plane_tests::messages_and_order ... ok
+test response::residual::qa::reads::score_cube ... ok
+test response::residual::qa::reads::shared_reads_against_dense_terms ... ok
+test response::residual::qa::reads::tests::mirrors_and_pulls ... ok
+test response::residual::qa::row_coupling ... ignored, run alone with p54 raw hints and the matching rows, selected, counts, slots, packed or reciprocals catalog
+test response::residual::qa::shared_suffix_against_literal_evaluations ... ok
+test response::residual::qa::shift_order ... ok
+test response::residual::qa::stored_bins ... ok
+test response::residual::reciprocal_limits ... ok
+test response::residual::residual_views ... ok
+test response::residual::row_extremes ... ok
+test response::residual::scalar_edge_decoding ... ok
+test response::residual::scale_tree_boundary ... ok
+test response::residual::shared::signed_slices_match_owned ... ok
+test response::residual::short_directory ... ok
+test response::residual::short_reads ... ok
+test response::residual::slack_tiles ... ok
+test response::rotation::three_openings ... ignored, requires both packed sources from rotation.py
+
+test result: ok. 63 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 29.87s

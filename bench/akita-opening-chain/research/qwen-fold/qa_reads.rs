@@ -123,50 +123,12 @@ impl Rect {
             exchange_extension_group::<F, E, _>(ch, site(stage, 0), &mut z)?;
             gap = rem + el(65536) * (z[0] + el(H));
         }
-        let mut claim = gap;
         let mut pairs: Vec<_> = if prover {
             (0..16).into_par_iter().map(|h| self.arrays(l, h)).collect()
         } else {
             vec![]
         };
-        let mut pt = vec![];
-        for k in 0..bits(t * D) {
-            let direct = r.is_none() && k == 0;
-            let sums = pairs
-                .par_iter()
-                .enumerate()
-                .map(|(h, v)| {
-                    let mut m = [E::zero(); 3];
-                    for pair in v.chunks_exact(2) {
-                        if direct {
-                            m[2] += pair[1][0] * pair[1][1];
-                        }
-                        let [a, b] = pair[0];
-                        let [c, d] = sample(pair[0], pair[1]);
-                        m[0] += a * b;
-                        m[1] += c * d;
-                    }
-                    m.map(|v| v * self.g[h])
-                })
-                .reduce(|| [E::zero(); 3], plus);
-            let mut msg = [sums[0], sums[1]];
-            if direct {
-                // Use both endpoints of this same round, before its challenge.
-                z[0] = sums[0] + sums[2];
-                exchange_extension_group::<F, E, _>(ch, site(stage, 0), &mut z)?;
-                gap = z[0];
-                claim = gap;
-            }
-            let a = sc::round(ch, stage, k + 1, &mut msg, &mut claim)?;
-            pt.push(a);
-            pairs.par_iter_mut().for_each(|v| {
-                let n = v.len() / 2;
-                for i in 0..n {
-                    v[i] = line(v[2 * i], v[2 * i + 1], a)
-                }
-                v.truncate(n)
-            });
-        }
+        let (pt, gap, claim) = score_axes(ch, stage, bits(t * D), &mut pairs, &self.g, r.map(|_| gap))?;
         let mut end = [E::zero(); 32];
         for (pair, v) in end.chunks_exact_mut(2).zip(&pairs) {
             pair.copy_from_slice(&v[0]);
@@ -206,9 +168,12 @@ impl Rect {
     }
 }
 
+include!("head_factors.inc");
+
 // s_i (V_j(x) - o_i(x)) + r_i is the common coefficient of one
 // exponential. No public denominator and no committed probability.
 pub(super) struct Weighted {
+    shared: Option<Box<SharedRows>>,
     x: Vec<E>,
     s: Vec<E>,
     r: Vec<E>,
@@ -218,6 +183,7 @@ pub(super) struct Weighted {
 impl Weighted {
     pub(super) fn new(t: usize) -> Self {
         Self {
+            shared: None,
             x: vec![],
             s: vec![E::zero(); 16 * t],
             r: vec![E::zero(); 16 * t],
@@ -226,6 +192,11 @@ impl Weighted {
         }
     }
     pub(super) fn add_shift(&mut self, mu: E, first: usize) {
+        if let Some(s) = &mut self.shared {
+            s.mu = mu;
+            s.first = first;
+            return;
+        }
         let t = self.r.len() / 16;
         for head in self.r.chunks_exact_mut(t) {
             for v in &mut head[first..] {
@@ -281,6 +252,9 @@ impl Weighted {
     // Missing selected entries have fixed e(0). Feed their contribution
     // to the exact same linear claim used by the range-tree leaves.
     pub(super) fn restore(&self, l: &Layer, book: &mut Book, peak: E) {
+        if let Some(s) = &self.shared {
+            return s.omitted(book, peak, &self.x);
+        }
         let t = self.s.len() / 16;
         for h in 0..16 {
             let (s, r) = self.rows(h);
@@ -301,10 +275,15 @@ impl Weighted {
     }
     pub(super) fn authenticate(&self, l: &Layer, book: &mut Book, x: &[E], term: Frac, z: E, coins: [E; 2]) {
         let [a, b] = coins;
-        let t = self.s.len() / 16;
+        let t = self.shared.as_ref().map_or(self.s.len() / 16, |s| s.u.len());
         let f = Rect::new(t, x);
         book.quotient(t, x, b);
         book.goal += a * term.0 + b * (z - term.1 - el(H));
+        if let Some(s) = &self.shared {
+            s.authenticate(book, &f, a, &self.x);
+            book.address.as_mut().unwrap().frac = Some((f, a));
+            return;
+        }
         for h in 0..16 {
             let (s, r) = self.rows(h);
             let k = a * f.g[h];
@@ -322,6 +301,7 @@ impl Weighted {
 
 include!("qa_pairs.inc");
 include!("qa_selected.inc");
+include!("block_scores.inc");
 include!("qa_planes.inc");
 include!("qa_channels.inc");
 
@@ -419,7 +399,16 @@ impl Book {
             },
         })
     }
-    pub(super) fn range(&mut self, d: &Data, l: &Layer, offset: usize, x: &[E], target: E, mix: E, w: &mut Weighted) {
+    pub(super) fn range(
+        &mut self,
+        d: &Data,
+        l: &Layer,
+        offset: usize,
+        x: &[E],
+        target: E,
+        mix: E,
+        w: &mut Weighted,
+    ) {
         let t = d.t;
         let n = bits(t * D);
         let c = sc::equality(&x[..7]);
@@ -439,9 +428,9 @@ impl Book {
                         planes.push((h, weight));
                         E::zero()
                     } else {
-                        l.high[h]
-                            .iter()
-                            .fold(E::zero(), |s, &e| s + el(val(e) << 16) * a[idx(e) / D] * c[idx(e) % D])
+                        l.high[h].iter().fold(E::zero(), |s, &e| {
+                            s + el(val(e) << 16) * a[idx(e) / D] * c[idx(e) % D]
+                        })
                     };
                     self.goal -= weight * (el(H) - corr);
                     self.add(h, weight, &a, &c);
@@ -494,6 +483,21 @@ impl Book {
                 }
                 _ => {
                     let h = (j - 144) % 16;
+                    if let Some(tab) = &mut w.shared {
+                        // Both 16-plane blocks are part of the same call.
+                        if j == 144 {
+                            w.x = c.clone();
+                            tab.capture(&a, d.rows);
+                        }
+                        tab.r[h] += weight;
+                        if j < 160 {
+                            tab.s[h] += twice(weight);
+                        } else {
+                            tab.s[h] -= twice(weight);
+                            self.goal += weight * tab.sum;
+                        }
+                        continue;
+                    }
                     w.x = c.clone();
                     for (i, &u) in a.iter().take(d.rows).enumerate() {
                         let r = weight * u;
@@ -643,7 +647,11 @@ impl Book {
                 f.folded = l
                     .full(t, j)
                     .chunks_exact(eq.len())
-                    .map(|x| x.iter().zip(eq).fold(E::zero(), |s, (&a, &u)| s + el(i64::from(a)) * u))
+                    .map(|x| {
+                        x.iter()
+                            .zip(eq)
+                            .fold(E::zero(), |s, (&a, &u)| s + el(i64::from(a)) * u)
+                    })
                     .collect();
             }
             for w in &mut f.lin {
@@ -724,7 +732,12 @@ impl Book {
         if let Some(row) = row {
             row.scales.push(ScaleRead {
                 col: scaled,
-                time: std::array::from_fn(|k| time.iter().zip(&self.scale_time[k]).map(|(&x, &a)| x * a).collect()),
+                time: std::array::from_fn(|k| {
+                    time.iter()
+                        .zip(&self.scale_time[k])
+                        .map(|(&x, &a)| x * a)
+                        .collect()
+                }),
             });
         }
         check
@@ -769,7 +782,11 @@ pub(super) fn finish(
         }
     }
     if prover && q.d.grouped && std::env::var_os("AKITA_PHASES").is_some() {
-        let terms: usize = books.iter().flat_map(|b| &b.forms[Y..U]).map(|f| f.lin.len()).sum();
+        let terms: usize = books
+            .iter()
+            .flat_map(|b| &b.forms[Y..U])
+            .map(|f| f.lin.len())
+            .sum();
         eprintln!("qa terms {terms}");
         columns::footprint("qa_project", 0);
     }
@@ -832,7 +849,11 @@ pub(super) fn finish(
                 .par_iter_mut()
                 .zip(&q.layers)
                 .for_each(|(b, l)| b.time_rows(l, t, &weights));
-            eprintln!("qa channels {} reload {}", channel_ns, reload.elapsed().as_nanos());
+            eprintln!(
+                "qa channels {} reload {}",
+                channel_ns,
+                reload.elapsed().as_nanos()
+            );
         }
     }
     let col = sc::equality(&pt[..7]);
@@ -861,21 +882,28 @@ pub(super) fn finish(
             .par_iter_mut()
             .zip(&q.layers)
             .for_each(|(b, l)| b.ordered_values(l, t, &weights));
-        eprintln!("qa planes {} revisit {}", project_ns, revisit.elapsed().as_nanos());
+        eprintln!(
+            "qa planes {} revisit {}",
+            project_ns,
+            revisit.elapsed().as_nanos()
+        );
     }
     let high = if let Some(table) = slots {
-        Some(row.as_deref_mut().ok_or("missing QA terminal reads")?.high.terminal(
-            ch,
-            table,
-            BASE_QA..BASE_QA + BODY * U,
-            &col,
-            &time,
-        )?)
+        Some(
+            row.as_deref_mut()
+                .ok_or("missing QA terminal reads")?
+                .high
+                .terminal(ch, table, BASE_QA..BASE_QA + BODY * U, &col, &time)?,
+        )
     } else {
         None
     };
     let mut val = vec![E::zero(); width * BODY];
-    let mut coeff = if q.linear { vec![E::zero(); val.len()] } else { vec![] };
+    let mut coeff = if q.linear {
+        vec![E::zero(); val.len()]
+    } else {
+        vec![]
+    };
     let mut close = |v: &mut [E], a: &mut [E]| {
         books
             .iter()

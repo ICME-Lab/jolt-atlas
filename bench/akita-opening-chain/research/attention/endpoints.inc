@@ -153,3 +153,36 @@ fn fold_tree<T: Copy + Send + Sync>(v: &mut Vec<T>, line: impl Fn(T, T) -> T + S
         v.truncate(n)
     }
 }
+
+// I0201. Keep both endpoints until the next weighted update. Only
+// that update may consume a deterministic first coordinate.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Edge {
+    Line,
+    Direct,
+    Reduced,
+}
+
+impl Edge {
+    fn selected() -> Self {
+        if !matches!(std::env::var("AKITA_QA").as_deref(), Ok("scores" | "scoresall")) {
+            return Self::Line;
+        }
+        match std::env::var("AKITA_TREE_EDGE").as_deref() {
+            Ok("direct") => Self::Direct,
+            Ok("reduced") => Self::Reduced,
+            _ => Self::Line,
+        }
+    }
+
+    fn interior(self, weighted: bool, last: bool) -> Self {
+        if weighted && !last { self } else { Self::Line }
+    }
+
+    fn coordinate(self, ch: &mut impl ProofChannel, stage: u32, j: usize) -> Result<E> {
+        if self == Self::Line {
+            return Ok(ext_challenge(ch, site(stage, j))?);
+        }
+        Ok(E::zero())
+    }
+}

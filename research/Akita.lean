@@ -133,3 +133,4 @@ import Akita.ShortRebuild
 import Akita.DeviceLevel
 import Akita.DirectEdges
 import Akita.ShiftWork
+import Akita.DuplexWork

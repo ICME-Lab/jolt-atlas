@@ -1,0 +1,9 @@
+variant,implementation,device_us,wall_us
+two,original,26326.592,26425.01
+two,cyclic,21345.488,21442.003
+three,original,26613.792,26714.43
+three,cyclic,21625.216,21721.357
+separate,original,27005.28,27104.262
+separate,cyclic,22017.184,22114.154
+eager,original,27012.448,27109.121
+eager,cyclic,21996.528,22090.861

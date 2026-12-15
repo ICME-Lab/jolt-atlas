@@ -355,19 +355,30 @@ pub(super) fn select(
     y[..2].copy_from_slice(&last[..2]);
     y[8..8 + d].copy_from_slice(&last[2..]);
     let peak = el(q.d.exp[0]);
-    for h in 0..16 * BODY {
-        let l = h / 16;
-        let pick = books[l].address.as_ref().unwrap();
-        let r = heads[h] * head[h];
-        let a = time.iter().enumerate().fold([E::zero(); 4], |mut s, (i, &p)| {
-            let f = pick.factors(&tables[l], peak, h % 16, i);
+    if tables[0].shared.is_some() {
+        for (l, table) in tables.iter().enumerate() {
+            let pick = books[l].address.as_ref().unwrap();
+            let rows = table.shared.as_ref().ok_or("missing shared rows")?;
+            let v = rows.terminal(pick, peak, &time, &head[16 * l..], &heads[16 * l..]);
             for j in 0..4 {
-                s[j] += p * f[j];
+                y[2 + j] += v[j];
             }
-            s
-        });
-        for j in 0..4 {
-            y[2 + j] += r * a[j];
+        }
+    } else {
+        for h in 0..16 * BODY {
+            let l = h / 16;
+            let pick = books[l].address.as_ref().unwrap();
+            let r = heads[h] * head[h];
+            let a = time.iter().enumerate().fold([E::zero(); 4], |mut s, (i, &p)| {
+                let f = pick.factors(&tables[l], peak, h % 16, i);
+                for j in 0..4 {
+                    s[j] += p * f[j];
+                }
+                s
+            });
+            for j in 0..4 {
+                y[2 + j] += r * a[j];
+            }
         }
     }
     y[6] = x

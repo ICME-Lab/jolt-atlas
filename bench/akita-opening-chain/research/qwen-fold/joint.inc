@@ -18,8 +18,14 @@ impl Batch {
         let (all, late) = match mode.as_deref() {
             Ok("batched") => (false, false),
             Ok("single") => (true, false),
-            Ok("late" | "split" | "wide" | "cut" | "linear" | "paired" | "chunked") => (false, true),
-            Ok("lateall" | "joined" | "wideall" | "cutall" | "linearall") => (true, true),
+            Ok(
+                "late" | "split" | "wide" | "cut" | "window" | "compact" | "stage" | "scores" | "linear"
+                | "paired" | "chunked",
+            ) => (false, true),
+            Ok(
+                "lateall" | "joined" | "wideall" | "cutall" | "windowall" | "compactall" | "stageall"
+                | "scoresall" | "linearall",
+            ) => (true, true),
             _ => return Ok(None),
         };
         let bits = (columns::layout().positions.next_power_of_two() * K).ilog2() as usize;
@@ -27,6 +33,8 @@ impl Batch {
             (false, false) => "state".into(),
             (false, true) if mode.as_deref() == Ok("chunked") && bits == 20 => "chunked".into(),
             (false, true) if matches!(mode.as_deref(), Ok("paired" | "chunked")) => "paired".into(),
+            (false, true) if quarter_slots() => "window".into(),
+            (true, true) if quarter_slots() => format!("window-{}", std::env::var("AKITA_PANELS")?),
             (false, true) => "late".into(),
             (true, false) => std::env::var("AKITA_PANELS")?,
             (true, true) => format!("late-{}", std::env::var("AKITA_PANELS")?),
@@ -54,6 +62,15 @@ impl Batch {
             ("late-cover", 20) => "7406a7ff5c9357cfc19a9e248c3a0ca937d9316a28865b25c522f73aa58ec976",
             ("late-next", 20) => "0677f8f473aec75f1bd43e1fe4f5d92c07f3436935fe42a668c493bc4660c79e",
             ("late-prefix", 20) => "4092a1b609753fc9dabd0975edb6196f41fffe162bbdc90eb451c8dd048f73fd",
+            ("window", 16) => "a4a476a6926ef6771f122bcdc4a5d5a782eadfbdcf884a552c5136686a3b8277",
+            ("window", 18) => "d473e81df201d2a19449b6e9df64a60958867da7222c927cec2a84389138fd74",
+            ("window", 20) => "e4f791713836f191eb67321587bce7546779e5b2044412cc87df46a9bf4e3a53",
+            ("window-54", 16) => "235d0013a3660fecffa628a5d8770c1999bb59c58b0778ad610f1bf8ca33181c",
+            ("window-216", 18) => "287c6153b77e34a7c3a9cba8321e2011a404b62899a28155e72260826f943268",
+            ("window-1024", 20) => "0f8eafb6b698e47a089be4814a714519f13ea675cf59b9b87c93884d24c7f3b2",
+            ("window-cover", 20) => "066708ba8004927ab19ce2c16711f1a3829a432f8d83bf90a370728425e2dd67",
+            ("window-next", 20) => "627bf36e857c285af67e697905226efa6f375c94995b48bf4ca0ba37e84c64d9",
+            ("window-prefix", 20) => "0022c70becd8332a345b0878883cf7636ee9081e22bc448f501b24fb78e47659",
             _ => return Err("unsupported grouped catalog".into()),
         };
         let bytes = bounded(Path::new(&format!("state-{bits}.akita")), 1 << 18)?;
@@ -61,9 +78,15 @@ impl Batch {
             return Err("grouped catalog pin".into());
         }
         let judge = AkitaCommitmentScheme::<Coef>::from_schedule_artifact(&bytes, CHUNKS)?;
-        let p = judge.schedules().rows().next().ok_or("grouped schedule")?.profiles();
+        let p = judge
+            .schedules()
+            .rows()
+            .next()
+            .ok_or("grouped schedule")?
+            .profiles();
         if p.precommitteds.len() != 2 + 2 * usize::from(all) + usize::from(late)
-            || (all && (p.precommitteds[0] != model.precommitteds[0] || p.precommitteds[1] != model.final_group))
+            || (all
+                && (p.precommitteds[0] != model.precommitteds[0] || p.precommitteds[1] != model.final_group))
         {
             return Err("grouped commitment profiles".into());
         }

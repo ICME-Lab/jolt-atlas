@@ -172,6 +172,18 @@ fn lower_proof(
     shifts: &[E],
     words: Option<&[u16]>,
 ) -> Result<(Vec<E>, E, Vec<E>, [E; 2])> {
+    scalar_descent(ch, stage, n, cut, shifts, words, false)
+}
+
+fn scalar_descent(
+    ch: &mut impl ProofChannel,
+    stage: u32,
+    n: usize,
+    cut: &Restart,
+    shifts: &[E],
+    words: Option<&[u16]>,
+    stop: bool,
+) -> Result<(Vec<E>, E, Vec<E>, [E; 2])> {
     let d = cut.point.len();
     if d + 3 > n || d < 2 || words.is_some_and(|w| w.len() != 1 << n) {
         return Err("short product restart".into());
@@ -193,11 +205,11 @@ fn lower_proof(
     let (x, claim, last) = descend(
         ch,
         stage,
-        n,
+        if stop { n - 2 } else { n },
         shifts,
-        words,
+        if stop { None } else { words },
         true,
-        true,
+        !stop,
         words.is_some(),
         levels,
         cut.point.clone(),

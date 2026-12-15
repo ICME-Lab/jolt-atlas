@@ -1,0 +1,17 @@
+{
+  "device": "NVIDIA H100 80GB HBM3",
+  "driver": 13020,
+  "python": "3.12.3",
+  "sha256": "14052ff7ef9ed52f09bf9743208dd1edebc44e492ddf399ef1bd76852b8eb429",
+  "threads": 128,
+  "words_per_block": 8192,
+  "major": 9,
+  "minor": 0,
+  "sms": 132,
+  "warp": 32,
+  "max_threads_sm": 2048,
+  "registers_sm": 65536,
+  "l2_B": 52428800,
+  "levels_digest": "d36c14d9ad22992a7d8570c7befe375229b24137d22e3245b265d37b5f7e326a",
+  "prefix_digest": "a8402ac895cabc62bb5ebe0b9ddef54b7a21117348d3f61593bc09f12b11edbc"
+}

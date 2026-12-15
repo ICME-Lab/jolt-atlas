@@ -107,31 +107,29 @@ impl Context {
         } else {
             None
         };
+        let mut shared = if self.pooling() {
+            Some(
+                self.scalar_tails(ch, &blocks, roots, restarts.as_ref().ok_or("missing cut")?)?
+                    .into_iter(),
+            )
+        } else {
+            None
+        };
         for (i, (h, groups, calls)) in blocks.into_iter().enumerate() {
             let shifts = &roots[h..h + groups];
-            let size = calls.iter().map(|c| c.len).sum::<usize>();
-            let words = prover.then(|| {
-                let mut buf = vec![0; size];
-                let mut pos = 0;
-                for c in &calls {
-                    let dest = &mut buf[pos..][..c.len];
-                    let l = &self.layers[c.layer];
-                    if c.start == GAP {
-                        dest.copy_from_slice(&l.rem);
-                    } else {
-                        l.fill_range(&self.d, c.start, dest);
-                    }
-                    pos += c.len;
-                }
-                buf
-            });
-            let n = size.ilog2() as usize;
-            let (x, claim, result, _) = if let Some(r) = &restarts {
-                lower_proof(ch, stage, n, &r[i], shifts, words.as_deref())?
+            let (x, claim, result, _) = if let Some(tails) = &mut shared {
+                let (x, v, pair) = tails.next().ok_or("missing range result")?;
+                (x, v, vec![], pair)
             } else {
-                forest(ch, stage, n, shifts, words.as_deref(), true, false)?
+                let size = calls.iter().map(|c| c.len).sum::<usize>();
+                let words = prover.then(|| self.range_buffer(&calls));
+                let n = size.ilog2() as usize;
+                if let Some(r) = &restarts {
+                    lower_proof(ch, stage, n, &r[i], shifts, words.as_deref())?
+                } else {
+                    forest(ch, stage, n, shifts, words.as_deref(), true, false)?
+                }
             };
-            drop(words);
             for (i, val) in result.into_iter().enumerate() {
                 acc[h + i] *= val;
             }
@@ -140,7 +138,22 @@ impl Context {
             // the linear goal. Reuse the score sumcheck directly.
             let now = Instant::now();
             let mut gaps = vec![];
-            for c in calls.iter().filter(|c| c.start == GAP) {
+            let batch = block_scores();
+            let total = if batch {
+                reads::scores(
+                    ch,
+                    20000 + 2 * i as u32,
+                    t,
+                    &calls,
+                    &x,
+                    &self.layers,
+                    books,
+                    prover,
+                )?
+            } else {
+                E::zero()
+            };
+            for c in calls.iter().filter(|c| !batch && c.start == GAP) {
                 let j = c.layer;
                 let pt = &x[..c.len.ilog2() as usize];
                 gaps.push(Rect::new(t, pt).gap(
@@ -155,7 +168,7 @@ impl Context {
             }
             gap_ns += now.elapsed().as_nanos();
             let mix: E = ext_challenge(ch, site(stage + 30, 0))?;
-            books[calls[0].layer].goal += mix * (z - claim);
+            books[calls[0].layer].goal += mix * (z - claim - total);
             let mut pos = 0;
             let mut gaps = gaps.into_iter();
             for c in calls {
@@ -166,10 +179,19 @@ impl Context {
                     // R = G - 2^16 (Q + 2^15 + delta). Apply the public
                     // shift at the very same point as the signed read.
                     let shift = sparse_read(&self.layers[j], pt, true);
-                    books[j].goal -= a * (gaps.next().unwrap() - el(65536) * (el(H) + shift));
+                    let gap = if batch { E::zero() } else { gaps.next().unwrap() };
+                    books[j].goal -= a * (gap - el(65536) * (el(H) + shift));
                     books[j].quotient(t, pt, -a * el(65536));
                 } else {
-                    books[j].range(&self.d, &self.layers[j], c.start, pt, E::zero(), a, &mut tables[j]);
+                    books[j].range(
+                        &self.d,
+                        &self.layers[j],
+                        c.start,
+                        pt,
+                        E::zero(),
+                        a,
+                        &mut tables[j],
+                    );
                 }
                 pos += c.len;
             }
@@ -221,7 +243,9 @@ fn joined_blocks() {
         let mut seen = std::collections::BTreeSet::new();
         for (h, g, calls) in blocks {
             let size = calls.iter().map(|c| c.len).sum::<usize>();
-            assert!(size <= (65536 << usize::from(wide)) * t && size.is_power_of_two() && g.is_power_of_two());
+            assert!(
+                size <= (65536 << usize::from(wide)) * t && size.is_power_of_two() && g.is_power_of_two()
+            );
             let mut pos = 0;
             for c in calls {
                 let group = c.layer * b / BODY;

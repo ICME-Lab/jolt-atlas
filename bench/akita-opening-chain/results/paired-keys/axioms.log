@@ -1,0 +1,6 @@
+'Akita.PairedKeys.fiber' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedKeys.covers' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedKeys.count' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedKeys.line' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedKeys.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedKeys.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

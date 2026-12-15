@@ -241,3 +241,4 @@ import Akita.AxisScreen
 import Akita.CellConflicts
 import Akita.SplitGaps
 import Akita.PackedLows
+import Akita.SharedHistogram

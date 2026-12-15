@@ -1,0 +1,6 @@
+'Akita.SharedHistogram.localWeight' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SharedHistogram.localRead' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SharedHistogram.localTarget' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SharedHistogram.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SharedHistogram.adjustable' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SharedHistogram.prices' depends on axioms: [propext]

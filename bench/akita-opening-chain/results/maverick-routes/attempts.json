@@ -1,0 +1,38 @@
+[
+  {
+    "outcome": "disconnected",
+    "previous_usd": 1.68740972,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "volume_GB": 0,
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T06:39:59Z",
+    "guard_hourly": 5,
+    "actual_hourly": 4.39,
+    "absent": true,
+    "elapsed_s": 342.322,
+    "end": "2026-12-15T06:45:41Z",
+    "guarded_usd": 2.20452386,
+    "reconciled_usd": 2.20452361,
+    "upper_usd": 2.20452386
+  },
+  {
+    "outcome": "paused",
+    "previous_usd": 2.20452386,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "volume_GB": 0,
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T06:46:43Z",
+    "guard_hourly": 5,
+    "actual_hourly": 4.39,
+    "absent": true,
+    "elapsed_s": 47.132,
+    "end": "2026-12-15T06:47:30Z",
+    "guarded_usd": 2.31165164,
+    "reconciled_usd": 2.31165139,
+    "upper_usd": 2.31165164
+  }
+]

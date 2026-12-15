@@ -88,7 +88,7 @@ def trial(name, folder):
                  AKITA_HOLD=os.environ.get("AKITA_HOLD", "full"), AKITA_ATTN="metal")
     if variant in ("wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked"):
         prove["AKITA_PAIR_LEVEL"]=os.environ.get("AKITA_PAIR_LEVEL","resume")
-    for flag in ("AKITA_GAP_EXAMPLE","AKITA_SLACK_EXAMPLE","AKITA_STAGE_LEVEL","AKITA_COUNT_EXAMPLE","AKITA_TWIN_RESTORE"):
+    for flag in ("AKITA_GAP_EXAMPLE","AKITA_SLACK_EXAMPLE","AKITA_STAGE_LEVEL","AKITA_COUNT_EXAMPLE","AKITA_TWIN_RESTORE","AKITA_TREE_MEMORY"):
         if flag in os.environ:
             prove[flag]=os.environ[flag]
     if panel == "cover":

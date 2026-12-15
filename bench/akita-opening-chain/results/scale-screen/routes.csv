@@ -1,0 +1,13 @@
+case,layer,rows,min_count,max_count,experts
+roomy,1,64,11,24,4
+example,1,64,9,21,4
+union,1,128,20,42,4
+roomy,3,64,15,17,4
+example,3,64,12,19,4
+union,3,128,29,36,4
+roomy,5,64,10,20,4
+example,5,64,11,22,4
+union,5,128,27,37,4
+roomy,7,64,12,23,4
+example,7,64,12,19,4
+union,7,128,24,40,4

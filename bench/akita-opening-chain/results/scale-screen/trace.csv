@@ -1,0 +1,3 @@
+fixture,positions,clients,non_embedding,routed,embedding,packed13_B,product_values_per_client,product_values_per_batch
+roomy,64,2,28581888,12582912,262144,46445568,2098176,4196352
+maverick,1024,24,399676866560,386547056640,1034485760,649474908160,2469396480,59265515520

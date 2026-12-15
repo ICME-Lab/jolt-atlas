@@ -1,0 +1,6 @@
+'Akita.PackedLows.packing' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PackedLows.arbitrary' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PackedLows.separated' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PackedLows.binary' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PackedLows.independent' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PackedLows.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

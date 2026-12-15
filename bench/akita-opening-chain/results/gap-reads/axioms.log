@@ -1,0 +1,5 @@
+'Akita.GapReads.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GapReads.shifted' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GapReads.projected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GapReads.counts' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GapReads.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

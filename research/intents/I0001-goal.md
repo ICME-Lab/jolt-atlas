@@ -49,3 +49,7 @@ The remaining comparison requires a matched model, arithmetic, security assumpti
 The [shared MoE proof](I0223-roomy-pair.md) supports [independent local verification](../observations/O0077-roomy-pair.md) for each request. In [O0078](../observations/O0078-roomy-h100.md) one configuration completed the same sixteen small requests in 11.62 s against FlashProve's 12.14 s. Its GPU peak was lower and its host peak was 41% higher. The measurement does not address the cost of opening the full registered Maverick weights or establish equivalent security.
 
 [The revised comparison of research directions](I0225-priorities.md) groups the original proposals by the missing evidence each can supply. It separates the trained long reply, the small paired MoE and the full-scale Ω-only control.
+
+## Scaling the matched workload
+
+[O0082](../observations/O0082-maverick-routes.md) reproduces the first 24 Maverick predictions at all 1,024 input positions per request. The batch touched 2,871 of 3,072 layer-expert pairs. In this batch, separately skipping every unused expert could save 6.75% of routed source bytes. [O0081](../observations/O0081-bank-points.md) and [I0230](I0230-single-root.md) instead test a shared point over all non-embedding weights. A complete control polynomial matches Akita's packed partial and response kernels. [I0231](I0231-model-rescan.md) quantifies the first response retry risk for a fixed source with uniform signs. Full model authentication, verification of the local trace and a matched end-to-end measurement remain open.

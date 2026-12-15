@@ -7,6 +7,14 @@ base=out.parent
 source=out/"h100"
 r=json.loads((source/"checked.json").read_text())
 a=np.load(source/"routes.npy",allow_pickle=False)
+checks=dict(line.split()[::-1] for line in (out/"inputs.sha256").read_text().splitlines())
+for key,name in [("inputs","requests.bin"),("policy","policy.txt"),("KL","KL.bin")]:
+    assert r[key]==checks[name]
+assert checks["source.json"]==hashlib.sha256((out/"source.json").read_bytes()).hexdigest()
+assert checks["targets.csv"]==hashlib.sha256((base/"omega/unseen/targets.csv").read_bytes()).hexdigest()
+assert len(r["shards"])==5 and hashlib.sha256("".join(
+    f"{h}  Llama-4-Maverick-17B-128E-Instruct-UD-Q4_K_XL-{i:05d}-of-00005.gguf\n"
+    for i,h in enumerate(r["shards"],1)).encode()).hexdigest()==checks["weights.sha256"]
 assert r["routes"]==hashlib.sha256((source/"routes.npy").read_bytes()).hexdigest()
 assert r["checks"]=="passed" and r["tensors"]==434
 assert r["wsums"]=="689cd1d0e84e6c6059cd1c4056c8532a436d88f7fa3803d835d2964be33eb519"

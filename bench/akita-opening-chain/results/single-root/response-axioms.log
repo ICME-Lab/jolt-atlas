@@ -1,0 +1,6 @@
+'Akita.ModelResponse.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModelResponse.limb' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModelResponse.merge' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModelResponse.rejected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModelResponse.energy' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModelResponse.rescan' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -52,5 +52,23 @@
     "reconciled_usd": 3.39353333,
     "upper_usd": 3.39353384,
     "outcome": "stopped after layer 17 when the remaining work outpaced the deletion limit"
+  },
+  {
+    "outcome": "passed all audits",
+    "previous_usd": 3.39353384,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "volume_GB": 0,
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T08:22:37Z",
+    "guard_hourly": 5,
+    "actual_hourly": 4.39,
+    "absent": true,
+    "elapsed_s": 967.055,
+    "end": "2026-12-15T08:38:44Z",
+    "guarded_usd": 4.77833222,
+    "reconciled_usd": 4.77833194,
+    "upper_usd": 4.77833222
   }
 ]

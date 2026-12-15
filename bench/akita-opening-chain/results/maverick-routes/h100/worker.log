@@ -1,0 +1,52 @@
+0.36 machine {'memory.max': '250999996416', 'cpu.max': '2210000 100000', 'torch': '2.15.0+cu132', 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.2'}
+28.62 header and vocabulary
+30.73 layer 0 unions 0 phases 1.42 0.0 0.36 0.31 gpu and host GB 18.3 21.72 8.5
+172.36 layer 1 unions 114 phases 140.7 0.12 0.23 0.58 gpu and host GB 50.27 61.52 32.1
+177.83 layer 2 unions 0 phases 4.91 0.0 0.24 0.32 gpu and host GB 50.27 61.52 32.1
+198.89 layer 3 unions 119 phases 20.16 0.12 0.23 0.56 gpu and host GB 50.27 61.52 32.1
+204.37 layer 4 unions 0 phases 4.92 0.0 0.24 0.32 gpu and host GB 50.27 61.52 32.1
+226.95 layer 5 unions 127 phases 21.08 0.12 0.81 0.58 gpu and host GB 50.27 61.52 41.54
+231.87 layer 6 unions 0 phases 4.36 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+253.42 layer 7 unions 128 phases 20.62 0.12 0.23 0.58 gpu and host GB 50.27 61.52 41.54
+259.16 layer 8 unions 0 phases 5.18 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+281.44 layer 9 unions 128 phases 21.35 0.12 0.23 0.58 gpu and host GB 50.27 61.52 41.54
+287.03 layer 10 unions 0 phases 5.03 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+309.41 layer 11 unions 128 phases 21.42 0.12 0.25 0.58 gpu and host GB 50.27 61.52 41.54
+314.83 layer 12 unions 0 phases 4.86 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+335.82 layer 13 unions 126 phases 20.07 0.12 0.23 0.57 gpu and host GB 50.27 61.52 41.54
+341.34 layer 14 unions 0 phases 4.96 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+362.72 layer 15 unions 128 phases 20.44 0.12 0.23 0.58 gpu and host GB 50.27 61.52 41.54
+368.56 layer 16 unions 0 phases 5.28 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+406.89 layer 17 unions 126 phases 37.4 0.12 0.23 0.58 gpu and host GB 50.27 61.52 41.54
+411.98 layer 18 unions 0 phases 4.53 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+433.42 layer 19 unions 125 phases 20.51 0.12 0.24 0.57 gpu and host GB 50.27 61.52 41.54
+438.67 layer 20 unions 0 phases 4.7 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+459.82 layer 21 unions 125 phases 20.23 0.12 0.23 0.57 gpu and host GB 50.27 61.52 41.54
+465.38 layer 22 unions 0 phases 5.0 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+504.53 layer 23 unions 119 phases 38.23 0.12 0.23 0.56 gpu and host GB 50.27 61.52 41.54
+510.03 layer 24 unions 0 phases 4.94 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+540.87 layer 25 unions 121 phases 29.94 0.12 0.23 0.56 gpu and host GB 50.27 61.52 41.54
+546.91 layer 26 unions 0 phases 5.48 0.0 0.25 0.32 gpu and host GB 50.27 61.52 41.54
+584.86 layer 27 unions 128 phases 37.02 0.12 0.23 0.57 gpu and host GB 50.27 61.52 41.54
+590.26 layer 28 unions 0 phases 4.83 0.0 0.25 0.32 gpu and host GB 50.27 61.52 41.54
+622.67 layer 29 unions 126 phases 31.47 0.12 0.23 0.58 gpu and host GB 50.27 61.52 41.54
+628.02 layer 30 unions 0 phases 4.79 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+649.34 layer 31 unions 124 phases 20.39 0.12 0.23 0.57 gpu and host GB 50.27 61.52 41.54
+654.76 layer 32 unions 0 phases 4.86 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+676.78 layer 33 unions 125 phases 21.03 0.12 0.27 0.6 gpu and host GB 50.27 61.52 41.54
+682.2 layer 34 unions 0 phases 4.86 0.0 0.25 0.32 gpu and host GB 50.27 61.52 41.54
+714.62 layer 35 unions 125 phases 31.49 0.12 0.23 0.57 gpu and host GB 50.27 61.52 41.54
+720.29 layer 36 unions 0 phases 5.12 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+794.67 layer 37 unions 127 phases 73.45 0.12 0.23 0.58 gpu and host GB 50.27 61.52 41.54
+800.0 layer 38 unions 0 phases 4.78 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+821.38 layer 39 unions 125 phases 20.44 0.12 0.23 0.58 gpu and host GB 50.27 61.52 41.54
+826.71 layer 40 unions 0 phases 4.77 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+848.73 layer 41 unions 127 phases 21.08 0.12 0.23 0.58 gpu and host GB 50.27 61.52 41.54
+854.26 layer 42 unions 0 phases 4.98 0.0 0.24 0.32 gpu and host GB 50.27 61.52 41.54
+875.71 layer 43 unions 114 phases 20.55 0.12 0.23 0.55 gpu and host GB 51.2 61.52 41.54
+881.08 layer 44 unions 0 phases 4.81 0.0 0.24 0.32 gpu and host GB 51.2 61.52 41.54
+902.16 layer 45 unions 14 phases 20.37 0.12 0.23 0.35 gpu and host GB 52.07 61.52 41.54
+907.76 layer 46 unions 0 phases 5.03 0.0 0.25 0.32 gpu and host GB 52.07 61.52 41.54
+929.57 layer 47 unions 122 phases 20.9 0.12 0.23 0.56 gpu and host GB 52.07 61.52 41.54
+933.94 all hashes, checks, routes and 24 outputs passed
+FINAL=0

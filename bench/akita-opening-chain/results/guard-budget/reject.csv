@@ -1,0 +1,103 @@
+policy,case,change,file,failure
+116,p1001,final token,request,"Error: ""gate projection endpoint"""
+116,p1001,trailing opening byte,state-opening,Error: InvalidProof
+116,p1001,changed opening,state-opening,Error: InvalidProof
+116,p1001,different edge convention,,"Error: ""price table requires reduced full vocabulary"""
+116,p1001,different price,,Error: InvalidProof
+116,p1001,0.4 336 long,reduction,Error: InvalidProof
+116,p1001,0.4 336 width,reduction,Error: InvalidProof
+116,p1001,0.4 336 omit,reduction,Error: InvalidProof
+116,p1001,0.4 336 flip,reduction,Error: InvalidProof
+116,p1001,lookup 75923 long,qa-products,"Error: ""invalid shift work"""
+116,p1001,lookup 75923 width,qa-products,"Error: ""invalid shift work"""
+116,p1001,lookup 75923 omit,qa-products,"Error: ""invalid shift work"""
+116,p1001,lookup 75923 flip,qa-products,"Error: ""invalid shift work"""
+116,p1001,early 0 long,qa-products,"Error: ""invalid shift work"""
+116,p1001,early 0 width,qa-products,"Error: ""invalid shift work"""
+116,p1001,early 0 omit,qa-products,"Error: ""invalid shift work"""
+116,p1001,early 0 flip,qa-products,"Error: ""invalid shift work"""
+120,p1001,final token,request,Error: InvalidProof
+120,p1001,trailing opening byte,state-opening,Error: InvalidProof
+120,p1001,changed opening,state-opening,Error: InvalidProof
+120,p1001,different edge convention,,"Error: ""price table requires reduced full vocabulary"""
+120,p1001,last byte registered,registered,"Error: ""wrong model registration"""
+120,p1001,last byte bits,bits,Error: InvalidProof
+120,p1001,last byte state,state,Error: InvalidProof
+120,p1001,last byte qa,qa,Error: InvalidProof
+120,p1001,last byte products,products,Error: InvalidProof
+120,p1001,last byte qa-products,qa-products,"Error: ""linear plane sumcheck"""
+120,p1001,last byte reduction,reduction,"Error: ""terminal identity"""
+120,p1001,different price,,Error: InvalidProof
+120,p1001,0.4 337 long,reduction,Error: InvalidProof
+120,p1001,0.4 337 width,reduction,Error: InvalidProof
+120,p1001,0.4 337 omit,reduction,Error: InvalidProof
+120,p1001,0.4 337 flip,reduction,Error: InvalidProof
+120,p1001,lookup 75923 long,qa-products,"Error: ""invalid shift work"""
+120,p1001,lookup 75923 width,qa-products,"Error: ""invalid shift work"""
+120,p1001,lookup 75923 omit,qa-products,"Error: ""invalid shift work"""
+120,p1001,lookup 75923 flip,qa-products,"Error: ""invalid shift work"""
+120,p1001,12101.0 33409 long,products,Error: InvalidProof
+120,p1001,12101.0 33409 width,products,Error: InvalidProof
+120,p1001,12101.0 33409 omit,products,Error: InvalidProof
+120,p1001,12101.0 33409 flip,products,Error: InvalidProof
+120,p1001,early 0 long,qa-products,"Error: ""invalid shift work"""
+120,p1001,early 0 width,qa-products,"Error: ""invalid shift work"""
+120,p1001,early 0 omit,qa-products,"Error: ""invalid shift work"""
+120,p1001,early 0 flip,qa-products,"Error: ""invalid shift work"""
+124,p1001,final token,request,Error: InvalidProof
+124,p1001,trailing opening byte,state-opening,Error: InvalidProof
+124,p1001,changed opening,state-opening,Error: InvalidProof
+124,p1001,different edge convention,,"Error: ""price table requires reduced full vocabulary"""
+124,p1001,different price,,Error: InvalidProof
+124,p1001,1.23 9250 long,reduction,Error: InvalidProof
+124,p1001,1.23 9250 width,reduction,Error: InvalidProof
+124,p1001,1.23 9250 omit,reduction,Error: InvalidProof
+124,p1001,1.23 9250 flip,reduction,Error: InvalidProof
+124,p1001,9002.1 138802 long,qa-products,Error: InvalidProof
+124,p1001,9002.1 138802 width,qa-products,Error: InvalidProof
+124,p1001,9002.1 138802 omit,qa-products,Error: InvalidProof
+124,p1001,9002.1 138802 flip,qa-products,"Error: ""linear plane sumcheck"""
+124,p1001,12102.19 34150 long,products,Error: InvalidProof
+124,p1001,12102.19 34150 width,products,Error: InvalidProof
+124,p1001,12102.19 34150 omit,products,Error: InvalidProof
+124,p1001,12102.19 34150 flip,products,Error: InvalidProof
+124,p1001,early 0 long,qa-products,"Error: ""invalid shift work"""
+124,p1001,early 0 width,qa-products,"Error: ""invalid shift work"""
+124,p1001,early 0 omit,qa-products,"Error: ""invalid shift work"""
+124,p1001,early 0 flip,qa-products,"Error: ""invalid shift work"""
+124,p1001,lookup 75925 long,qa-products,"Error: ""invalid shift work"""
+124,p1001,lookup 75925 width,qa-products,"Error: ""invalid shift work"""
+124,p1001,lookup 75925 omit,qa-products,"Error: ""invalid shift work"""
+124,p1001,lookup 75925 flip,qa-products,"Error: ""invalid shift work"""
+128,p1001,final token,request,Error: InvalidProof
+128,p1001,trailing opening byte,state-opening,Error: InvalidProof
+128,p1001,changed opening,state-opening,Error: InvalidProof
+128,p1001,different edge convention,,"Error: ""price table requires reduced full vocabulary"""
+128,p1001,last byte registered,registered,"Error: ""wrong model registration"""
+128,p1001,last byte bits,bits,Error: InvalidProof
+128,p1001,last byte state,state,Error: InvalidProof
+128,p1001,last byte qa,qa,Error: InvalidProof
+128,p1001,last byte products,products,Error: InvalidProof
+128,p1001,last byte qa-products,qa-products,"Error: ""linear plane sumcheck"""
+128,p1001,last byte reduction,reduction,"Error: ""terminal identity"""
+128,p1001,different price,,Error: InvalidProof
+128,p1001,1.23 9262 long,reduction,Error: InvalidProof
+128,p1001,1.23 9262 width,reduction,Error: InvalidProof
+128,p1001,1.23 9262 omit,reduction,Error: InvalidProof
+128,p1001,1.23 9262 flip,reduction,Error: InvalidProof
+128,p1001,9002.1 142215 long,qa-products,Error: InvalidProof
+128,p1001,9002.1 142215 width,qa-products,Error: InvalidProof
+128,p1001,9002.1 142215 omit,qa-products,Error: InvalidProof
+128,p1001,9002.1 142215 flip,qa-products,Error: InvalidProof
+128,p1001,12102.19 35024 long,products,Error: InvalidProof
+128,p1001,12102.19 35024 width,products,Error: InvalidProof
+128,p1001,12102.19 35024 omit,products,Error: InvalidProof
+128,p1001,12102.19 35024 flip,products,Error: InvalidProof
+128,p1001,early 0 long,qa-products,"Error: ""invalid shift work"""
+128,p1001,early 0 width,qa-products,"Error: ""invalid shift work"""
+128,p1001,early 0 omit,qa-products,"Error: ""invalid shift work"""
+128,p1001,early 0 flip,qa-products,"Error: ""invalid shift work"""
+128,p1001,lookup 78227 long,qa-products,"Error: ""invalid shift work"""
+128,p1001,lookup 78227 width,qa-products,"Error: ""invalid shift work"""
+128,p1001,lookup 78227 omit,qa-products,"Error: ""invalid shift work"""
+128,p1001,lookup 78227 flip,qa-products,"Error: ""invalid shift work"""

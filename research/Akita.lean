@@ -137,3 +137,6 @@ import Akita.DuplexWork
 import Akita.FoldedCover
 import Akita.BinCheckpoint
 import Akita.CutPath
+import Akita.GuardBudget
+import Akita.WindowRoots
+import Akita.LocalSlopes

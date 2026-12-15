@@ -177,6 +177,9 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [ ] [Fold the representative evidence](../research/intents/I0204-folded-cover.md) Check all greedy choices without transmitting the input or final matrices. Link Gram and exception terms at the existing Akita opening and test capacities, invalid claims and costs against both controls.
 - [ ] [Separate the histogram checkpoints](../research/intents/I0205-bin-checkpoint.md) should price visibility before the late statement, the two guarded comparisons and all unpriced obligations independently.
 - [ ] [Price one erroneous restart](../research/intents/I0206-cut-path.md) should account for adaptive later branches and the shared accumulator before comparing full height cut costs.
+- [ ] [Allocate application work](../research/intents/I0207-guard-budget.md) should use the actual six-group Akita plan and distinguish conditional field costs, adaptive queries and aggregate execution costs.
+- [ ] [Expose product windows](../research/intents/I0208-window-roots.md) should use the checked mass and existing high coordinates to lower the price without new scalar range passes.
+- [ ] [Localize only count slopes](../research/intents/I0209-local-slopes.md) should keep one weighted table read while bounding the bad set by one group of lookup keys.
 
 ### Testing Strategy
 

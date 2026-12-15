@@ -1,0 +1,16 @@
+policy,case,proof_B,result,group_rejections
+direct,p1001,303650,accepted,18
+reduced,p54,308348,accepted,18
+reduced,p216,362257,accepted,18
+reduced,p1001,299677,accepted,18
+suffix,p1001,288480,accepted,18
+combo,p1001,285233,accepted,18
+joint116,p1001,303491,accepted,18
+joint120,p54,316190,accepted,18
+joint120,p216,371708,accepted,18
+joint120,p1001,303485,accepted,18
+joint124,p1001,303405,accepted,18
+split120,p1001,303359,accepted,18
+all120,p1001,299515,accepted,18
+folded120,pmax,307967,accepted,18
+folded,pmax,311560,accepted,18

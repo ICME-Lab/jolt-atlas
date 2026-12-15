@@ -233,3 +233,4 @@ import Akita.MarkerResidues
 import Akita.GatedLabels
 import Akita.DirectGaps
 import Akita.GapReads
+import Akita.AxisBounds

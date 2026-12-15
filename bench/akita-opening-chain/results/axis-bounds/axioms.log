@@ -1,0 +1,7 @@
+'Akita.AxisBounds.slack' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisBounds.rectangle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisBounds.merge' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisBounds.obstruction' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisBounds.ordered' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisBounds.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisBounds.rotate' depends on axioms: [propext, Quot.sound]

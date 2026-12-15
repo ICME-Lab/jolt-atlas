@@ -243,3 +243,4 @@ import Akita.SplitGaps
 import Akita.PackedLows
 import Akita.SharedHistogram
 import Akita.UnionTerminal
+import Akita.BandPrice

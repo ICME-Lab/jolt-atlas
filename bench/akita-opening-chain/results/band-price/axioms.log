@@ -1,0 +1,7 @@
+'Akita.BandPrice.capacity' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandPrice.bound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandPrice.attain' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandPrice.step' depends on axioms: [propext, Quot.sound]
+'Akita.BandPrice.smaller' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandPrice.optimum' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandPrice.examples' depends on axioms: [propext]

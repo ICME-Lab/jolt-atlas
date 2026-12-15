@@ -1,0 +1,47 @@
+slot,change,reason
+0,peer digest,"Error: ""local terminal 0"""
+0,joint commitment,"Error: ""local terminal 0"""
+0,left message,"Error: ""local terminal 0"""
+0,right message,"Error: ""local terminal 0"""
+0,weight,"Error: ""local terminal 0"""
+0,left digit,"Error: ""local terminal 0"""
+0,right digit,Error: InvalidProof
+0,opening,Error: InvalidProof
+0,wrong slot,slot
+0,relabeled branch,"Error: ""local terminal 1"""
+0,other view,"Error: ""local terminal 1"""
+0,framing 0,slot
+0,framing 1,truncated record
+0,framing 2,trailing proof
+0,framing 3,truncated record
+0,framing 4,truncated record
+0,framing 5,PCS frame length
+0,input,"Error: ""local terminal 0"""
+0,interior output,"Error: ""local terminal 0"""
+0,final output,"Error: ""local terminal 0"""
+0,raw product,"Error: ""local terminal 0"""
+0,winner value,"Error: ""local terminal 0"""
+0,trailing bridge,trailing bridges
+1,peer digest,"Error: ""local terminal 1"""
+1,joint commitment,"Error: ""local terminal 1"""
+1,left message,"Error: ""local terminal 1"""
+1,right message,"Error: ""local terminal 1"""
+1,weight,"Error: ""local terminal 1"""
+1,left digit,Error: InvalidProof
+1,right digit,"Error: ""local terminal 1"""
+1,opening,Error: InvalidProof
+1,wrong slot,slot
+1,relabeled branch,"Error: ""local terminal 0"""
+1,other view,"Error: ""local terminal 0"""
+1,framing 0,slot
+1,framing 1,truncated record
+1,framing 2,trailing proof
+1,framing 3,truncated record
+1,framing 4,truncated record
+1,framing 5,PCS frame length
+1,input,"Error: ""local terminal 1"""
+1,interior output,"Error: ""local terminal 1"""
+1,final output,"Error: ""local terminal 1"""
+1,raw product,"Error: ""local terminal 1"""
+1,winner value,"Error: ""local terminal 1"""
+1,trailing bridge,trailing bridges

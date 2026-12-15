@@ -1,0 +1,12 @@
+'Akita.TreeLedger.scalarStep' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TreeLedger.fractionStep' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TreeLedger.scalarStart' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TreeLedger.fractionStart' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TreeLedger.lastScalar' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TreeLedger.lastFraction' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TreeLedger.level' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TreeLedger.span' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TreeLedger.leaf' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TreeLedger.cost' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TreeLedger.measuredDepths' does not depend on any axioms
+'Akita.TreeLedger.reserve' depends on axioms: [propext]

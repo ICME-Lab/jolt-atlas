@@ -1,0 +1,4 @@
+'Akita.UnionTerminal.row' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.UnionTerminal.values' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.UnionTerminal.back' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.UnionTerminal.unionRead' depends on axioms: [propext, Classical.choice, Quot.sound]

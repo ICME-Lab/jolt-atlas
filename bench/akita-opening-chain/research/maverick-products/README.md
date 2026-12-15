@@ -62,3 +62,5 @@ python3 -B ../trace-inputs/defer.py "$pub"
 ```
 
 The audit constructs the packet from the entire run for testing. The last verifier call needs only the isolated files, fixed model material and public context. The audit copies expected.bin from the prover to exercise the interface. An independent trace proof would need to authenticate its contents.
+
+[O0090](../../../../research/observations/O0090-restart.md) reports the second worker. Use the same commands with restart in place of h100 for its saved files. Compare the two returned directories with `python3 -B compare.py ../../results/maverick-products`. The two runs have the same independent registration pin.

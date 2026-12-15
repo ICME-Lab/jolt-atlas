@@ -1,0 +1,22 @@
+worker differences ['h100.py', 'restore.py', 'reuse.json']
+identical registration, receipt, trusted boundaries, round messages and model values
+identical source, predictions and route digest
+proof.bin identical True
+response shifts identical True
+h100
+volume read_s=43.686515 hash_s=43.893126 GB_s=5.313646
+source-audit prepared_s=479.799364
+registration complete_s=29.917779
+trace total_s=56.636397
+opening elapsed_s=27.607572
+completed online_s=84.331015 worker_s=619.846741
+paired transfers 9 faster out of 12 median direct/staged 1.9775
+restart
+volume read_s=44.780939 hash_s=45.088129 GB_s=5.183783
+source-audit prepared_s=48.280142
+registration complete_s=7.790872
+trace total_s=65.807240
+opening elapsed_s=31.674493
+completed online_s=97.637700 worker_s=177.706506
+paired transfers 12 faster out of 12 median direct/staged 1.7326
+preparation plus registration 509.717142 56.071014 ratio 9.0906

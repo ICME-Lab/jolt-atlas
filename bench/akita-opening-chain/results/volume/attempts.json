@@ -121,5 +121,30 @@
     "retained": true,
     "storage_usd": 0.032,
     "upper_usd": 10.00098893
+  },
+  {
+    "outcome": "Verified the five original shards, restored calibrated layout and registration, and reproduced the same independent product proof on a replacement Pod.",
+    "previous_usd": 9.96898893,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "proof",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T10:45:34Z",
+    "guard_hourly": 5,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": true,
+    "elapsed_s": 228.358,
+    "end": "2026-12-15T10:49:22Z",
+    "guarded_usd": 10.32781889,
+    "reconciled_usd": 10.32781944,
+    "compute_usd": 10.32781944,
+    "retained": true,
+    "storage_usd": 0.032,
+    "upper_usd": 10.35981944
   }
 ]

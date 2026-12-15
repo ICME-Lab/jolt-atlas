@@ -1,0 +1,19 @@
+p1024 choice {'pairs': 235110400, 'zeros': 208273568, 'skip': 657102, 'bin1': 623293, 'bin16': 289442, 'rows': 10454, 'keys': 9738, 'net8': 535950, 'net16': 1193052}
+p1024 best8 {'pairs': 235110400, 'zeros': 208273568, 'skip': 647364, 'bin1': 614699, 'bin16': 286485, 'rows': 9706, 'keys': 7468, 'net8': 544320, 'net16': 1191684}
+p216 choice {'pairs': 10499328, 'zeros': 7950060, 'skip': 2665, 'bin1': 2504, 'bin16': 986, 'rows': 376, 'keys': 399, 'net8': -1985, 'net16': 680}
+p216 best8 {'pairs': 10499328, 'zeros': 7950060, 'skip': 862, 'bin1': 825, 'bin16': 278, 'rows': 51, 'keys': 89, 'net8': 22, 'net16': 884}
+p54 choice {'pairs': 665280, 'zeros': 409858, 'skip': 0, 'bin1': 0, 'bin16': 0, 'rows': 0, 'keys': 0, 'net8': 0, 'net16': 0}
+p54 best8 {'pairs': 665280, 'zeros': 409858, 'skip': 0, 'bin1': 0, 'bin16': 0, 'rows': 0, 'keys': 0, 'net8': 0, 'net16': 0}
+pmax choice {'pairs': 235110400, 'zeros': 209674110, 'skip': 72730, 'bin1': 67833, 'bin16': 25144, 'rows': 3473, 'keys': 3313, 'net8': 32014, 'net16': 104744}
+pmax best8 {'pairs': 235110400, 'zeros': 209674110, 'skip': 64444, 'bin1': 60239, 'bin16': 22974, 'rows': 2405, 'keys': 1821, 'net8': 39088, 'net16': 103532}
+wiki00 choice {'pairs': 235110400, 'zeros': 211888825, 'skip': 5045, 'bin1': 4647, 'bin16': 1407, 'rows': 598, 'keys': 593, 'net8': -2101, 'net16': 2944}
+wiki00 best8 {'pairs': 235110400, 'zeros': 211888825, 'skip': 3818, 'bin1': 3484, 'bin16': 1049, 'rows': 360, 'keys': 242, 'net8': 206, 'net16': 4024}
+wiki01 choice {'pairs': 235110400, 'zeros': 212892011, 'skip': 3898, 'bin1': 3613, 'bin16': 1621, 'rows': 416, 'keys': 1019, 'net8': -4712, 'net16': -814}
+wiki01 best8 {'pairs': 235110400, 'zeros': 212892011, 'skip': 0, 'bin1': 0, 'bin16': 0, 'rows': 0, 'keys': 0, 'net8': 0, 'net16': 0}
+wiki07 choice {'pairs': 235110400, 'zeros': 211522044, 'skip': 7329, 'bin1': 6745, 'bin16': 2733, 'rows': 1171, 'keys': 971, 'net8': -5523, 'net16': 1806}
+wiki07 best8 {'pairs': 235110400, 'zeros': 211522044, 'skip': 0, 'bin1': 0, 'bin16': 0, 'rows': 0, 'keys': 0, 'net8': 0, 'net16': 0}
+wiki16 choice {'pairs': 235110400, 'zeros': 212004329, 'skip': 4664, 'bin1': 4195, 'bin16': 986, 'rows': 573, 'keys': 892, 'net8': -4126, 'net16': 538}
+wiki16 best8 {'pairs': 235110400, 'zeros': 212004329, 'skip': 1638, 'bin1': 1474, 'bin16': 189, 'rows': 198, 'keys': 64, 'net8': 66, 'net16': 1704}
+wiki23 choice {'pairs': 235110400, 'zeros': 206225892, 'skip': 1545, 'bin1': 1422, 'bin16': 710, 'rows': 196, 'keys': 771, 'net8': -4257, 'net16': -2712}
+wiki23 best8 {'pairs': 235110400, 'zeros': 206225892, 'skip': 0, 'bin1': 0, 'bin16': 0, 'rows': 0, 'keys': 0, 'net8': 0, 'net16': 0}
+ok 16128 63

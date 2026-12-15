@@ -1,5 +1,6 @@
 """I0228. Replay 24 full integer prompts layer by layer. The projection is a separate diagnostic."""
 import concurrent.futures as cf
+import mmap,subprocess
 import csv, hashlib, json, math, os, resource, struct, sys, time
 from collections import defaultdict
 from pathlib import Path
@@ -8,7 +9,7 @@ import torch
 from integer_model import IntegerModel, Parameters
 from integer_model import block_weights as bw
 from integer_model.model import _RangeChecks, _record_nothing, first_argmax
-from parts import LENGTH, get
+from parts import LENGTH
 
 start=time.monotonic()
 out=Path("results")
@@ -39,7 +40,6 @@ class Blocks:
         self.loaded={}
         self.digests=[]
         self.work=[]
-        self.readers=cf.ThreadPoolExecutor(20)
         self.stream=cf.ThreadPoolExecutor(1)
         self.sums=cf.ThreadPoolExecutor(5)
 
@@ -64,10 +64,16 @@ class Blocks:
             return
         jobs={}
         for i,(a,b) in self.parts[l].items():
-            arr=np.empty(b-a,dtype="u1")
-            step=192<<20
-            tasks=[self.readers.submit(get,i,j,memoryview(arr)[j-a:j-a+step]) for j in range(a,b,step)]
-            jobs[i]=(a,arr,tasks)
+            # A short-lived receiver fills shared pages directly. No extra GPU or local disk copy.
+            fd=os.memfd_create("gguf")
+            try:
+                os.ftruncate(fd,b-a)
+                mm=mmap.mmap(fd,b-a)
+                task=subprocess.Popen([sys.executable,"-B","parts.py","fill",str(fd),str(i),str(a),str(b)],
+                                      pass_fds=(fd,))
+            finally:
+                os.close(fd)
+            jobs[i]=(a,np.frombuffer(mm,dtype="u1"),task)
         self.pending[l]=jobs
 
     def array(self,key):
@@ -123,9 +129,8 @@ class Blocks:
     def load(self,layer):
         self.bank.clear()
         jobs=self.pending.pop(layer)
-        for i,(a,arr,tasks) in sorted(jobs.items()):
-            for f in tasks:
-                f.result()
+        for i,(a,arr,task) in sorted(jobs.items()):
+            assert task.wait()==0,(layer,i)
             self.loaded[i]=(a,arr)
             self.raw_hash.append(self.stream.submit(self.hashes[i].update,arr))
         self.submit(layer+7)
@@ -139,7 +144,6 @@ class Blocks:
         return self.bank[name][0 if expert is None else expert]
 
     def check(self):
-        self.readers.shutdown()
         self.stream.shutdown()
         self.sums.shutdown()
         for f in self.raw_hash:
@@ -172,6 +176,39 @@ def project(w,height,a):
     assert torch.equal(values[:,:,col],direct)
     return (ne,x,y,ne*x*y,left.elapsed_time(right),hashlib.sha256(direct.cpu().numpy()).hexdigest())
 
+def attention(model,layer,x,seq):
+    # The query and both cache writes cover the complete prefix in each replay.
+    assert seq.length==0
+    n=x.shape[1]
+    def call(v):
+        checks=_RangeChecks(n,v.device)
+        y=model._attention(layer,v,seq,checks,_record_nothing)
+        return y,checks
+    if not x.is_cuda:
+        for v in x:
+            y,checks=call(v)
+            assert checks.first_failure() is None
+            v.copy_(y)
+        return
+    stream=torch.cuda.Stream()
+    stream.wait_stream(torch.cuda.current_stream())
+    with torch.cuda.stream(stream):
+        buf=x[0].clone()
+        for _ in range(3):
+            ref,checks=call(buf)
+            assert checks.first_failure() is None
+        graph=torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph,stream=stream):
+            y,checks=call(buf)
+        for j,v in enumerate(x):
+            buf.copy_(v)
+            graph.replay()
+            assert checks.first_failure() is None
+            if j==0:
+                assert torch.equal(y,ref)
+            v.copy_(y)
+    stream.synchronize()
+
 def compute(p,model,ids,weights,real):
     b,t=ids.shape
     x=weights.matrix("Emb")[ids].long() if real else weights.embedding_rows(ids).view(b,t,p.d).long()
@@ -200,19 +237,15 @@ def compute(p,model,ids,weights,real):
                         scans.append((layer,name,pos,*project(weights.bank[name][:,pos:pos+h],h,a)))
                         pos+=h
         projected=time.monotonic()
-        for i in range(b):
-            checks=_RangeChecks(t,device)
-            assert seq.length==0
-            # Every row in this layer's key and value cache is overwritten before use.
-            x[i]=model._attention(layer,x[i],seq,checks,_record_nothing)
-            assert checks.first_failure() is None
+        attention(model,layer,x,seq)
+        attended=time.monotonic()
         chosen=[]
         def note(name,l,value):
             if name=="e_star":
                 assert l==layer and int(value.min())>=0 and int(value.max())<p.NE
                 chosen.append(value.byte().cpu().numpy())
-        for i in range(0,b,4):
-            batch=x[i:i+4]
+        for i in range(0,b,12):
+            batch=x[i:i+12]
             checks=_RangeChecks(len(batch)*t,device)
             batch.copy_(model._feed_forward(layer,batch.flatten(0,1),checks,note).view_as(batch))
             assert checks.first_failure() is None
@@ -221,8 +254,9 @@ def compute(p,model,ids,weights,real):
             routes.append(np.concatenate(chosen).reshape(b,t))
         if real:
             torch.cuda.synchronize()
-            phases.append((layer,loaded-begin,projected-loaded,time.monotonic()-projected,*counters()))
+            phases.append((layer,loaded-begin,projected-loaded,attended-projected,time.monotonic()-attended,*counters()))
             log("layer",layer,"unions",len(np.unique(routes[-1])) if chosen else 0,
+                "phases",*[round(z,2) for z in phases[-1][1:5]],
                 "gpu and host GB",*[round(z/1e9,2) for z in counters()])
     rows=[]
     for v in x:
@@ -286,7 +320,7 @@ def main():
     assert sum(row[6] for row in scans)==386547056640
     np.save(out/"routes.npy",choices,allow_pickle=False)
     for file,header,lines in [
-        ("layers","layer load_s projection_s inference_s gpu_allocated_B gpu_reserved_B host_maxrss_B",phases),
+        ("layers","layer load_s projection_s attention_s feed_s gpu_allocated_B gpu_reserved_B host_maxrss_B",phases),
         ("reads","layer matrix offset experts inputs height entries device_ms check_sha256",scans)]:
         with (out/(file+".csv")).open("w",newline="") as f:
             writer=csv.writer(f,lineterminator="\n")

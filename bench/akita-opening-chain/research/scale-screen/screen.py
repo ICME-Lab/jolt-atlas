@@ -109,11 +109,19 @@ for bits in (18,21,24,26,28,29,30,31,32,33,34,36,38,39):
             grid.append((mode,cap,bits,width,j,entries,polys,full,tail))
 save("shards","layout cap variables max_width height entries polynomials full_roots tail_width",grid)
 catalogs, refused = {}, []
-for i,key in enumerate(sorted(shapes)):
+cache = planner.parent / ("screen-" + hashlib.sha256(planner.read_bytes()).hexdigest())
+cache.mkdir(exist_ok=True)
+for i,key in enumerate(sorted(shapes,key=lambda pair:(abs(pair[0]-30),pair))):
+    file = cache / ("%d-%d.csv" % key)
+    if file.exists():
+        row = list(map(int,file.read_text().strip().split(",")))
+        assert tuple(row[:2]) == key and len(row)==18
+        catalogs[key]=row
+        continue
     try:
-        run = subprocess.run([planner,*map(str,key)],capture_output=True,text=True,timeout=25)
+        run = subprocess.run([planner,*map(str,key)],capture_output=True,text=True,timeout=60)
     except subprocess.TimeoutExpired:
-        refused.append((*key,"local 25 s cutoff"))
+        refused.append((*key,"local 60 s cutoff"))
         continue
     if run.returncode:
         refused.append((*key," ".join(run.stderr.split())[:600]))
@@ -121,7 +129,9 @@ for i,key in enumerate(sorted(shapes)):
     row = list(map(int,run.stdout.strip().split(",")))
     assert tuple(row[:2]) == key and len(row)==18
     catalogs[key]=row
-    if i%10==0:
+    file.with_suffix(".tmp").write_text(run.stdout)
+    file.with_suffix(".tmp").replace(file)
+    if i%5==0:
         print(i+1,len(shapes),key,flush=True)
 save("catalogs","variables width ring positions blocks physical inner_digits a_rows ext_partials z e t first recursive setup_fields commitment_B payload_B catalog_B",catalogs.values())
 save("refused","variables width message",refused)

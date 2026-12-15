@@ -19,7 +19,16 @@ fn root(n: usize, m: usize) -> Result<()> {
     let e = m * b * w * g.num_digits_open();
     let t = m * b * d * g.a_rows_len() * g.num_digits_outer();
     let commitment = g.profile.outer_compression_plan()?.terminal_coefficients() * 8;
-    let partials = m * b * w / 2;
+    let method = match g.opening_method() {
+        akita_params::OpeningMethod::EvaluationTrace => 0,
+        akita_params::OpeningMethod::SubringCoefficientPacking { challenge_subring_dimension } => challenge_subring_dimension,
+    };
+    let partials = m * b * if method == 0 { d } else { method };
+    let fc = g.fold_challenge_config();
+    let meta = if std::env::args().nth(3).as_deref() == Some("bank") {
+        format!(",{method},{},{},{},{},{},{},{}", g.log_basis_inner(), g.num_digits_outer(),
+                g.num_digits_open(), g.num_digits_fold(), fc.count_pm1, fc.count_pm2, g.log_basis_outer())
+    } else { String::new() };
     let inner = g.num_digits_inner();
     let a = g.a_rows_len();
     let rank = r.output_witness_len;
@@ -36,7 +45,7 @@ fn root(n: usize, m: usize) -> Result<()> {
     )?;
     let bytes = TrustedScheduleCatalog::<C>::new(catalog, CHUNKS)?.to_artifact_bytes()?;
     TrustedScheduleCatalog::<C>::from_artifact_bytes(&bytes, CHUNKS)?.resolve_key(&key)?;
-    println!("{n},{m},{d},{pos},{b},{w},{inner},{a},{partials},{z},{e},{t},{rank},{recursive},{setup},{commitment},{payload},{}", bytes.len());
+    println!("{n},{m},{d},{pos},{b},{w},{inner},{a},{partials},{z},{e},{t},{rank},{recursive},{setup},{commitment},{payload},{}{meta}", bytes.len());
     Ok(())
 }
 

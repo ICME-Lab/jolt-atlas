@@ -1,0 +1,20 @@
+0.45 machine {'memory.max': '250999996416', 'cpu.max': '2210000 100000', 'torch': '2.15.0+cu132', 'gpu': 'NVIDIA H100 80GB HBM3', 'cuda': '13.2'}
+30.19 header and vocabulary
+60.98 layer 0 unions 0 gpu and host GB 8.91 9.62 10.98
+201.52 layer 1 unions 114 gpu and host GB 40.84 41.89 37.91
+217.05 layer 2 unions 0 gpu and host GB 40.84 41.89 37.91
+255.8 layer 3 unions 119 gpu and host GB 40.84 41.89 59.99
+292.42 layer 4 unions 0 gpu and host GB 40.84 41.89 59.99
+316.74 layer 5 unions 127 gpu and host GB 40.84 41.89 60.06
+351.65 layer 6 unions 0 gpu and host GB 40.84 41.89 60.06
+380.13 layer 7 unions 128 gpu and host GB 40.84 41.89 60.06
+406.87 layer 8 unions 0 gpu and host GB 40.84 41.89 60.06
+440.67 layer 9 unions 128 gpu and host GB 41.07 41.89 60.06
+472.34 layer 10 unions 0 gpu and host GB 41.07 41.89 60.06
+505.09 layer 11 unions 128 gpu and host GB 41.07 41.89 60.07
+539.52 layer 12 unions 0 gpu and host GB 41.07 41.89 60.07
+574.9 layer 13 unions 126 gpu and host GB 41.07 41.89 60.07
+604.81 layer 14 unions 0 gpu and host GB 41.07 41.89 60.07
+640.15 layer 15 unions 128 gpu and host GB 41.07 41.89 60.07
+676.77 layer 16 unions 0 gpu and host GB 41.07 41.89 60.07
+707.93 layer 17 unions 126 gpu and host GB 41.07 41.89 60.07

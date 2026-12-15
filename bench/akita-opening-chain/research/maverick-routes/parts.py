@@ -64,6 +64,16 @@ def headers(p, folder):
     return {"header_sha256":[h for h,_ in files],"ranges":rows}
 
 if __name__=="__main__":
+    import sys
+    if sys.argv[1:2]==["fill"]:
+        import mmap
+        fd,i,a,b=map(int,sys.argv[2:])
+        step=192<<20
+        with mmap.mmap(fd,b-a) as dest, cf.ThreadPoolExecutor(9) as pool:
+            tasks=[pool.submit(get,i,j,memoryview(dest)[j-a:j-a+step]) for j in range(a,b,step)]
+            for task in tasks:
+                task.result()
+        sys.exit(0)
     from integer_model import Parameters
     p=Parameters.read("policy.txt")
     plan=headers(p,Path("."))

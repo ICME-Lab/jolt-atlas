@@ -1,0 +1,6 @@
+'Akita.PackedTrace.packed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PackedTrace.atRow' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PackedTrace.masked' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PackedTrace.centered' depends on axioms: [propext, Quot.sound]
+'Akita.PackedTrace.combine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PackedTrace.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

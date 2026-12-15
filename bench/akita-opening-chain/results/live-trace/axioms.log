@@ -1,0 +1,3 @@
+'Akita.TraceOpening.oneLimb' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TraceOpening.combine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TraceOpening.response' depends on axioms: [propext, Classical.choice, Quot.sound]

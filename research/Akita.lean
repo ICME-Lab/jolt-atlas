@@ -164,3 +164,5 @@ import Akita.RowSum
 import Akita.LateScale
 import Akita.Reunite
 import Akita.EarlyInput
+import Akita.PackedTrace
+import Akita.TraceOpening

@@ -167,3 +167,4 @@ import Akita.EarlyInput
 import Akita.PackedTrace
 import Akita.TraceOpening
 import Akita.BinaryTrace
+import Akita.LastDecision

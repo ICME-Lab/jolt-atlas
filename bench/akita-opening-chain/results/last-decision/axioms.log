@@ -1,0 +1,6 @@
+'Akita.LastDecision.word' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LastDecision.clamp' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LastDecision.logit' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LastDecision.pin' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LastDecision.first' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LastDecision.response' depends on axioms: [propext, Classical.choice, Quot.sound]

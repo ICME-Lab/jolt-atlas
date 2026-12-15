@@ -34,10 +34,10 @@ Leave production proving, ONNX inference, Akita APIs, public model registration 
 
 ### Acceptance Criteria
 
-- [ ] Check the Boolean leaf, integer mass, copy axis, public coefficient and response bounds in Lean. Check the full plan, signed limbs, a sparse Akita proof and independent table controls.
-- [ ] Validate all 1,152 active counts, two comparison products each, 48 complete trace statements, 1,248 late inputs and the registered model statement on one real replay. Compare all routes, outputs and histogram digests.
-- [ ] Verify every slot's reduction from its own data and run two recipients in isolation with no counts, trusted roots or count digests. Challenge the root order, a compensating root change, bit and mass equations, table transcript, framing, trace paths, openings and model proof.
-- [ ] Measure online, setup, product, trace and verification work, memory, public and trusted inputs and recipient bytes. State precisely which parts of integer inference remain conditional.
+- [x] Check the Boolean leaf, integer mass, copy axis, public coefficient and response bounds in Lean. Check the full plan, signed limbs, a sparse Akita proof and independent table controls.
+- [x] Validate all 1,152 active counts, two comparison products each, 48 complete trace statements, 1,248 late inputs and the registered model statement on one real replay. Compare all routes, outputs and histogram digests.
+- [x] Verify every slot's reduction from its own data and run two recipients in isolation with no counts, trusted roots or count digests. Challenge the root order, a compensating root change, bit and mass equations, table transcript, framing, trace paths, openings and model proof.
+- [x] Measure online, setup, product, trace and verification work, memory, public and trusted inputs and recipient bytes. State precisely which parts of integer inference remain conditional.
 
 ### Testing Strategy
 

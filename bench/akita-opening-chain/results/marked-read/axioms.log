@@ -1,0 +1,7 @@
+'Akita.MarkedRead.rows' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MarkedRead.values' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MarkedRead.scores' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MarkedRead.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MarkedRead.total' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MarkedRead.tail' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MarkedRead.sizes' depends on axioms: [propext]

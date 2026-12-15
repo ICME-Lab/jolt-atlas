@@ -1,0 +1,38 @@
+[
+  {
+    "outcome": "The 187999997952-byte host cgroup failed the preflight requirement before any weight transfer.",
+    "previous_usd": 5.13736944,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "volume_GB": 0,
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T09:28:13Z",
+    "guard_hourly": 5,
+    "actual_hourly": 4.39,
+    "absent": true,
+    "elapsed_s": 69.489,
+    "end": "2026-12-15T09:29:23Z",
+    "guarded_usd": 5.27554819,
+    "reconciled_usd": 5.27554861,
+    "upper_usd": 5.27554861
+  },
+  {
+    "outcome": "Stopped early after 32.21 GB hashed in 190.639 s, with a two-layer synthetic check in spare memory.",
+    "previous_usd": 5.27554861,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "volume_GB": 0,
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T09:31:21Z",
+    "guard_hourly": 5,
+    "actual_hourly": 4.39,
+    "absent": true,
+    "elapsed_s": 463.321,
+    "end": "2026-12-15T09:39:04Z",
+    "guarded_usd": 5.96071616,
+    "reconciled_usd": 5.96071667,
+    "upper_usd": 5.96071667
+  }
+]

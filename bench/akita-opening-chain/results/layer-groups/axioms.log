@@ -1,0 +1,5 @@
+'Akita.LayerGroups.concatenate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LayerGroups.tags' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LayerGroups.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LayerGroups.chain' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LayerGroups.products' depends on axioms: [propext, Classical.choice, Quot.sound]

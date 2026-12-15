@@ -1,0 +1,38 @@
+[
+  {
+    "outcome": "nvcc unavailable on worker PATH",
+    "previous_usd": 4.77833222,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "volume_GB": 0,
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T08:49:06Z",
+    "guard_hourly": 5,
+    "actual_hourly": 4.39,
+    "absent": true,
+    "elapsed_s": 30.445,
+    "end": "2026-12-15T08:49:37Z",
+    "guarded_usd": 4.862283,
+    "reconciled_usd": 4.86228333,
+    "upper_usd": 4.86228333
+  },
+  {
+    "outcome": "three complete arithmetic trials",
+    "previous_usd": 4.86228333,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "volume_GB": 0,
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T08:53:50Z",
+    "guard_hourly": 5,
+    "actual_hourly": 4.39,
+    "absent": true,
+    "elapsed_s": 49.055,
+    "end": "2026-12-15T08:54:39Z",
+    "guarded_usd": 4.97208126,
+    "reconciled_usd": 4.97208194,
+    "upper_usd": 4.97208194
+  }
+]

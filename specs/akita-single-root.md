@@ -34,10 +34,10 @@ This experiment does not certify security, verify a complete inference request o
 
 ### Acceptance criteria
 
-- [ ] Reconstruct the exact validated catalog, account for real and padded weight entries and check every member against the common position map.
-- [ ] Compare at least one full 2³⁰-coefficient polynomial with the pinned Akita CPU kernels for all its packed partials and all its response entries, including negative and wraparound cases.
-- [ ] Use the same dimensions on one H100. On the control polynomial compare every extension coordinate and response word by canonical little-endian digests with the host result. Exercise a complete root's work or explicitly report the fraction covered and any repeated data. Separate the linear projection, subsequent column work, fresh response and transfers.
-- [ ] State what was retained and what had to be regenerated. Distinguish resident allocations and observed peaks from extrapolations. Compare with the fixed [Ω controls](../bench/akita-opening-chain/omega/README.md) without treating individual stages as a request time.
+- [x] Reconstruct the exact validated catalog, account for real and padded weight entries and check every member against the common position map.
+- [x] Compare at least one full 2³⁰-coefficient polynomial with the pinned Akita CPU kernels for all its packed partials and all its response entries, including negative and wraparound cases.
+- [x] Use the same dimensions on one H100. On the control polynomial compare every extension coordinate and response word by canonical little-endian digests with the host result. Exercise a complete root's work or explicitly report the fraction covered and any repeated data. Separate the linear projection, subsequent column work, fresh response and transfers.
+- [x] State what was retained and what had to be regenerated. Distinguish resident allocations and observed peaks from extrapolations. Compare with the fixed [Ω controls](../bench/akita-opening-chain/omega/README.md) without treating individual stages as a request time.
 
 ### Testing strategy
 

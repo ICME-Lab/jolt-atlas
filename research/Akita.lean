@@ -239,3 +239,4 @@ import Akita.AxisCouplings
 import Akita.SortedAxes
 import Akita.AxisScreen
 import Akita.CellConflicts
+import Akita.SplitGaps

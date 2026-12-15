@@ -1,0 +1,6 @@
+'Akita.SplitGaps.split' depends on axioms: [propext]
+'Akita.SplitGaps.decode' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitGaps.key' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitGaps.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitGaps.count' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitGaps.transfer' depends on axioms: [propext, Classical.choice, Quot.sound]

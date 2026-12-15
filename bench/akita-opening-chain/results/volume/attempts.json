@@ -774,5 +774,33 @@
     "retained": true,
     "storage_usd": 0.39,
     "upper_usd": 20.06808173
+  },
+  {
+    "outcome": "Widened reduction address and released the last raw row before projecting the banks. All 48 signed norm layers and registered opening passed. Stopped after retrieval.",
+    "previous_usd": 19.67808173,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "proof",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T15:15:49Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 581.309,
+    "end": "2026-12-15T15:25:30Z",
+    "guarded_usd": 20.52712154,
+    "reconciled_usd": 20.52712083,
+    "compute_usd": 20.52712154,
+    "retained": true,
+    "storage_usd": 0.39,
+    "upper_usd": 20.91712154
   }
 ]

@@ -1,0 +1,8 @@
+'Akita.VirtualLow.aligned' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualLow.complete' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualLow.lift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualLow.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualLow.interval' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualLow.pair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualLow.combine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualLow.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

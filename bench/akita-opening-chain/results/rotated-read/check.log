@@ -1,0 +1,8 @@
+public pairs 65536 determinant min max unique 16771573 16782880 2013
+inverse table bytes 1048576 sha256 effc364ea187e5049eac28dc5acf0ccff4145ed814e1b3b70e73e19aced2e945
+rope layers 36 q shifts [23, 24, 25, 26, 27, 28] k shifts [21, 22, 23, 24, 25]
+dual contraction rp 1 45134fd359f41fd013d2d07f060dfed6397acc59bb597543a8b4f5bdc3c8bcb6
+dual contraction rp 0 76f34823e5a1cb5bd118ed5eb49d6c043cb23e899f5da14cc2a98851dd0568a7
+synthetic scalar products 12582912 all rounded and recovered
+both off-grid divisions differ, inverse extension eb0ed86f0095e60afb1cf619e617d8e6c0910f1c11f762bcaba4e8a6f90a55b4
+24 slots scalar QK count 7247757312 raw i64 bytes 57982058496 16-bit wide bytes 14495514624 packed remainder bytes 22882025472

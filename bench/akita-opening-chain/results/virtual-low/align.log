@@ -1,0 +1,7 @@
+sites 408 plain 52017758208 rotary family 7247757312 signed controls 80512
+maximum scaled product 1152640029630136320 first D 45 ceil bit exponent 60
+maximum scaled half 134217728 first Q 0 ceil bit exponent 27
+maximum scaled key 144115188075986944 first O 0 ceil bit exponent 58
+minimum rows, joint 0 bits 17 total rows 198528 occurrences 73761030144
+minimum rows, joint 1 bits 22 total rows 8511488 occurrences 66513272832
+checked packed clamp rows 4186112 first -2097152 last 2088959

@@ -1,0 +1,5 @@
+# Diagnostic for count forests on Hopper
+
+Use [I0217](../research/intents/I0217-count-descent.md) to test the scalar case of [F1468–F1482](../research/Akita/TwoPoints.lean). Measure the upward and downward paths together. Use the established byte stream and the stock one-point reader as controls. Compare equal p1001 panel masses on public synthetic rows. Keep shifts fixed in these timing experiments. Neither independence of a real sponge nor secrecy follows from agreement.
+
+Use sixteen levels from plane roots to row leaves, normalizing the first attempted depth by the number of plane roots. Expose the two copies in the most significant bit for the second experiment. Fold the last copy coordinate out after layer fifteen. Subtract the public correction before validating the first pair at the last layer. Recompute missing products from counts or stored short indices. A separate host process must reproduce every proof byte, plane root order, recombined root, final multilinear evaluation and challenge point. Count arrays and scratch separately from execution time. Include a degenerate zero input in the arithmetic checks only.

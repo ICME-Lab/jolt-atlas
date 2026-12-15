@@ -1,0 +1,5 @@
+'Akita.TaggedProducts.formal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TaggedProducts.two' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TaggedProducts.copies' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TaggedProducts.witnesses' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TaggedProducts.decode' depends on axioms: [propext, Classical.choice, Quot.sound]

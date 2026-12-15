@@ -4,9 +4,11 @@ from: []
 keywords: [Akita, LLM inference, polynomial commitment schemes, FlashProve, integer inference]
 ---
 
-# What would it take to prove LLM inference efficiently with Akita?
+# How efficient can LLM inference proofs using Akita become?
 
-Fix the model and input. Seek a construction that lets a third party verify, for each request, that the output matches the specified integer inference procedure. Use Akita for every PCS, including those for the model and intermediate tables. Aim to match FlashProve's proving speed and peak memory use under the same conditions.
+The goal is to discover how far we can reduce the cost of proving LLM inference with Akita. For a fixed model and input, a third party must be able to verify for each request that the output matches the specified integer inference procedure. Use Akita for every PCS, including those for the model and intermediate tables.
+
+Matching FlashProve's proving speed and peak memory use under the same conditions is one milestone. Continue looking for gains beyond it. Identify what work is necessary, what can be shared or eliminated and how the costs scale with the model, sequence length and number of requests. When a change reduces one cost, account for any work it moves into registration, storage, communication or verification.
 
 Use the [results of replacing only Ω](../../bench/akita-opening-chain/omega/README.md) for comparison. Leave the prime field, extension degree, witness selection, order of random draws, and division of precomputation open. Candidate numbers record the history of the discussion. They determine neither which method to adopt nor the order of research.
 

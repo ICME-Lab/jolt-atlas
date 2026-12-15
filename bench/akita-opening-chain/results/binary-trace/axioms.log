@@ -1,0 +1,6 @@
+'Akita.BinaryTrace.gate' depends on axioms: [propext]
+'Akita.BinaryTrace.roots' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BinaryTrace.exactTotal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BinaryTrace.slope' depends on axioms: [propext, Quot.sound]
+'Akita.BinaryTrace.coefficient' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BinaryTrace.response' depends on axioms: [propext, Classical.choice, Quot.sound]

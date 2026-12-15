@@ -1,0 +1,8 @@
+pool: OK
+trace.akita: OK
+layers.bin: OK
+live.py: OK
+queries.py: OK
+checked 30 complete single-cell identities, dense and routed, both rotations, row mask, seven selectors, SiLU and up
+rejected 100 off-by-one signed overflow cases and every individual high or input change
+per-client trace bytes excluding PCS 13828 12676 archive bytes excluding PCS 131232

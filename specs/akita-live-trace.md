@@ -34,10 +34,10 @@ The proof only checks these projection equations against the committed source. R
 
 ### Acceptance Criteria
 
-- [ ] Prove the reduction and integer kernel bounds, validate an actual schedule, and test partials, transforms, signed endpoints and opening checks independently.
-- [ ] Exercise a dense layer, a rotated routed layer and an unrotated routed layer on the actual requests. Measure the full replay when the measured resource limits allow. Report separately any layers without a trace proof.
-- [ ] Verify every measured statement and projection, including both down operands, zero padding, all terminal addresses, tokens and dispatch. Test altered commitment, client, high word, projection, address, path, proof, count and framing.
-- [ ] Account for online time, setup, auxiliary controls, retained memory and per-recipient proof sizes. State the assumptions still required to verify the integer output.
+- [x] Prove the reduction and integer kernel bounds, validate an actual schedule, and test partials, transforms, signed endpoints and opening checks independently.
+- [x] Exercise a dense layer, a rotated routed layer and an unrotated routed layer on the actual requests. Measure the full replay when the measured resource limits allow. Report separately any layers without a trace proof.
+- [x] Verify every measured statement and projection, including both down operands, zero padding, all terminal addresses, tokens and dispatch. Test altered commitment, client, high word, projection, address, path, proof, count and framing.
+- [x] Account for online time, setup, auxiliary controls, retained memory and per-recipient proof sizes. State the assumptions still required to verify the integer output.
 
 ### Testing Strategy
 

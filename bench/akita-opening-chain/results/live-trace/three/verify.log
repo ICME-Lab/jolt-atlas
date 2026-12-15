@@ -1,0 +1,45 @@
+matched registration, 5 shards, 434 entries, 24 predictions and expert digest
+matched all 1152 count digests, new local transcripts 72
+trace layers [0, 1, 3] total proof bytes 225641
+24 isolated checks, 1248 model inputs, 373 columns, 52 responses, shared trace statements 3 CPU seconds 9.512
+time setup 0.038885 0
+time ready 0.039328 0
+time verify 0.009273 0
+time six-rejections 0.017487 0
+time verify 0.008646 0
+time verify 0.009064 0
+verified 3 rejected 6
+all trace openings verified, projected local claims 504
+trace intervals {'encode_s': 0.044658, 'setup_s': 0.125373, 'transform_s': 0.152125, 'commit_s': 0.619263, 'before_s': 0.941419, 'equation_s': 0.188755, 'local_s': 0.360528, 'packed_s': 0.240981, 'opening_s': 5.32344, 'after_s': 6.113703, 'extra_s': 7.055123}
+other block seconds including early projections {'make_keys_s': 0.339157, 'low_s': 31.082326, 'public_s': 2.170581, 'correction_s': 3.431452, 'local_s': 2.676412, 'retain_s': 13.385177, 'total_s': 52.745947}
+source read GB/s 5.657054208756081 setup 44.590322392992675 registration 6.924297851976007
+common 2.947469087317586 model opening 39.30783492093906 online 167.93196534831077 worker 257.62370342342183
+max allocated, reserved, cgroup bytes 76384194048 83418415104 245933289472
+time setup 0.041885 0
+time ready 0.042390 0
+time verify 0.009249 0
+time six-rejections 0.017449 0
+time verify 0.009078 0
+time verify 0.010450 0
+verified 3 rejected 6
+time setup 0.602029 0
+time ready 0.610192 0
+time verify 0.071638 0
+time six-rejections 0.125214 0
+verified 1 rejected 6
+slot 0 public layer 0 rejected changed histogram and 126 trace changes
+bytes packet 979440 trace 267125 side 8288 with all counts 26417605 trusted 4880
+time setup 0.042069 0
+time ready 0.042583 0
+time verify 0.009575 0
+time six-rejections 0.017382 0
+time verify 0.010542 0
+time verify 0.009063 0
+verified 3 rejected 6
+time setup 0.593330 0
+time ready 0.594647 0
+time verify 0.065934 0
+time six-rejections 0.127461 0
+verified 1 rejected 6
+slot 23 public layer 1 rejected changed histogram and 126 trace changes
+bytes packet 928240 trace 263669 side 8288 with all counts 26362949 trusted 4880

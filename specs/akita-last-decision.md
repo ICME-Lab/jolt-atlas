@@ -34,10 +34,10 @@ The head input's connection to the correct last normalized state, transition equ
 
 ### Acceptance Criteria
 
-- [ ] Verify the integer, wraparound and accumulation bounds in Lean. Test a validated 215-polynomial schedule with independent signed endpoints and PCS verification.
-- [ ] Test winner and tie rules, empty padding, the partial final vocabulary block, positive and negative clamp edges, both signs and top bits. Reject inflated scores, altered IDs, mutated input data and malformed proof messages.
-- [ ] Verify all 24 slot reductions, conserved predictions, routes, both lookup products per layer and the trace and registered model openings. Verify isolated slots 0 and 23 without trusted head values.
-- [ ] Account for bytes, exposed prover work, input production, head stages, peak memory and the remaining conditional semantics. Include the uniform geometry cost on earlier layers.
+- [x] Verify the integer, wraparound and accumulation bounds in Lean. Test a validated 215-polynomial schedule with independent signed endpoints and PCS verification.
+- [x] Test winner and tie rules, empty padding, the partial final vocabulary block, positive and negative clamp edges, both signs and top bits. Reject inflated scores, altered IDs, mutated input data and malformed proof messages.
+- [x] Verify all 24 slot reductions, conserved predictions, routes, both lookup products per layer and the trace and registered model openings. Verify isolated slots 0 and 23 without trusted head values.
+- [x] Account for bytes, exposed prover work, input production, head stages, peak memory and the remaining conditional semantics. Include the uniform geometry cost on earlier layers.
 
 ### Testing Strategy
 

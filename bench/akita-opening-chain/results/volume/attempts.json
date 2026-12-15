@@ -475,5 +475,33 @@
     "retained": true,
     "storage_usd": 0.26,
     "upper_usd": 15.52916887
+  },
+  {
+    "outcome": "All 48 layer proofs plus the last head and one registered model opening returned after reuse. Stopped automatically.",
+    "previous_usd": 15.26916887,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "proof",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T13:38:52Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 376.969,
+    "end": "2026-12-15T13:45:09Z",
+    "guarded_usd": 15.83440374,
+    "reconciled_usd": 15.83440278,
+    "compute_usd": 15.83440374,
+    "retained": true,
+    "storage_usd": 0.26,
+    "upper_usd": 16.09440374
   }
 ]

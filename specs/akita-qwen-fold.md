@@ -180,6 +180,7 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [ ] [Allocate application work](../research/intents/I0207-guard-budget.md) should use the actual six-group Akita plan and distinguish conditional field costs, adaptive queries and aggregate execution costs.
 - [ ] [Expose product windows](../research/intents/I0208-window-roots.md) should use the checked mass and existing high coordinates to lower the price without new scalar range passes.
 - [ ] [Localize only count slopes](../research/intents/I0209-local-slopes.md) should keep one weighted table read while bounding the bad set by one group of lookup keys.
+- [ ] [Integrate the split comparisons](../research/intents/I0210-split-checks.md) should match actual p1001 decisions and the original ten scalar jobs with separate window products and an aggregate weighted table.
 
 ### Testing Strategy
 

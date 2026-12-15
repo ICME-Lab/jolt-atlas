@@ -115,7 +115,8 @@ fn plans() -> Result<()> {
         Some("late") => return grouped(true, false, false),
         Some("paired") => return grouped(true, true, false),
         Some("window") => return grouped(true, false, true),
-        Some(_) => return Err("expected roots, late, paired, window or no argument".into()),
+        Some("split-checks") => return split_checks(),
+        Some(_) => return Err("expected roots, late, paired, window, split-checks or no argument".into()),
         None => (),
     }
     for (n, slots) in [(16, 8), (18, 12), (20, 20)] {
@@ -298,6 +299,34 @@ fn capacities() -> Result<()> {
             capacity::<Signed<3>>(&s)?;
         } else {
             capacity::<Signed<16>>(&s)?;
+        }
+    }
+    Ok(())
+}
+
+// I0210. Reproduce the old profile first. Keep every unchanged producer and
+// change only the late numerator columns and the final state counters.
+fn split_checks() -> Result<()> {
+    type Coef = Signed<16>;
+    let original = read::<Coef>("window-prefix-20.akita")?;
+    let [weight, digits, qa, slots, _] = original.precommitteds.as_slice() else {
+        return Err("expected prefix profile".into());
+    };
+    let base = vec![
+        PrecommittedProducer::try_new(*weight, Signed::<12>::committed_source_contract()?)?,
+        PrecommittedProducer::try_new(*digits, Signed::<3>::committed_source_contract()?)?,
+        PrecommittedProducer::try_new(*qa, Coef::committed_source_contract()?)?,
+        PrecommittedProducer::try_new(*slots, Signed::<8>::committed_source_contract()?)?,
+    ];
+    for groups in [1, 4, 7, 14, 28] {
+        let mut prev = base.clone();
+        prev.push(measure::<Coef>(16, "bins", 8 + 2 * groups, vec![])?);
+        for windows in [1, 2, 4] {
+            if groups > 7 && windows != 4 {
+                continue;
+            }
+            let width = original.final_group.group.num_polynomials() + 10 * (windows - 1);
+            measure::<Coef>(20, &format!("w{windows}g{groups}"), width, prev.clone())?;
         }
     }
     Ok(())

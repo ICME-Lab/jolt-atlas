@@ -1,0 +1,142 @@
+causal p54 54 17 accepted
+causal p54-jp 26 11 accepted
+interval p1001 1024 1001 accepted
+interval p54 54 17 accepted
+interval p54-jp 26 11 accepted
+interval wiki00 1024 1 accepted
+interval wiki23 1024 1 accepted
+1 2 accepted and 82 rejected
+interval 2 accepted and 85 rejected
+weighted p1001 1024 1001 accepted
+weighted p54 54 17 accepted
+weighted p54-jp 26 11 accepted
+weighted delta.tar.xz 4998924 8da65c6917bb779f73ba086a59593bd8ffb107af9bebc687de13bf3cc1c1551a
+weighted 2 accepted and 86 rejected
+linked p1001 1024 1001 accepted
+linked p54 54 17 accepted
+linked p54-jp 26 11 accepted
+linked wiki00 1024 1 accepted
+linked delta.tar.xz 7244004 030c1b36b8018f8e8aa076add5e46ec42642469ed9e2c7c4e61280a4e62c6a50
+linked 2 accepted and 94 rejected
+grouped p1001 1024 1001 accepted
+grouped p54 54 17 accepted
+grouped p54-jp 26 11 accepted
+grouped wiki00 1024 1 accepted
+grouped delta.tar.xz 5069200 02e75df9e03150134ed482162434c534b0863f81122bd7ce92557b8025afe285
+grouped 4 accepted and 103 rejected
+rows p1001 1024 1001 accepted
+rows p54 54 17 accepted
+rows p54-jp 26 11 accepted
+rows wiki00 1024 1 accepted
+rows delta.tar.xz 9239392 eb3024073d3304248ccba8d7027d8933ed05e1739c2c5015e84a9e79693649c8
+rows 4 accepted and 113 rejected
+selected p1001 1024 1001 accepted
+selected p54 54 17 accepted
+selected p54-jp 26 11 accepted
+selected wiki00 1024 1 accepted
+selected delta.tar.xz 8982312 c713a1afddd54097babb6f3b85505bf576d4ed3218a4164880a33ff908c8a5a2
+selected 4 accepted and 124 rejected
+counts p1001 1024 1001 accepted
+counts p54 54 17 accepted
+counts p54-jp 26 11 accepted
+counts wiki00 1024 1 accepted
+counts delta.tar.xz 8020080 6e9b2f59ada09f5536be7a07bc8de2fb81c13d87f0aef15deb26d51b622293bd
+counts 4 accepted and 160 rejected
+slots p1001 1024 1001 accepted
+slots p54 54 17 accepted
+slots p54-jp 26 11 accepted
+slots wiki00 1024 1 accepted
+slots delta.tar.xz 5828868 d62638a0188a96181e498130433d666964515262971b60be19dc926151b2a91b
+slots 4 accepted and 184 rejected
+packed p1001 1024 1001 accepted
+packed p54 54 17 accepted
+packed p54-jp 26 11 accepted
+packed wiki00 1024 1 accepted
+packed delta.tar.xz 3923284 c795803aaa684db08f88b0f56ece34cbb1d9ab813e09055c6867b36a6f9df65c
+packed 4 accepted and 245 rejected
+reciprocals p1001 1024 1001 accepted
+reciprocals p54 54 17 accepted
+reciprocals p54-jp 26 11 accepted
+reciprocals wiki00 1024 1 accepted
+reciprocals delta.tar.xz 3403276 d1684821078fef6204b288bea4189c175d80d35a310fbf66399b60a0c1310085
+reciprocals 4 accepted and 248 rejected
+checked point, value and order for 6 groups
+joined p1001 1024 1001 accepted
+checked point, value and order for 6 groups
+joined p54 54 17 accepted
+checked point, value and order for 6 groups
+joined p54-jp 26 11 accepted
+checked point, value and order for 6 groups
+joined wiki00 1024 1 accepted
+joined delta.tar.xz 2189796 68993cef34a066425a31c1e861bfee46d4fa352b013b11aea17457280fb6cb8c
+joined 4 accepted and 245 rejected
+checked point, value and order for 4 groups
+split p1001 1024 1001 accepted
+checked point, value and order for 4 groups
+split p54 54 17 accepted
+checked point, value and order for 4 groups
+split p54-jp 26 11 accepted
+checked point, value and order for 4 groups
+split wiki00 1024 1 accepted
+split delta.tar.xz 2491108 5eb9bba0e7e7d4289a9a18271ef1df0be4ace10b20fa438f9b7ee7456f6151fd
+split 4 accepted and 251 rejected
+checked point, value and order for 4 groups
+wide p1001 1024 1001 accepted
+checked point, value and order for 4 groups
+wide p54 54 17 accepted
+checked point, value and order for 4 groups
+wide p54-jp 26 11 accepted
+checked point, value and order for 4 groups
+wide wiki00 1024 1 accepted
+wide delta.tar.xz 2350872 37604b71ea187733e76d4ce55f93d42fbd045f0dca3934e8e62c76531c9b1984
+wide 4 accepted and 250 rejected
+checked point, value and order for 6 groups
+wideall p1001 1024 1001 accepted
+checked point, value and order for 6 groups
+wideall p54 54 17 accepted
+checked point, value and order for 6 groups
+wideall p54-jp 26 11 accepted
+checked point, value and order for 6 groups
+wideall wiki00 1024 1 accepted
+wideall delta.tar.xz 2050036 b3581372e1e4fa67db42e1274da94cd84b2c0711468e221a50e07e298671ee52
+wideall 4 accepted and 244 rejected
+checked point, value and order for 4 groups
+late p1001 1024 1001 accepted
+checked point, value and order for 4 groups
+late p54 54 17 accepted
+checked point, value and order for 4 groups
+late p54-jp 26 11 accepted
+checked point, value and order for 4 groups
+late wiki00 1024 1 accepted
+late delta.tar.xz 2686884 753207385db74f947678ee4b1d9f5ae0545efab22c6f5ef6b175657ee95680ed
+late 4 accepted and 254 rejected
+checked point, value and order for 6 groups
+lateall p1001 1024 1001 accepted
+checked point, value and order for 6 groups
+lateall p54 54 17 accepted
+checked point, value and order for 6 groups
+lateall p54-jp 26 11 accepted
+checked point, value and order for 6 groups
+lateall wiki00 1024 1 accepted
+lateall delta.tar.xz 2383124 4238bae1cc2058a0ff87442da463685be6965d1293c19d3401e4fb8e87755b4c
+lateall 4 accepted and 248 rejected
+checked point, value and order for 5 groups
+single p1001 1024 1001 accepted
+checked point, value and order for 5 groups
+single p54 54 17 accepted
+checked point, value and order for 5 groups
+single p54-jp 26 11 accepted
+checked point, value and order for 5 groups
+single wiki00 1024 1 accepted
+single delta.tar.xz 2802228 ee8abd522323a34a50657f2549a0c06cfb4a6af7510fb44891e940e9b79073ef
+single 4 accepted and 238 rejected
+checked point, value and order for 3 groups
+batched p1001 1024 1001 accepted
+checked point, value and order for 3 groups
+batched p54 54 17 accepted
+checked point, value and order for 3 groups
+batched p54-jp 26 11 accepted
+checked point, value and order for 3 groups
+batched wiki00 1024 1 accepted
+batched delta.tar.xz 3102412 651b7451dcbec9ea71ad87c5a3bf3e1810bcf83c5448dc6547e35c14cb5a093b
+batched 4 accepted and 244 rejected

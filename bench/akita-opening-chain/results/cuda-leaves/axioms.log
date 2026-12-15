@@ -1,0 +1,7 @@
+'Akita.DeviceLevel.old' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeviceLevel.change' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeviceLevel.agree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeviceLevel.replay' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeviceLevel.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeviceLevel.query' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeviceLevel.wire' depends on axioms: [propext, Classical.choice, Quot.sound]

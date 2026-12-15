@@ -1,0 +1,9 @@
+scheme,case,gap,slack,outcome,first_mismatch,marks,qa_B,qa_sha256,state_sha256
+linearall,p54,zero,,verified,,56,480,2a318aafee47b28db22682c5063f500f269bb99902bdd6c61c2e766b223a1ee9,7e5e5eec2ba41c8f73ad46a3829e5c127b2faf3dccae979b5c3fcc3bb6fc1e24
+paired,p54-jp,zero,,verified,,56,480,baf6f0a541bfb8e533ed036b58f15c4013df01e155367fcd3f6b8b44b14e3b55,27477ce2f19f3058bc1d326e49c0784ed3a9774b593d4131468f2c052566f359
+chunked,p1001,zero,zero,verified,,56,480,1448204189ffcd3c3127466e55e01d9908575af9d8158db0a59633b6cead8ab8,fe48059f2966a01efce0e76e65f9e78ad26d42976c79e827c7cd5156ea459ecb
+cutall,p1001,zero,zero,verified,,56,480,1448204189ffcd3c3127466e55e01d9908575af9d8158db0a59633b6cead8ab8,fe48059f2966a01efce0e76e65f9e78ad26d42976c79e827c7cd5156ea459ecb
+linearall,p54,wrong,,prover rejected,high terminal equation,,,,
+paired,p54-jp,wrong,,prover rejected,high terminal equation,,,,
+chunked,p1001,wrong,,prover rejected,high terminal equation,,,,
+cutall,p1001,,wrong,prover rejected,high terminal equation,,,,

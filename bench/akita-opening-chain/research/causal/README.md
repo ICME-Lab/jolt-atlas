@@ -718,3 +718,33 @@ python3 "$here/check_scores.py" "$work/$v" "$work/bounds"
 ```
 
 The [weights](../../results/score-bounds/pairs.csv) include a common value per pair and separate Q and K values for each lane. The [scale classes](../../results/score-bounds/scales.csv) cover the whole reciprocal interval. The [examples](../../results/score-bounds/witness.csv) are local inputs to normalization, not prompts.
+
+## Linear reads, paired slacks and shared levels
+
+These are alternative Q10 proof formats. All use the existing public model and pinned Akita schedules. The proof tree heights follow the actual number of positions in the request. The [linear reduction](../../../../research/intents/I0182-linear-planes.md) alone is selected by `linear`. Select `cut` to add [scalar](../../../../research/intents/I0186-cut-forest.md) and [fraction](../../../../research/intents/I0187-cut-fractions.md) upper levels at height 1,024. The forms ending in `all` also place the model in the common opening. See [O0053](../../../../research/observations/O0053-shared-levels.md) for complete cyclic comparisons and the packet breakdown. The [late schedules](../../results/linear-planes/grouped.csv) are shared by these formats.
+
+The `paired` and `chunked` controls use two openings. They rely on [visible live weights](../../../../research/intents/I0180-slack-weights.md) and a separate, shifted padding check. The latter partitions the late residue table by groups of four layers at full height. The [scaling table](../../results/chunked-residues/scaling.csv) concerns the lookup alone. [O0054](../../../../research/observations/O0054-counter-removal.md) reports the conditions. The [marked examples](../../results/saturated-gaps/exceptions.csv) deliberately add an unnecessary flag on an honest zero or force a wrong digit. The two encodings of an honest zero can both be valid.
+
+Use the directory Z with the interval examples already restored. The following commands apply each delta to a copy of the corresponding public directory. The copied packet initially includes the old separate attention opening and catalog. Remove those before applying the delta. Keep the original interval examples intact. Use the plain reader VERIFY and optionally the page reader PAGES. Here R is the absolute path to the results directory and this script runs from the causal source directory.
+
+```sh
+export AKITA_PUBLIC_SETUP=prefix AKITA_QA_READER=terminal AKITA_DIGIT_READER=terminal
+for v in paired chunked linear linearall cut cutall
+do
+  mkdir "$Z/$v"
+  for c in p54 p54-jp p1001 wiki00
+  do
+    cp -R "$Z/interval/$c" "$Z/$v/"
+    rm "$Z/$v/$c/public/qa-opening" "$Z/$v/$c/public"/qa-*.akita
+    case "$v" in *all) rm "$Z/$v/$c/public/opening" ;; esac
+  done
+  tar xf "$R/$v/delta.tar.xz" -C "$Z"
+  python3 changes.py "$VERIFY" "$Z" "$R/$v" "$v"
+  mkdir "$Z/$v/rechecked"
+  python3 check.py "$VERIFY" "$Z/$v" "$Z/$v/rechecked" "$v"
+  cmp "$Z/$v/rechecked/rejections.csv" "$R/$v/rejections.csv"
+done
+python3 exceptions.py replay "$VERIFY" "$PAGES" "$Z" "$Z" "$Z" "$R/saturated-gaps"
+```
+
+The two readers agreed on 24 positive packets and 1,584 modifications per reader. The [additional 100 checks](../../results/saturated-gaps/restored.csv) include both readers. The [old controls](../../results/slack-weights/controls.log) retain separate records for 19 earlier proof formats. The performance runs use local mixed CPU and Metal processing and do not predict a CUDA end-to-end comparison.

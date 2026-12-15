@@ -1,0 +1,101 @@
+scheme,case,change,reader,result
+linearall,p54,honest,stock,accepted
+linearall,p54,honest,pages,accepted
+linearall,p54,missing support,stock,rejected
+linearall,p54,missing support,pages,rejected
+linearall,p54,drop first,stock,rejected
+linearall,p54,drop first,pages,rejected
+linearall,p54,repeat first,stock,rejected
+linearall,p54,repeat first,pages,rejected
+linearall,p54,reverse first two,stock,rejected
+linearall,p54,reverse first two,pages,rejected
+linearall,p54,invalid class,stock,rejected
+linearall,p54,invalid class,pages,rejected
+linearall,p54,different class,stock,rejected
+linearall,p54,different class,pages,rejected
+linearall,p54,invalid layer,stock,rejected
+linearall,p54,invalid layer,pages,rejected
+linearall,p54,misaligned,stock,rejected
+linearall,p54,misaligned,pages,rejected
+linearall,p54,ordinary commitment,stock,rejected
+linearall,p54,ordinary commitment,pages,rejected
+linearall,p54,restored,stock,accepted
+linearall,p54,restored,pages,accepted
+paired,p54-jp,honest,stock,accepted
+paired,p54-jp,honest,pages,accepted
+paired,p54-jp,missing support,stock,rejected
+paired,p54-jp,missing support,pages,rejected
+paired,p54-jp,drop first,stock,rejected
+paired,p54-jp,drop first,pages,rejected
+paired,p54-jp,repeat first,stock,rejected
+paired,p54-jp,repeat first,pages,rejected
+paired,p54-jp,reverse first two,stock,rejected
+paired,p54-jp,reverse first two,pages,rejected
+paired,p54-jp,invalid class,stock,rejected
+paired,p54-jp,invalid class,pages,rejected
+paired,p54-jp,different class,stock,rejected
+paired,p54-jp,different class,pages,rejected
+paired,p54-jp,invalid layer,stock,rejected
+paired,p54-jp,invalid layer,pages,rejected
+paired,p54-jp,misaligned,stock,rejected
+paired,p54-jp,misaligned,pages,rejected
+paired,p54-jp,ordinary commitment,stock,rejected
+paired,p54-jp,ordinary commitment,pages,rejected
+paired,p54-jp,restored,stock,accepted
+paired,p54-jp,restored,pages,accepted
+chunked,p1001,honest,stock,accepted
+chunked,p1001,honest,pages,accepted
+chunked,p1001,missing support,stock,rejected
+chunked,p1001,missing support,pages,rejected
+chunked,p1001,drop first,stock,rejected
+chunked,p1001,drop first,pages,rejected
+chunked,p1001,repeat first,stock,rejected
+chunked,p1001,repeat first,pages,rejected
+chunked,p1001,reverse first two,stock,rejected
+chunked,p1001,reverse first two,pages,rejected
+chunked,p1001,invalid class,stock,rejected
+chunked,p1001,invalid class,pages,rejected
+chunked,p1001,different class,stock,rejected
+chunked,p1001,different class,pages,rejected
+chunked,p1001,invalid layer,stock,rejected
+chunked,p1001,invalid layer,pages,rejected
+chunked,p1001,misaligned,stock,rejected
+chunked,p1001,misaligned,pages,rejected
+chunked,p1001,ordinary commitment,stock,rejected
+chunked,p1001,ordinary commitment,pages,rejected
+chunked,p1001,omit digit,stock,rejected
+chunked,p1001,omit digit,pages,rejected
+chunked,p1001,relocate digit,stock,rejected
+chunked,p1001,relocate digit,pages,rejected
+chunked,p1001,allocate extra,stock,rejected
+chunked,p1001,allocate extra,pages,rejected
+chunked,p1001,restored,stock,accepted
+chunked,p1001,restored,pages,accepted
+cutall,p1001,honest,stock,accepted
+cutall,p1001,honest,pages,accepted
+cutall,p1001,missing support,stock,rejected
+cutall,p1001,missing support,pages,rejected
+cutall,p1001,drop first,stock,rejected
+cutall,p1001,drop first,pages,rejected
+cutall,p1001,repeat first,stock,rejected
+cutall,p1001,repeat first,pages,rejected
+cutall,p1001,reverse first two,stock,rejected
+cutall,p1001,reverse first two,pages,rejected
+cutall,p1001,invalid class,stock,rejected
+cutall,p1001,invalid class,pages,rejected
+cutall,p1001,different class,stock,rejected
+cutall,p1001,different class,pages,rejected
+cutall,p1001,invalid layer,stock,rejected
+cutall,p1001,invalid layer,pages,rejected
+cutall,p1001,misaligned,stock,rejected
+cutall,p1001,misaligned,pages,rejected
+cutall,p1001,ordinary commitment,stock,rejected
+cutall,p1001,ordinary commitment,pages,rejected
+cutall,p1001,omit digit,stock,rejected
+cutall,p1001,omit digit,pages,rejected
+cutall,p1001,relocate digit,stock,rejected
+cutall,p1001,relocate digit,pages,rejected
+cutall,p1001,allocate extra,stock,rejected
+cutall,p1001,allocate extra,pages,rejected
+cutall,p1001,restored,stock,accepted
+cutall,p1001,restored,pages,accepted

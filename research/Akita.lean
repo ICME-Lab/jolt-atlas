@@ -147,3 +147,4 @@ import Akita.EntryPrices
 import Akita.DirectBins
 import Akita.PairedMemory
 import Akita.ChallengeRuns
+import Akita.RoomyPair

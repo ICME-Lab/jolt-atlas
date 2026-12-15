@@ -1,6 +1,7 @@
 """One host copy of the pinned GGUF data. Keep each tensor in its original byte extent."""
 import concurrent.futures as cf
-import os,sys,subprocess,csv,gc,hashlib,json,math,mmap,queue,time
+import csv,gc,hashlib,json,math,time
+import receive,transfer
 from pathlib import Path
 import numpy as np
 import torch
@@ -101,7 +102,8 @@ class Store:
         ne,y,x=self.shape[key]
         view=self.raw(key)
         src=torch.from_numpy(view)
-        raw=src.cuda(non_blocking=True)
+        raw=torch.empty(len(view),dtype=torch.uint8,device='cuda')
+        self.reader.send(raw,[view],self.stage)
         if first:
             name,l,norm=self.order[key]
             if norm:
@@ -157,39 +159,18 @@ class Store:
     def matrix(self,name,layer=None,expert=None):
         return self.bank[name][0 if expert is None else expert]
     def polynomial(self,w,i):
-        for key,src,n,dst in self.runs[i]:
-            self.buf[dst:dst+n].copy_(torch.from_numpy(self.raw(key)[src:src+n]),non_blocking=True)
-        d.launch("physical",1<<22,1,self.buf,self.map[i],self.gpu_gain,w)
+        buf=self.reader.slab(i,self.runs[i],self.raw,self.stage)
+        begin=transfer.mark(torch.cuda.current_stream())
+        d.launch("physical",1<<22,1,buf,self.map[i],self.gpu_gain,w)
+        self.reader.stop(self.stage,i,begin)
         self.stage_bytes[self.stage]=self.stage_bytes.get(self.stage,0)+self.sizes[i]
     def prepare(self):
         expected=identity()
-        self.files=[None]*len(LENGTH)
+        self.stage="prepare"
+        self.reader=transfer.Transfer(max(self.sizes))
         self.gpu_gain=torch.empty(len(self.gain),dtype=torch.float32,device="cuda")
         tick=time.perf_counter()
-        event=queue.Queue()
-        def shard(i):
-            n=LENGTH[i]
-            try:
-                fd=os.memfd_create("source")
-                try:
-                    os.ftruncate(fd,n)
-                    self.files[i]=np.frombuffer(mmap.mmap(fd,n),dtype="u1")
-                    child=subprocess.Popen([sys.executable,"-B","receive.py",str(fd),str(i)],
-                                           stdout=subprocess.PIPE,pass_fds=(fd,))
-                finally:os.close(fd)
-                with child:
-                    for a in range(0,n,192<<20):
-                        b=int(child.stdout.readline())
-                        assert b==min(a+(192<<20),n)
-                        event.put((i,b))
-                    digest=child.stdout.readline().decode().strip()
-                    assert child.wait()==0 and digest==expected[i]
-                    return digest
-            except BaseException as e:
-                event.put(e)
-                raise
-        raw_pool=cf.ThreadPoolExecutor(5)
-        readers=[raw_pool.submit(shard,i) for i in range(5)]
+        self.files,event,finish=receive.start()
         sums=cf.ThreadPoolExecutor(6)
         lines=[]
         pending=[]
@@ -235,8 +216,8 @@ class Store:
                 d.log("GB hashed",round(sum(cover)/1e9,2),"tensors",434-len(left),
                       "allocated GB",round(torch.cuda.max_memory_allocated()/1e9,2))
         flush()
-        files=[r.result() for r in readers]
-        raw_pool.shutdown();sums.shutdown()
+        files=finish()
+        sums.shutdown()
         with (d.result/"conversion.csv").open("w",newline="") as f:
             o=csv.writer(f,lineterminator="\n")
             o.writerow("key exponent minimum maximum seconds".split())
@@ -247,7 +228,7 @@ class Store:
         assert len(lines)==434 and files==expected and actual==WSUM,(len(lines),actual)
         d.log("all five shards and 434 integer tensors verified",round(time.perf_counter()-tick,2))
         self.map=torch.from_numpy(self.by_poly.view("<i8")).cuda()
-        self.buf=torch.empty(max(self.sizes),device="cuda",dtype=torch.uint8)
+        self.reader.device_slots()
         gc.collect()
         torch.cuda.empty_cache()
         return dict(shards=files,wsums=actual,prepared_s=time.perf_counter()-tick,compressed=self.physical_bytes,

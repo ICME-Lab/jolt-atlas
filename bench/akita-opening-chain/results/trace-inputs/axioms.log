@@ -1,0 +1,8 @@
+'Akita.TraceInputs.coefficient' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TraceInputs.affine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TraceInputs.subtract' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TraceInputs.residual' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TraceInputs.dispatch' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TraceInputs.routeDegree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TraceInputs.appendRisk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TraceInputs.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

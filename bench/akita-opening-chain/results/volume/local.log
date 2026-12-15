@@ -1,0 +1,3 @@
+11 ranges, 1 missing range fetched once, no fetch on complete volume
+in-memory overwrite after prefix hash passed, changed source detected by shard digest
+small replay transport passed, changed residue rejected

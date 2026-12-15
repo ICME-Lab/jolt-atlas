@@ -70,7 +70,19 @@ for k in ["load_s","attention_s","feed_s"]:
 print("matched",routes.size,"route entries by digest",len(trace["tokens"]),"tokens",trace["outputs"],"raw outputs by count")
 proof=read("opening")
 traffic=proof["compressed_by_pass"]
-assert traffic==dict(first=src["compressed"],register=src["compressed"],second=src["compressed"]*len(proof["scans"]))
+expected=dict(first=src["compressed"],second=src["compressed"]*len(proof["scans"]))
+if not reg.get("reused",False):expected["register"]=src["compressed"]
+assert traffic==expected
+if (pub/"volume.json").exists():
+    vol=read("volume")
+    assert vol["bytes"]==232134674688 and vol["blocks"]==1155
+    assert abs(vol["GB_s"]*vol["read_s"]*1e9-vol["bytes"])<0.001
+    assert read("reuse")["pin"]==pin.hex()
+    phases=read("traffic")
+    for stage,size in expected.items():
+        assert phases[stage]["bytes"]==size and phases[stage]["decodes"]*src["compressed"]==373*size
+    assert phases["prepare"]["bytes"]==trace["compressed_bytes"]==phases["inference"]["bytes"]
+    assert len(read("copies")["pairs"])==12
 assert len(proof["scans"])>=1
 assert proof["anchors"]==24 and proof["terminal"]==1248 and proof["checked_columns"]==373
 assert sha(pub/"proof.bin")==proof["proof_sha256"] and (pub/"proof.bin").stat().st_size==proof["proof_bytes"]

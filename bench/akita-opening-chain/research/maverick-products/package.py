@@ -20,8 +20,13 @@ for line in (routes/"inputs.sha256").read_text().splitlines():
     if n!="h100.py":assert hashlib.sha256(files[n]).hexdigest()==h
 for name in ("check.py","model.akita","heights.bin"):
     files[name]=(prior/name).read_bytes()
-for name in ("h100.py","source.py","boundary.py","trace.py","receive.py","NOTICE"):
+for name in ("h100.py","source.py","boundary.py","trace.py","receive.py","transfer.py","NOTICE"):
     files[name]=(here/name).read_bytes()
+for name in ("cache.py","registration.py"):
+    files[name]=(here.parent/"volume"/name).read_bytes()
+files["wsums.txt"]=(base/"maverick-products/calibration/wsums.txt").read_bytes()
+files["ranges.txt"]=(work/"ranges.txt").read_bytes()
+if (work/"reuse.json").is_file():files["reuse.json"]=(work/"reuse.json").read_bytes()
 files["pieces.csv"]=(base/"single-root/pieces.csv").read_bytes()
 files["routes.sha256"]=hashlib.sha256(np.load(base/"maverick-routes/h100/routes.npy",allow_pickle=False).tobytes()).hexdigest().encode()
 files["model.ptx"]=(work/"model.ptx").read_bytes()
@@ -45,9 +50,16 @@ s=replace(s,'    for i in range(M):','''    direct=torch.empty((8,1<<25),device=
 s=replace(s,'        d.generate(w,i)','''        d.generate(w,i)
         for slot,(poly,block) in enumerate(cases):
             if poly==i:direct[slot].copy_(w.view(32,-1)[block])''')
-s=replace(s,'    done=clock()','''    tx(memoryview(direct.cpu().numpy()).cast("B"))
-    done=clock()''')
-s=replace(s,'key_bytes=key.nbytes','direct_bytes=direct.nbytes,key_bytes=key.nbytes')
+s='import registration\n'+s
+s=replace(s,'    key=upload(rx(2*P*D*8),"<i8")','''    key_bytes=rx(2*P*D*8)
+    key_hash=registration.sha(key_bytes)
+    key=upload(key_bytes,"<i8")
+    del key_bytes''')
+s=replace(s,'    tx(memoryview(result.cpu().numpy()).cast("B"))','''    residues=memoryview(result.cpu().numpy()).cast("B")
+    sample=memoryview(direct.cpu().numpy()).cast("B")
+    tx(residues,sample)''')
+s=replace(s,'    save("registration.json",dict(','''    write_s=registration.save(key_hash,pin,residues,sample)
+    save("registration.json",dict(reused=False,write_s=write_s,direct_bytes=direct.nbytes,''')
 files["fixed.py"]=s.encode()
 
 for name,x in files.items():

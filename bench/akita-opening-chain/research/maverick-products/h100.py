@@ -6,7 +6,7 @@ import torch
 from integer_model import Parameters
 import boundary as verifier
 from source import Store
-import trace
+import trace,transfer,registration
 import dense as d
 import fixed
 from check import L,M,C,T,N
@@ -135,6 +135,9 @@ if __name__=="__main__":
     store=Store(Parameters.read("policy.txt"))
     prep=store.prepare()
     save("source-audit.json",dict(**prep,**memory()))
+    save("copies.json",dict(pairs=transfer.compare(store)))
+    save("traffic.json",store.reader.summary())
+    log("paired transfer comparisons passed")
     torch.cuda.reset_peak_memory_stats()
     w=torch.empty(1<<30,device="cuda",dtype=torch.int16)
     column=(d.hashword(np.arange(M,dtype=np.uint32)+1023)%N).astype(np.int64)
@@ -143,13 +146,20 @@ if __name__=="__main__":
     with subprocess.Popen(["./opening","prove"],stdin=subprocess.PIPE,stdout=subprocess.PIPE) as proc:
         fixed.proc=proc
         try:
-            pin=fixed.register(w)
-            assert store.stage_bytes["register"]==store.physical_bytes
+            ref=Path("reuse.json")
+            if ref.exists():
+                pin=registration.replay(fixed,ref)
+                assert "register" not in store.stage_bytes
+            else:
+                pin=fixed.register(w)
+                assert store.stage_bytes["register"]==store.physical_bytes
+            save("traffic.json",store.reader.summary())
             verifier.bind(pin)
             del w
             torch.cuda.empty_cache()
             torch.cuda.reset_peak_memory_stats()
             start=clock()
+            store.stage="inference"
             v,anchor=trace.capture(store)
             save("capture.json",memory())
             gc.collect()
@@ -161,6 +171,9 @@ if __name__=="__main__":
         except BaseException:
             if proc.poll() is None:proc.terminate()
             raise
+    save("traffic.json",store.reader.summary())
+    store.reader.pool.shutdown()
+    d.generate=None
     del store,w,v
     gc.collect()
     torch.cuda.empty_cache()

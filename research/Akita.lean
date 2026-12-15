@@ -249,3 +249,4 @@ import Akita.PairedProduct
 import Akita.CubicKeys
 import Akita.SecondPair
 import Akita.GapPolynomial
+import Akita.PowerLookup

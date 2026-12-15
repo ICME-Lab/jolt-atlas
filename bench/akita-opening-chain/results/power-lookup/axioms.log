@@ -1,0 +1,5 @@
+'Akita.PowerLookup.reads' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PowerLookup.complete' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PowerLookup.single' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PowerLookup.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PowerLookup.allowance' depends on axioms: [propext, Quot.sound]

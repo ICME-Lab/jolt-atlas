@@ -10,7 +10,7 @@ keywords: [sumcheck, GKR, grand product, LogUp-GKR, equality polynomial, split-e
 
 ## Existing work to retain
 
-[Gruen](https://eprint.iacr.org/2024/108) factors out equality, [Dao and Thaler](https://eprint.iacr.org/2024/1210) split its table, and [Bagad et al.](https://opencryptology.org/2025/1117) exploit small values and interpolation. The [prior-work review](I0104-prior-work.md), [shared bins](I0128-shared-bins.md) and the [earlier decision log](../../decision-log/LOG.md#L273) already use these ideas in other parts of the prover. Keep the current order of challenges, the same proof format and all verification equations. The question here is what can also be reused across consecutive GKR layers, including [the weighted lookup](I0150-shared-attention.md).
+[Gruen](https://eprint.iacr.org/2024/108) factors out equality, [Dao and Thaler](https://eprint.iacr.org/2024/1210) split its table, and [Bagad et al.](https://opencryptology.org/2025/1117) exploit small values and interpolation. The [prior-work review](I0104-prior-work.md), [shared bins](I0128-shared-bins.md) and the [earlier decision log](../events.md#L273) already use these ideas in other parts of the prover. Keep the current order of challenges, the same proof format and all verification equations. The question here is what can also be reused across consecutive GKR layers, including [the weighted lookup](I0150-shared-attention.md).
 
 ## Look across the layer boundary
 

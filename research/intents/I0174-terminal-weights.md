@@ -14,7 +14,7 @@ Represent a linear term by its time vector, channel vector and scalar. Reuse a v
 
 ## Public rotation
 
-[FlashProve §11.2](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L855-L864) already first projects the cosine and sine tables by time. The earlier [Q/K investigation](../../bench/akita-opening-chain/flashprove-qk.md) and [decision log](../../decision-log/LOG.md#L483) describe the transpose. For Q10 the two channels of a pair are j and j+64. Co and Si are the actual signed entries of the registered table. For the earlier time weights a and final time weights b use
+[FlashProve §11.2](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-2-feed-forward-segment.md#L855-L864) already first projects the cosine and sine tables by time. The earlier [Q/K investigation](../../bench/akita-opening-chain/flashprove-qk.md) and [decision log](../events.md#L483) describe the transpose. For Q10 the two channels of a pair are j and j+64. Co and Si are the actual signed entries of the registered table. For the earlier time weights a and final time weights b use
 
     Cⱼ = Σᵢ aᵢ bᵢ Coᵢⱼ
     Sⱼ = Σᵢ aᵢ bᵢ Siᵢⱼ.

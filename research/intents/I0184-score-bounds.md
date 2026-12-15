@@ -6,7 +6,7 @@ keywords: [Qwen3-0.6B, Q10, RoPE, RMSNorm, Q4 rotation, spectral norm, score gap
 
 # Which layers provably fit the 32-bit gap witness for all signed inputs?
 
-[O0001](../observations/O0001-attention.md) gives sample maxima. [O0012](../observations/O0012-qa-range.md) and the [earlier measurements](../../decision-log/LOG.md#L1343) rule out imposing [FlashProve's clamp](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-3-attention-segment.md#L304-L313) while preserving all the intermediate values. Use the actual model gains, signed 24-bit raw projections and registered Q4 tables. Work one level above the set of reachable token sequences. A counterexample at this level rules out an argument using only these local hypotheses.
+[O0001](../observations/O0001-attention.md) gives sample maxima. [O0012](../observations/O0012-qa-range.md) and the [earlier measurements](../events.md#L1343) rule out imposing [FlashProve's clamp](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-3-attention-segment.md#L304-L313) while preserving all the intermediate values. Use the actual model gains, signed 24-bit raw projections and registered Q4 tables. Work one level above the set of reachable token sequences. A counterexample at this level rules out an argument using only these local hypotheses.
 
 ## Relative rotations
 

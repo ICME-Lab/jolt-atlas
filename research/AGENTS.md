@@ -4,7 +4,7 @@ Record a research question as an Intent, a proved proposition as a Fact and a re
 
 ## Choosing a direction
 
-Actively investigate existing discoveries, inventions and methods to avoid reinventing the wheel. Search the graph by keyword and text, follow relevant `from` links in both directions and check the [decision log](../decision-log/LOG.md) for earlier work, including work predating the graph. Check which assumptions carry over. An existing result may still need a Lean proof or a test in this setting.
+Actively investigate existing discoveries, inventions and methods to avoid reinventing the wheel. Search the graph by keyword and text, follow relevant `from` links in both directions and check the [decision log](events.md) for earlier work, including work predating the graph. Check which assumptions carry over. An existing result may still need a Lean proof or a test in this setting.
 
 ## Language and metadata
 
@@ -17,7 +17,7 @@ Actively investigate existing discoveries, inventions and methods to avoid reinv
 
 ## Event
 
-Maintain the [technical decision log](../decision-log/LOG.md) as a single append-only file. Record technical choices, reasons, sources, measurements and open issues as they become known. Choose the granularity appropriate to the work. Save each entry immediately, without waiting for a report or the end of the task. Commit the additions.
+Maintain the [technical decision log](events.md) as a single append-only file. Record technical choices, reasons, sources, measurements and open issues as they become known. Choose the granularity appropriate to the work. Save each entry immediately, without waiting for a report or the end of the task. Commit the additions.
 
 Write one English bullet per line, without headings, dates or keywords. For example:
 

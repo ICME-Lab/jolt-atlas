@@ -16,7 +16,7 @@ If both minors are nonzero, then as long as we treat the original matrix as a ta
 
 ## Reuse the relationships, including the consumers of the output
 
-[Earlier work on residuals](../../decision-log/LOG.md#L31) already recorded the zero-digit case. [The early shared-table investigation](../../decision-log/LOG.md#L98-L112) also distinguished local sumcheck handoff from authentication through a shared table. The original fixture-based block was removed. Its [replacement](../../bench/akita-opening-chain/src/segment/qwen.rs#L615-L624) and [the compact Q10 results](../../decision-log/LOG.md#L392-L394) are stronger starting points than that fixture. I0146 and I0147 should have cited the exact FlashProve keys from the outset.
+[Earlier work on residuals](../events.md#L31) already recorded the zero-digit case. [The early shared-table investigation](../events.md#L98-L112) also distinguished local sumcheck handoff from authentication through a shared table. The original fixture-based block was removed. Its [replacement](../../bench/akita-opening-chain/src/segment/qwen.rs#L615-L624) and [the compact Q10 results](../events.md#L392-L394) are stronger starting points than that fixture. I0146 and I0147 should have cited the exact FlashProve keys from the outset.
 
 | Existing construction | What can be reused | What still needs checking |
 |---|---|---|

@@ -14,7 +14,7 @@ On a new machine install [Elan](https://github.com/leanprover/elan) and run `lak
 
 ## Working with the files
 
-- Append Events to [the decision log](../decision-log/LOG.md) using the [Event rules](AGENTS.md#event). Read recent activity with `tail -30 ../decision-log/LOG.md`.
+- Append Events to [the decision log](events.md) using the [Event rules](AGENTS.md#event). Read recent activity with `tail -30 events.md`.
 
 - Edit Intent and Observation Markdown directly. Use English throughout the graph. Search `keywords` and the source text, then follow `from` in both directions. No dedicated command or database is required.
 - Write Facts by topic in `Akita/<Topic>.lean` and import the required modules in each file. `lake build` also checks submodules outside the imports of [Akita.lean](Akita.lean). Add modules there to expose them through `import Akita`.
@@ -132,10 +132,10 @@ For example, search the metadata for a known operation and the full text for alt
 
 ```sh
 rg -i '^keywords: .*RMSNorm' intents observations Akita
-rg -i 'sum of squares|row energy' intents observations Akita ../decision-log/LOG.md
+rg -i 'sum of squares|row energy' intents observations Akita events.md
 ```
 
-Read a node's `from` list to find its parents. To see which nodes cite O0001 as a source of ideas, run `rg '^(?:- E[0-9]+ )?from: \[[^]]*\bO0001\b' intents observations Akita ../decision-log/LOG.md`. Only `from` defines these edges. Inspect the Lean proof terms for theorem dependencies.
+Read a node's `from` list to find its parents. To see which nodes cite O0001 as a source of ideas, run `rg '^(?:- E[0-9]+ )?from: \[[^]]*\bO0001\b' intents observations Akita events.md`. Only `from` defines these edges. Inspect the Lean proof terms for theorem dependencies.
 
 Parse the ID type and number separately. Run this one-off check from `research/` to detect duplicate or missing IDs, broken references, duplicate parents, cycles, missing or repeated keywords and filename mismatches.
 

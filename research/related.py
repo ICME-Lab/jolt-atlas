@@ -28,7 +28,7 @@ class _Node:
 
 
 def _events():
-    path = Path(__file__).resolve().parents[1] / "decision-log/LOG.md"
+    path = Path(__file__).resolve().parent / "events.md"
     pattern = re.compile(r"- (E[0-9]+) from: \[([^\]]*)\] (.+)")
     for line, text in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not text:

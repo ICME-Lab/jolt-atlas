@@ -1,0 +1,32 @@
+---
+id: I0266
+from: [I0001, I0002, I0003, I0008, I0009, I0013, I0018, I0020, I0028, I0029, I0031, I0035, I0038, I0052, I0112, I0171, I0225, I0230, I0234, I0264, I0265, O0045, O0072, O0098, O0109, E02171, E02173]
+keywords: [Akita, integer inference, model families, quantization, proof cost, lower bounds, witness elimination, independent verification]
+---
+
+# Which mathematical constructions remove work across model families?
+
+The purpose of [I0001](I0001-goal.md) is the efficiency frontier for Akita inference proofs. Maverick supplies a matched FlashProve workload. Qwen3-0.6B supplies a different integer specification and a smaller setting for exact checks. Include other architectures, including a possible 35B-scale Qwen, without assuming their activation, head, expert or quantization rules from the model name. Keep agreement with the specified integer function and independent acceptance of each request. Do not infer a bound for a larger network from one smaller execution.
+
+## What the benchmark changed
+
+In the [last completed profile](../../bench/akita-opening-chain/results/norm-sums/all/verify.log) the trace image transformations took 4.282 s across 48 layers. The three occurrence intervals were 40.922, 31.883 and 28.000 s. Local equation preparation and reduction were 40.322 and 26.961 s. All online operations took 408.048 s. These intervals include orchestration and device work. Some other phases overlap. Even eliminating these particular image transformations for free would recover only 1.05% of that measured time if everything else stood still. This says little about changing the number of committed coefficients, the verifier, memory traffic or an alternative device schedule.
+
+The [Q10 result](../observations/O0072-direct-bins.md) already has one opening over six groups. The [Maverick result](../observations/O0109-norm-sums.md) retires a trace at each layer, uses one shared model opening and gives a different balance of memory and work. One combined proof cannot be assumed cheaper when a fresh challenge needs all original data again. The [paired attention control](I0264-causal-maverick.md) separates a transfer of mathematics from performance of one implementation.
+
+## Compare constructions on a common set of quantities
+
+For each family use the actual diagram of integer operations, with explicit fanout, denominator limits, cardinalities of quantized outputs and dependence on position, channel, expert and request. Allow a different layout or proof system for each subproblem with Akita as the PCS throughout.
+
+- How many distinct bounded source integers or polynomials survive the algebraic reductions? Which may be virtual? Count separately values per model, batch, request, layer, row and pair. Include all auxiliary bits, exceptions and pre-challenge commitments.
+- Which operations scale with the number of positions, which with its square, and which with all weights including unused experts? Which disappear mathematically? Count live lookups, padded leaves, number of product arguments, per-round degree, independent evaluations, fold responses and bytes surviving challenge boundaries.
+- Which common point, shared axis, short signed digit or negacyclic shift enables the saving? Name the cost of proving reconstruction and all new links. A bound used only to select an exact arithmetic kernel does not require the verifier to trust a distribution. An adaptive encoding must be authenticated.
+- What information must a recipient know, learn and process? Preserve the original statement, distinguish per-instance from amortized work, and keep field lifting, reduction error, commitment security, honest completeness and Fiat–Shamir conversion separate.
+
+## Priority after the transfer
+
+1. Seek relations that remove a repeated test or entire witness across integer procedures. Start with a [shared denominator](I0267-shared-divisor.md), then address large families of quantized nonlinear maps and the impact of padding. Give both a construction and an obstruction for plausible cheaper alternatives.
+2. Reconsider where the application and Akita can share a linear reduction or a commitment across layers. Price the surviving challenge-dependent information using [I0039](I0039-after-response.md) and the fixed model and per-request distinction of [I0225](I0225-priorities.md). The important case is a change in the number of passes, independent of kernel speed.
+3. Use [the observed low-bit distributions](I0265-low-bit-operators.md) to choose between provably exact representations or fast paths. Separate model-independent bounds, a one-time certificate for a fixed model and a measured exception rate. Match the workload only after the improvement survives this accounting.
+
+This order is provisional. A candidate whose only gain is an unoccupied part of a padded table needs a second use for that capacity or a different proof schedule before committing to a new end-to-end implementation.

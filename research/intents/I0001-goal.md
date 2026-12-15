@@ -10,6 +10,8 @@ The goal is to discover how far we can reduce the cost of proving LLM inference 
 
 Matching FlashProve's proving speed and peak memory use under the same conditions is one milestone. Continue looking for gains beyond it. Identify what work is necessary, what can be shared or eliminated and how the costs scale with the model, sequence length and number of requests. When a change reduces one cost, account for any work it moves into registration, storage, communication or verification.
 
+Maverick serves as the comparison workload for FlashProve. Seek constructions across model families, including small and large Qwen workloads. For each proposed saving, specify which properties of the integer computation and the Akita commitment make it possible, what it removes and when it ceases to help. [The current research priorities](I0266-transfer-priorities.md) separate these questions from a particular benchmark implementation.
+
 Use the [results of replacing only Ω](../../bench/akita-opening-chain/omega/README.md) for comparison. Leave the prime field, extension degree, witness selection, order of random draws, and division of precomputation open. Candidate numbers record the history of the discussion. They determine neither which method to adopt nor the order of research.
 
 For the public intermediate values, start from [the FlashProve and Q10 cross-check](I0148-existing-qa.md) and the [earlier decision log](../events.md#L98-L112). The archived Qwen layer and the current full-request verifier answer different parts of the question.

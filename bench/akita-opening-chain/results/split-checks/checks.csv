@@ -1,0 +1,71 @@
+case,change,result
+w1g1-120,short reduction,Error: InvalidProof
+w1g1-120,short qa-products,Error: InvalidProof
+w1g1-120,short products,Error: InvalidProof
+w1g1-120,short state-opening,Error: InvalidProof
+w1g1-120,short state,"Error: ""commit length"""
+w1g1-120,short state-20.akita,"Error: ""grouped catalog pin"""
+w1g1-120,changed answer,"Error: ""prompt boundary or ID"""
+w1g1-120,other layout,"Error: ""grouped catalog pin"""
+w1g1-120,other tag scheme,"Error: ""gate projection endpoint"""
+w1g1-120,other local target,Error: InvalidProof
+w2g1-120,short reduction,Error: InvalidProof
+w2g1-120,short qa-products,Error: InvalidProof
+w2g1-120,short products,Error: InvalidProof
+w2g1-120,short state-opening,Error: InvalidProof
+w2g1-120,short state,"Error: ""commit length"""
+w2g1-120,short state-20.akita,"Error: ""grouped catalog pin"""
+w2g1-120,changed answer,"Error: ""prompt boundary or ID"""
+w2g1-120,other layout,"Error: ""grouped catalog pin"""
+w2g1-120,other tag scheme,"Error: ""gate projection endpoint"""
+w2g1-120,other local target,Error: InvalidProof
+w4g4-dt-120,short reduction,Error: InvalidProof
+w4g4-dt-120,short qa-products,Error: InvalidProof
+w4g4-dt-120,short products,Error: InvalidProof
+w4g4-dt-120,short state-opening,Error: InvalidProof
+w4g4-dt-120,short state,"Error: ""commit length"""
+w4g4-dt-120,short state-20.akita,"Error: ""grouped catalog pin"""
+w4g4-dt-120,changed answer,"Error: ""prompt boundary or ID"""
+w4g4-dt-120,other layout,"Error: ""grouped catalog pin"""
+w4g4-dt-120,other tag scheme,"Error: ""gate projection endpoint"""
+w4g4-dt-120,other local target,Error: InvalidProof
+w4g4-gt-120,short reduction,Error: InvalidProof
+w4g4-gt-120,short qa-products,Error: InvalidProof
+w4g4-gt-120,short products,Error: InvalidProof
+w4g4-gt-120,short state-opening,Error: InvalidProof
+w4g4-gt-120,short state,"Error: ""commit length"""
+w4g4-gt-120,short state-20.akita,"Error: ""grouped catalog pin"""
+w4g4-gt-120,changed answer,"Error: ""prompt boundary or ID"""
+w4g4-gt-120,other layout,"Error: ""grouped catalog pin"""
+w4g4-gt-120,other tag scheme,"Error: ""gate projection endpoint"""
+w4g4-gt-120,other local target,Error: InvalidProof
+w2g4-dt-120,short reduction,Error: InvalidProof
+w2g4-dt-120,short qa-products,Error: InvalidProof
+w2g4-dt-120,short products,Error: InvalidProof
+w2g4-dt-120,short state-opening,Error: InvalidProof
+w2g4-dt-120,short state,"Error: ""commit length"""
+w2g4-dt-120,short state-20.akita,"Error: ""grouped catalog pin"""
+w2g4-dt-120,changed answer,"Error: ""prompt boundary or ID"""
+w2g4-dt-120,other layout,"Error: ""grouped catalog pin"""
+w2g4-dt-120,other tag scheme,"Error: ""gate projection endpoint"""
+w2g4-dt-120,other local target,Error: InvalidProof
+w4g28-dt-120,short reduction,Error: InvalidProof
+w4g28-dt-120,short qa-products,Error: InvalidProof
+w4g28-dt-120,short products,Error: InvalidProof
+w4g28-dt-120,short state-opening,Error: InvalidProof
+w4g28-dt-120,short state,"Error: ""commit length"""
+w4g28-dt-120,short state-20.akita,"Error: ""grouped catalog pin"""
+w4g28-dt-120,changed answer,"Error: ""prompt boundary or ID"""
+w4g28-dt-120,other layout,"Error: ""grouped catalog pin"""
+w4g28-dt-120,other tag scheme,"Error: ""gate projection endpoint"""
+w4g28-dt-120,other local target,Error: InvalidProof
+w4g4-dt-128,short reduction,Error: InvalidProof
+w4g4-dt-128,short qa-products,Error: InvalidProof
+w4g4-dt-128,short products,Error: InvalidProof
+w4g4-dt-128,short state-opening,Error: InvalidProof
+w4g4-dt-128,short state,"Error: ""commit length"""
+w4g4-dt-128,short state-20.akita,"Error: ""grouped catalog pin"""
+w4g4-dt-128,changed answer,"Error: ""prompt boundary or ID"""
+w4g4-dt-128,other layout,"Error: ""grouped catalog pin"""
+w4g4-dt-128,other tag scheme,Error: InvalidProof
+w4g4-dt-128,other local target,Error: InvalidProof

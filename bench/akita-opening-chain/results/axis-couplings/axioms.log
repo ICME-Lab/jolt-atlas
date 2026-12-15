@@ -1,0 +1,4 @@
+'Akita.AxisCouplings.necessary' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisCouplings.sufficient' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisCouplings.criterion' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisCouplings.reduce' depends on axioms: [propext, Classical.choice, Quot.sound]

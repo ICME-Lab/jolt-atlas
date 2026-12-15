@@ -23,3 +23,5 @@ Use both official inputs, all three extra controls and changed peer, slot, claim
 [F1531–F1539](../Akita/RoomyPair.lean) give the shared contraction, projection of an adaptive paired tree, the cut with authenticated weights, two shortcuts for low-round messages, the conditional history counts and wire size. A false local branch costs at most 181/q in this interactive abstraction. A union bound for either slot gives 362/q, above 2⁻¹²⁰. Common coins do not justify multiplying probabilities. The 7,184-byte reduction includes both messages, all 121 weights and four digit values. See the [axiom audit](../../bench/akita-opening-chain/results/roomy-pair/axioms.log).
 
 [O0077](../observations/O0077-roomy-pair.md) covers ordered local replay, the public data per recipient and the two regenerated terminal failures.
+
+[O0078](../observations/O0078-roomy-h100.md) compares paired and separate generation against the original native prover. Sharing and the Linux build target both matter. Host RSS remains higher for every configuration.

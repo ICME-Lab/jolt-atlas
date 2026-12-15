@@ -1,0 +1,130 @@
+[
+  {
+    "batch": 0,
+    "bytes": 4155492,
+    "case": "roomy",
+    "proof_sha256": "2d2cd9533a09b1011bb3b36dbc47a19f45f4d24b5e05c66e1acb33259aee66f6",
+    "verify_ns": 1163665070,
+    "y": 284
+  },
+  {
+    "batch": 0,
+    "bytes": 4165060,
+    "case": "new",
+    "proof_sha256": "bf9c600b231b6d6ace3442d43b4b5a0eef2087bc8bf48a754f1e939becc05b6d",
+    "verify_ns": 1148738968,
+    "y": 210
+  },
+  {
+    "batch": 1,
+    "bytes": 4153956,
+    "case": "roomy",
+    "proof_sha256": "c9abc991a866db01a6ce26f74dd7531a33d5b51515ce91f46670f3fef8c68919",
+    "verify_ns": 1149956997,
+    "y": 284
+  },
+  {
+    "batch": 1,
+    "bytes": 4152508,
+    "case": "new",
+    "proof_sha256": "c888a98d5c5260fb88c80beb657dea2be541f5f4eea7652281f78e8851ffc54a",
+    "verify_ns": 1162628667,
+    "y": 210
+  },
+  {
+    "batch": 2,
+    "bytes": 4155356,
+    "case": "roomy",
+    "proof_sha256": "3ce077ccbfad666fecfad89635d4d976620e809fb046130f2c48c541e2bdd073",
+    "verify_ns": 1152806257,
+    "y": 284
+  },
+  {
+    "batch": 2,
+    "bytes": 4154556,
+    "case": "new",
+    "proof_sha256": "3c619950eabf6d542766c4337169d5b3ce98447f6f52d4d921826284a102b354",
+    "verify_ns": 1146884172,
+    "y": 210
+  },
+  {
+    "batch": 3,
+    "bytes": 4155340,
+    "case": "roomy",
+    "proof_sha256": "0f6c0717b6a37bdf1924d2a302bee26b367d2dc131f302022efc8d381ac13ce6",
+    "verify_ns": 1228693254,
+    "y": 284
+  },
+  {
+    "batch": 3,
+    "bytes": 4146876,
+    "case": "new",
+    "proof_sha256": "e2b0e38d201875a6ddd55350cca031f130d21aa05aeb6b987937e0c98415f3ce",
+    "verify_ns": 1141544336,
+    "y": 210
+  },
+  {
+    "batch": 4,
+    "bytes": 4150260,
+    "case": "roomy",
+    "proof_sha256": "0a5d65648ecc04365f1f3d9ce7718a120711daa36c4444fe366009ffabd5f4e1",
+    "verify_ns": 1136883280,
+    "y": 284
+  },
+  {
+    "batch": 4,
+    "bytes": 4161900,
+    "case": "new",
+    "proof_sha256": "903011ba422e568448266439326f515b0f7a7fd25669827abf124e8c07534da8",
+    "verify_ns": 1150564615,
+    "y": 210
+  },
+  {
+    "batch": 5,
+    "bytes": 4147788,
+    "case": "roomy",
+    "proof_sha256": "7ce51a8f42af2ca006ffd53bb05a070e1f07bfc5a3dd0cb6674bd222044a87aa",
+    "verify_ns": 1210472295,
+    "y": 284
+  },
+  {
+    "batch": 5,
+    "bytes": 4154572,
+    "case": "new",
+    "proof_sha256": "381e1c2cff6e33c512eb71766c7f36ba5a2f03a3f22b0ef2795cf93e8ad0b601",
+    "verify_ns": 1196495453,
+    "y": 210
+  },
+  {
+    "batch": 6,
+    "bytes": 4158596,
+    "case": "roomy",
+    "proof_sha256": "e7e05450405a9d7095e84b2ccff095e0b96aa08513196bbcd2d24d5d4bbf1474",
+    "verify_ns": 1140791984,
+    "y": 284
+  },
+  {
+    "batch": 6,
+    "bytes": 4160028,
+    "case": "new",
+    "proof_sha256": "2380bf3321f4bee0a8c80d9800f03b9059ec7f4aaae316156cac8189c0c638a8",
+    "verify_ns": 1155788436,
+    "y": 210
+  },
+  {
+    "batch": 7,
+    "bytes": 4149476,
+    "case": "roomy",
+    "proof_sha256": "8194da1a7c5b89660d31a25dee4dbdaae5b4c5951387db5c40e8581ae1ba8bc8",
+    "verify_ns": 1138658565,
+    "y": 284
+  },
+  {
+    "batch": 7,
+    "bytes": 4151028,
+    "case": "new",
+    "proof_sha256": "064e90a396274f694617e6502ccc64f6c31713b4794082a7460ae36cf3b7f18a",
+    "verify_ns": 1262011776,
+    "y": 210
+  }
+]

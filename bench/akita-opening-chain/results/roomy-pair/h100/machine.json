@@ -1,0 +1,11 @@
+{
+  "cores": 160,
+  "cpu": "1700000 100000",
+  "cpu_model": "Intel(R) Xeon(R) Platinum 8468",
+  "device": "NVIDIA H100 80GB HBM3, 81559 MiB, 595.112.07",
+  "glibc": "glibc 2.39",
+  "gpu_idle_B": 501219328,
+  "memory": "187999997952",
+  "pairs": 8,
+  "versions": "3.12.3 2.15.0+cu132 2.5.4 True"
+}

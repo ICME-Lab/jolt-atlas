@@ -1,0 +1,32 @@
+[
+  {
+    "run": "transfer",
+    "previous_usd": 0.58170278,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "volume_GB": 0,
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "guard_hourly": 5,
+    "actual_hourly": 4.39,
+    "absent": true,
+    "elapsed_s": 219.959,
+    "guarded_usd": 0.92886838
+  },
+  {
+    "run": "checked",
+    "previous_usd": 0.92886838,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "volume_GB": 0,
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "guard_hourly": 5,
+    "actual_hourly": 4.39,
+    "absent": true,
+    "elapsed_s": 516.15,
+    "guarded_usd": 1.68740959,
+    "reconciled_usd": 1.68740972,
+    "upper_usd": 1.68740972
+  }
+]

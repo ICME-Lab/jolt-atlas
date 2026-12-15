@@ -1,0 +1,74 @@
+[
+  {
+    "commit_ns": 8864119,
+    "opening_ns": 504943006,
+    "order_wait_ns": 599,
+    "pair": 0,
+    "pair_ns": 1215714113,
+    "reduction_ns": 205061916,
+    "worker": 0
+  },
+  {
+    "commit_ns": 6923067,
+    "opening_ns": 526037300,
+    "order_wait_ns": 19545,
+    "pair": 1,
+    "pair_ns": 907593988,
+    "reduction_ns": 201521437,
+    "worker": 0
+  },
+  {
+    "commit_ns": 6990492,
+    "opening_ns": 545505229,
+    "order_wait_ns": 14449,
+    "pair": 2,
+    "pair_ns": 926953392,
+    "reduction_ns": 197961555,
+    "worker": 0
+  },
+  {
+    "commit_ns": 7611999,
+    "opening_ns": 522489928,
+    "order_wait_ns": 19647,
+    "pair": 3,
+    "pair_ns": 900349173,
+    "reduction_ns": 203529032,
+    "worker": 0
+  },
+  {
+    "commit_ns": 6973538,
+    "opening_ns": 521093068,
+    "order_wait_ns": 30559,
+    "pair": 4,
+    "pair_ns": 907173764,
+    "reduction_ns": 196848942,
+    "worker": 0
+  },
+  {
+    "commit_ns": 7169727,
+    "opening_ns": 524171886,
+    "order_wait_ns": 20039,
+    "pair": 5,
+    "pair_ns": 924657318,
+    "reduction_ns": 196105492,
+    "worker": 0
+  },
+  {
+    "commit_ns": 8287427,
+    "opening_ns": 511988539,
+    "order_wait_ns": 16644,
+    "pair": 6,
+    "pair_ns": 907693509,
+    "reduction_ns": 192668147,
+    "worker": 0
+  },
+  {
+    "commit_ns": 6758058,
+    "opening_ns": 513813513,
+    "order_wait_ns": 33666,
+    "pair": 7,
+    "pair_ns": 900903298,
+    "reduction_ns": 199429991,
+    "worker": 0
+  }
+]

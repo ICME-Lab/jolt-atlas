@@ -1,0 +1,5 @@
+'Akita.DummyRadix.weights' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DummyRadix.honest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DummyRadix.coeff' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DummyRadix.divides' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DummyRadix.recover' depends on axioms: [propext, Classical.choice, Quot.sound]

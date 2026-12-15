@@ -33,10 +33,10 @@ No production edits, alternate model, privacy claim, final Fiat–Shamir bound o
 
 ### Acceptance Criteria
 
-- [ ] State exactly which Q10 results are reused. Check new integer lifts, coverage, cardinalities and signed response in Lean and inspect axioms.
-- [ ] Compare direct and transposed sums on both head ratios including tied and repeated maxima, diagonal swaps and changed selections. Check the lookup thresholds and quotient boundaries.
-- [ ] Verify all 48 layers on the fixed H100 replay. Check all 24 clients independently, including the registered matrix and the full set of signed-source openings. Supply two isolated recipient controls with malformed and inconsistent receipts.
-- [ ] Measure proof, setup, device and host costs, Volume speed and per-client bytes. Separate disclosure and conditional soundness from inference agreement.
+- [x] State exactly which Q10 results are reused. Check new integer lifts, coverage, cardinalities and signed response in Lean and inspect axioms.
+- [x] Compare direct and transposed sums on both head ratios including tied and repeated maxima, diagonal swaps and changed selections. Check the lookup thresholds and quotient boundaries.
+- [x] Verify all 48 layers on the fixed H100 replay. Check all 24 clients independently, including the registered matrix and the full set of signed-source openings. Supply two isolated recipient controls with malformed and inconsistent receipts.
+- [x] Measure proof, setup, device and host costs, Volume speed and per-client bytes. Separate disclosure and conditional soundness from inference agreement.
 
 ### Testing Strategy
 

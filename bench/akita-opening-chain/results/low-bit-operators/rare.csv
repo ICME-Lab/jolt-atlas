@@ -1,0 +1,4 @@
+family,layer,group,nonzero_flags,slope_l1_or_abs_diff,slope_square_or_square_diff,residual_l1,residual_square
+clamp,13,6,1,5,20495,1,1
+gate,41,12,3,3,3,94424,2974339686
+clamp,44,6,1,73,304191,1,1

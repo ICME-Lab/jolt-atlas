@@ -1,0 +1,4 @@
+'Akita.ShortBlock.short' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortBlock.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortBlock.lanes' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortBlock.packs' depends on axioms: [propext, Classical.choice, Quot.sound]

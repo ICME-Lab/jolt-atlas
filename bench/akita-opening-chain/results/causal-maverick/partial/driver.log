@@ -1,0 +1,229 @@
+5.984 start compressed preparation 13 250999996416
+16.969 restored 64 10.212
+21.571 restored 128 14.814
+28.397 restored 192 21.64
+33.277 restored 256 26.52
+40.195 restored 320 33.438
+46.067 restored 384 39.31
+network volume {'bytes': 232134674688, 'range_B': 201326592, 'read_block_B': 4194304, 'shared': True, 'workers': 12, 'blocks': 1155, 'index_s': 0.6630114908330142, 'read_s': 41.141360589303076, 'GB_s': 5.6423674706654205, 'hash_s': 41.912104055285454, 'shard_s': [41.04829133627936, 41.05258651217446, 41.141360589303076, 40.93080015992746, 29.046573518309742]}
+51.628 shards verified, exponents inherited 434 44.871
+52.72 paired transfer comparisons passed
+time setup 0.662360 1079205888
+time inner 2.770844 3476910080
+time eight-direct 1.405387 4006260736
+time registration 5.180667 4090486784
+58.576 cached registration accepted 37891bd32838bb113b00f02de067a51e9159991d2fe6e67b130e15daa3e885c5
+time setup 0.100799 155275264
+limb norms [8795540154398, 8797243551093, 8793046118111]
+limb norms [8794076525630, 8796138297198, 8793979626918]
+time inner 0.482799 444272640
+time registration 0.647627 467910656
+64.997 embedding registration 5.151 14193524736
+time inner 0.088460 467910656
+time registration 0.333492 503713792
+66.618 trace commitment 0 0.824 51.807
+66.81 low layer 0 0.185 308281344 61.829
+66.976 low layer 0 0.161 308281344 61.829
+67.14 low layer 0 0.162 308281344 61.829
+67.304 low layer 0 0.162 308281344 61.829
+67.597 early read 0 5 0.099 61.829
+67.597 reunite 0 0.978 61.829
+68.289 signed and clamped QKV checked 0 176160768
+68.289 gate checked 0 402653184 0.684 63.113
+68.957 norms checked 0 49152 0.668 63.113
+70.691 attention checked 0 1509949440 1.733 71.281
+time response 0.191393 1356103680
+time authenticated 2.108300 1509720064
+callbacks 1 1 75183
+72.89 embedding opening 2.19 75183
+74.564 route checked 1 24576 125829120 -131 1247
+time inner 0.070997 1509720064
+time registration 0.282365 1509720064
+75.275 trace commitment 1 0.83 80.292
+75.355 low layer 1 0.076 63045632 80.292
+75.416 low layer 1 0.06 63045632 80.292
+75.471 low layer 1 0.054 63045632 80.292
+75.527 low layer 1 0.055 63045632 80.292
+75.582 low layer 1 0.054 63045632 80.292
+75.637 low layer 1 0.054 63045632 80.292
+75.695 low layer 1 0.057 63045632 80.292
+75.75 low layer 1 0.054 63045632 80.292
+75.81 low layer 1 0.059 63045632 80.292
+75.865 low layer 1 0.054 63045632 80.292
+75.92 low layer 1 0.054 63045632 80.292
+75.975 low layer 1 0.054 63045632 80.292
+76.033 low layer 1 0.057 63045632 80.292
+76.088 low layer 1 0.054 63045632 80.292
+76.144 low layer 1 0.054 63045632 80.292
+76.199 low layer 1 0.055 63045632 80.292
+76.259 low layer 1 0.059 63045632 80.292
+76.314 low layer 1 0.054 63045632 80.292
+76.37 low layer 1 0.054 63045632 80.292
+76.425 low layer 1 0.054 63045632 80.292
+76.48 low layer 1 0.054 63045632 80.292
+76.538 low layer 1 0.057 63045632 80.292
+76.593 low layer 1 0.054 63045632 80.292
+76.649 low layer 1 0.055 63045632 80.292
+77.33 early read 1 7 0.494 80.292
+77.331 reunite 1 2.056 80.292
+78.118 signed and clamped QKV checked 1 176160768
+78.118 gate checked 1 402653184 0.767 80.292
+78.784 norms checked 1 49152 0.665 80.292
+80.508 attention checked 1 1509949440 1.723 80.292
+time response 0.162158 1509720064
+time authenticated 2.074259 1528352768
+callbacks 1 1 75361
+84.87 trace opening 0 75361 5.167 80.292
+time inner 0.066167 1528352768
+time registration 0.283073 1528352768
+86.248 trace commitment 2 0.762 80.292
+86.422 low layer 2 0.169 308281344 80.292
+86.589 low layer 2 0.163 308281344 80.292
+86.755 low layer 2 0.163 308281344 80.292
+86.922 low layer 2 0.164 308281344 80.292
+87.207 early read 2 5 0.098 80.292
+87.207 reunite 2 0.958 80.292
+87.927 signed and clamped QKV checked 2 176160768
+87.927 gate checked 2 402653184 0.712 80.292
+88.624 norms checked 2 49152 0.696 80.292
+90.367 attention checked 2 1509949440 1.742 80.292
+time response 0.174208 1528352768
+time authenticated 2.232943 1528352768
+callbacks 1 1 75164
+94.949 trace opening 1 75164 5.392 80.292
+96.725 route checked 3 24576 125829120 -198 1879
+time inner 0.067996 1528352768
+time registration 0.308860 1528352768
+97.432 trace commitment 3 0.888 80.294
+97.501 low layer 3 0.065 63045632 80.294
+97.56 low layer 3 0.058 63045632 80.294
+97.618 low layer 3 0.057 63045632 80.294
+97.675 low layer 3 0.056 63045632 80.294
+97.732 low layer 3 0.055 63045632 80.294
+97.791 low layer 3 0.058 63045632 80.294
+97.849 low layer 3 0.056 63045632 80.294
+97.906 low layer 3 0.056 63045632 80.294
+97.968 low layer 3 0.061 63045632 80.294
+98.026 low layer 3 0.056 63045632 80.294
+98.083 low layer 3 0.056 63045632 80.294
+98.14 low layer 3 0.055 63045632 80.294
+98.196 low layer 3 0.055 63045632 80.294
+98.256 low layer 3 0.058 63045632 80.294
+98.313 low layer 3 0.056 63045632 80.294
+98.373 low layer 3 0.058 63045632 80.294
+98.43 low layer 3 0.056 63045632 80.294
+98.488 low layer 3 0.056 63045632 80.294
+98.547 low layer 3 0.058 63045632 80.294
+98.604 low layer 3 0.056 63045632 80.294
+98.662 low layer 3 0.056 63045632 80.294
+98.721 low layer 3 0.058 63045632 80.294
+98.779 low layer 3 0.057 63045632 80.294
+98.836 low layer 3 0.056 63045632 80.294
+99.508 early read 3 6 0.493 80.294
+99.509 reunite 3 2.076 80.294
+100.306 signed and clamped QKV checked 3 176160768
+100.306 gate checked 3 402653184 0.775 80.294
+100.983 norms checked 3 49152 0.676 80.294
+102.774 attention checked 3 1509949440 1.789 80.294
+105.169 inference 4 37.846 80.294
+time response 0.165329 1528352768
+time authenticated 2.038212 1528352768
+callbacks 1 1 75215
+107.027 trace opening 2 75215 4.994 80.294
+time inner 0.067724 1528352768
+time registration 0.253372 1528352768
+108.368 trace commitment 4 0.712 80.294
+108.555 low layer 4 0.181 308281344 80.294
+108.721 low layer 4 0.162 308281344 80.294
+108.886 low layer 4 0.163 308281344 80.294
+109.057 low layer 4 0.167 308281344 80.294
+109.34 early read 4 5 0.097 80.294
+109.341 reunite 4 0.972 80.294
+110.055 signed and clamped QKV checked 4 176160768
+110.055 gate checked 4 402653184 0.706 80.294
+110.726 norms checked 4 49152 0.67 80.294
+112.412 attention checked 4 1509949440 1.684 80.294
+time response 0.165218 1528352768
+time authenticated 1.941958 1528352768
+callbacks 1 1 75293
+116.735 trace opening 3 75293 5.191 80.294
+118.471 route checked 5 24576 125829120 -254 1936
+time inner 0.109497 1528352768
+time registration 0.386012 1528352768
+119.274 trace commitment 5 0.914 80.294
+119.381 low layer 5 0.099 63045632 80.294
+119.449 low layer 5 0.067 63045632 80.294
+119.506 low layer 5 0.055 63045632 80.294
+119.563 low layer 5 0.055 63045632 80.294
+119.623 low layer 5 0.055 63045632 80.294
+119.679 low layer 5 0.055 63045632 80.294
+119.735 low layer 5 0.055 63045632 80.294
+119.791 low layer 5 0.054 63045632 80.294
+119.85 low layer 5 0.058 63045632 80.294
+119.906 low layer 5 0.054 63045632 80.294
+119.962 low layer 5 0.054 63045632 80.294
+120.022 low layer 5 0.059 63045632 80.294
+120.078 low layer 5 0.055 63045632 80.294
+120.134 low layer 5 0.055 63045632 80.294
+120.19 low layer 5 0.054 63045632 80.294
+120.251 low layer 5 0.06 63045632 80.294
+120.308 low layer 5 0.055 63045632 80.294
+120.364 low layer 5 0.055 63045632 80.294
+120.421 low layer 5 0.055 63045632 80.294
+120.481 low layer 5 0.054 63045632 80.294
+120.537 low layer 5 0.055 63045632 80.294
+120.593 low layer 5 0.054 63045632 80.294
+120.648 low layer 5 0.054 63045632 80.294
+120.704 low layer 5 0.054 63045632 80.294
+121.388 early read 5 7 0.492 80.294
+121.389 reunite 5 2.114 80.294
+122.188 signed and clamped QKV checked 5 176160768
+122.188 gate checked 5 402653184 0.773 80.294
+122.862 norms checked 5 49152 0.674 80.294
+124.55 attention checked 5 1509949440 1.687 80.294
+time response 0.168948 1528352768
+time authenticated 2.130929 1528352768
+callbacks 1 1 75299
+128.961 trace opening 4 75299 5.101 80.294
+time inner 0.114772 1528352768
+time registration 0.387854 1528352768
+130.463 trace commitment 6 0.879 80.294
+130.633 low layer 6 0.164 308281344 80.294
+130.8 low layer 6 0.164 308281344 80.294
+130.966 low layer 6 0.163 308281344 80.294
+131.134 low layer 6 0.164 308281344 80.294
+131.422 early read 6 5 0.1 80.294
+131.422 reunite 6 0.959 80.294
+132.126 signed and clamped QKV checked 6 176160768
+132.126 gate checked 6 402653184 0.697 80.294
+132.807 norms checked 6 49152 0.68 80.294
+Traceback (most recent call last):
+  File "/tmp/worker/h100.py", line 183, in <module>
+    v,anchor=trace.capture(store)
+             ^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/torch/utils/_contextlib.py", line 158, in inference_mode
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/trace.py", line 222, in capture
+    if layer<47:worker.prove(layer,model)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/inside.py", line 183, in prove
+    live.attentionProof(l,model)
+  File "/tmp/worker/live.py", line 789, in attentionProof
+    more,model.attarg,times=argumentsA(w,model.apos,scope,trees)
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/live.py", line 741, in argumentsA
+    V,vu,_=descend(a,25,2,2,[0,1],initial=v0)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/live.py", line 679, in descend
+    b=d.alloc(L*columns*n//2)
+      ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/dense.py", line 29, in alloc
+    return torch.empty((n,2),device="cuda",dtype=torch.int64)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 12.00 GiB. GPU 0 has a total capacity of 79.18 GiB of which 9.14 GiB is free. Including non-PyTorch memory, this process has 70.03 GiB memory in use. Of the allocated memory 54.50 GiB is allocated by PyTorch, and 14.80 GiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)
+
+thread 'main' (399) panicked at src/bin/pool.rs:153:10:
+worker response: Error { kind: UnexpectedEof, message: "failed to fill whole buffer" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FINAL=1

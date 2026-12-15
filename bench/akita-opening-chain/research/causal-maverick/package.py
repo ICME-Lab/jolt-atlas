@@ -121,6 +121,7 @@ def package(prior,work):
         h,name=row.split()
         files[name]=(prior/name).read_bytes()
         assert hashlib.sha256(files[name]).hexdigest()==h
+    files['h100.py']=edit(files['h100.py'],('import torch\n','os.environ["PYTORCH_ALLOC_CONF"]="expandable_segments:True"\nimport torch\n'))
     files['pool']=(work/'linux/pool').read_bytes()
     files['model.ptx']=(work/'model.ptx').read_bytes()
     files['trace.akita']=(work/'local/trace.akita').read_bytes()

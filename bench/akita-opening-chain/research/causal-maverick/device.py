@@ -35,7 +35,7 @@ def countA(model,w):
     assert not bins[:,-1].any().item() and (bins.sum(1)==at.MASS).all().item()
     d.launch('storeG',512,L,bins,w[104:])
     model.apre=bins
-def pairA(a,n):
+def pairA(a,n,L=L):
     chunks=min(512,(n//2+255)//256)
     tmp=d.alloc(L*chunks*3)
     msg=d.alloc(L*3)
@@ -47,17 +47,17 @@ def argumentsA(w,sel,root,trees):
     # The only dense arrays with 25 axes are the value and slack factors.
     st=[at.intent(root,s,v) for s,v in enumerate(trees)]
     tapes=[bytearray() for _ in st]
-    def bind(rows):
-        for s,raw in enumerate(rows):
+    def bind(rows,start=0):
+        for s,raw in enumerate(rows,start):
             st[s]=at.point(st[s],raw)
             tapes[s].extend(little(raw))
-    def descend(a,length,degree,columns,indices,claims=None,params=None,initial=None):
-        pts=[[] for _ in st]
+    def descend(a,length,degree,columns,indices,claims=None,params=None,initial=None,offset=0,L=L):
+        pts=[[] for _ in range(L)]
         n=1<<length
         b=d.alloc(L*columns*n//2)
         for step in range(length):
             if step==0 and initial is not None:rows=initial
-            elif degree==2:rows=pairA(a,n)
+            elif degree==2:rows=pairA(a,n,L)
             else:
                 chunks=min(128,(n//2+255)//256)
                 groups=(degree+1)*L
@@ -73,8 +73,8 @@ def argumentsA(w,sel,root,trees):
                 if claims is not None:
                     assert add(*row[:2])==claims[s],('attention',length,step,degree,s,add(*row[:2]),claims[s])
                 raw=row[:1]+row[2:]
-                st[s],t=at.advance(st[s],raw)
-                tapes[s].extend(little(raw))
+                st[s+offset],t=at.advance(st[s+offset],raw)
+                tapes[s+offset].extend(little(raw))
                 pts[s].append(t)
                 draw.append(t)
                 next0.append(r.evaluate(row,t) if degree==2 else q.interp(row,t))
@@ -84,7 +84,7 @@ def argumentsA(w,sel,root,trees):
             a,b=b,a
         result=d.elems(a[:L*columns])
         ends=[[result[columns*s+i] for i in indices] for s in range(L)]
-        bind(ends)
+        bind(ends,offset)
         if degree==2:assert all(mul(*x)==y for x,y in zip(ends,claims,strict=True))
         return pts,ends,claims
     start=sync()
@@ -103,12 +103,14 @@ def argumentsA(w,sel,root,trees):
     d.launch('projectVA',160,L,w,v,z0)
     missing=d.alloc(L)
     d.launch('missingA',1,L,sel,v,z0,missing)
-    a=d.alloc(2*L*(1<<25)).zero_()
-    d.launch('valueA',40*2048,L,w,sel,v,z0,a)
+    def panel(j):
+        a=d.alloc(2*6*(1<<25)).zero_()
+        d.launch('valueA',40*2048,6,w[282*j:],sel[j:],v[1232*j:],z0[2*65536*j:],a)
+        return a
     b=d.alloc(2*L*(1<<23)).zero_()
     d.launch('scoreA',20,L,w,sel,gpu(score),b)
     g0=pairA(b,1<<23)
-    v0=pairA(a,1<<25)
+    v0=[row for j in range(0,L,6) for row in pairA(panel(j),1<<25,6)]
     sums=[[add(*x[:2]),add(*y[:2]),z] for x,y,z in zip(g0,v0,d.elems(missing),strict=True)]
     bind(sums)
     ready=sync()
@@ -116,8 +118,11 @@ def argumentsA(w,sel,root,trees):
     del b
     gend=sync()
     torch.cuda.empty_cache()
-    V,vu,_=descend(a,25,2,2,[0,1],initial=v0)
-    del a
+    V,vu=[],[]
+    for j in range(0,L,6):
+        pts,ends,_=descend(panel(j),25,2,2,[0,1],initial=v0[j:j+6],offset=j,L=6)
+        V.extend(pts)
+        vu.extend(ends)
     vend=sync()
     torch.cuda.empty_cache()
     coins=[at.fresh(u,b'key mix',4) for u in st]

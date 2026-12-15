@@ -177,3 +177,5 @@ import Akita.CausalMaverick
 import Akita.LowBitOperators
 import Akita.SharedDivisor
 import Akita.IntervalStride
+import Akita.AddressBanks
+import Akita.ShortBlock

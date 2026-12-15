@@ -23,10 +23,19 @@ replace('    bad(15,normarg._replace(layer=l^1))','''    bad(15,normarg._replace
     bad(16,attarg._replace(tree=normarg.tree))
     for name in ['g','v','k','i','linear','amounts']:
         z=getattr(attarg,name)
-        for j in (range(len(z)) if name in ('linear','amounts') else (0,6,7,9,10,len(z)-1)):
+        for position in (range(len(z)) if name in ('linear','amounts') else (0,6,7,9,10,len(z)-1)):
             d=z[:]
-            d[j]=add(d[j],ONE)
-            bad(16,attarg._replace(**{name:d}))''')
+            d[position]=add(d[position],ONE)
+            different=attarg._replace(**{name:d})
+            if name=='g' and position>=7:
+                # The earlier score check consumes time and head. Only the
+                # channel point is forwarded to the signed trace.
+                def early_equation(arg):
+                    return atn.equations(arg.tree.p,arg.g,arg.v,[ONE]*4)
+                assert early_equation(different)!=early_equation(attarg)
+                assert atn.weights(bytes(32),origin,different)==atn.weights(bytes(32),origin,attarg)
+            else:
+                bad(16,different,(name,position))''')
 replace('ids,gated,normed,labels','ids,gated,normed,labels,att',4)
 replace('    assert len(normed)==48*nr.SIZE', '''    assert len(att)==48*atn.SIZE
     assert len(normed)==48*nr.SIZE''')
@@ -40,7 +49,7 @@ end=a.index('    bad=sum(tests',ix)
 b=a[ix:end].replace('normed','att').replace('nr.','atn.').replace('norm packets','attention packets')
 b=b.replace('at=atn.SIZE-bt.SIZE','at=atn.TREE-bt.SIZE').replace('bt.roots(moved[at:])==bt.roots(d[at:])',
     'bt.roots(moved[at:atn.TREE])==bt.roots(d[at:atn.TREE])')
-b=b.replace('at+1024,len(d)-1','at+1024,atn.TREE-1,*[atn.TREE+16*z for z in (0,1,2,3,49,51,101,103,151,155,346,347,348,357)],len(d)-1')
+b=b.replace('at+1024,len(d)-1','at+1024,atn.TREE-1,*[atn.TREE+16*z for z in (0,1,2,*range(3,49,2),49,51,101,103,151,155,346,347,348,357)],len(d)-1')
 a=a[:end]+b+a[end:]
 replace("'rows',len(labels),","'rows',len(labels),'attention',len(att),")
 replace("+len(labels),'trusted", "+len(labels)+len(att),'trusted")

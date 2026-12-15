@@ -1,0 +1,4 @@
+'Akita.RationalAlternative.interval' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RationalAlternative.project' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RationalAlternative.feasible' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RationalAlternative.alternative' depends on axioms: [propext, Classical.choice, Quot.sound]

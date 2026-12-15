@@ -1,0 +1,7 @@
+'Akita.PairedProduct.moments' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedProduct.mixture' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedProduct.product' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedProduct.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedProduct.mixBound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedProduct.eraseBound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedProduct.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

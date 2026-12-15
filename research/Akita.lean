@@ -245,3 +245,4 @@ import Akita.SharedHistogram
 import Akita.UnionTerminal
 import Akita.BandPrice
 import Akita.PairedKeys
+import Akita.PairedProduct

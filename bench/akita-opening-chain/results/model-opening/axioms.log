@@ -1,0 +1,6 @@
+'Akita.ModelOpening.digits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModelOpening.oneLimb' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModelOpening.combine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModelOpening.shoup' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModelOpening.butterfly' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModelOpening.margin' depends on axioms: [propext]

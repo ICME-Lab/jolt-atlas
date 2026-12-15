@@ -248,3 +248,4 @@ import Akita.PairedKeys
 import Akita.PairedProduct
 import Akita.CubicKeys
 import Akita.SecondPair
+import Akita.GapPolynomial

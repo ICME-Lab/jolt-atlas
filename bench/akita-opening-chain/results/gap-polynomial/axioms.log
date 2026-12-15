@@ -1,0 +1,6 @@
+'Akita.GapPolynomial.honest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GapPolynomial.evals' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GapPolynomial.low' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GapPolynomial.wrong' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GapPolynomial.degree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GapPolynomial.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

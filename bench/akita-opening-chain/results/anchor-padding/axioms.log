@@ -1,0 +1,5 @@
+'Akita.AnchorPadding.counts' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchorPadding.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchorPadding.length' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchorPadding.complete' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AnchorPadding.roots' depends on axioms: [propext, Classical.choice, Quot.sound]

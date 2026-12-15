@@ -257,3 +257,4 @@ import Akita.DummyProduct
 import Akita.DummyDigits
 import Akita.DummyRadix
 import Akita.RadixProduct
+import Akita.AnchorPadding

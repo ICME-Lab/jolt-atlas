@@ -1,0 +1,6 @@
+'Akita.NormalizedLeaf.gate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NormalizedLeaf.tree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NormalizedLeaf.ratio' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NormalizedLeaf.leaf' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NormalizedLeaf.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NormalizedLeaf.minor' depends on axioms: [propext, Classical.choice, Quot.sound]

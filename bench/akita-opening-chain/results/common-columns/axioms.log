@@ -1,0 +1,12 @@
+'Akita.CommonColumns.exactRows' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonColumns.lower' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonColumns.attain' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonColumns.boolean' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonColumns.fixed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonColumns.fuse' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonColumns.separate' does not depend on any axioms
+'Akita.CommonColumns.radix' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonColumns.point' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonColumns.bad' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonColumns.obstruction' depends on axioms: [propext]
+'Akita.CommonColumns.threshold' depends on axioms: [propext, Classical.choice, Quot.sound]

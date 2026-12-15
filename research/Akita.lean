@@ -217,3 +217,4 @@ import Akita.HeadImages
 import Akita.DigitAxis
 import Akita.ShiftRank
 import Akita.UnitWindows
+import Akita.CommonColumns

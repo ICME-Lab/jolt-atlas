@@ -47,3 +47,5 @@ The remaining comparison requires a matched model, arithmetic, security assumpti
 ## Identical integer workload
 
 The [shared MoE proof](I0223-roomy-pair.md) supports [independent local verification](../observations/O0077-roomy-pair.md) for each request. In [O0078](../observations/O0078-roomy-h100.md) one configuration completed the same sixteen small requests in 11.62 s against FlashProve's 12.14 s. Its GPU peak was lower and its host peak was 41% higher. The measurement does not address the cost of opening the full registered Maverick weights or establish equivalent security.
+
+[The revised comparison of research directions](I0225-priorities.md) groups the original proposals by the missing evidence each can supply. It separates the trained long reply, the small paired MoE and the full-scale Ω-only control.

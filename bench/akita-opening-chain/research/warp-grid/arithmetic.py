@@ -128,8 +128,8 @@ def literal(data, old, new, z):
             messages.append(b-a)
         messages.append(k)
         v = [line(r, v[j+s], v[j+s+2]) for j in range(0, len(v), 4) for s in (0, 1)]
-    final = sum(t*a*b for t, a, b in zip(eq(old[3:]), v[::2], v[1::2], strict=True))
-    assert final == quad(new[2], *pairs[-1])
+    final = sum(t*a*b for t, a, b in zip(eq(old[len(new):]), v[::2], v[1::2], strict=True))
+    assert final == quad(new[-1], *pairs[-1])
     return messages, pairs, v
 
 

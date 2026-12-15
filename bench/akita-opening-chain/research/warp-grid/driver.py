@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import platform
+import re
 import statistics
 import struct
 import sys
@@ -70,7 +71,7 @@ except RuntimeError:
     print(log.value.decode(), flush=True)
     raise
 kernels, stats = {}, []
-for name in "two four warp total keep replay last restore generate compare".split():
+for name in re.findall(r"^\.visible \.entry (\w+)\(",module.decode(),re.M):
     handle = ptr()
     call("ModuleGetFunction", ref(handle), mod, name.encode())
     kernels[name] = handle
@@ -220,14 +221,15 @@ def run(n, g, salt, reps=0):
         call("MemFree_v2", allocated.pop())
 
 
-checks,rows=[],[]
-start=time.monotonic()
-for case in [(13,1,0),(14,2,1),(15,4,2),(13,1,3),(14,1,0x12345),(15,2,0x7654321),
-             (15,4,0xdeadbeef),(16,1,0xabc123)]:
-    run(*case)
-print("eight literal tests passed",flush=True)
-for n,g in [(22,4),(23,4),(24,4),(27,2),(27,4),(28,1)]:
-    run(n,g,0xa17a0000+n*8+g,8)
-call("ModuleUnload",mod)
-call("DevicePrimaryCtxRelease_v2",device)
-print(len(rows),"timings validated in",round(time.monotonic()-start,2),"seconds",flush=True)
+if __name__ == "__main__":
+    checks,rows=[],[]
+    start=time.monotonic()
+    for case in [(13,1,0),(14,2,1),(15,4,2),(13,1,3),(14,1,0x12345),(15,2,0x7654321),
+                 (15,4,0xdeadbeef),(16,1,0xabc123)]:
+        run(*case)
+    print("eight literal tests passed",flush=True)
+    for n,g in [(22,4),(23,4),(24,4),(27,2),(27,4),(28,1)]:
+        run(n,g,0xa17a0000+n*8+g,8)
+    call("ModuleUnload",mod)
+    call("DevicePrimaryCtxRelease_v2",device)
+    print(len(rows),"timings validated in",round(time.monotonic()-start,2),"seconds",flush=True)

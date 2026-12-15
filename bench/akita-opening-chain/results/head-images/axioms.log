@@ -1,0 +1,9 @@
+'Akita.HeadImages.crossover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadImages.narrow' does not depend on any axioms
+'Akita.HeadImages.volume' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadImages.active' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadImages.band' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadImages.energy' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadImages.attained' depends on axioms: [propext]
+'Akita.HeadImages.coordinate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadImages.score' depends on axioms: [propext, Classical.choice, Quot.sound]

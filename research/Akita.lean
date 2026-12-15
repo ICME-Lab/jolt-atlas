@@ -213,3 +213,4 @@ import Akita.MixedOrbits
 import Akita.IntegerImage
 import Akita.DerivedCommitment
 import Akita.CarryMask
+import Akita.HeadImages

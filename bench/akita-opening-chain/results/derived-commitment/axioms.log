@@ -1,0 +1,9 @@
+'Akita.DerivedCommitment.decode' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DerivedCommitment.extrema' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DerivedCommitment.box' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DerivedCommitment.copies' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DerivedCommitment.ordinary' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DerivedCommitment.ringImage' depends on axioms: [propext, Quot.sound]
+'Akita.DerivedCommitment.pair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DerivedCommitment.mismatch' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DerivedCommitment.companion' does not depend on any axioms

@@ -746,5 +746,33 @@
     "retained": true,
     "storage_usd": 0.39,
     "upper_usd": 19.81164003
+  },
+  {
+    "outcome": "Two complete norm and gate layers before the 109-field mix exceeded signed 32-bit addressing. Recovered diagnostics and stopped.",
+    "previous_usd": 19.42164003,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "proof",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T15:12:18Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 154.638,
+    "end": "2026-12-15T15:14:53Z",
+    "guarded_usd": 19.67808173,
+    "reconciled_usd": 19.67808056,
+    "compute_usd": 19.67808173,
+    "retained": true,
+    "storage_usd": 0.39,
+    "upper_usd": 20.06808173
   }
 ]

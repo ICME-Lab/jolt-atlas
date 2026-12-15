@@ -1,0 +1,208 @@
+4.614 start compressed preparation 13 250999996416
+17.31 restored 64 11.951
+22.483 restored 128 17.124
+29.889 restored 192 24.53
+35.689 restored 256 30.33
+42.017 restored 320 36.658
+47.188 restored 384 41.829
+network volume {'bytes': 232134674688, 'range_B': 201326592, 'read_block_B': 4194304, 'shared': True, 'workers': 12, 'blocks': 1155, 'index_s': 0.5940314088948071, 'read_s': 43.193829854018986, 'GB_s': 5.374255431216431, 'hash_s': 43.87837675912306, 'shard_s': [43.132405987009406, 43.13702443474904, 43.193829854018986, 43.11441054008901, 32.55881857313216]}
+51.984 shards verified, exponents inherited 434 46.625
+53.136 paired transfer comparisons passed
+time setup 0.644593 1079218176
+time inner 3.382938 3476697088
+time eight-direct 2.049425 4004859904
+time registration 6.457770 4090560512
+60.252 cached registration accepted 37891bd32838bb113b00f02de067a51e9159991d2fe6e67b130e15daa3e885c5
+time setup 0.084470 126107648
+time inner 0.391091 403451904
+time registration 0.551532 436543488
+66.468 embedding registration 5.01 11475615744
+time inner 0.177238 448569344
+time registration 0.365602 495915008
+67.974 trace commitment 0 0.729 42.943
+68.211 low layer 0 0.226 308281344 54.463
+68.375 low layer 0 0.161 308281344 54.463
+68.541 low layer 0 0.163 308281344 54.463
+68.707 low layer 0 0.163 308281344 54.463
+68.99 early read 0 5 0.098 54.463
+68.99 reunite 0 1.016 54.463
+69.724 signed and clamped QKV checked 0 176160768
+69.725 gate checked 0 402653184 0.725 55.747
+70.397 norms checked 0 49152 0.672 55.747
+time response 0.106820 914198528
+time authenticated 2.133701 1087180800
+callbacks 1 1 75307
+72.625 embedding opening 2.208 75307
+74.226 route checked 1 24576 125829120 -131 1247
+time inner 0.173291 1087180800
+time registration 0.339517 1087180800
+74.845 trace commitment 1 0.708 75.302
+75.032 low layer 1 0.174 189136896 79.293
+75.138 low layer 1 0.104 189136896 79.293
+75.242 low layer 1 0.102 189136896 79.293
+75.344 low layer 1 0.1 189136896 79.293
+75.445 low layer 1 0.099 189136896 79.293
+75.549 low layer 1 0.102 189136896 79.293
+75.651 low layer 1 0.101 189136896 79.293
+75.755 low layer 1 0.1 189136896 79.293
+76.379 early read 1 7 0.441 80.859
+76.38 reunite 1 1.534 80.859
+77.191 signed and clamped QKV checked 1 176160768
+77.191 gate checked 1 402653184 0.792 80.859
+77.859 norms checked 1 49152 0.666 80.859
+Traceback (most recent call last):
+  File "/tmp/worker/h100.py", line 183, in <module>
+    v,anchor=trace.capture(store)
+             ^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/torch/utils/_contextlib.py", line 158, in inference_mode
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/trace.py", line 215, in capture
+    if layer<47:worker.prove(layer,model)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/inside.py", line 177, in prove
+    live.delay(l,model)
+  File "/tmp/worker/live.py", line 483, in delay
+    else:prove(l-1,previous)
+         ^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/live.py", line 289, in prove
+    next(pending)
+  File "/tmp/worker/live.py", line 330, in submit
+    u,t,st,rounds=reduce(w,coeff,tab,claims,st,routed,extra,routers,model.gtable,model.normtable)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/live.py", line 171, in reduce
+    data=d.elems(output[:L*degree])
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/dense.py", line 21, in elems
+    return list(__import__("struct").iter_unpack("<QQ",byte(v)))
+                                                       ^^^^^^^
+  File "/tmp/worker/dense.py", line 19, in byte
+    return v.cpu().numpy().tobytes()
+           ^^^^^^^
+torch.AcceleratorError: CUDA error: an illegal memory access was encountered
+Search for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.
+CUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.
+For debugging consider passing CUDA_LAUNCH_BLOCKING=1
+The CUDA driver logged these messages, which may provide useful details:
+Returning 700 (CUDA_ERROR_ILLEGAL_ADDRESS) from cuMemcpyDtoHAsync_v2
+
+
+
+thread 'main' (410) panicked at src/bin/pool.rs:153:10:
+worker response: Error { kind: UnexpectedEof, message: "failed to fill whole buffer" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+[W1215 15:14:14.077270330 CachingHostAllocator.h:485] Warning: Failed to record an event while freeing a pinned host block; the block will not be reused: CUDA error: an illegal memory access was encountered
+Search for `cudaErrorIllegalAddress' in https://docs.nvidia.com/cuda/cuda-runtime-api/group__CUDART__TYPES.html for more information.
+CUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.
+For debugging consider passing CUDA_LAUNCH_BLOCKING=1
+The CUDA driver logged these messages, which may provide useful details:
+Sticky error detected
+Returning 700 (CUDA_ERROR_ILLEGAL_ADDRESS) from cuEventCreate
+
+
+Exception raised from createEvent at /__w/pytorch/pytorch/c10/cuda/CUDAEvent.h:262 (most recent call first):
+frame #0: c10::Error::Error(c10::SourceLocation, std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> >) + 0x9d (0x78f117d5c13d in /usr/local/lib/python3.12/dist-packages/torch/lib/libc10.so)
+frame #1: <unknown function> + 0xc8b8 (0x78f1181178b8 in /usr/local/lib/python3.12/dist-packages/torch/lib/libc10_cuda.so)
+frame #2: <unknown function> + 0xf53ae5 (0x78f067bc2ae5 in /usr/local/lib/python3.12/dist-packages/torch/lib/libtorch_cuda.so)
+frame #3: <unknown function> + 0xff3b5f (0x78f067c62b5f in /usr/local/lib/python3.12/dist-packages/torch/lib/libtorch_cuda.so)
+frame #4: <unknown function> + 0xfed7ab (0x78f067c5c7ab in /usr/local/lib/python3.12/dist-packages/torch/lib/libtorch_cuda.so)
+frame #5: <unknown function> + 0x8b604 (0x78f117d3a604 in /usr/local/lib/python3.12/dist-packages/torch/lib/libc10.so)
+frame #6: c10::TensorImpl::~TensorImpl() + 0x9 (0x78f117d31699 in /usr/local/lib/python3.12/dist-packages/torch/lib/libc10.so)
+frame #7: <unknown function> + 0x8ac695 (0x78f097d37695 in /usr/local/lib/python3.12/dist-packages/torch/lib/libtorch_python.so)
+frame #8: <unknown function> + 0x8ac721 (0x78f097d37721 in /usr/local/lib/python3.12/dist-packages/torch/lib/libtorch_python.so)
+frame #9: python3() [0x59f0c3]
+frame #10: python3() [0x55bc74]
+frame #11: python3() [0x579f92]
+frame #12: python3() [0x59ef69]
+frame #13: python3() [0x579f72]
+frame #14: python3() [0x59ef69]
+frame #15: python3() [0x54cda5]
+frame #16: python3() [0x5738f6]
+<omitting python frames>
+frame #18: python3() [0x6b21e9]
+frame #22: <unknown function> + 0x2a1ca (0x78f297d081ca in /lib/x86_64-linux-gnu/libc.so.6)
+frame #23: __libc_start_main + 0x8b (0x78f297d0828b in /lib/x86_64-linux-gnu/libc.so.6)
+ (function operator())
+[W1215 15:14:14.077441300 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077457001 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077466636 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077477831 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077486747 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077495499 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077504018 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077512689 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077522649 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077540839 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077548078 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077555993 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077563275 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077570550 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077578422 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077585039 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077591994 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077598919 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077605894 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077613020 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077620527 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077628045 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077635380 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077642287 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077650399 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077657052 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077664257 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077671841 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077679914 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077687651 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077695131 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077702051 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077709004 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077715653 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077723312 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077730817 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077738490 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077746366 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077753923 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077761203 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077768813 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077778467 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077785817 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077792618 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077799456 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077806564 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077814008 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077821014 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077827962 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077834779 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077842457 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077849146 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077856414 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077863260 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077870311 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077877304 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077884713 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077892043 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077899152 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077906038 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077913078 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077919870 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077926838 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077934161 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077941851 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077948824 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077955649 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077962477 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077969567 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077976242 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077983457 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077990876 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.077998421 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.078016166 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.078023232 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.078029970 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.078036969 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.078044006 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.078051208 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.078058158 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.078066413 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+[W1215 15:14:14.078073290 CUDAEvent.h:57] Warning: CUDA warning: an illegal memory access was encountered (function ~CUDAEvent)
+FINAL=1

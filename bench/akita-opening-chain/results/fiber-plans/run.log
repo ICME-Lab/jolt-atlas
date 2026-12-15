@@ -1,0 +1,12 @@
+small exhaustive checks passed
+Q10-seen 761179291 7 40 [1, 1535, 2288, 3376, 4174, 4887, 6088]
+catalog CacheInfo(hits=30, misses=257, maxsize=None, currsize=257)
+Q10-local 8560336706 7 40 [1, 1535, 2288, 3376, 4174, 4887, 6088]
+catalog CacheInfo(hits=85, misses=350, maxsize=None, currsize=350)
+clipped 1072693504 31 967 [1, 21, 30, 42, 52, 67, 73, 88, 97, 112, 120, 139, 146, 164, 175, 182, 191, 205, 215, 225, 236, 242, 247, 257, 279, 295, 305, 332, 371, 416, 548]
+catalog CacheInfo(hits=100, misses=452, maxsize=None, currsize=452)
+fibers 45
+optima 37
+shapes 74
+plans 552
+minima 74

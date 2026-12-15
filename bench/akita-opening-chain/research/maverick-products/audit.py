@@ -18,16 +18,21 @@ for key,name in [("KL","KL.bin"),("policy","policy.txt"),("inputs","requests.bin
 for p in (prior/"source.json",ref/"pieces.csv",ref/"model.akita"):
     assert sha(p)==inp[p.name]
 src=read("source-audit")
-assert src["wsums"]==sha(pub/"wsums.txt")==old["wsums"]
+restored="exponents_from" in src
+source=root/"calibration" if restored else pub
+key="exponents_from" if restored else "wsums"
+assert src[key]==sha(source/"wsums.txt")==old["wsums"]
+if restored:
+    assert inp["wsums.txt"]==old["wsums"] and inp["reuse.json"]==sha(pub/"reuse.json")
 assert src["shards"]==old["shards"] and src["compressed"]==231537697280 and src["runs"]==1069
 a=["source.json","pieces.csv","policy.txt","KL.bin"]
 identity=b.r.hash256(b"".join(bytes.fromhex(h) for h in [inp[x] for x in a]+old["shards"]+[old["wsums"]]))
 assert b.TAG==b"I0234/GGUF/v1/"+identity.hex().encode()
-lines=(pub/"wsums.txt").read_text().splitlines()
+lines=(source/"wsums.txt").read_text().splitlines()
 assert lines.pop()=="END 434" and len(lines)==len(set(lines))==434 and lines==sorted(lines)
 digits={key:(int(n),int(e),int(bits)) for key,n,e,bits,_ in map(str.split,lines)}
 assert len(digits)==434
-vals=list(csv.DictReader((pub/"conversion.csv").open()))
+vals=list(csv.DictReader((source/"conversion.csv").open()))
 assert len(vals)==434 and {r["key"] for r in vals}==set(digits)
 for row in vals:
     key=row['key']
@@ -35,6 +40,12 @@ for row in vals:
     lo,hi=int(row["minimum"]),int(row["maximum"])
     assert e==int(row["exponent"]) and bits==1+max(max(0,hi).bit_length(),max(0,~lo).bit_length())
     assert max(abs(lo),abs(hi))<=(2**30-1 if key=="token_embd.weight" else 4095)
+if restored:
+    hist=list(csv.DictReader((pub/"restore.csv").open()))
+    assert len(hist)==434 and {r["key"]:int(r["exponent"]) for r in hist}=={k:v[1] for k,v in digits.items()}
+    assert sum(int(r["bytes"]) for r in hist)==read("trace")["compressed_bytes"]
+    assert abs(sum(float(r["seconds"]) for r in hist)-src["reorder_s"])<1e-6
+    print("inherited exponents from the earlier calibration")
 heights=[]
 book={}
 for row in csv.DictReader((ref/"pieces.csv").open()):
@@ -81,7 +92,9 @@ if (pub/"volume.json").exists():
     phases=read("traffic")
     for stage,size in expected.items():
         assert phases[stage]["bytes"]==size and phases[stage]["decodes"]*src["compressed"]==373*size
-    assert phases["prepare"]["bytes"]==trace["compressed_bytes"]==phases["inference"]["bytes"]
+    assert reg["reused"]==restored and trace["compressed_bytes"]==phases["inference"]["bytes"]
+    if restored:assert "prepare" not in phases
+    else:assert phases["prepare"]["bytes"]==trace["compressed_bytes"]
     assert len(read("copies")["pairs"])==12
 assert len(proof["scans"])>=1
 assert proof["anchors"]==24 and proof["terminal"]==1248 and proof["checked_columns"]==373

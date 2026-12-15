@@ -1,0 +1,4 @@
+'Akita.LinkedOutputs.prefixRisk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LinkedOutputs.witness' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LinkedOutputs.adaptive' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LinkedOutputs.withTrace' depends on axioms: [propext, Classical.choice, Quot.sound]

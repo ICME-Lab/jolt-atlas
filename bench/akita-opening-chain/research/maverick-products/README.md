@@ -40,3 +40,9 @@ The [two-layer control](synthetic.py) uses generated small integers with repeate
 ## Calibration replay
 
 From this directory run `python3 -B audit.py ../../results/maverick-products calibration` with NumPy. It compares the recorded checksums, exponent selections, bit lengths and shapes to the earlier replay and pinned layout. It does not download weights. The [original worker manifest](../../results/maverick-products/calibration/inputs.sha256) belongs to the calibration measured in [O0086](../../../../research/observations/O0086-compressed-source.md).
+
+## Reusing a previous registration
+
+Use the [same volume](../volume/README.md) and include its previously accepted external reuse.json and ranges.txt under WORK. The loader checks the complete public source and the checksum of the earlier calibration. It rearranges each compressed tensor through one CPU scratch area. It inherits the previous exponents and does not measure new integer tensor hashes in this mode. The generated restore.csv and source-audit.json distinguish this path. The GPU still regenerates all matrices required for inference and the two model passes. The CPU checks its setup key, the saved registration inputs and the pin. The original proof, folded response and trace are never used as worker inputs.
+
+With PYTHONPATH pointing to an unpacked worker and its files in the working directory, run `python3 -B /absolute/path/to/maverick-products/restore_check.py` for the independent offset test. One four-byte position replaces each 1,024-column compressed unit. For the full run use `python3 -B audit.py ../../results/maverick-products RUN` from the source directory, where RUN is the name of the returned result directory in maverick-products. Keep the external calibration directory alongside it.

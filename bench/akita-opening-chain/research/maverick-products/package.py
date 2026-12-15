@@ -20,7 +20,7 @@ for line in (routes/"inputs.sha256").read_text().splitlines():
     if n!="h100.py":assert hashlib.sha256(files[n]).hexdigest()==h
 for name in ("check.py","model.akita","heights.bin"):
     files[name]=(prior/name).read_bytes()
-for name in ("h100.py","source.py","boundary.py","trace.py","receive.py","transfer.py","NOTICE"):
+for name in ("h100.py","source.py","boundary.py","trace.py","receive.py","transfer.py","restore.py","NOTICE"):
     files[name]=(here/name).read_bytes()
 for name in ("cache.py","registration.py"):
     files[name]=(here.parent/"volume"/name).read_bytes()

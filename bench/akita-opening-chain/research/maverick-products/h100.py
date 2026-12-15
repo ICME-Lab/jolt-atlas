@@ -133,7 +133,10 @@ if __name__=="__main__":
           torch=torch.__version__,cuda=torch.version.cuda,threads=threads,cpu=[quota,period],ram=limit))
     log("start compressed preparation",threads,limit)
     store=Store(Parameters.read("policy.txt"))
-    prep=store.prepare()
+    if Path("reuse.json").exists():
+        import restore
+        prep=restore.prepare(store)
+    else:prep=store.prepare()
     save("source-audit.json",dict(**prep,**memory()))
     save("copies.json",dict(pairs=transfer.compare(store)))
     save("traffic.json",store.reader.summary())

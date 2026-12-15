@@ -1,0 +1,4 @@
+'Akita.AxisScreen.quadratic' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisScreen.mean' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisScreen.best' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisScreen.grid' depends on axioms: [propext, Classical.choice, Quot.sound]

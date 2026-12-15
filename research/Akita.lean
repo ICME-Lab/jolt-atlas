@@ -184,3 +184,4 @@ import Akita.QwenTranslations
 import Akita.ColumnLookup
 import Akita.CodedRows
 import Akita.GapAlphabet
+import Akita.PlateauDegree

@@ -253,3 +253,4 @@ import Akita.PowerLookup
 import Akita.PowerRound
 import Akita.PowerRows
 import Akita.PowerTerminal
+import Akita.DummyProduct

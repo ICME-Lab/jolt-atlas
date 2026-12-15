@@ -1,0 +1,5 @@
+'Akita.DummyProduct.inject' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DummyProduct.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DummyProduct.degree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DummyProduct.once' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DummyProduct.twice' depends on axioms: [propext, Classical.choice, Quot.sound]

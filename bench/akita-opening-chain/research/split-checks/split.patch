@@ -1,0 +1,712 @@
+--- a/budget.inc
++++ b/budget.inc
+@@ -5,4 +5,33 @@
+ use akita_transcript::{ChallengeCodec, ProtocolContextRecord, ProtocolMessageKind};
+ use spongefish::{Encoding, FromNarg};
++
++struct Split {
++    name: &'static str,
++    windows: usize,
++    groups: usize,
++    pin: &'static str,
++    plans: [&'static [u8]; 3],
++}
++include!("split.inc");
++include!("tensor.inc");
++
++fn split() -> &'static Split {
++    static CHOICE: std::sync::OnceLock<&Split> = std::sync::OnceLock::new();
++    CHOICE.get_or_init(|| {
++        let name = std::env::var("AKITA_SPLIT").unwrap_or_else(|_| "w1g1".into());
++        OPTIONS.iter().find(|x| x.name == name).expect("trusted split profile")
++    })
++}
++
++fn early_loss() -> usize {
++    match split().windows {
++        1 => 254803968,
++        w => (1 << 28) / w - 1,
++    }
++}
++
++fn late_loss() -> usize {
++    (BODY / split().groups << 23) + B
++}
+
+ pub(super) struct Budget<C> {
+@@ -26,9 +55,5 @@
+             return Err("price table requires reduced full vocabulary".into());
+         }
+-        let plans: [&'static [u8]; 3] = [
+-            include_bytes!("reduction.bin"),
+-            include_bytes!("qa-products.bin"),
+-            include_bytes!("products.bin"),
+-        ];
++        let plans = split().plans;
+         let bind = digest(&[
+             b"atlas/conditional-application/prices/v1",
+@@ -61,5 +86,5 @@
+         let [stage, round, elements, d] = std::array::from_fn(|i| u32::from_le_bytes(words[i]));
+         let cost = self.schedule.difficulty(d.max(1) as usize)?;
+-        let explicit = matches!(d, 254803968 | 234946560);
++        let explicit = [early_loss(), late_loss()].contains(&(d as usize));
+         if self.pending != explicit
+             || e.site_id[12..16] != stage.to_le_bytes()
+@@ -89,5 +114,5 @@
+         let d = u32::from_le_bytes(self.left.get(12..16).ok_or("work after end")?.try_into()?);
+         if self.pending
+-            || !matches!(d, 254803968 | 234946560)
++            || ![early_loss(), late_loss()].contains(&(d as usize))
+             || difficulty != self.schedule.difficulty(d as usize)?
+         {
+--- a/joint.inc
++++ b/joint.inc
+@@ -71,5 +71,5 @@
+             ("window-cover", 20) => "066708ba8004927ab19ce2c16711f1a3829a432f8d83bf90a370728425e2dd67",
+             ("window-next", 20) => "627bf36e857c285af67e697905226efa6f375c94995b48bf4ca0ba37e84c64d9",
+-            ("window-prefix", 20) => "0022c70becd8332a345b0878883cf7636ee9081e22bc448f501b24fb78e47659",
++            ("window-prefix", 20) => split().pin,
+             _ => return Err("unsupported grouped catalog".into()),
+         };
+--- a/shift_work.inc
++++ b/shift_work.inc
+@@ -64,5 +64,8 @@
+         }
+         let a = BODY / blocks * (200 * 128 * t + 8 * t * t) + 12 * K * t;
+-        let loss = if self.joint { a.max(STAGES * 4 * K * t).max(slots) } else { a };
++        let loss = if self.joint && t == 1024 {
++            if slots > early_loss() { return Err("slot size exceeds early budget".into()); }
++            early_loss()
++        } else if self.joint { a.max(STAGES * 4 * K * t).max(slots) } else { a };
+         self.charge(ch, if self.joint { "early" } else { "attention" }, loss)?;
+         let mut roots = ext_challenges::<E, _>(ch, site(0, 1), blocks + 2 * usize::from(self.joint))?;
+--- a/cut.inc
++++ b/cut.inc
+@@ -103,5 +103,5 @@
+     // join_roots counts one implicit leaf level. Here the cells
+     // themselves are the first stored level. Descend only n bits.
+-    let (x, goal, roots, last) = join_roots(ch, 14700, &mut levels, prover, n + 1, 2, false)?;
++    let (x, goal, roots, last) = join_roots(ch, 14700, &mut levels, prover, n + 1, 2 + split().windows.ilog2() as usize, false)?;
+     // Extract endpoint pairs from the last sumcheck before it folds
+     // any offset coordinates. No second scan of a full level is needed.
+--- a/counts.inc
++++ b/counts.inc
+@@ -6,5 +6,5 @@
+
+ fn count_polys(n: usize) -> usize {
+-    (if n == 20 { 6 } else { 3 }) * (PANEL >> n)
++    (if n == 20 { 1 + 5 * split().windows } else { 3 }) * (PANEL >> n)
+ }
+
+@@ -112,8 +112,10 @@
+         prover: bool,
+     ) -> Result<Vec<Self>> {
+-        if shifts.len() != 4
+-            || hist.len() != 4
+-            || keys.len() != 4
+-            || totals.len() != 4
++        let count = shifts.len();
++        let first = if count == split().windows { 3100 } else { 9700 };
++        if !count.is_power_of_two()
++            || hist.len() != count
++            || keys.len() != count
++            || totals.len() != count
+             || totals.iter().any(|&v| v >= 1 << 28)
+             || shifts.contains(&E::zero())
+@@ -124,5 +126,5 @@
+         let start = Instant::now();
+         let words = prover.then(|| {
+-            (0..4 * PANEL)
++            (0..count * PANEL)
+                 .into_par_iter()
+                 .with_min_len(2048)
+@@ -133,9 +135,9 @@
+                 .collect::<Vec<_>>()
+         });
+-        let (point, v, roots, _) = forest(ch, 9700, 23, shifts, words.as_deref(), true, true)?;
++        let (point, v, roots, _) = forest(ch, first, 21 + count.ilog2() as usize, shifts, words.as_deref(), true, true)?;
+         let w = sc::equality(&point[21..]);
+         let claim = dot(shifts, &w) - v;
+-        let mut out = Vec::with_capacity(4);
+-        for i in 0..4 {
++        let mut out = Vec::with_capacity(count);
++        for i in 0..count {
+             let missing = B as u64 * u64::from(u32::MAX) - totals[i] as u64;
+             if roots[i] != keys[i] * power(shifts[i], missing) {
+@@ -153,5 +155,5 @@
+         }
+         if std::env::var_os("AKITA_PHASES").is_some() {
+-            eprintln!("count forest 9700 {}", start.elapsed().as_nanos());
++            eprintln!("count forest {first} {}", start.elapsed().as_nanos());
+         }
+         Ok(out)
+@@ -287,5 +289,9 @@
+                 .collect();
+             let weight = sc::equality(&read.point[..16]);
+-            let mask = sc::equality(&coins[3..19]);
++            let mask = if coins.len() == 51 {
++                sc::equality(&coins[3..19])
++            } else {
++                tensor(&coins[51..])
++            };
+             rows = raw
+                 .par_iter()
+@@ -450,7 +456,11 @@
+             self.coins[1] + self.coins[2] * off
+         };
+-        let z = low.iter().zip(&self.coins[3..19]).fold(E::one(), |p, (&a, &b)| {
+-            p * ((E::one() - a) * (E::one() - b) + a * b)
+-        });
++        let z = if self.coins.len() == 51 {
++            low.iter().zip(&self.coins[3..19]).fold(E::one(), |p, (&a, &b)| {
++                p * ((E::one() - a) * (E::one() - b) + a * b)
++            })
++        } else {
++            mask_at(&self.coins[51..], low)
++        };
+         let hi = sc::equality(&x[16..]);
+         self.cols
+@@ -487,12 +497,30 @@
+             return Err("missing count rows".into());
+         }
+-        let coins = ext_challenges::<E, _>(ch, site(3030, 0), 51 * reads.len())?;
++        let short = split().name.ends_with("-c") || split().name.ends_with('t');
++        if short && (reads.len() > 20 || reads.iter().any(|r| !r.support.is_empty())) {
++            return Err("unexpected counter panels".into());
++        }
++        let len = if short { 39 } else { 51 * reads.len() };
++        let coins = ext_challenges::<E, _>(ch, site(3030, 0), len)?;
++        let mask = short.then(|| tensor(&coins[..15]));
+         let tables = reads
+             .into_iter()
+             .enumerate()
+             .map(|(i, read)| {
++                if let Some(w) = &mask {
++                    // Tags 1..640 encode bit errors. Each total has a separate tag.
++                    // Only terms from the same forest share a terminal multiplier.
++                    let mut f = vec![E::zero(); 51];
++                    f[0] = w[661 + usize::from(i >= 4 * split().windows)];
++                    f[1] = w[641 + i];
++                    f[19..].copy_from_slice(&w[1 + i * 32..][..32]);
++                    f.extend_from_slice(&coins[15..]);
++                    return Counter::new(read, f, words.map(|w| &w[i * PANEL..][..PANEL]));
++                }
+                 let mut factors = coins[51 * i..][..51].to_vec();
+                 if read.mix.is_some() {
+-                    factors[0] = coins[0];
++                    // Share only inside the same forest. Its first read carries the target.
++                    let stages = 4 * split().windows;
++                    factors[0] = coins[if i < stages { 0 } else { 51 * stages }];
+                 }
+                 Counter::new(read, factors, words.map(|w| &w[i * PANEL..][..PANEL]))
+--- a/response.rs
++++ b/response.rs
+@@ -615,7 +615,6 @@
+     };
+     let key_count = tag_at + (if first.is_some() { 1 } else { rows }) + count + 1;
+-    let all = ext_challenges::<E, _>(
+-        ch,
+-        site(0, 4),
++    let all = residual::tags(
++        ch, 0, 4,
+         key_count + if compress { layout.panels * 9 * (L + 2) } else { 0 },
+     )?;
+--- a/rows.rs
++++ b/rows.rs
+@@ -265,5 +265,5 @@
+ ) -> Result<First> {
+     let h = sc::equality(&ext_challenges::<E, _>(ch, site(4, 0), 10)?);
+-    let tags = ext_challenges::<E, _>(ch, site(4, 1), ids.len())?;
++    let tags = residual::tags(ch, 4, 1, ids.len())?;
+     let mut claim = if let Some(input) = link {
+         input.input_claim(ch, &h, &tags)?
+--- a/reciprocals.inc
++++ b/reciprocals.inc
+@@ -67,5 +67,5 @@
+         terms: &mut Vec<SlotTerm>,
+     ) -> Result<E> {
+-        let time = ext_challenges::<E, _>(ch, site(3020, 0), table.height())?;
++        let time = tags(ch, 3020, 0, table.height())?;
+         let mut term = SlotTerm::new(&time);
+         for (j, &u) in rows.iter().enumerate() {
+--- a/slots.inc
++++ b/slots.inc
+@@ -578,5 +578,5 @@
+         table.range(ch, &mut self)?;
+         let range = start.elapsed().as_nanos();
+-        let mix = ext_challenges::<E, _>(ch, site(12101, 0), self.claims.len())?;
++        let mix = tags(ch, 12101, 0, self.claims.len())?;
+         let mut goal = dot(&mix, &self.claims);
+         let t = table.lanes();
+--- a/stage_product.inc
++++ b/stage_product.inc
+@@ -40,12 +40,14 @@
+     words: Option<&[u16]>,
+     keep: bool,
+-) -> Result<(Vec<E>, E, E)> {
++) -> Result<(Vec<E>, E, Vec<E>)> {
+     if n < 6 || z == E::zero() {
+         return Err("residual stage padding".into());
+     }
+-    let (x, c, root, _) = forest_mode(ch, 100, n, &[z], words, true, false, if keep { 2 } else { 3 })?;
++    let (x, c, mut root, _) = forest_mode(ch, 100, n, &[z], words, true, false, if keep { 2 } else { 3 })?;
+     let dummy = ((64 - STAGES) as u64) << (n - 6);
+     let q = power(z, dummy).inverse().ok_or("zero padding product")?;
+-    Ok((x, c, root[0] * q))
++    // Seven dummy stages fit in the final 16-stage window.
++    *root.last_mut().ok_or("missing stage window")? *= q;
++    Ok((x, c, root))
+ }
+
+@@ -70,5 +72,5 @@
+             let mut ch = new_prover_channel(tag);
+             let (x, leaf, root) = stage_tree(&mut ch, n, z, Some(&words), keep)?;
+-            assert_eq!(root, exact);
++            assert_eq!(root, vec![exact]);
+             let weights = sc::equality(&x[n - 6..]);
+             assert_eq!(stage_weights(&x[n - 6..], STAGES), weights[..STAGES]);
+@@ -86,5 +88,5 @@
+         let mut ch = new_prover_channel(tag);
+         let (x, leaf, root) = stage_tree(&mut ch, n, z, Some(&words), false)?;
+-        assert_eq!(root, exact);
++        assert_eq!(root, vec![exact]);
+         let w = sc::equality(&x);
+         assert_ne!(z - leaf, dot(&w[..count], &vals));
+--- a/residual.rs
++++ b/residual.rs
+@@ -646,5 +646,5 @@
+         };
+         let mut layers = Vec::with_capacity(STAGES);
+-        let mut hist = vec![0u32; B];
++        let mut hist = vec![0u32; B * split().windows];
+         let mut head = Vec::new();
+         let (com, private) = if prove {
+@@ -655,5 +655,6 @@
+             for j in 0..STAGES {
+                 let mut s = Step::new(model, j)?;
+-                s.generate(&x, &mut hist, &mut side, slots, reciprocals)?;
++                let start = j * split().windows / 64 * B;
++                s.generate(&x, &mut hist[start..][..B], &mut side, slots, reciprocals)?;
+                 s.check_change(layers.last())?;
+                 if j + 1 < STAGES {
+@@ -1081,5 +1082,7 @@
+     }
+     let top = shifts.len().ilog2() as usize;
+-    let k = top + 5 * usize::from(counted);
++    let k = if first == 100 && n == 28 && one_stage_product() {
++        split().windows.ilog2() as usize
++    } else { top + 5 * usize::from(counted) };
+     if (k > 0 && (!weighted || n < k + 3)) || counted && n != 21 + top {
+         return Err("bad joined product size".into());
+@@ -1314,5 +1317,5 @@
+     z: E,
+     weighted: bool,
+-) -> Result<(End, E)> {
++) -> Result<(End, Vec<E>)> {
+     let len = group.len().next_power_of_two();
+     let pad = len != group.len();
+@@ -1339,5 +1342,5 @@
+             weighted,
+         )?;
+-        (x, claim, root)
++        (x, claim, vec![root])
+     };
+     Ok((
+@@ -1535,5 +1538,5 @@
+             }
+         };
+-        let mut acc = E::one();
++        let mut acc = vec![E::one(); split().windows];
+         let mut ends = vec![];
+         let width = if self.packed {
+@@ -1561,5 +1564,6 @@
+                 self.weighted(),
+             )?;
+-            acc *= x;
++            if acc.len() != x.len() { return Err("stage windows".into()); }
++            for (a, v) in acc.iter_mut().zip(x) { *a *= v; }
+             routes.extend((0..len).map(|i| (group, i)));
+             ends.push(e);
+@@ -1571,14 +1575,10 @@
+                 return Err("missing count witness".into());
+             }
+-            reads.push(CountRead::reduce(
+-                ch,
+-                3100,
+-                &self.hist,
+-                false,
+-                4 * STAGES * (1 << self.bits),
+-                z,
+-                acc,
+-                prover,
+-            )?);
++            let width = 64 / split().windows;
++            let totals: Vec<_> = (0..split().windows)
++                .map(|i| (STAGES - width * i).min(width) << (self.bits + 2))
++                .collect();
++            let hist: Vec<_> = self.hist.chunks_exact(B).map(<[u32]>::to_vec).collect();
++            reads.extend(CountRead::together(ch, &hist, &totals, &vec![z; acc.len()], &acc, prover)?);
+             Some(CountCheck::begin(
+                 ch,
+@@ -1591,5 +1591,5 @@
+             None
+         };
+-        if !self.counted && acc != eval_hist(&self.hist, z) {
++        if !self.counted && acc[0] != eval_hist(&self.hist, z) {
+             return Err("range histogram mismatch".into());
+         }
+--- a/qa.rs
++++ b/qa.rs
+@@ -248,5 +248,5 @@
+     }
+
+-    fn inputs(&mut self, d: &Data, a: &[Vec<i64>], hist: &mut [u32]) -> Result<attention::QueryBatch> {
++    fn inputs(&mut self, d: &Data, a: &[Vec<i64>], hist: &mut [u32], mut high: Option<&mut [u32]>) -> Result<attention::QueryBatch> {
+         let t = d.t;
+         let n = t * D;
+@@ -281,5 +281,6 @@
+                     let num = raw[z] * self.sigma[h * t + i] * g + (1 << 23);
+                     words[(A + h) * n + z] = (((num >> 8) & 65535) - H) as i16;
+-                    hist[((num & 255) << 8) as usize] += 1;
++                    let dst = if h < 8 { &mut *hist } else { high.as_deref_mut().unwrap_or(hist) };
++                    dst[((num & 255) << 8) as usize] += 1;
+                     let k = i * 64 + c % 64;
+                     let trig =
+@@ -289,5 +290,6 @@
+             }
+         }
+-        hist[0] += (24 * (t - d.rows) * D) as u32;
++        hist[0] += (8 * (t - d.rows) * D) as u32;
++        high.as_deref_mut().unwrap_or(hist)[0] += (16 * (t - d.rows) * D) as u32;
+         hist[32768] += (24 * (t - d.rows) * D) as u32;
+         for (dst, (start, heads)) in rotated.iter_mut().zip([(ROT, 16), (ROT + 16, 8), (V, 8)]) {
+@@ -308,5 +310,5 @@
+             .map(|_| bridge(src, 24, d.rows))
+             .collect::<Result<Vec<_>>>()?;
+-        let batch = self.inputs(d, &a, hist)?;
++        let batch = self.inputs(d, &a, hist, None)?;
+         // Never round a score or mask a bad row to fit a lookup.
+         let outputs: Vec<_> = (0..16)
+@@ -452,4 +454,12 @@
+     filled: usize,
+ }
++// Units of 2^20 words. Match the stable descending order of forest_layout.
++fn window_mass(i: usize) -> usize {
++    let w = split().windows;
++    let span = 256 / w;
++    let base = i % w * span;
++    ((231 - base).min(span) + if i == w - 1 { 12 } else { 0 }) << 20
++}
++
+ impl Capture {
+     fn new(model: &[u8], rows: usize, t: usize, format: Format) -> Result<Self> {
+@@ -486,5 +496,5 @@
+         }
+         let blocks = if t == 1024 { 4 } else { 1 };
+-        let hist = vec![vec![0u32; B]; blocks];
++        let hist = vec![vec![0u32; B]; blocks * split().windows];
+         let m = if format == Format::Reciprocals
+             && matches!(std::env::var("AKITA_QA").as_deref(), Ok("paired" | "chunked"))
+@@ -492,5 +502,5 @@
+             vec![]
+         } else {
+-            vec![0u32; B]
++            vec![0u32; B * split().groups]
+         };
+
+@@ -558,7 +568,14 @@
+         let n = t * D;
+         let a = &mut self.layers[self.filled];
+-        let group = self.filled * self.hist.len() / BODY;
+-        let hist = &mut self.hist[group];
+-        let batch = a.inputs(&self.d, tiles, hist)?;
++        let w = split().windows;
++        let j = self.filled % 7;
++        let at = |unit: usize| self.filled / 7 * w + unit * w / 256;
++        let lo = at(j * 16);
++        let hi = at(112 + j * 16);
++        let gap = at(120 + j * 16);
++        let end = at(224 + j);
++        let (left, right) = self.hist.split_at_mut(lo + 1);
++        let other = (hi != lo).then(|| right[hi - lo - 1].as_mut_slice());
++        let batch = a.inputs(&self.d, tiles, &mut left[lo], other)?;
+         let (out, records) = batch.capture(false, t, self.d.expanded)?;
+         a.shifts = records.shifts;
+@@ -588,9 +605,14 @@
+         }
+         for &v in &a.slack {
+-            hist[v as usize] += 1
+-        }
+-        for &x in &words[..U * n] {
+-            hist[(i64::from(x) + H) as usize] += 1
+-        }
++            self.hist[hi][v as usize] += 1
++        }
++        for (start, stop, h) in [(0, 96, lo), (96, 112, hi), (112, U, end)] {
++            let hist = &mut self.hist[h];
++            for &x in &words[start * n..stop * n] {
++                hist[(i64::from(x) + H) as usize] += 1
++            }
++        }
++        let hist = &mut self.hist[gap];
++        let group = self.filled * split().groups / BODY;
+         a.rem.reserve_exact(records.gaps.len());
+         for (dst, gap) in words[U * n..].iter_mut().zip(records.gaps) {
+@@ -601,5 +623,5 @@
+             hist[lo as usize] += 1;
+             if !self.m.is_empty() {
+-                self.m[u] += 1;
++                self.m[group * B + u] += 1;
+             }
+         }
+@@ -648,5 +670,5 @@
+                 .map(|v| (v.as_slice(), false))
+                 .chain((!self.late).then_some((self.m.as_slice(), true)))
+-                .chain([(state, false)]),
++                .chain(state.chunks_exact(B).map(|h| (h, false))),
+         )
+     }
+@@ -760,5 +782,5 @@
+             return Err("incomplete attention capture".into());
+         }
+-        let blocks = hist.len();
++        let blocks = hist.len() / split().windows;
+         let mut norm = None;
+         let mut side = if prove {
+@@ -770,4 +792,5 @@
+             let mut src = &hints[2 * rows * K..];
+             if !traced {
++                if split().windows != 1 || split().groups != 1 { return Err("split needs live capture".into()); }
+                 for (l, a) in layers.iter_mut().enumerate() {
+                     a.generate(&d, &mut src, &mut m, &mut hist[l * blocks / BODY])?;
+@@ -797,5 +820,5 @@
+                     |j, i| layers[j / 24].energy[(j % 24) * t + i],
+                     steps,
+-                    &mut hist[0],
++                    &mut hist[split().windows - 1],
+                 )?);
+             } else if bands {
+@@ -886,8 +909,9 @@
+             && ((!m.is_empty() && count(&m) != BODY * 8 * t * t)
+                 || hist.iter().enumerate().any(|(j, v)| {
+-                    count(v)
+-                        != (BODY / blocks) * (200 * t * D + 8 * t * t)
+-                            + extra
+-                            + if d.norm && j == 0 { 12 * K * t } else { 0 }
++                    let mass = if t == 1024 && d.norm { window_mass(j) } else {
++                        (BODY / blocks) * (200 * t * D + 8 * t * t)
++                            + extra + if d.norm && j == 0 { 12 * K * t } else { 0 }
++                    };
++                    count(v) != mass
+                 }))
+         {
+@@ -1131,5 +1155,5 @@
+         let t = self.d.t;
+         let prover = self.private.is_some();
+-        let blocks = self.hist.len();
++        let blocks = self.hist.len() / split().windows;
+         let (roots, extra) = if let Some(w) = ShiftWork::read()? {
+             let slots = s.slots.as_ref().ok_or("missing bound slots")?;
+@@ -1141,5 +1165,5 @@
+             (ext_challenges::<E, _>(ch, site(0, 1), blocks)?, None)
+         };
+-        let mut acc = vec![E::one(); blocks];
++        let mut acc = vec![E::one(); self.hist.len()];
+         let mut books = vec![];
+         let mut tables = vec![];
+@@ -1248,5 +1272,5 @@
+             // F0852. Split the low-distance claim before mixing its
+             // energy part into the previously bound Q/K reduction.
+-            let mut row = RowCheck::ranges(ch, t, roots[0], self.norm.as_ref(), &mut acc[0])?;
++            let mut row = RowCheck::ranges(ch, t, roots[0], self.norm.as_ref(), &mut acc[split().windows - 1])?;
+             row.high.early_shifts = extra;
+             let factor = el(32) * (row.low.weights[0] - row.low.weights[1]);
+@@ -1282,7 +1306,8 @@
+             |i: usize| (BODY / blocks) * (200 * t * D + 8 * t * t) + if i == 0 { 12 * K * t } else { 0 };
+         if self.joined && blocks == 4 {
+-            let totals = (0..blocks).map(total).collect::<Vec<_>>();
++            let totals = (0..acc.len()).map(window_mass).collect::<Vec<_>>();
++            let shifts = (0..acc.len()).map(|i| roots[i / split().windows]).collect::<Vec<_>>();
+             pending.as_mut().ok_or("joined range needs state")?.counts =
+-                CountRead::together(ch, &self.hist, &totals, &roots, &acc, prover)?;
++                CountRead::together(ch, &self.hist, &totals, &shifts, &acc, prover)?;
+         } else {
+             for i in 0..blocks {
+@@ -1339,11 +1364,11 @@
+             }
+             let bound = self.bind_bins(ch, &weighted)?;
+-            let (z, shift) = (bound.z, bound.mu);
++            let z = bound.z;
+             books[0].goal -= bound.value;
+             // The correction for maxima and E were fixed earlier.
+             // F1054 shifts only the padded suffix of every head.
+             let first = if self.m.is_empty() { self.d.rows } else { 0 };
+-            for table in &mut tables {
+-                table.add_shift(shift, first);
++            for (j, table) in tables.iter_mut().enumerate() {
++                table.add_shift(bound.mu[j * split().groups / BODY], first);
+             }
+             if self.chunked {
+--- a/saturated.inc
++++ b/saturated.inc
+@@ -84,5 +84,7 @@
+     }
+     let mut used = 0;
+-    for l in layers {
++    for (j, l) in layers.iter_mut().enumerate() {
++        let start = j * split().groups / BODY * B;
++        let counts = &mut counts[start..];
+         let words = Arc::get_mut(&mut l.words).ok_or("shared gap example")?;
+         for (k, x) in words[U * d.t * D..].iter_mut().enumerate() {
+--- a/late.inc
++++ b/late.inc
+@@ -3,4 +3,5 @@
+ // the exponential sum. The same commitment is opened in the final batch.
+ const TABLE_BITS: usize = 16;
++#[cfg(test)]
+ const TABLE_PLANES: usize = 10;
+ const WEIGHT_PLANES: usize = 8;
+@@ -22,5 +23,5 @@
+     words: Option<Arc<Vec<i16>>>,
+     value: E,
+-    mu: E,
++    mu: Vec<E>,
+     z: E,
+     committed: u128,
+@@ -34,5 +35,5 @@
+
+ fn bin_words(c: &[E], m: &[u32]) -> Arc<Vec<i16>> {
+-    let planes = if m.is_empty() { WEIGHT_PLANES } else { TABLE_PLANES };
++    let planes = WEIGHT_PLANES + 2 * (m.len() / B);
+     let mut out = vec![0i16; planes * c.len()];
+     for (i, &v) in c.iter().enumerate() {
+@@ -49,4 +50,11 @@
+         }
+     }
++    for (j, row) in m.chunks_exact(B).enumerate().skip(1) {
++        for (i, &v) in row.iter().enumerate() {
++            for k in 0..2 {
++                out[(8 + 2 * j + k) * B + i] = (((v >> (16*k)) & 65535) as i64 - H) as i16;
++            }
++        }
++    }
+     Arc::new(out)
+ }
+@@ -65,5 +73,5 @@
+     exp: &[i64],
+     x: &[E],
+-    mu: E,
++    mu: &[E],
+     value: E,
+     numerator: E,
+@@ -80,5 +88,7 @@
+             pairs.reserve_exact(B + m.len());
+             pairs.extend((0..B).map(|i| [c[i], el(exp[i >> 4]) + r * eq[i]]));
+-            pairs.extend(m.iter().zip(eq).map(|(&v, a)| [el(i64::from(v)), r * mu * a]));
++            for (row, &slope) in m.chunks_exact(B).zip(mu) {
++                pairs.extend(row.iter().zip(&eq).map(|(&v, &a)| [el(i64::from(v)), r * slope * a]));
++            }
+         } else {
+             // F1060. Keep distinct unweighted and projected reads.
+@@ -123,6 +133,9 @@
+     }
+     exchange_extension_group::<F, E, _>(ch, site(12522, 0), &mut v)?;
+-    let [c, m] = read_bins(&v);
+-    if goal != coeff * c + factor * mu * m {
++    let c = read_bins(&v[..8])[0];
++    let m = v[8..].chunks_exact(2).zip(mu).fold(E::zero(), |sum, (a, &slope)| {
++        sum + slope * ((a[1] + el(H)) * el(B as i64) + a[0] + el(H))
++    });
++    if goal != coeff * c + factor * m {
+         return Err("late table terminal".into());
+     }
+@@ -144,5 +157,5 @@
+             .ok_or("table profile")?;
+         let paired = self.m.is_empty();
+-        let planes = if paired { WEIGHT_PLANES } else { TABLE_PLANES };
++        let planes = if paired { WEIGHT_PLANES } else { WEIGHT_PLANES + 2 * split().groups };
+         if p.group.num_polynomials() != planes {
+             return Err("late table planes".into());
+@@ -190,7 +203,7 @@
+         let committed = timer.elapsed().as_nanos();
+         if let Some(w) = ShiftWork::read()? {
+-            w.charge(ch, "lookup", BODY * 8 * self.d.t * self.d.t + B)?;
+-        }
+-        let mu: E = ext_challenge(ch, site(12500, 2))?;
++            w.charge(ch, "lookup", late_loss())?;
++        }
++        let mu = ext_challenges::<E, _>(ch, site(12500, 2), split().groups)?;
+         let z: E = ext_challenge(ch, site(12500, 3))?;
+         Ok(BoundBins {
+@@ -217,5 +230,5 @@
+         let timer = Instant::now();
+         let paired = self.m.is_empty();
+-        let planes = if paired { WEIGHT_PLANES } else { TABLE_PLANES };
++        let planes = if paired { WEIGHT_PLANES } else { WEIGHT_PLANES + 2 * split().groups };
+         let raw = data.as_ref().map(|_| {
+             (0..B)
+@@ -229,5 +242,7 @@
+                         c[i]
+                     } else {
+-                        c[i] + mu * el(i64::from(self.m[i]))
++                        self.m.chunks_exact(B).zip(&mu).fold(c[i], |sum, (row, &slope)| {
++                            sum + slope * el(i64::from(row[i]))
++                        })
+                     };
+                     Frac(x, z - el(i as i64))
+@@ -245,5 +260,5 @@
+             &self.d.exp,
+             &x,
+-            mu,
++            &mu,
+             value,
+             leaf.0,
+@@ -270,5 +285,5 @@
+                 gamma[..n].iter().copied().fold(E::zero(), |s, x| s + x) * el((p / n) as i64)
+             };
+-            root.merge(Frac(mu * total, z))
++            root.merge(Frac(mu[0] * total, z))
+         } else {
+             root
+@@ -307,5 +322,5 @@
+     let call = |a, b, words: &[i16]| {
+         let mut ch = new_prover_channel(tag);
+-        let point = bin_read(&mut ch, &exp, &x, mu, a, b, TABLE_PLANES, &[], Some((&c, &m, words)))?;
++        let point = bin_read(&mut ch, &exp, &x, &[mu], a, b, TABLE_PLANES, &[], Some((&c, &m, words)))?;
+         Ok::<_, Box<dyn std::error::Error>>((ch.narg_string().to_vec(), point))
+     };
+@@ -314,5 +329,5 @@
+     let mut verify = new_verifier_channel(tag, &red);
+     assert_eq!(
+-        bin_read(&mut verify, &exp, &x, mu, value, num, TABLE_PLANES, &[], None)?,
++        bin_read(&mut verify, &exp, &x, &[mu], value, num, TABLE_PLANES, &[], None)?,
+         read
+     );
+@@ -347,5 +362,5 @@
+             &exp,
+             &x,
+-            el(17),
++            &[el(17)],
+             value,
+             num,
+@@ -361,5 +376,5 @@
+     // The public padding correction is external to this read.
+     assert_eq!(
+-        bin_read(&mut verify, &exp, &x, el(53), value, num, WEIGHT_PLANES, &[], None)?,
++        bin_read(&mut verify, &exp, &x, &[el(53)], value, num, WEIGHT_PLANES, &[], None)?,
+         pt
+     );
+@@ -435,5 +450,5 @@
+             &exp,
+             &x,
+-            el(-19),
++            &[el(-19)],
+             a,
+             b,
+@@ -449,5 +464,5 @@
+     let mut verify = new_verifier_channel(tag, &bytes);
+     assert_eq!(
+-        bin_read(&mut verify, &exp, &x, el(-19), value, num, WEIGHT_PLANES, &g, None)?,
++        bin_read(&mut verify, &exp, &x, &[el(-19)], value, num, WEIGHT_PLANES, &g, None)?,
+         pt
+     );

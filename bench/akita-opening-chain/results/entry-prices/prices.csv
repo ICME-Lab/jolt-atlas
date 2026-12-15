@@ -1,0 +1,61 @@
+tags,policy,target,units,max_loss,responses,guards,expected_trials,fixed_units128,peak_units128
+independent,reserves,100,1002,32,260,0,0,1002.0,32.0
+independent,reserves,116,1002,32,260,0,0,1002.0,32.0
+independent,reserves,120,1002,32,260,0,0,1002.0,32.0
+independent,reserves,122,1002,32,260,0,0,1002.0,32.0
+independent,reserves,123,1002,32,260,2,4,970.0,19.0
+independent,reserves,124,1002,32,260,4,12,936.0,12.0
+independent,reserves,125,1002,32,260,57,130,651.5,6.0
+independent,reserves,126,1002,32,260,57,260,509.25,3.0
+independent,reserves,127,1002,32,260,162,730,303.625,1.5
+independent,reserves,128,1002,32,260,260,1656,151.8125,0.75
+independent,separate,100,972,24,260,0,0,972.0,24.0
+independent,separate,116,972,24,260,0,0,972.0,24.0
+independent,separate,120,972,24,260,0,0,972.0,24.0
+independent,separate,122,972,24,260,0,0,972.0,24.0
+independent,separate,123,972,24,260,0,0,972.0,24.0
+independent,separate,124,972,24,260,3,6,942.0,12.0
+independent,separate,125,972,24,260,57,120,654.5,6.0
+independent,separate,126,972,24,260,57,240,510.75,3.0
+independent,separate,127,972,24,260,162,690,304.375,1.5
+independent,separate,128,972,24,260,260,1576,152.1875,0.75
+independent,contiguous entry,100,959,25,257,0,0,959.0,25.0
+independent,contiguous entry,116,959,25,257,0,0,959.0,25.0
+independent,contiguous entry,120,959,25,257,0,0,959.0,25.0
+independent,contiguous entry,122,959,25,257,0,0,959.0,25.0
+independent,contiguous entry,123,959,25,257,0,0,959.0,25.0
+independent,contiguous entry,124,959,25,257,3,6,928.5,12.5
+independent,contiguous entry,125,959,25,257,56,118,645.75,6.25
+independent,contiguous entry,126,959,25,257,56,236,504.375,3.125
+independent,contiguous entry,127,959,25,257,160,680,300.6875,1.5625
+independent,contiguous entry,128,959,25,257,257,1554,150.34375,0.78125
+tensor,reserves,100,1018,32,260,0,0,1018.0,32.0
+tensor,reserves,116,1018,32,260,0,0,1018.0,32.0
+tensor,reserves,120,1018,32,260,0,0,1018.0,32.0
+tensor,reserves,122,1018,32,260,0,0,1018.0,32.0
+tensor,reserves,123,1018,32,260,2,4,986.0,19.0
+tensor,reserves,124,1018,32,260,3,10,960.5,13.0
+tensor,reserves,125,1018,32,260,57,128,673.75,7.0
+tensor,reserves,126,1018,32,260,61,264,518.375,3.5
+tensor,reserves,127,1018,32,260,166,738,306.1875,1.75
+tensor,reserves,128,1018,32,260,260,1664,153.09375,0.875
+tensor,separate,100,988,24,260,0,0,988.0,24.0
+tensor,separate,116,988,24,260,0,0,988.0,24.0
+tensor,separate,120,988,24,260,0,0,988.0,24.0
+tensor,separate,122,988,24,260,0,0,988.0,24.0
+tensor,separate,123,988,24,260,0,0,988.0,24.0
+tensor,separate,124,988,24,260,2,4,966.5,13.0
+tensor,separate,125,988,24,260,57,118,676.75,7.0
+tensor,separate,126,988,24,260,61,244,519.875,3.5
+tensor,separate,127,988,24,260,166,698,306.9375,1.75
+tensor,separate,128,988,24,260,260,1584,153.46875,0.875
+tensor,contiguous entry,100,975,31,257,0,0,975.0,31.0
+tensor,contiguous entry,116,975,31,257,0,0,975.0,31.0
+tensor,contiguous entry,120,975,31,257,0,0,975.0,31.0
+tensor,contiguous entry,122,975,31,257,0,0,975.0,31.0
+tensor,contiguous entry,123,975,31,257,0,0,975.0,31.0
+tensor,contiguous entry,124,975,31,257,2,4,950.0,15.5
+tensor,contiguous entry,125,975,31,257,56,116,663.5,7.75
+tensor,contiguous entry,126,975,31,257,59,238,511.75,3.875
+tensor,contiguous entry,127,975,31,257,163,684,302.875,1.9375
+tensor,contiguous entry,128,975,31,257,257,1556,151.4375,0.96875

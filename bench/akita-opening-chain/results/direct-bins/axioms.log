@@ -1,0 +1,12 @@
+'Akita.DirectBins.quotient' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectBins.away' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectBins.inverses' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectBins.commute' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectBins.contract' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectBins.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectBins.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectBins.continuation' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectBins.weighted' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectBins.wrongOrder' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectBins.lateRoots' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectBins.delta' does not depend on any axioms

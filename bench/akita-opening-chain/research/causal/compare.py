@@ -76,7 +76,7 @@ def trial(name, folder):
         key = {"single":f"all-{panel}-{n}.akita", "late":f"late-{n}.akita", "split":f"late-{n}.akita", "wide":f"late-{n}.akita", "cut":f"late-{n}.akita", "cutall":f"late-{panel}-{n}.akita", "window":f"window-{n}.akita", "windowall":f"window-{panel}-{n}.akita", "compact":f"window-{n}.akita", "compactall":f"window-{panel}-{n}.akita", "stage":f"window-{n}.akita", "stageall":f"window-{panel}-{n}.akita", "scores":f"window-{n}.akita", "scoresall":f"window-{panel}-{n}.akita", "linear":f"late-{n}.akita", "linearall":f"late-{panel}-{n}.akita", "paired":f"paired-{n}.akita", "chunked":("chunked-20.akita" if n==20 else f"paired-{n}.akita"), "wideall":f"late-{panel}-{n}.akita",
                "lateall":f"late-{panel}-{n}.akita","joined":f"late-{panel}-{n}.akita"}.get(variant,f)
         shutil.copyfile(work / "keys" / key, a / f)
-    for flag in ("AKITA_TREE_EDGE","AKITA_TREE_SUFFIX","AKITA_SHIFT_WORK","AKITA_COVER"):
+    for flag in ("AKITA_TREE_EDGE","AKITA_TREE_SUFFIX","AKITA_SHIFT_WORK","AKITA_COVER","AKITA_SPLIT"):
         if flag in os.environ:
             env[flag]=os.environ[flag]
     check = dict(env, AKITA_PANELS=panel, AKITA_ATTN="host")
@@ -88,7 +88,7 @@ def trial(name, folder):
                  AKITA_HOLD=os.environ.get("AKITA_HOLD", "full"), AKITA_ATTN="metal")
     if variant in ("wide","wideall","linear","linearall","cut","cutall","window","windowall","compact","compactall","stage","stageall","scores","scoresall","paired","chunked"):
         prove["AKITA_PAIR_LEVEL"]=os.environ.get("AKITA_PAIR_LEVEL","resume")
-    for flag in ("AKITA_GAP_EXAMPLE","AKITA_SLACK_EXAMPLE","AKITA_STAGE_LEVEL"):
+    for flag in ("AKITA_GAP_EXAMPLE","AKITA_SLACK_EXAMPLE","AKITA_STAGE_LEVEL","AKITA_COUNT_EXAMPLE","AKITA_TWIN_RESTORE"):
         if flag in os.environ:
             prove[flag]=os.environ[flag]
     if panel == "cover":

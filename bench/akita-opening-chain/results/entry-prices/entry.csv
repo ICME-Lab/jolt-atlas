@@ -1,0 +1,8 @@
+policy,case,file,stage,round,kind,atoms,encoded_B,squeezed_B,ext,offset
+all120,p1001,reduction,4,11,3,4,32,0,0,304
+all120,p1001,reduction,4,11,4,0,0,32,1,336
+all120,p1001,reduction,0,2,4,0,0,184,10,336
+all120,p1001,reduction,0,3,4,0,0,408,24,336
+all120,p1001,reduction,0,4,4,0,0,152184,9510,336
+all120,p1001,reduction,80,0,3,2,16,0,0,336
+all120,p1001,reduction,80,2,3,2,16,0,0,352

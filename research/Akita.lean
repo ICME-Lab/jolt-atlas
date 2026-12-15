@@ -143,3 +143,6 @@ import Akita.LocalSlopes
 import Akita.CounterMixer
 import Akita.RoundPrices
 import Akita.TwoPoints
+import Akita.EntryPrices
+import Akita.DirectBins
+import Akita.PairedMemory

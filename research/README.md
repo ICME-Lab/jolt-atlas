@@ -115,6 +115,13 @@ printf 'import Mathlib\n#print axioms Nat.add_comm\n' | lake env lean --stdin
 - [O0048](observations/O0048-opening-peaks.md) compares three cyclic arrangements of the final openings and range trees.
 - [O0049](observations/O0049-gate-planes.md) motivates [I0191](intents/I0191-gate-projection.md) on replacing 7,182 MLP evaluations by a projection and a check in the remaining model rounds.
 
+## Recent full-request questions
+
+- [I0192](intents/I0192-stage-product.md) joins the 57 stage products. [I0193](intents/I0193-block-scores.md) shares the score terminals. [O0064](observations/O0064-suffix-overlap.md) examines the effect of terminal overlap.
+- [I0202](intents/I0202-shift-work.md), [I0207](intents/I0207-guard-budget.md) and [O0065](observations/O0065-priced-replay.md) distinguish a local work target from the allowance for further oracle queries. [I0210](intents/I0210-split-checks.md) tests smaller comparison groups.
+- [I0211](intents/I0211-counter-mixer.md) and [I0212](intents/I0212-short-tags.md) give short tensor tags. [O0068](observations/O0068-round-prices.md) and [O0070](observations/O0070-entry-prices.md) price the previously reserved calls.
+- [I0216](intents/I0216-two-points.md) shares the last level of two comparison trees. [O0069](observations/O0069-count-descent.md) measures a count forest on Hopper. [O0071](observations/O0071-two-point-request.md) checks full requests. [I0220](intents/I0220-direct-bins.md) targets the small public tables and [I0221](intents/I0221-paired-memory.md) the largest restored arrays.
+
 ## Following an idea
 
 The [question about the distribution of attention quotients](intents/I0144-quotient.md) led through [observed gap and rounding ranges](observations/O0001-attention.md) to [checking both in the same 16-bit table](intents/I0145-head-check.md). The Observation records the conditions tested. The [Lean propositions](Akita/Poles.lean) state the assumptions needed for arbitrary inputs.

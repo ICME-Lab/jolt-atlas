@@ -112,7 +112,7 @@ def record(case):
                    m.numerator,m.denominator,float(m),float(max(contributions)*2**128)])
 
 
-for name in ('p54','p216','wiki00','p1024','p1001','pmax','folded'):
+for name in sys.argv[5:] or ('p54','p216','wiki00','p1024','p1001','pmax','folded'):
     record(name)
 assert [r[1:11] for r in runs if r[0]=='pmax']==[r[1:11] for r in runs if r[0]=='folded']
 for name,keys,rows in [

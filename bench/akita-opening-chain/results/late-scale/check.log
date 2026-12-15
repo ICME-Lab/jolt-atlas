@@ -1,0 +1,5 @@
+live sites at full dimensions 59265515520 ordered roles 3072
+controlled axes [(0, 0), (0, 127), (0, 128), (0, 1023), (1023, 0), (1023, 127), (1023, 128), (1023, 1023)]
+cases [('active', 18912), ('copy', 12288), ('negative', 384), ('roots', 96), ('rounds', 768), ('terminal', 96)]
+last weight cases 12 each of zero, one, vanishing total, general
+full suffix 5 bits, 32 pairs, 64 scalar divisions per slot/layer implemented as public multiplications

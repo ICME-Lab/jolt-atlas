@@ -1,0 +1,8 @@
+'Akita.LateScale.delay' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LateScale.convert' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LateScale.copies' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LateScale.axis' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LateScale.consistent' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LateScale.complete' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LateScale.bad' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LateScale.padded' depends on axioms: [propext, Classical.choice, Quot.sound]

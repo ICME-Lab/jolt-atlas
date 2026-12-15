@@ -174,3 +174,4 @@ import Akita.GateIntervals
 import Akita.ClampStarts
 import Akita.NormSums
 import Akita.CausalMaverick
+import Akita.LowBitOperators

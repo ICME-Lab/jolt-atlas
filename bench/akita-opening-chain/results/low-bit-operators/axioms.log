@@ -1,0 +1,5 @@
+'Akita.LowBitOperators.margin' depends on axioms: [propext]
+'Akita.LowBitOperators.mass' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LowBitOperators.invariant' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LowBitOperators.fixedMatrix' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LowBitOperators.fixedSource' depends on axioms: [propext, Classical.choice, Quot.sound]

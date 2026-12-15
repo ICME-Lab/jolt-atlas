@@ -1,0 +1,22 @@
+time setup 0.131821 0
+limb norms [8795540154398, 8797243551093, 8793046118111]
+limb norms [8794076525630, 8796138297198, 8793979626918]
+time inner 0.143471 0
+time registration 0.301383 0
+time inner 0.088447 0
+time registration 0.178435 0
+time response 0.018648 0
+time authenticated 2.202650 0
+callbacks 1 1 75147
+time response 0.016654 0
+time authenticated 2.035938 0
+callbacks 1 1 75447
+time setup 0.119583 0
+time ready 0.120116 0
+time verify 0.019691 0
+time six-rejections 0.035499 0
+time verify 0.018231 0
+verified 2 rejected 6
+FIFO instance 1 polynomials 423 calls 1 proof 75147
+FIFO instance 2 polynomials 423 calls 1 proof 75447
+checked two queued registrations and rejected both registration swaps and both proof-only swaps

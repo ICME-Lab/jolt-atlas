@@ -46,3 +46,19 @@ From this directory run `python3 -B audit.py ../../results/maverick-products cal
 Use the [same volume](../volume/README.md) and include its previously accepted external reuse.json and ranges.txt under WORK. The loader checks the complete public source and the checksum of the earlier calibration. It rearranges each compressed tensor through one CPU scratch area. It inherits the previous exponents and does not measure new integer tensor hashes in this mode. The generated restore.csv and source-audit.json distinguish this path. The GPU still regenerates all matrices required for inference and the two model passes. The CPU checks its setup key, the saved registration inputs and the pin. The original proof, folded response and trace are never used as worker inputs.
 
 With PYTHONPATH pointing to an unpacked worker and its files in the working directory, run `python3 -B /absolute/path/to/maverick-products/restore_check.py` for the independent offset test. One four-byte position replaces each 1,024-column compressed unit. For the full run use `python3 -B audit.py ../../results/maverick-products RUN` from the source directory, where RUN is the name of the returned result directory in maverick-products. Keep the external calibration directory alongside it.
+
+## Archived real opening
+
+[O0089](../../../../research/observations/O0089-maverick-products.md) describes the scope. The first run used the controller inputs in [h100/inputs.sha256](../../results/maverick-products/h100/inputs.sha256). Later packages also support restore.py. Reproduce the host audit and single-client check from this directory with OPENING set to the absolute path of the native CPU verifier and TARGET set to an empty temporary directory.
+
+```sh
+set -eu
+pub=../../results/maverick-products/h100
+pin=37891bd32838bb113b00f02de067a51e9159991d2fe6e67b130e15daa3e885c5
+python3 -B audit.py ../../results/maverick-products h100
+python3 -B boundary.py audit "$pub" "$pin" "$TARGET"
+RUST_MIN_STACK=67108864 python3 -B boundary.py "$OPENING" ../../results/single-root "$pub/registered.bin" "$pin" 23 "$TARGET/packet.bin" "$TARGET/expected.bin"
+python3 -B ../trace-inputs/defer.py "$pub"
+```
+
+The audit constructs the packet from the entire run for testing. The last verifier call needs only the isolated files, fixed model material and public context. The audit copies expected.bin from the prover to exercise the interface. An independent trace proof would need to authenticate its contents.

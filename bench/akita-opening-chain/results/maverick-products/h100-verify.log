@@ -1,0 +1,7 @@
+matched 5 shard digests 434 integer tensor digests 433 product shapes
+verified pin 37891bd32838bb113b00f02de067a51e9159991d2fe6e67b130e15daa3e885c5
+matched 589824 route entries by digest 24 tokens 62290263552 raw outputs by count
+matched 24 anchors 1248 trusted reads 78800 proof bytes
+slots 24 negative 216 bytes 101200
+verified 1 rejected 6
+accepted conditional product statement for slot 23

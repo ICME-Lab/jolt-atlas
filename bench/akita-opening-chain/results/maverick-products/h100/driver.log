@@ -1,0 +1,64 @@
+0.863 start compressed preparation 13 250999996416
+8.39 GB hashed 10.87 tensors 13 allocated GB 7.84
+23.475 GB hashed 21.54 tensors 40 allocated GB 38.49
+37.454 GB hashed 32.21 tensors 58 allocated GB 38.56
+52.207 GB hashed 43.08 tensors 65 allocated GB 39.06
+82.845 GB hashed 53.75 tensors 86 allocated GB 49.25
+107.469 GB hashed 64.42 tensors 117 allocated GB 49.25
+119.265 GB hashed 75.3 tensors 130 allocated GB 49.25
+139.998 GB hashed 85.97 tensors 152 allocated GB 49.25
+169.996 GB hashed 96.64 tensors 170 allocated GB 49.55
+171.998 GB hashed 107.51 tensors 179 allocated GB 49.55
+218.521 GB hashed 118.18 tensors 220 allocated GB 49.55
+231.675 GB hashed 128.85 tensors 238 allocated GB 49.55
+261.979 GB hashed 139.72 tensors 252 allocated GB 49.55
+275.14 GB hashed 150.39 tensors 266 allocated GB 49.55
+288.542 GB hashed 161.06 tensors 284 allocated GB 49.55
+333.537 GB hashed 171.87 tensors 317 allocated GB 49.55
+348.098 GB hashed 182.54 tensors 335 allocated GB 49.55
+357.642 GB hashed 193.41 tensors 340 allocated GB 49.55
+388.923 GB hashed 204.08 tensors 366 allocated GB 49.55
+416.314 GB hashed 214.75 tensors 389 allocated GB 49.55
+438.519 GB hashed 225.62 tensors 409 allocated GB 49.55
+network volume {'bytes': 232134674688, 'range_B': 201326592, 'read_block_B': 4194304, 'shared': True, 'workers': 12, 'blocks': 1155, 'index_s': 0.4226986048743129, 'read_s': 43.686515177134424, 'GB_s': 5.3136459556632145, 'hash_s': 43.893125587143004, 'shard_s': [43.62465871311724, 43.672307677101344, 43.686515177134424, 43.603920839261264, 31.968303052242845]}
+482.03 all five shards and 434 integer tensors verified 479.68
+484.219 paired transfer comparisons passed
+time setup 0.646820 1079218176
+487.159 keys ready 2.175
+491.487 registered transforms 64 4.328
+495.352 registered transforms 128 8.193
+498.884 registered transforms 192 11.724
+502.38 registered transforms 256 15.221
+506.508 registered transforms 320 19.349
+time inner 26.690704 3477012480
+time eight-direct 0.739395 4004716544
+time registration 28.449964 4089790464
+514.903 registration accepted 37891bd32838bb113b00f02de067a51e9159991d2fe6e67b130e15daa3e885c5
+521.868 inference 4 6.901 63.734
+526.406 inference 8 11.439 63.734
+530.805 inference 12 15.838 63.734
+535.519 inference 16 20.551 63.734
+540.688 inference 20 25.72 63.734
+545.172 inference 24 30.204 63.734
+549.536 inference 28 34.569 63.734
+553.954 inference 32 38.987 63.734
+558.393 inference 36 43.425 63.734
+562.954 inference 40 47.986 63.734
+567.43 inference 44 52.463 64.358
+571.525 inference 48 56.558 64.639
+571.605 raw products and tokens 62290263552 24 56.636
+583.247 trial 0 first scan
+583.422 all slot outputs agree
+583.478 submitted real opening 11.762
+593.523 real response 1 -554201 537759 9.343
+time response 9.425324 7396990976
+time authenticated 15.845093 8629137408
+callbacks 1 1 78800
+599.298 proof received 78800 27.608
+time setup 0.680806 1079205888
+time ready 0.684271 1081262080
+time verify 0.055949 1123598336
+time six-rejections 0.182759 1128435712
+verified 1 rejected 6
+619.85 all real-data controls passed 84.331
+FINAL=0

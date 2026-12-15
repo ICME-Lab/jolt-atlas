@@ -35,10 +35,10 @@ This test takes the output projection and input terminal evaluations as trusted 
 
 ### Acceptance criteria
 
-- [ ] Reproduce the complete integer tensor checksum and all five raw hashes, including tests of the slab order at short final pieces.
-- [ ] Register the full non-embedding source using real data. Open the model using actual CPU prover challenges. Test an independently checked statement and altered inputs.
-- [ ] Reproduce the archived routes and all predictions with measured projection work. Compare all 24 projected output claims and 1,248 local terminal reads independently. Test a slot without peer rows.
-- [ ] Measure compressed bytes, transfer passes, preparation, registration, inference, projection, proof and verification within their actual boundaries. Preserve host and device measurements with the scheduler limits and accounting scope.
+- [x] Reproduce the complete integer tensor checksum and all five raw hashes, including tests of the slab order at short final pieces.
+- [x] Register the full non-embedding source using real data. Open the model using actual CPU prover challenges. Test an independently checked statement and altered inputs.
+- [x] Reproduce the archived routes and all predictions with measured projection work. Compare all 24 projected output claims and 1,248 local terminal reads independently. Test a slot without peer rows.
+- [x] Measure compressed bytes, transfer passes, preparation, registration, inference, projection, proof and verification within their actual boundaries. Preserve host and device measurements with the scheduler limits and accounting scope.
 
 ### Testing strategy
 

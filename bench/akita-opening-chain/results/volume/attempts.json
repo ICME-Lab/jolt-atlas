@@ -96,5 +96,30 @@
     "retained": true,
     "storage_usd": 0.032,
     "upper_usd": 9.01991986
+  },
+  {
+    "outcome": "Read all five shards from the retained volume, verified independent calibration, cached the registration, and proved the conditional model products for 24 real requests.",
+    "previous_usd": 8.98791986,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "proof",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T10:33:38Z",
+    "guard_hourly": 5,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": true,
+    "elapsed_s": 676.37,
+    "end": "2026-12-15T10:44:54Z",
+    "guarded_usd": 9.96898893,
+    "reconciled_usd": 9.96898889,
+    "compute_usd": 9.96898893,
+    "retained": true,
+    "storage_usd": 0.032,
+    "upper_usd": 10.00098893
   }
 ]

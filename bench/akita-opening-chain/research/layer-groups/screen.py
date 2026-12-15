@@ -8,7 +8,7 @@ measure="group count n polys digits partials packed images responses first recur
 columns="k n mode groups blocks singletons routed_gate routed_down model_polys families pad_entries projection_B local_B simultaneous_B max_weights_B max_raw_B messages_B".split()
 costs="proofs single_digit groups_live max_response words_first words_recursive setup_max setup_sum commitment_B payload_B catalog_B partial_B image_B response_B per_slot_B".split()
 def rows(name,fields):
-    writer=csv.writer((out/(name+".csv")).open("w",newline=""),lineterminator="\n")
+    writer=csv.writer((out/(name+".csv")).open("w",newline="",buffering=1),lineterminator="\n")
     writer.writerow(fields)
     return writer
 plans=rows("plans",["k"]+measure)
@@ -63,12 +63,14 @@ def screen(k,n):
     live=proj+local+max(fam)*N*16
     msg=16*sum(1+3*(n-10)+p for p in polys)+32*23*c*(n-10+1)
     args=list(map(str,(ex,n,polys[0],polys[-1],c)))
-    job=subprocess.run(args,capture_output=True,text=True,timeout=300)
+    job=subprocess.run(args,capture_output=True,text=True,timeout=1200)
     records={}
     for r in csv.DictReader(io.StringIO(job.stdout),fieldnames=measure):
         plans.writerow([k]+list(r.values()))
         records[r["group"]]={f:int(r[f]) for f in measure[1:-1]}
-    if job.returncode:refused.writerow([k,n," ".join(job.stderr.split())[:400]])
+    if job.returncode:
+        assert "panicked" not in job.stderr,job.stderr[:320]
+        refused.writerow([k,n," ".join(job.stderr.split())[:400]])
     for mode in ["separate","grouped"]:
         if c==1 and mode=="grouped":continue
         keys=(["base"]*(c-1)+["head"]) if mode=="separate" else ["all"]

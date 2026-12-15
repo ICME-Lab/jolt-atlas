@@ -1,0 +1,30 @@
+0.899 start compressed preparation 13 250999996416
+99.279 GB hashed 10.87 tensors 24 allocated GB 6.6
+113.926 GB hashed 21.54 tensors 37 allocated GB 28.24
+166.606 GB hashed 32.21 tensors 47 allocated GB 49.31
+203.514 GB hashed 43.08 tensors 78 allocated GB 49.32
+220.171 GB hashed 53.75 tensors 85 allocated GB 49.32
+243.202 GB hashed 64.42 tensors 111 allocated GB 49.32
+259.611 GB hashed 75.3 tensors 119 allocated GB 49.32
+299.153 GB hashed 85.97 tensors 150 allocated GB 49.32
+323.183 GB hashed 96.64 tensors 168 allocated GB 49.32
+355.835 GB hashed 107.44 tensors 181 allocated GB 49.32
+382.467 GB hashed 118.12 tensors 209 allocated GB 49.32
+409.275 GB hashed 128.97 tensors 231 allocated GB 49.32
+465.837 GB hashed 139.64 tensors 239 allocated GB 50.51
+533.148 GB hashed 150.51 tensors 270 allocated GB 50.51
+589.583 GB hashed 161.18 tensors 285 allocated GB 50.51
+643.273 GB hashed 171.85 tensors 303 allocated GB 50.51
+704.791 GB hashed 182.72 tensors 314 allocated GB 50.51
+747.072 GB hashed 193.39 tensors 355 allocated GB 50.51
+775.715 GB hashed 204.06 tensors 365 allocated GB 50.51
+871.293 GB hashed 214.84 tensors 398 allocated GB 50.51
+943.851 GB hashed 225.51 tensors 406 allocated GB 50.51
+1010.919 all five shards and 434 integer tensors verified 1009.21
+time setup 0.799197 1079173120
+1014.997 keys ready 3.031
+1034.798 registered transforms 64 19.801
+1049.612 registered transforms 128 34.614
+1062.222 registered transforms 192 47.224
+1074.712 registered transforms 256 59.714
+1088.511 registered transforms 320 73.514

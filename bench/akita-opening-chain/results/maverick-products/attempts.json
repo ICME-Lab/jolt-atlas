@@ -34,5 +34,24 @@
     "guarded_usd": 5.96071616,
     "reconciled_usd": 5.96071667,
     "upper_usd": 5.96071667
+  },
+  {
+    "outcome": "The full raw and integer calibration passed. Collection cut off during registration after 320 logged transforms. No inference or proof result.",
+    "previous_usd": 5.96071667,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "volume_GB": 0,
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-15T09:40:37Z",
+    "guard_hourly": 5,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "absent": true,
+    "elapsed_s": 1149.63,
+    "end": "2026-12-15T09:59:47Z",
+    "guarded_usd": 7.59909216,
+    "reconciled_usd": 7.59909167,
+    "upper_usd": 7.59909216
   }
 ]

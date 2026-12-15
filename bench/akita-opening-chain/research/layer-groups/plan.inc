@@ -25,7 +25,7 @@ fn measure(
     let groups = root.params.groups().len();
     assert_eq!(groups, key.precommitteds.len()+1);
     for (i,g) in root.params.groups().iter().enumerate() {
-        let stored = if i==0 { profile } else { key.precommitteds[i-1] };
+        let stored = if i+1==groups { profile } else { key.precommitteds[i] };
         assert_eq!(g.profile,stored);
         let width=g.profile.group.num_polynomials();
         let d=g.profile.inner.matrix.ring_dimension();
@@ -48,7 +48,7 @@ fn measure(
         z+=d*pos*h;
         first+=d*pos*h*g.num_digits_fold()+width*b*w*g.num_digits_open()+limbs*g.num_digits_outer();
         commit+=g.profile.outer_compression_plan()?.terminal_coefficients()*8;
-        if i<2 {
+        if i==0 || i+1==groups {
             geometry+=&format!("{width}/{d}/{sub}/{pos}/{b}/{h}/{}/{}/{}/{} ",g.log_basis_inner(),g.a_rows_len(),f.count_pm1,f.count_pm2);
         } else {
             assert_eq!(stored,key.precommitteds[0]);

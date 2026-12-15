@@ -263,3 +263,22 @@ for den in (4096,4097,65536,4194303,4194304):
                     J=2*den-1-H
                     assert (0<=H<2**23 and 0<=J<2**23)==(q0==cand)
 print('checked hidden index membership and order, padded heads, nonbinary digits and both rounding boundaries')
+
+def planes():
+    import queries as q, hashlib, struct
+    st=bytes(range(32))
+    rows=[[(i,s) for i in range(294)] for s in range(24)]
+    leaves=[hashlib.sha3_256(bytes([3,s,38,1])+b''.join(struct.pack('<QQ',i,s) for i in range(294))).digest() for s in range(24)]
+    root=q.j.bind(st,leaves)
+    for s,line in enumerate(rows):
+        path=q.j.path(leaves,s)
+        assert q.planeAbsorb(st,s,line,path)==root
+        for i in (0,254,255,256,281,282,293):
+            changed=line[:]
+            changed[i]=(i+1,s)
+            assert q.planeAbsorb(st,s,changed,path)!=root
+        try:q.planeDigest(s,line[:-1])
+        except AssertionError:pass
+        else:raise AssertionError('truncated')
+    print('matched 24 plane paths, rejected 168 edits and 24 truncations')
+planes()

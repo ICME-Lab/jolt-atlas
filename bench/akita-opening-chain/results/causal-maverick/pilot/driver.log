@@ -1,0 +1,60 @@
+6.616 start compressed preparation 13 250999996416
+16.206 restored 64 8.693
+21.905 restored 128 14.392
+28.995 restored 192 21.482
+35.113 restored 256 27.6
+41.893 restored 320 34.38
+47.692 restored 384 40.178
+network volume {'bytes': 232134674688, 'range_B': 201326592, 'read_block_B': 4194304, 'shared': True, 'workers': 12, 'blocks': 1155, 'index_s': 0.7694551628082991, 'read_s': 42.27084946492687, 'GB_s': 5.4916018397171715, 'hash_s': 42.76778295310214, 'shard_s': [42.199660188984126, 42.27084946492687, 42.22939946502447, 42.22491093724966, 30.104672824032605]}
+53.359 shards verified, exponents inherited 434 45.845
+54.517 paired transfer comparisons passed
+time setup 0.667708 1079177216
+time inner 3.067326 3476770816
+time eight-direct 1.844513 4006207488
+time registration 5.980881 4088139776
+61.175 cached registration accepted 37891bd32838bb113b00f02de067a51e9159991d2fe6e67b130e15daa3e885c5
+time setup 0.105982 155336704
+limb norms [8795540154398, 8797243551093, 8793046118111]
+limb norms [8794076525630, 8796138297198, 8793979626918]
+time inner 0.488006 443437056
+time registration 0.720966 464252928
+67.99 embedding registration 5.543 14193524736
+time inner 0.123693 465690624
+time registration 0.423116 499945472
+69.726 trace commitment 0 0.933 51.807
+69.961 low layer 0 0.221 308281344 61.829
+70.135 low layer 0 0.169 308281344 61.829
+70.306 low layer 0 0.168 308281344 61.829
+70.476 low layer 0 0.166 308281344 61.829
+70.779 early read 0 5 0.1 61.829
+70.78 reunite 0 1.053 61.829
+71.542 signed and clamped QKV checked 0 176160768
+71.542 gate checked 0 402653184 0.749 63.113
+72.233 norms checked 0 49152 0.691 63.113
+74.071 attention checked 0 1509949440 1.837 71.281
+time response 0.197642 1349828608
+time authenticated 2.306408 1512108032
+callbacks 1 1 75183
+76.473 embedding opening 2.393 75183
+Traceback (most recent call last):
+  File "/tmp/worker/h100.py", line 183, in <module>
+    v,anchor=trace.capture(store)
+             ^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/torch/utils/_contextlib.py", line 158, in inference_mode
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/trace.py", line 222, in capture
+    if layer<47:worker.prove(layer,model)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/inside.py", line 166, in prove
+    if l in live.layers:live.seal(l,model)
+                        ^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/live.py", line 87, in seal
+    w=torch.zeros((16*M,N),device='cuda',dtype=torch.int16)
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+torch.OutOfMemoryError: CUDA out of memory. Tried to allocate 13.22 GiB. GPU 0 has a total capacity of 79.18 GiB of which 12.31 GiB is free. Including non-PyTorch memory, this process has 66.86 GiB memory in use. Of the allocated memory 65.17 GiB is allocated by PyTorch, and 981.67 MiB is reserved by PyTorch but unallocated. If reserved but unallocated memory is large try setting PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True to avoid fragmentation.  See documentation for Memory Management  (https://docs.pytorch.org/docs/stable/notes/cuda.html#optimizing-memory-usage-with-pytorch-cuda-alloc-conf)
+
+thread 'main' (400) panicked at src/bin/pool.rs:153:10:
+worker response: Error { kind: UnexpectedEof, message: "failed to fill whole buffer" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FINAL=1

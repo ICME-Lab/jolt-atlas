@@ -1,0 +1,107 @@
+6.302 start compressed preparation 13 250999996416
+21.832 restored 64 14.712
+27.653 restored 128 20.532
+37.569 restored 192 30.448
+44.938 restored 256 37.818
+53.411 restored 320 46.29
+60.806 restored 384 53.685
+network volume {'bytes': 232134674688, 'range_B': 201326592, 'read_block_B': 4194304, 'shared': True, 'workers': 12, 'blocks': 1155, 'index_s': 3.10187514917925, 'read_s': 54.003199473023415, 'GB_s': 4.298535585913939, 'hash_s': 54.24262010399252, 'shard_s': [53.85946020018309, 53.90620526112616, 54.003199473023415, 53.749282299075276, 38.901207596063614]}
+66.863 shards verified, exponents inherited 434 59.742
+68.097 paired transfer comparisons passed
+time setup 0.643248 1079181312
+time inner 2.751233 3476791296
+time eight-direct 1.229074 4007669760
+time registration 4.953542 4089561088
+73.708 cached registration accepted 37891bd32838bb113b00f02de067a51e9159991d2fe6e67b130e15daa3e885c5
+time setup 0.101572 155324416
+limb norms [8795540154398, 8797243551093, 8793046118111]
+limb norms [8794076525630, 8796138297198, 8793979626918]
+time inner 0.482696 445460480
+time registration 0.654927 468389888
+80.212 embedding registration 5.229 14193524736
+time inner 0.099575 469557248
+time registration 0.376229 502018048
+81.816 trace commitment 0 0.87 51.807
+82.024 low layer 0 0.2 308281344 61.829
+82.193 low layer 0 0.165 308281344 61.829
+82.358 low layer 0 0.163 308281344 61.829
+82.524 low layer 0 0.163 308281344 61.829
+82.821 early read 0 5 0.1 61.829
+82.821 reunite 0 1.004 61.829
+83.516 signed and clamped QKV checked 0 176160768
+83.516 gate checked 0 402653184 0.687 63.113
+84.184 norms checked 0 49152 0.668 63.113
+85.917 attention checked 0 1509949440 1.732 71.281
+time response 0.170570 1360007168
+time authenticated 2.010336 1515999232
+callbacks 1 1 75183
+88.018 embedding opening 2.092 75183
+89.786 route checked 1 24576 125829120 -131 1247
+time inner 0.062776 1515999232
+time registration 0.299325 1515999232
+90.512 trace commitment 1 0.85 80.292
+90.572 low layer 1 0.056 63045632 80.292
+90.631 low layer 1 0.057 63045632 80.292
+90.686 low layer 1 0.054 63045632 80.292
+90.741 low layer 1 0.054 63045632 80.292
+90.796 low layer 1 0.054 63045632 80.292
+90.852 low layer 1 0.055 63045632 80.292
+90.907 low layer 1 0.054 63045632 80.292
+90.963 low layer 1 0.055 63045632 80.292
+91.022 low layer 1 0.058 63045632 80.292
+91.079 low layer 1 0.056 63045632 80.292
+91.134 low layer 1 0.054 63045632 80.292
+91.193 low layer 1 0.057 63045632 80.292
+91.248 low layer 1 0.054 63045632 80.292
+91.303 low layer 1 0.054 63045632 80.292
+91.358 low layer 1 0.054 63045632 80.292
+91.417 low layer 1 0.058 63045632 80.292
+91.473 low layer 1 0.054 63045632 80.292
+91.528 low layer 1 0.054 63045632 80.292
+91.585 low layer 1 0.056 63045632 80.292
+91.641 low layer 1 0.054 63045632 80.292
+91.697 low layer 1 0.055 63045632 80.292
+91.752 low layer 1 0.054 63045632 80.292
+91.808 low layer 1 0.054 63045632 80.292
+91.867 low layer 1 0.058 63045632 80.292
+92.54 early read 1 7 0.488 80.292
+92.541 reunite 1 2.028 80.292
+93.332 signed and clamped QKV checked 1 176160768
+93.332 gate checked 1 402653184 0.772 80.292
+94.004 norms checked 1 49152 0.671 80.292
+95.733 attention checked 1 1509949440 1.727 80.292
+Traceback (most recent call last):
+  File "/tmp/worker/h100.py", line 183, in <module>
+    v,anchor=trace.capture(store)
+             ^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/torch/utils/_contextlib.py", line 158, in inference_mode
+    return func(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/trace.py", line 222, in capture
+    if layer<47:worker.prove(layer,model)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/inside.py", line 185, in prove
+    live.delay(l,model)
+  File "/tmp/worker/live.py", line 500, in delay
+    else:prove(l-1,previous)
+         ^^^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/live.py", line 304, in prove
+    next(pending)
+  File "/tmp/worker/live.py", line 350, in submit
+    final,values,statement,payload=product(w,st,t,u)
+                                   ^^^^^^^^^^^^^^^^^
+  File "/tmp/worker/live.py", line 246, in product
+    st=j.group(st,vals)
+       ^^^^^^^^^^^^^^^^
+  File "/tmp/worker/joint.py", line 51, in group
+    return bind(state,[digest(s,m) for s,m in enumerate(values)])
+                       ^^^^^^^^^^^
+  File "/tmp/worker/joint.py", line 24, in digest
+    return H(bytes((0,s,len(item)))+r.little(item))
+             ^^^^^^^^^^^^^^^^^^^^^^
+ValueError: bytes must be in range(0, 256)
+
+thread 'main' (428) panicked at src/bin/pool.rs:153:10:
+worker response: Error { kind: UnexpectedEof, message: "failed to fill whole buffer" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FINAL=1

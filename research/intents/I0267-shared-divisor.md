@@ -41,3 +41,5 @@ Measure comparisons per active scalar and per row separately. The [paired test](
 ## What is proved
 
 [The integer statements](../Akita/SharedDivisor.lean) characterize the image, the separate necessary and sufficient endpoint conditions, a fixed-width obstruction, the row proof, dyadic existence and transfer to nearest division. The modular theorem assumes 0 < Z ≤ 2²⁴, |N| ≤ 2⁴⁷, |o| ≤ 2²³, 0 < B ≤ 8192, 1 ≤ s ≤ 512 and validated signed keys with 1 ≤ Q ≤ 1024. These assumptions suffice for each of the two examples. The power-of-two restriction reduces table size. The soundness implication itself uses only the bound on Q. The projection proof reuses F0704. The [axiom report](../../bench/akita-opening-chain/results/shared-divisor/axioms.log) covers all twelve propositions. Authenticating the table, tying the fields to the correct row and proving arithmetic outside this relation remain separate obligations.
+
+[An alternative with a variable stride](I0268-interval-stride.md) uses one signed high source. Its private row parameters carry additional proof obligations.

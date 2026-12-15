@@ -176,3 +176,4 @@ import Akita.NormSums
 import Akita.CausalMaverick
 import Akita.LowBitOperators
 import Akita.SharedDivisor
+import Akita.IntervalStride

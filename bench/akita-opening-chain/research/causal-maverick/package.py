@@ -21,6 +21,20 @@ def queries(raw):
         ('norms as nr','norms as nr, attention as at'),('gates,normarg):','gates,normarg,attarg):'),
         ('nr.link(gt.link(sw.link(bt.link(cap,tc),pair),gates),normarg)',
          'at.link(nr.link(gt.link(sw.link(bt.link(cap,tc),pair),gates),normarg),attarg)'),
+        ('digests=[j.digest(s,a) for s,a in enumerate(row)]','digests=[(planeDigest if i==21 else j.digest)(s,a) for s,a in enumerate(row)]'),
+        ('def split(record):','''def planeDigest(s,line):
+    assert 0<=s<L and len(line)==294
+    return H(struct.pack('<BBH',3,s,len(line))+little(line))
+def planeAbsorb(st,s,line,sibs):
+    assert len(sibs)==j.path_bytes(s)
+    x=planeDigest(s,line)
+    for i in range(len(sibs)//32):
+        bit=s>>i&1 if i<3 else s>>3&1 if i==3 and s<16 else int(s>=16)
+        y=sibs[32*i:32*i+32]
+        x=j.parent(y,x) if bit else j.parent(x,y)
+    return j.follow(st,x)
+def split(record):'''),
+        ('st=j.absorb(st,s,vals,data.take(path))','st=planeAbsorb(st,s,vals,data.take(path))'),
         ('    v=add(v,add(coeffG', '''    coeffA=at.weights(st,root,attarg)
     v=add(v,coeffA[0])
     v=add(v,add(coeffG'''),
@@ -115,6 +129,7 @@ def package(prior,work):
     files['profiles.py']=(here.parent/'low-bit-operators/profiles.py').read_bytes()
     for name,fn in [('queries',queries),('trace',capture),('router',widen),('live',driver),('walk',widen)]:
         files[name+'.py']=fn(files[name+'.py'])
+    files['live.py']=edit(files['live.py'],('st=j.group(st,vals)','st=j.bind(st,[q.planeDigest(s,line) for s,line in enumerate(vals)])'))
     files['walk.py']=edit(panels(files['walk.py']),("1<<18,8,model.raw","1<<18,2,model.raw"))
     files['integer_model/model.py']=edit(files['integer_model/model.py'],
         ('            acc = acc.view(n, heads_per_group, p.dh)', '''            acc = acc.view(n, heads_per_group, p.dh)
@@ -122,7 +137,28 @@ def package(prior,work):
     worker=files['worker.py']
     files['worker.py']=worker+edit(worker[worker.index(b'\ndef proveN'):],('proveN','proveA'),
         ('import norms as gt','import attention as gt'),('norm-counts-','att-counts-'))
+    files['source.py']=edit(files['source.py'],
+        ('        self.reader.send(raw,[view],self.stage)', '''        self.reader.send(raw,[view],self.stage)
+        if self.stage=="inference" and key.endswith(".ffn_up_exps.weight"):
+            assert raw.numel()==3019898880
+            self.compressed_up=key,raw'''),
+        ('    def load(self,layer):','''    def routedUp(self,l):
+        key,raw=self.compressed_up
+        assert key==f'blk.{l}.ffn_up_exps.weight'
+        planes=torch.from_numpy(self.planes[key].view("<i8")).cuda()
+        w=torch.empty(self.shape[key],device="cuda",dtype=torch.int16)
+        d.launch("matrix",planes.shape[0]*4096,1,raw,planes,self.gpu_gain,w,self.exps[key])
+        return w
+    def load(self,layer):'''))
     files['inside.py']=edit(files['inside.py'],
+        ('    if l in live.layers:live.seal(l,model)', """    if l%2:del model.weights.bank['Wur']
+    if l in live.layers:live.seal(l,model)"""),
+        ('            w=self.weights.bank[b.name]',"""            w=self.weights.routedUp(l) if b.name=='Wur' else self.weights.bank[b.name]"""),
+        ("        del proj","        del proj,w"),
+        ("        secondscan=sync()","""        del w
+        if l<48 and l%2:del self.weights.compressed_up
+        secondscan=sync()"""),
+        ('        del self.raw','        del self.raw\n        torch.cuda.empty_cache()'),
         ('        live.normProof(l,model)','        live.normProof(l,model)\n        live.attentionProof(l,model)'),
         ('        model.head(*model.decision)', '''        model.weights.bank.clear()
         model.weights.bank["Wh"]=model.weights.tensor("output.weight")

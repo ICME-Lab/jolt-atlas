@@ -1,0 +1,6 @@
+'Akita.Reunite.marker' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.Reunite.separate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.Reunite.routed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.Reunite.singleton' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.Reunite.common' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.Reunite.afterLocal' depends on axioms: [propext, Classical.choice, Quot.sound]

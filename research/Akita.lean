@@ -162,3 +162,4 @@ import Akita.VirtualLow
 import Akita.NormalizedLeaf
 import Akita.RowSum
 import Akita.LateScale
+import Akita.Reunite

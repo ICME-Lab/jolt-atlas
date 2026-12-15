@@ -229,3 +229,4 @@ import Akita.WalshPadding
 import Akita.AnchoredTags
 import Akita.TaggedProducts
 import Akita.FiberCover
+import Akita.MarkerResidues

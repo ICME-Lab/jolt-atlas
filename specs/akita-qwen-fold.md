@@ -176,6 +176,7 @@ Status is `proposed` until merge and `implemented` at merge. The spec freezes at
 - [x] [CUDA challenge cost](../research/intents/I0203-cuda-duplex.md) should preserve the transcript and canonical least hit across serial and parallel schedules. Check compatibility on the stock host and measure the GPU cost over a range of prices.
 - [ ] [Fold the representative evidence](../research/intents/I0204-folded-cover.md) Check all greedy choices without transmitting the input or final matrices. Link Gram and exception terms at the existing Akita opening and test capacities, invalid claims and costs against both controls.
 - [ ] [Separate the histogram checkpoints](../research/intents/I0205-bin-checkpoint.md) should price visibility before the late statement, the two guarded comparisons and all unpriced obligations independently.
+- [ ] [Price one erroneous restart](../research/intents/I0206-cut-path.md) should account for adaptive later branches and the shared accumulator before comparing full height cut costs.
 
 ### Testing Strategy
 

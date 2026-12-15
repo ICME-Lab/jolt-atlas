@@ -252,3 +252,4 @@ import Akita.GapPolynomial
 import Akita.PowerLookup
 import Akita.PowerRound
 import Akita.PowerRows
+import Akita.PowerTerminal

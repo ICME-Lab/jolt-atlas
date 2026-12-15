@@ -1,0 +1,5 @@
+'Akita.PowerTerminal.correct' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PowerTerminal.transfer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PowerTerminal.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PowerTerminal.unit' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PowerTerminal.physical' depends on axioms: [propext, Classical.choice, Quot.sound]

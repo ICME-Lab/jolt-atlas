@@ -1,0 +1,9 @@
+matched 72 starting fields and all first seven rounds with the two-pass run
+matched original registration, 5 shards, 24 tokens and route digest in one inference
+checked 1024 public coefficients and found a nonseparable time vector
+matched 59265515520 low sites, 24 transitions, 1248 terminal inputs, 78697 proof bytes
+matched 24 packets, sizes [89245, 90173] rejected 432
+verified 1 rejected 6
+accepted slot 0 90173 external 880 session 8d6ede880ddc031495b4b474da17077e6d935b85aaecb51327d2b6ba948a3671
+verified 1 rejected 6
+accepted slot 23 89245 external 880 session 8d6ede880ddc031495b4b474da17077e6d935b85aaecb51327d2b6ba948a3671

@@ -1,0 +1,44 @@
+1.101 start compressed preparation 13 250999996416
+9.594 restored 64 7.687
+14.318 restored 128 12.411
+21.123 restored 192 19.216
+26.221 restored 256 24.314
+32.562 restored 320 30.655
+37.927 restored 384 36.021
+network volume {'bytes': 232134674688, 'range_B': 201326592, 'read_block_B': 4194304, 'shared': True, 'workers': 12, 'blocks': 1155, 'index_s': 0.1988037982955575, 'read_s': 37.51239676494151, 'GB_s': 6.18821228999554, 'hash_s': 38.713304799981415, 'shard_s': [37.478854917921126, 37.440832391846925, 37.51239676494151, 37.30527402088046, 26.939600515644997]}
+43.4 shards verified, exponents inherited 434 41.494
+44.581 paired transfer comparisons passed
+time setup 0.657124 1079246848
+time inner 3.524873 3477159936
+time eight-direct 2.130162 4006670336
+time registration 6.704384 4091842560
+51.955 cached registration accepted 37891bd32838bb113b00f02de067a51e9159991d2fe6e67b130e15daa3e885c5
+57.803 inference 4 5.841 72.922
+62.505 inference 8 10.543 72.922
+67.187 inference 12 15.225 72.922
+71.827 inference 16 19.865 72.922
+76.382 inference 20 24.42 72.922
+80.883 inference 24 28.921 72.922
+85.443 inference 28 33.48 72.922
+90.081 inference 32 38.118 72.922
+95.685 inference 36 43.723 72.922
+101.31 inference 40 49.348 72.922
+106.555 inference 44 54.593 73.545
+111.102 inference 48 59.139 73.826
+111.181 raw products and tokens 62290263552 24 59.218
+111.605 all row terminals passed 7 24 0.419
+120.396 trial 0 first scan
+120.555 all slot outputs agree
+120.627 submitted real opening 8.883
+129.261 real response 1 -609662 550857 7.84
+time response 7.914862 7449038848
+time authenticated 14.682598 8618008576
+callbacks 1 1 78697
+135.272 proof received 78697 23.567
+time setup 0.667718 1079197696
+time ready 0.672130 1081249792
+time verify 0.051973 1123102720
+time six-rejections 0.152617 1126879232
+verified 1 rejected 6
+158.043 all real-data controls passed 83.31
+FINAL=0

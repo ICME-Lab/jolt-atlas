@@ -1,0 +1,12 @@
+fixed.py: OK
+joint.py: OK
+sweep.py: OK
+projections.py: OK
+confirmed all 433 widths, addresses, 36 shared Q/K rows per slot
+host coordinates 287168 checked all per-channel sums, normalized keys, signs and slots
+checked signed saved rows 5242880
+3.733 all row terminals passed 7 24 1.435
+native full shape sweep confirmed
+constant columns preserve the arithmetic but change the Akita statement
+reconstructed 24 client statements, rejected 432 mutations
+packet sizes [89348, 90276] external 880 dummy proof bytes 78800

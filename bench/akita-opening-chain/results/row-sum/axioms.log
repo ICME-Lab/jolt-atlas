@@ -1,0 +1,5 @@
+'Akita.RowSum.pair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RowSum.partialRow' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RowSum.pieces' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RowSum.timeDegree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RowSum.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

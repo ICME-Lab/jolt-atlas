@@ -1,0 +1,3 @@
+scope,passes,source_s,GB_s,prepare_s,registration_s,inferences_s,transition_s,proof_s,online_s,worker_s,GB_read_from_host,peak_allocated_GB,peak_reserved_GB,cgroup_GB,proof_B,large_packet_B,small_packet_B
+shift-opening,2,39.083835,5.939404,42.819886,6.987769,126.679763,0.34069,28.12946,155.325538,230.110057,927.314586,66.993708,71.158465,245.680091,78826,92222,90974
+row-sum,1,37.512397,6.188212,41.493823,7.371484,59.217605,0.418987,23.567269,83.31041,158.04092,695.19499,73.826407,80.346087,245.817672,78697,90173,89245

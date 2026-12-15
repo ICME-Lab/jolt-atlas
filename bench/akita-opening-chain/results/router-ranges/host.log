@@ -1,0 +1,3 @@
+checked 30 complete single-cell identities, dense and routed, both rotations, row mask, seven selectors, SiLU and up
+rejected 100 off-by-one signed overflow cases and every individual high or input change
+per-client trace bytes excluding PCS 14468 13316 archive bytes excluding PCS 138864

@@ -34,10 +34,10 @@ Proving m comes from the correct normalized state, other missing inference equat
 
 ### Acceptance Criteria
 
-- [ ] Prove the integer lift, saturated clamp, first maximum, scaled rounding and padding substitution in Lean. Exercise both clipped tails, the full defined domain and narrower reference boundary, ties, nonbinary selectors, wrong scale, wrong high words and off-by-one changes.
-- [ ] Independently check key layout and masses, partial masks, five extra terminal coefficients, the correction sign and extension evaluations. Reject invalid score changes and winner gaps. Validate the public scale table against the pinned reference.
-- [ ] Verify 589,824 selections, the corresponding selected inputs, the same 24 predictions, all count comparisons and both original proof families. Verify independently for clients 0 and 23. Report any difference in prior control assumptions.
-- [ ] Account for source load, setup, online work, live and reserved memory and recipient bytes. Identify remaining trust assumptions.
+- [x] Prove the integer lift, saturated clamp, first maximum, scaled rounding and padding substitution in Lean. Exercise both clipped tails, the full defined domain and narrower reference boundary, ties, nonbinary selectors, wrong scale, wrong high words and off-by-one changes.
+- [x] Independently check key layout and masses, partial masks, five extra terminal coefficients, the correction sign and extension evaluations. Reject invalid score changes and winner gaps. Validate the public scale table against the pinned reference.
+- [x] Verify 589,824 selections, the corresponding selected inputs, the same 24 predictions, all count comparisons and both original proof families. Verify independently for clients 0 and 23. Report any difference in prior control assumptions.
+- [x] Account for source load, setup, online work, live and reserved memory and recipient bytes. Identify remaining trust assumptions.
 
 ### Testing Strategy
 

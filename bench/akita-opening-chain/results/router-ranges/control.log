@@ -1,0 +1,5 @@
+524288 wide logits, four shifts, two clamp reversals, full and replay endpoints, 4095 inputs per scale and both ties
+16384 first differences and 128 tied suffixes, raised scores and non-Boolean prefix contractions
+33792 host-compiled key lanes at three times including packed limb and partial router rows
+48 live masks and masses, 24 independent signed corrections and extension terminals, 120 invalid additional reads rejected
+invalid clipping distance, wrong sign, mismatched endpoint and non-Boolean selections rejected

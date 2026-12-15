@@ -1,0 +1,20 @@
+time setup 0.079011 0
+time inner 0.125088 0
+time registration 0.231774 0
+time inner 0.124137 0
+time registration 0.186733 0
+time response 0.011317 0
+time authenticated 1.575912 0
+callbacks 1 1 75142
+time response 0.009305 0
+time authenticated 1.449866 0
+callbacks 1 1 75174
+time setup 0.071609 0
+time ready 0.072826 0
+time verify 0.014053 0
+time six-rejections 0.023023 0
+time verify 0.015341 0
+verified 2 rejected 6
+FIFO instance 1 polynomials 237 calls 1 proof 75142
+FIFO instance 2 polynomials 237 calls 1 proof 75174
+checked two registrations before either opening and rejected both swaps

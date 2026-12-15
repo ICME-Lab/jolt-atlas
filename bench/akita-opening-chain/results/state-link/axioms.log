@@ -1,0 +1,8 @@
+'Akita.StateLink.adapt' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StateLink.linked' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StateLink.collision' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StateLink.lift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StateLink.rounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StateLink.repeated' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StateLink.centered' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StateLink.response' depends on axioms: [propext, Classical.choice, Quot.sound]

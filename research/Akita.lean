@@ -220,3 +220,4 @@ import Akita.UnitWindows
 import Akita.CommonColumns
 import Akita.SharedFibers
 import Akita.PivotPack
+import Akita.BalancedWalk

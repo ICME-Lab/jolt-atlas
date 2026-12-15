@@ -1,0 +1,7 @@
+'Akita.OrbitMoments.chord' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OrbitMoments.pair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OrbitMoments.total' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OrbitMoments.population' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OrbitMoments.factor' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OrbitMoments.mixed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OrbitMoments.tail' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -182,3 +182,4 @@ import Akita.ShortBlock
 import Akita.SparseBranches
 import Akita.QwenTranslations
 import Akita.ColumnLookup
+import Akita.CodedRows

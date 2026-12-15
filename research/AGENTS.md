@@ -25,7 +25,7 @@ Write one English bullet per line, without headings, dates or keywords. For exam
 - E00001 from: [I0001, O0001] The measurement motivates testing a smaller table.
 ```
 
-Use the next consecutive Event ID, padded to at least five digits. List only direct sources in `from`. Use `[]` when none are known. File order records chronology, so link an earlier Event only when it informed the work. E00001 through E01875 were numbered retrospectively and their empty lists indicate unknown provenance. Preserve all earlier entries and append corrections or changes of direction as new Events.
+Use the next consecutive Event ID, padded to at least five digits. List only direct sources in `from`. Use `[]` when none are known. File order records chronology, so link an earlier Event only when it informed the work. E00001 through E01875 were numbered retrospectively and their empty lists indicate unknown provenance. Preserve all earlier entries and append corrections or changes of direction as new Events. When correcting a statement, include the original node’s ID in `from` and quote the relevant passage verbatim in double quotes on the same line so searches for the original wording also find the correction.
 
 ## Intent
 

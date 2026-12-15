@@ -1,0 +1,10 @@
+'Akita.AdaptiveOrbits.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AdaptiveOrbits.nested' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AdaptiveOrbits.energy' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AdaptiveOrbits.attained' depends on axioms: [propext, Quot.sound]
+'Akita.AdaptiveOrbits.extra' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AdaptiveOrbits.selected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AdaptiveOrbits.capped' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AdaptiveOrbits.restore' depends on axioms: [propext, Quot.sound]
+'Akita.AdaptiveOrbits.mask' does not depend on any axioms
+'Akita.AdaptiveOrbits.overflow' depends on axioms: [propext, Classical.choice, Quot.sound]

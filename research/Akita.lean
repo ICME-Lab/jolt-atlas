@@ -206,3 +206,4 @@ import Akita.DeficitLookup
 import Akita.CauchyTerminal
 import Akita.DualEvaluation
 import Akita.OrbitProjection
+import Akita.AdaptiveOrbits

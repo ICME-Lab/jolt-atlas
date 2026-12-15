@@ -1,0 +1,6 @@
+'Akita.PowerRows.tighten' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PowerRows.contract' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PowerRows.merge' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PowerRows.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PowerRows.restrict' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PowerRows.guard' depends on axioms: [propext, Classical.choice, Quot.sound]

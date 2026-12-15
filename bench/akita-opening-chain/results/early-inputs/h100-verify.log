@@ -1,0 +1,26 @@
+matched registration, five shards, 434 entries, 24 predictions and expert digest
+matched all 1152 occurrence records including both public samples 0fbb623fdc07916c189083a9987cd5527067e76f508129ae8fcf4b01b0d01814
+matched 24 model anchors, 1248 direct input terminals, 373 column samples and 52 response entries
+24 isolated transcripts match all 1248 reads and one statement and proof, seconds 8.25466
+packet sizes [928112, 979312] trusted archive 8288 with public counts 25171040 Akita opening 78716
+negative changes rejected across two slot layouts 64
+277 input values, 49 groups, local projection and proof seconds {'row_s': 3.688058, 'first_s': 2.571807, 'input_s': 0.362085, 'column_s': 0.47962, 'second_s': 5.884577, 'replace_s': 0.099576, 'total_s': 13.085723}
+block seconds including the first 48 local groups {'make_keys_s': 0.334728, 'low_s': 30.927281, 'public_s': 2.105835, 'correction_s': 3.415342, 'local_s': 2.644132, 'retain_s': 13.426318, 'total_s': 52.518908}
+included occurrence seconds {'count_s': 2.479241, 'table_s': 0.079942, 'build_s': 2.190624, 'upper_s': 16.154682, 'bottom_s': 4.7064, 'direct_s': 4.619312, 'write_s': 0.03297, 'total_s': 30.263191}
+inference and raw capture excluding head reduction and common 62.23867711494677
+head reduction 0.10981001402251422
+reader GB/s 6.396352323344797 source preparation 39.85843057814054 registration 6.712704806821421
+common 2.922302402788773 columns 36.55068039591424 online 154.93432298093103 worker 235.51757384301163
+max allocated, reserved, cgroup bytes 69471948288 77789659136 245097537536
+time setup 0.589940 0
+time ready 0.597447 0
+time verify 0.070789 0
+time six-rejections 0.118097 0
+verified 1 rejected 6
+isolated slot 0 public layer 0 rejected changed counts, bytes 979312 8288 session cb05fdbb7db254298b3e7cef55d364b1a5dd8427a87117bd21b2bfb84b53dcb2
+time setup 0.583588 0
+time ready 0.584842 0
+time verify 0.060942 0
+time six-rejections 0.122026 0
+verified 1 rejected 6
+isolated slot 23 public layer 1 rejected changed counts, bytes 928112 8288 session cb05fdbb7db254298b3e7cef55d364b1a5dd8427a87117bd21b2bfb84b53dcb2

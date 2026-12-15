@@ -1,0 +1,8 @@
+merge.py: OK
+reunite.py: OK
+early.py: OK
+inside.py: OK
+checked 52 kernels, 277 early inputs, 2694 pieces, physical slabs 52566 crossings [11, 192]
+native row and column contractions, partial heights 128 and 320, dispatch experts 116 and 127
+overlap reads 52 direct contributions 52566 physical word samples 1404
+local joint rounds and trusted archive side 1515 8288

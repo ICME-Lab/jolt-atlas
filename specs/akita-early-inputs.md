@@ -34,10 +34,10 @@ This benchmark supplies early evaluations as a trust boundary. It does not provi
 
 ### Acceptance Criteria
 
-- [ ] Check the early-column identities, overlap formula, address permutation and conditional error bound. Exercise routed and singleton columns, crossing slabs and padding independently.
-- [ ] Match the previous 1,152 occurrence proofs, all tokens, route digest and original registration. Complete 49 local groups and one global model proof. Measure the two resident matrix projections and the live memory.
-- [ ] Confirm that all 24 sets of 52 reconstructed reads equal independent direct reads. Parse all client packets, run individual Akita verification on both path layouts and exercise negative controls.
-- [ ] Compare costs, wire sizes, late dependencies and remaining authentication with the connected baseline.
+- [x] Check the early-column identities, overlap formula, address permutation and conditional error bound. Exercise routed and singleton columns, crossing slabs and padding independently.
+- [x] Match the previous 1,152 occurrence proofs, all tokens, route digest and original registration. Complete 49 local groups and one global model proof. Measure the two resident matrix projections and the live memory.
+- [x] Confirm that all 24 sets of 52 reconstructed reads equal independent direct reads. Parse all client packets, run individual Akita verification on both path layouts and exercise negative controls.
+- [x] Compare costs, wire sizes, late dependencies and remaining authentication with the connected baseline.
 
 ### Testing Strategy
 

@@ -355,3 +355,4 @@ import Akita.SplitContraction
 import Akita.RoutedFFN
 import Akita.FFNGram
 import Akita.SignedGate
+import Akita.ChannelGram

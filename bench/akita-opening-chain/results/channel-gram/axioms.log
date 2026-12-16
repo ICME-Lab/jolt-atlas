@@ -1,0 +1,7 @@
+'Akita.ChannelGram.power' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelGram.joint' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelGram.mean' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelGram.transfer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelGram.difference' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelGram.optimum' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelGram.reversal' depends on axioms: [propext, Classical.choice, Quot.sound]

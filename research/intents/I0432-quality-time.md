@@ -35,3 +35,5 @@ Use the evidence at the applicable scope. A next-token proxy can eliminate a poo
 ## Current candidates
 
 The [held-out comparison](../observations/O0213-quality-confirm.md) screens full r20 at three and five percentage points and compact Q10 at five under the conservative joint rule. Keep both as controls on the same fixed responses. Passing the screen licenses no claim about a different FFN, norm or sampling policy. A cheaper proof that preserves the exact numerical rule inherits this evidence. A new rule needs its own quality comparison. The original g26 offers a useful matched attention control, with weaker evidence on this panel.
+
+On the [reused generation panel](../observations/O0238-shared-slopes.md) the r20 rank switch also cleared the illustrative three- and five-point sensitivities against BF16. The one-point question remains unresolved. Use the same prefill and response for the proof comparison and re-evaluate larger joint changes independently.

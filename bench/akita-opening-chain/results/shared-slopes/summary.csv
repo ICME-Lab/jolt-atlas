@@ -1,0 +1,4 @@
+mode,n,stop,correct,last,eligible,overflow,same,max_gap
+base,1063,1033,653,659,653,0,1063,0
+r20,1063,1034,660,668,660,0,121,116861
+rank_switch,1063,1035,661,664,661,0,119,124989

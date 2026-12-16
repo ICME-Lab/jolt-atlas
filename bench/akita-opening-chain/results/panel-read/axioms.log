@@ -1,0 +1,5 @@
+'Akita.PanelRead.factor' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PanelRead.terms' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PanelRead.left' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PanelRead.right' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PanelRead.missed' depends on axioms: [propext, Classical.choice, Quot.sound]

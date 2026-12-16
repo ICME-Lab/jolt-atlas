@@ -1,0 +1,5 @@
+'Akita.KnownTwist.row' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.KnownTwist.same' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.KnownTwist.wrong' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.KnownTwist.residual' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.KnownTwist.count' depends on axioms: [propext, Classical.choice, Quot.sound]

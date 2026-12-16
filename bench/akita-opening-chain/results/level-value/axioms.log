@@ -1,0 +1,6 @@
+'Akita.LevelValue.discrepancy' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelValue.mass' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelValue.weighted' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelValue.center' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelValue.degree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelValue.joined' depends on axioms: [propext, Classical.choice, Quot.sound]

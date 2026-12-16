@@ -1,0 +1,4 @@
+'Akita.BandRank.growth' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandRank.injections' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandRank.dimension' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandRank.degreeFloor' depends on axioms: [propext, Classical.choice, Quot.sound]

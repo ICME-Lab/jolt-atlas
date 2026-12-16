@@ -1,0 +1,5 @@
+'Akita.VectorSpectrum.band' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VectorSpectrum.gapCount' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VectorSpectrum.lengthCount' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VectorSpectrum.series' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VectorSpectrum.bitsBound' depends on axioms: [propext, Classical.choice, Quot.sound]

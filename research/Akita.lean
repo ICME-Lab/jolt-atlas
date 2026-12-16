@@ -276,3 +276,4 @@ import Akita.RepeatBlocks
 import Akita.AlignedRuns
 import Akita.SupportProduct
 import Akita.RootDifference
+import Akita.VectorSpectrum

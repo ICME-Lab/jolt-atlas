@@ -1,0 +1,6 @@
+'Akita.CoarseWinner.coarse' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CoarseWinner.energy' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CoarseWinner.word' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CoarseWinner.edge' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CoarseWinner.rounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CoarseWinner.twoViews' depends on axioms: [propext, Classical.choice, Quot.sound]

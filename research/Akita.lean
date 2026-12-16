@@ -378,3 +378,4 @@ import Akita.GuardedPair
 import Akita.VirtualValue
 import Akita.PrimeInnovation
 import Akita.ScaledWindow
+import Akita.CoarseWinner

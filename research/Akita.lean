@@ -402,3 +402,4 @@ import Akita.PublicLanes
 import Akita.ChannelJoin
 import Akita.GuardedUpdate
 import Akita.ReverseScale
+import Akita.SplitGate

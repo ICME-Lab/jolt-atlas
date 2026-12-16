@@ -1,0 +1,4 @@
+'Akita.SplitGate.absorb' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitGate.unitError' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitGate.trajectory' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitGate.inputs' depends on axioms: [propext, Classical.choice, Quot.sound]

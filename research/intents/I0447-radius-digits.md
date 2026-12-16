@@ -44,3 +44,5 @@ For a row projection w combine the last product using the global d and a prefix 
 ## Current assessment
 
 The [five checked theorems](../../bench/akita-opening-chain/results/radius-digits/axioms.log) cover the stabilizer and residual arithmetic. For a given row the result uses no more residual word tests per channel than the older read in I0423, even with normalization. This excludes the extra coordinate, pivot, gate, row and code checks. The full arithmetic still needs a vector-energy certificate, evidence about quality, the rest of the proof and a measured cost comparison.
+
+The [short pivot interval](I0449-radius-pivot.md) replaces the separate raw reread above by a correction using early operands. It also handles k=0 by a different certificate for exact energy. The [squared share method](I0450-radius-envelope.md) now supplies a conditional joint input bound. Actual binding of the scalar selection and words to the windowed computation is still required.

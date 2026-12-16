@@ -1,0 +1,4 @@
+'Akita.VirtualValue.polar' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualValue.project' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualValue.divisible' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualValue.update' depends on axioms: [propext, Classical.choice, Quot.sound]

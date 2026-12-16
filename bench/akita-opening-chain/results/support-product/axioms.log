@@ -1,0 +1,6 @@
+'Akita.SupportProduct.join' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SupportProduct.separate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SupportProduct.iffMember' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SupportProduct.duplicates' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SupportProduct.powers' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SupportProduct.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

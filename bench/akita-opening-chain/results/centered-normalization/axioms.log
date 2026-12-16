@@ -1,0 +1,5 @@
+'Akita.CenteredNorm.involution' depends on axioms: [propext, Quot.sound]
+'Akita.CenteredNorm.permute' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CenteredNorm.scatter' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CenteredNorm.oldCap' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CenteredNorm.oldLift' depends on axioms: [propext, Classical.choice, Quot.sound]

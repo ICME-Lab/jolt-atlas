@@ -1,0 +1,7 @@
+'Akita.PairedBudget.cutUp' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedBudget.order' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedBudget.swap' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedBudget.linear' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedBudget.bound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedBudget.margin' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairedBudget.first' does not depend on any axioms

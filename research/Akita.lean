@@ -307,3 +307,4 @@ import Akita.GroupScales
 import Akita.SparseIndex
 import Akita.GreedyRadius
 import Akita.RadixAtoms
+import Akita.MassPrices

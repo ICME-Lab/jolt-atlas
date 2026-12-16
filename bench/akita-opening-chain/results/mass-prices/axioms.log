@@ -1,0 +1,3 @@
+'Akita.MassPrices.priced' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassPrices.total' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassPrices.block' depends on axioms: [propext, Classical.choice, Quot.sound]

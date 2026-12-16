@@ -33,3 +33,5 @@ Indeed this functional assigns moments 1,x,y,xy the values T,R,S,z². Bind the t
 [F3592–F3597](../Akita/LevelModel.lean) prove the obstruction, line selection, restriction, linear combination and a bound of two accepting points for a fixed false claim with true evaluations. [Axiom audit](../../bench/akita-opening-chain/results/level-model/axioms.log). Include the costs of every earlier claim, each additional scalar, all correction data and Akita security separately. A reduced number of returned field elements does not imply a shorter source scan.
 
 [Two faces on each matrix](I0539-two-faces.md) are enough for a different approximation retaining a coarsely labeled mixed term. The chart a,a+b works at every argument. Its carry freedom has a measurable numerical consequence, since it changes the operators before full recomposition.
+
+The [actual signed openings](../observations/O0250-level-opening.md) favored the low group separated from the base for warm time, but the square for bytes and verification. Use both controls when testing two faces. Hold the external mixture fixed and include public offsets and all extra point reductions.

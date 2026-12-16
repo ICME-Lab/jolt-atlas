@@ -1,0 +1,6 @@
+'Akita.FeedbackGram.product' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FeedbackGram.moment' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FeedbackGram.frozen' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FeedbackGram.distance' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FeedbackGram.delete' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FeedbackGram.factors' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -1,0 +1,5 @@
+'Akita.LagSpace.coefficient' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LagSpace.bound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LagSpace.bounded_span' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LagSpace.attainable' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LagSpace.dimension' depends on axioms: [propext, Classical.choice, Quot.sound]

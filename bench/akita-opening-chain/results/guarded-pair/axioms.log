@@ -1,0 +1,8 @@
+'Akita.GuardedPair.ordinary' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GuardedPair.edge' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GuardedPair.fixed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GuardedPair.affine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GuardedPair.marked' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GuardedPair.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GuardedPair.kernel' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GuardedPair.tight' depends on axioms: [propext, Classical.choice, Quot.sound]

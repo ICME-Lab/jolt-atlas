@@ -1,0 +1,4 @@
+'Akita.RawHead.adjoint' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RawHead.forward' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RawHead.uniform' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RawHead.recover' depends on axioms: [propext, Quot.sound]

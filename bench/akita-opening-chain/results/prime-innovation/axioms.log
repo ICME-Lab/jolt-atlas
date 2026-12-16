@@ -1,0 +1,7 @@
+'Akita.PrimeInnovation.prime' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrimeInnovation.digits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrimeInnovation.before' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrimeInnovation.row' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrimeInnovation.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrimeInnovation.read' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrimeInnovation.units' depends on axioms: [propext, Classical.choice, Quot.sound]

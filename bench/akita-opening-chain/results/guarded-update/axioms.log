@@ -1,0 +1,4 @@
+'Akita.GuardedUpdate.rounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GuardedUpdate.applyRow' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GuardedUpdate.margin' depends on axioms: [propext, Quot.sound]
+'Akita.GuardedUpdate.loose' depends on axioms: [propext, Classical.choice, Quot.sound]

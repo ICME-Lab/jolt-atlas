@@ -1,0 +1,5 @@
+'Akita.TwistEnergy.contract' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistEnergy.chars' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistEnergy.transformed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistEnergy.fourier' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistEnergy.energy' depends on axioms: [propext, Classical.choice, Quot.sound]

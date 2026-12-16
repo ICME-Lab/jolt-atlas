@@ -288,3 +288,4 @@ import Akita.TwistedChannels
 import Akita.FrobeniusPivots
 import Akita.ShortKernelGrid
 import Akita.KnownTwist
+import Akita.TwistEnergy

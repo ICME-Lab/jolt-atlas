@@ -1,0 +1,6 @@
+'Akita.CenteredLanes.parity' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CenteredLanes.answer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CenteredLanes.recoverOffset' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CenteredLanes.countOffset' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CenteredLanes.transpose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CenteredLanes.aligned' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -1,0 +1,6 @@
+'Akita.CubicRead.line' depends on axioms: [propext, Quot.sound]
+'Akita.CubicRead.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicRead.energy' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicRead.fourth' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicRead.component' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicRead.certify' depends on axioms: [propext, Classical.choice, Quot.sound]

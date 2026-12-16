@@ -1,0 +1,8 @@
+'Akita.BilinearUnits.line' depends on axioms: [propext, Quot.sound]
+'Akita.BilinearUnits.fold' depends on axioms: [propext, Quot.sound]
+'Akita.BilinearUnits.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BilinearUnits.reflection' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BilinearUnits.chord' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BilinearUnits.product' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BilinearUnits.oddPart' depends on axioms: [propext, Quot.sound]
+'Akita.BilinearUnits.obstruction' depends on axioms: [propext, Quot.sound]

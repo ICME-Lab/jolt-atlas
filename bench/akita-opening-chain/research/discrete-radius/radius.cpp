@@ -27,7 +27,7 @@ static Point ceilGrid(w s, z q) {
     assert(c<=B && a<t && t<=d && d-a>=step && d-a<2*step);
     return {d,a,k,c};
 }
-static void one(z R, const z *x, int32_t *h, z *o) {
+static void one(z R, const z *x, int32_t *h, z *o, w eps=::eps) {
     w s=eps;
     for (int i=0;i<n;++i) {
         assert(std::abs(x[i])<(z(1)<<58));

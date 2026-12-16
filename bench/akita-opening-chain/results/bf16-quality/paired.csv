@@ -1,0 +1,7 @@
+benchmark,metric,problems,k,prompt_length_diffs,lower,higher,delta,lo,hi,delta_pp,lo_pp,hi_pp
+aime60,correct,60,2,0,4,2,-1,-7,5,-0.83333,-5.83333,4.16667
+aime60,truncated,60,2,0,2,1,-2,-7,2,-1.66667,-5.83333,1.66667
+lcb_v6,correct,175,1,0,16,11,-5,-15,5,-2.85714,-8.57143,2.85714
+lcb_v6,truncated,175,1,0,7,9,2,-6,10,1.14286,-3.42857,5.71429
+mmlu_pro_hard,correct,393,1,0,24,30,6,-8,20,1.52672,-2.03562,5.08906
+mmlu_pro_hard,truncated,393,1,0,13,10,-3,-12,6,-0.76336,-3.05344,1.52672

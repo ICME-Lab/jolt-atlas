@@ -8,6 +8,8 @@ keywords: [Akita, LLM inference, polynomial commitment schemes, FlashProve, inte
 
 The goal is to discover how far we can reduce the cost of proving LLM inference with Akita. For a fixed model and input, a third party must be able to verify for each request that the output matches the specified integer inference procedure. Use Akita for every PCS, including those for the model and intermediate tables.
 
+For a new integer procedure, [preserving the reference model’s capabilities](I0406-bf16-quality.md) is a separate research goal alongside exact verification. Start from the original checkpoint and inference policy. Compare proof costs at measured quality levels. Released low-precision variants are useful controls, and their formats remain optional.
+
 Matching FlashProve's proving speed and peak memory use under the same conditions is one milestone. Continue looking for gains beyond it. Identify what work is necessary, what can be shared or eliminated and how the costs scale with the model, sequence length and number of requests. When a change reduces one cost, account for any work it moves into registration, storage, communication or verification.
 
 Maverick serves as the comparison workload for FlashProve. Seek constructions across model families, including Qwen3-0.6B and the [Qwen3.5-9B and Qwen4-35B-A3B targets](I0392-qwen-targets.md). For each proposed saving, specify which properties of the integer computation and the Akita commitment make it possible, what it removes and when it ceases to help. [The current research priorities](I0266-transfer-priorities.md) separate these questions from a particular benchmark implementation.

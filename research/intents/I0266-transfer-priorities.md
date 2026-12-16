@@ -8,6 +8,8 @@ keywords: [Akita, integer inference, model families, quantization, proof cost, l
 
 The purpose of [I0001](I0001-goal.md) is the efficiency frontier for Akita inference proofs. Maverick supplies a matched FlashProve workload. Qwen3-0.6B supplies a different integer specification and a smaller setting for exact checks. Study [Qwen3.5-9B and Qwen4-35B-A3B](I0392-qwen-targets.md) without assuming their activation, head, expert or quantization rules from the model name. Keep agreement with the specified integer function and independent acceptance of each request. Do not infer a bound for a larger network from one smaller execution.
 
+Start new arithmetic designs from the [original checkpoint and matched evaluation](I0406-bf16-quality.md). Investigate which rounding rules and weight alphabets fit the actual Akita reductions at useful quality. Include failed and unfinished generations when comparing workloads.
+
 ## What the benchmark changed
 
 In the [normalization profile](../../bench/akita-opening-chain/results/norm-sums/all/verify.log) the trace image transformations took 4.282 s across 48 layers. The three occurrence intervals were 40.922, 31.883 and 28.000 s. Local equation preparation and reduction were 40.322 and 26.961 s. All online operations took 408.048 s. These intervals include orchestration and device work. Some other phases overlap. Even eliminating these particular image transformations for free would recover only 1.05% of that measured time if everything else stood still. This says little about changing the number of committed coefficients, the verifier, memory traffic or an alternative device schedule.

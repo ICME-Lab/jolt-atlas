@@ -8,6 +8,8 @@ keywords: [Qwen3.5-9B, Qwen4-35B-A3B, Gated DeltaNet, sparse attention, block qu
 
 Use [the architecture inventory](../observations/O0132-qwen-targets.md) to select theoretical tests. Qwen3-0.6B Q10 remains a small integer control. Maverick has the matched comparison with FlashProve. Qwen3.5-9B and Qwen4-35B-A3B give a dense and a routed use of the same recurrent core. Start with the language decoder on known tokens. Any claim about a visual input, an existing cache or draft generation must also cover the corresponding encoder, state or acceptance policy.
 
+For quantization start with the [base-model quality question](I0406-bf16-quality.md). The examples of FP8 and four-bit arithmetic below illustrate available structures. The proof-oriented integer function remains open.
+
 ## First priority across both models
 
 Can the recurrent proof remove the history of key-by-value matrices? A rank-one update, scalar decay per value head and two different linear reads are stronger information than sparsity of one observed activation. Try a transpose of the [Q10 suffix reading](I0149-causal-reads.md) and [independent value and time projections](I0170-reciprocals.md). Count the surviving scalar or vector intermediates and any late full-field commitments. Include zero gates, resets, initial and final states and the exact location of rounding. A head pair sharing a key may have different decay and write gates.

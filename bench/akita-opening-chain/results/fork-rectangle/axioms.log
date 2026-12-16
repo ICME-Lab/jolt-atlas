@@ -1,0 +1,4 @@
+'Akita.ForkRectangle.squares' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ForkRectangle.thin' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ForkRectangle.rectangle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ForkRectangle.retained' depends on axioms: [propext, Classical.choice, Quot.sound]

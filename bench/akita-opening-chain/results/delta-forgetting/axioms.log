@@ -1,0 +1,4 @@
+'Akita.DeltaForgetting.triangle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaForgetting.common' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaForgetting.horizon' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaForgetting.normalized' depends on axioms: [propext, Classical.choice, Quot.sound]

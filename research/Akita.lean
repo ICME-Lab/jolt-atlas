@@ -300,3 +300,4 @@ import Akita.DeltaEnergy
 import Akita.DeltaBand
 import Akita.DeltaClock
 import Akita.DeltaLift
+import Akita.DeltaForgetting

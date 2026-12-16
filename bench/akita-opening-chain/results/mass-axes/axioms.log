@@ -1,0 +1,4 @@
+'Akita.MassAxes.splitRead' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassAxes.interval' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassAxes.cover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassAxes.centered' depends on axioms: [propext, Classical.choice, Quot.sound]

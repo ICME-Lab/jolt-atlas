@@ -1,0 +1,6 @@
+'Akita.ReverseScale.ceiling' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ReverseScale.schedule' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ReverseScale.intervals' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ReverseScale.error' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ReverseScale.bound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ReverseScale.downstream' depends on axioms: [propext, Classical.choice, Quot.sound]

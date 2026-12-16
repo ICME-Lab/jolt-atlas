@@ -1,0 +1,5 @@
+'Akita.OrbitDivisor.slot' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OrbitDivisor.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OrbitDivisor.action' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OrbitDivisor.restrict' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OrbitDivisor.divide' depends on axioms: [propext, Classical.choice, Quot.sound]

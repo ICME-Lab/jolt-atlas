@@ -389,3 +389,4 @@ import Akita.LowEnergy
 import Akita.RotaryRectangle
 import Akita.SparseMean
 import Akita.MeanPatterns
+import Akita.ShortPair

@@ -1,0 +1,5 @@
+'Akita.ShortPair.feasible' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortPair.escape' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortPair.partner' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortPair.holes' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortPair.separate' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -282,3 +282,4 @@ import Akita.ForkRectangle
 import Akita.SharedSecant
 import Akita.WeightedSecant
 import Akita.PanelProduct
+import Akita.PanelTensor

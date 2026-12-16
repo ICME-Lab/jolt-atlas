@@ -1,0 +1,6 @@
+'Akita.PanelTensor.right' depends on axioms: [propext, Quot.sound]
+'Akita.PanelTensor.entry' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PanelTensor.selectRow' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PanelTensor.original' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PanelTensor.honest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PanelTensor.collapse' depends on axioms: [propext, Classical.choice, Quot.sound]

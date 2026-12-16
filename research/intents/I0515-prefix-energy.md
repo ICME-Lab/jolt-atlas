@@ -25,3 +25,5 @@ An honest canonical high digit fits [−19,19]. A smaller alphabet can be bound 
 See [axiom output](../../bench/akita-opening-chain/results/prefix-energy/axioms.log). Compare actual occurrence, disclosure, projection and registration work before replacing the current construction.
 
 The [ten original traces](../observations/O0226-prefix-energy.md) localize every observed exception of both slope tests and the energy guard to 11 initial positions. The high channel support remains substantial. Reconsider its bounds independently of the integer quotient.
+
+In the [propagated switch check](../observations/O0229-prefix-switch.md) the same initial position accounts for all 3200 or 3264 corrected rows in each affected family. The [centered response](I0516-centered-lanes.md) compares the contribution of these initial rows to honest filter failures.

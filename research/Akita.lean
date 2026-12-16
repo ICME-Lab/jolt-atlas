@@ -377,3 +377,4 @@ import Akita.ValueDirection
 import Akita.GuardedPair
 import Akita.VirtualValue
 import Akita.PrimeInnovation
+import Akita.ScaledWindow

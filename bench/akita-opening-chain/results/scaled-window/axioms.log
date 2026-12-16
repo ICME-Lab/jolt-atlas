@@ -1,0 +1,4 @@
+'Akita.ScaledWindow.error' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ScaledWindow.step' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ScaledWindow.honest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ScaledWindow.first' depends on axioms: [propext, Classical.choice, Quot.sound]

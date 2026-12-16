@@ -55,3 +55,5 @@ A ray where Gate and Up both equal t in real units gives Q10 product targets 360
 These four points need not occur in one model or on its normalized support. The obstruction gives no lower bound after mixing with remaining nonlinear units, on average over inputs, or on a task score. Measure the empirical residual against the [affine alternatives](I0453-affine-channels.md) and test the whole procedure with a fixed set selected elsewhere. Charge additional openings even if both schemes remove the same number of lookups.
 
 [Lean module](../Akita/BilinearUnits.lean) and [axiom checks](../../bench/akita-opening-chain/results/bilinear-units/axioms.log).
+
+[O0179](../observations/O0179-affine-channels.md) makes a full all-layer run based on an isolated proxy less attractive. A bilinear substitute should first improve the held-out layer output in a proof-relevant block of units. Test especially whether changing a few sensitive layers dominates the error.

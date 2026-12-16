@@ -1,0 +1,4 @@
+'Akita.DeltaBand.adjoint' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaBand.column' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaBand.reduce' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaBand.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]

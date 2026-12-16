@@ -1,0 +1,6 @@
+'Akita.ActivationControl.lift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ActivationControl.complete' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ActivationControl.cleared' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ActivationControl.collision' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ActivationControl.centered' depends on axioms: [propext, Quot.sound]
+'Akita.ActivationControl.splitBound' depends on axioms: [propext, Classical.choice, Quot.sound]

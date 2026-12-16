@@ -1,0 +1,7 @@
+'Akita.NestedGram.lines' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NestedGram.genuine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NestedGram.packed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NestedGram.linear' depends on axioms: [propext, Quot.sound]
+'Akita.NestedGram.nested' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NestedGram.pooled' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NestedGram.sizes' does not depend on any axioms

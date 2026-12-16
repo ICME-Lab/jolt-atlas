@@ -1,0 +1,6 @@
+'Akita.TupleClasses.inject' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TupleClasses.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TupleClasses.degree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TupleClasses.reuseRoots' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TupleClasses.twice' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TupleClasses.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

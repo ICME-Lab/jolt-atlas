@@ -1,0 +1,8 @@
+'Akita.HeadEnvelope.ball' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadEnvelope.diagonal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadEnvelope.linear' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadEnvelope.envelope' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadEnvelope.budget' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadEnvelope.tolerance' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadEnvelope.band' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadEnvelope.front' depends on axioms: [propext, Classical.choice, Quot.sound]

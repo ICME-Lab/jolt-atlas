@@ -1,0 +1,7 @@
+'Akita.QuadraticState.twice' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QuadraticState.step' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QuadraticState.lines' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QuadraticState.rich' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QuadraticState.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QuadraticState.triangle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QuadraticState.states' depends on axioms: [propext, Classical.choice, Quot.sound]

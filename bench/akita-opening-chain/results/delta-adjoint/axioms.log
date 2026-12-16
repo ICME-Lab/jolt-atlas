@@ -1,0 +1,4 @@
+'Akita.DeltaAdjoint.localRead' depends on axioms: [propext, Quot.sound]
+'Akita.DeltaAdjoint.existsValid' depends on axioms: [propext, Quot.sound]
+'Akita.DeltaAdjoint.unique' depends on axioms: [propext, Quot.sound]
+'Akita.DeltaAdjoint.eliminate' depends on axioms: [propext, Classical.choice, Quot.sound]

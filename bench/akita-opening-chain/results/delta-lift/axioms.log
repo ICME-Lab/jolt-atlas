@@ -1,0 +1,7 @@
+'Akita.DeltaLift.lift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaLift.honest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaLift.direction' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaLift.fee' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaLift.advance' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaLift.query' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaLift.causal' depends on axioms: [propext, Classical.choice, Quot.sound]

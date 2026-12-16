@@ -1,0 +1,7 @@
+'Akita.FilterEval.short' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FilterEval.length' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FilterEval.image' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FilterEval.degreeMix' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FilterEval.separate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FilterEval.many' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FilterEval.joint' depends on axioms: [propext, Classical.choice, Quot.sound]

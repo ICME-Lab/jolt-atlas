@@ -1,0 +1,5 @@
+'Akita.ValueDirection.direction' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ValueDirection.rounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ValueDirection.envelope' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ValueDirection.high' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ValueDirection.update' depends on axioms: [propext, Classical.choice, Quot.sound]

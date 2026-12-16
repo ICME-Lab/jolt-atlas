@@ -1,0 +1,4 @@
+'Akita.GramCap.form' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GramCap.error' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GramCap.step' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GramCap.normalized' depends on axioms: [propext, Classical.choice, Quot.sound]

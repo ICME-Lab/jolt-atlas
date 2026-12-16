@@ -372,3 +372,4 @@ import Akita.RawHead
 import Akita.OrbitDivisor
 import Akita.HeadCells
 import Akita.NormLattice
+import Akita.GramCap

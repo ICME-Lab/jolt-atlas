@@ -1,0 +1,6 @@
+'Akita.HeadTiles.tile' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadTiles.splitLow' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadTiles.radix' depends on axioms: [propext, Quot.sound]
+'Akita.HeadTiles.words' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadTiles.cell' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadTiles.terminal' depends on axioms: [propext, Quot.sound]

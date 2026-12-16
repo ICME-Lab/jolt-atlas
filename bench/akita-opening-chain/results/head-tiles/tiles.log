@@ -1,0 +1,11 @@
+7 168
+14 336
+21 504
+28 672
+cells 14297 edges 114376 distinct labels 10933 head rows 688128
+cap_leaves 2646016
+live_leaves 2072768
+upper_bits 18655209
+positive_types 1339679
+right 181854
+height [(3, 104), (4, 568)]

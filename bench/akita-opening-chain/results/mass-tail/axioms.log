@@ -1,0 +1,5 @@
+'Akita.MassTail.endpoint' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassTail.shrink' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassTail.unique' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassTail.anchor' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassTail.boundary' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -331,3 +331,4 @@ import Akita.HeadEnvelope
 import Akita.RetentionEnergy
 import Akita.FeedbackGram
 import Akita.SinkSlots
+import Akita.CommonMass

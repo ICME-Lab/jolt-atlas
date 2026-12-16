@@ -1,0 +1,6 @@
+'Akita.PhaseGram.score' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PhaseGram.triangle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PhaseGram.cosine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PhaseGram.sine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PhaseGram.gram' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PhaseGram.center' depends on axioms: [propext, Classical.choice, Quot.sound]

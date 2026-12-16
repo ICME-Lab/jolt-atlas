@@ -1,0 +1,5 @@
+'Akita.PanelProduct.many' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PanelProduct.axis' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PanelProduct.unique' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PanelProduct.honest' depends on axioms: [propext, Quot.sound]
+'Akita.PanelProduct.extract' depends on axioms: [propext, Classical.choice, Quot.sound]

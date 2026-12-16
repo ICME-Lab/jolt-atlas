@@ -1,0 +1,5 @@
+mode,judge,n,success,gain,loss,pp,lo,hi,d_upper,u_lower,joint_lower,observed_1,screen_1,joint_1,observed_3,screen_3,joint_3,observed_5,screen_5,joint_5
+g26,correct,1063,637,75,91,-1.5051740357478833,-3.857008466603951,0.8466603951081844,,,,0,unresolved,,1,unresolved,,1,supported,
+g26,eligible,1063,637,75,91,-1.5051740357478833,-3.857008466603951,0.8466603951081844,0.19942064583301544,0.35829560458660126,-5.651756410143394,0,unresolved,0,1,unresolved,0,1,supported,0
+g26,last,1063,638,75,96,-1.975540921919097,-4.421448730009407,0.4703668861712135,,,,0,unresolved,,1,unresolved,,1,supported,
+g26,stop,1063,1023,16,26,-0.940733772342427,-2.1636876763875823,0.28222013170272814,,,,1,unresolved,,1,supported,,1,supported,

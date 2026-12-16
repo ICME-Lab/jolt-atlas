@@ -1,0 +1,7 @@
+'Akita.IncrementTest.degree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.IncrementTest.recoverLow' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.IncrementTest.gate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.IncrementTest.attentionLow' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.IncrementTest.attentionHigh' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.IncrementTest.guard' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.IncrementTest.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

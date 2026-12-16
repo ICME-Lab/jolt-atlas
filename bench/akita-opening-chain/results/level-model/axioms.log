@@ -1,0 +1,6 @@
+'Akita.LevelModel.obstruction' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelModel.chart' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelModel.onLine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelModel.target' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelModel.combine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelModel.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

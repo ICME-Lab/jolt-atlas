@@ -1,0 +1,8 @@
+'Akita.MixedPoles.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MixedPoles.total' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MixedPoles.mixing' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MixedPoles.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MixedPoles.gate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MixedPoles.weighted' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MixedPoles.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MixedPoles.ledger' depends on axioms: [propext, Quot.sound]

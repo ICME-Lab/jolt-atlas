@@ -1,0 +1,7 @@
+'Akita.GroupEnergy.sides' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupEnergy.digits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupEnergy.singleton' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupEnergy.lift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupEnergy.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupEnergy.restore' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupEnergy.canonical' depends on axioms: [propext, Quot.sound]

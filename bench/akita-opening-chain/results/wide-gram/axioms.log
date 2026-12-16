@@ -1,0 +1,8 @@
+'Akita.WideGram.square' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WideGram.represented' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WideGram.detect' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WideGram.batch' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WideGram.crossLift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WideGram.wide' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WideGram.update' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WideGram.unique' depends on axioms: [propext, Classical.choice, Quot.sound]

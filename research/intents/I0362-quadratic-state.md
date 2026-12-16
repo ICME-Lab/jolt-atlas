@@ -36,3 +36,5 @@ different retained states. This is exact for this family because the triangle su
 The theorem does not imply that every LLM computation attains this bound. Fixed weights, shared keys, correlated inputs, restricted masks, adaptive messages or additional reductions can change the question. A computationally binding digest also need not identify the whole matrix information-theoretically. The example rules out assuming that a simultaneous quadratic response costs only one partial per diagonal simply because the source entries are short. A viable use in causal attention needs exploitable structure in the actual masks and a full accounting of the ring coefficients retained for application tests.
 
 See [F2504–F2510](../Akita/QuadraticState.lean) and the [axiom inspection](../../bench/akita-opening-chain/results/quadratic-state/axioms.log).
+
+The same [collision threshold verifies reported moments](I0520-wide-gram.md) by pairing rows with public coordinate vectors. A common quadratic challenge works across arbitrarily many rows with one fresh linear mixture.

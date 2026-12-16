@@ -412,3 +412,4 @@ import Akita.CenteredLanes
 import Akita.CenteredNorm
 import Akita.LaneGram
 import Akita.SharedSlopes
+import Akita.WideGram

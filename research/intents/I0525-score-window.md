@@ -53,3 +53,5 @@ Represent both ranges by a virtual low word and [early digits](I0524-weak-tags.m
 On [the ten frozen histories](../observations/O0236-score-window.md) there are only 13 forced middle choices in 1929336 rows despite a nominal three-way test on almost all of them. Retain a binary vector and encode the exceptions sparsely. Test that conclusion when every subsequent projection consumes the changed direction.
 
 [Reflect the right ticket](I0529-prefix-terminal.md) beforehand to use a single mixed coefficient for all three choices. The smaller score range and the energy range then use the same two Gram contractions as direct moment checks.
+
+[The propagated check](../observations/O0243-prefix-history.md) needed no fallback on any of 15 new arms. At p=16,h=10 only 13 of 1308492 rows used the lower-divisor correction. Preserve the escape path for other inputs. The next question is whether the savings survive the overhead of authenticating those corrections.

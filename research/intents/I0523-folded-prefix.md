@@ -45,3 +45,5 @@ Recover the current integer X* from H and the certified interval. With d≤2⁴�
 [All ten registrations](../observations/O0235-folded-prefix.md) meet the field condition at every output. One output of layer 27 still needs special care in signed execution at p=20. Recompute the actual full trajectories with checked machine operations.
 
 The [chronological terminal](I0529-prefix-terminal.md) uses one suffix weight per update after checking all short coordinates at the same time and channel point. It removes the long prefix message under the indicated hypotheses. Charge both update proofs and the remaining residual digits.
+
+The [complete trajectory comparison](../observations/O0243-prefix-history.md) gives slightly lower BF16-relative KL on this reused panel for the exact carry than for both alternative carries at p=20. Lowering p to 16 or 14 with the ordinary rounded FFN kept that fit while reducing the residual width. Keep the p=16 procedure as a simple reference when changing the FFN and V/O products.

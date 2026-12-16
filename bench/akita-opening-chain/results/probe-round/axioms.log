@@ -1,0 +1,8 @@
+'Akita.ProbeRound.pairs' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProbeRound.pairSum' depends on axioms: [propext, Quot.sound]
+'Akita.ProbeRound.bias' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProbeRound.shifted' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProbeRound.step' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProbeRound.fold' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProbeRound.roots' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProbeRound.words' depends on axioms: [propext, Classical.choice, Quot.sound]

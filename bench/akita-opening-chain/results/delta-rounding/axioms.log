@@ -1,0 +1,5 @@
+'Akita.DeltaRounding.triangle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaRounding.difference' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaRounding.anchor' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaRounding.roundedRank' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaRounding.remRank' depends on axioms: [propext, Classical.choice, Quot.sound]

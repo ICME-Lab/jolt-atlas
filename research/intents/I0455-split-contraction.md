@@ -27,3 +27,7 @@ The first addend fits int64. The second is canonical. An arithmetic right shift 
 ## Decision test
 
 Apply the same split to the normalized input, Gate, Up and Down contractions. Compare against the unmodified field reader on both proof modes and every [fixed pair](../observations/O0173-swiglu-proof.md), with the same catalog and raw proof bytes. Separate parsing and registration from the warm arithmetic. An improvement in the public reader does not establish a new PCS cost for a committed model. The unchanged proof should also survive a change of author if the source projection uses the same identities.
+
+## Assessment
+
+The [same-packet reader comparison](../observations/O0180-split-contraction.md) cuts terminal time by about 85% in both modes. Warm time falls to 22.6% of the original virtual reader and 24.5% of the activation reader. The absolute virtual penalty is now about 36 ms. Use both updated readers as controls. The next model question is whether the contraction is needed at the reader at all. [I0456](I0456-routed-ffn.md) gives a candidate reduction to registered model points. Its prover work and Akita response must be counted.

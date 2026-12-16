@@ -1,0 +1,5 @@
+'Akita.NormLattice.lattice' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NormLattice.divide' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NormLattice.correction' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NormLattice.distances' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NormLattice.restore' depends on axioms: [propext, Classical.choice, Quot.sound]

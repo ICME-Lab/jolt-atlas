@@ -43,3 +43,7 @@ The first error is lost correlation within the bucket. The second is the mass er
 Test lexical grouping, positional grouping, a shorter window with the same maximum slot budget, and an equally short window dropping all remote values. Include a control with additional slots at unchanged recent width. Compare whole trajectories and the original reference. The other layers of a hybrid recurrent model have a different state transition. Changing the native Qwen4 selection rule also changes its inference relation. No transfer of quality to a different model follows.
 
 [Lean statements](../Akita/RemoteBuckets.lean) and [axiom checks](../../bench/akita-opening-chain/results/remote-buckets/axioms.log) cover the partition, representative, linear identities and algebraic error split. They do not certify a complete protocol, trajectory quality or elapsed proving time.
+
+## Current assessment
+
+The [equal-count experiments](../observations/O0172-remote-buckets.md) favor pausing the native proof for these assignments. Keeping all old values appears useful against dropping them at the same recent width. The gain largely disappears when the additional keys are spent on recency. The bounded hashes lose more quality than a simple window with the same peak width. A different public feature that predicts both key mass and correlated value content might change this conclusion. Compare any such feature with a matched recent window and include padded domains. The lifetime algebra can also support a growing recent window when its left edge is nondecreasing.

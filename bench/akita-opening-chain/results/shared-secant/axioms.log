@@ -1,0 +1,4 @@
+'Akita.SharedSecant.align' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SharedSecant.one' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SharedSecant.clear' depends on axioms: [propext, Quot.sound]
+'Akita.SharedSecant.two' depends on axioms: [propext, Classical.choice, Quot.sound]

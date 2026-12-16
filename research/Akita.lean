@@ -279,3 +279,4 @@ import Akita.RootDifference
 import Akita.VectorSpectrum
 import Akita.NestedGram
 import Akita.ForkRectangle
+import Akita.SharedSecant

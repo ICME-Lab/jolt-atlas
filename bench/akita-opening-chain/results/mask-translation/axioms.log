@@ -1,0 +1,6 @@
+'Akita.MaskTranslation.pair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MaskTranslation.cross' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MaskTranslation.variance' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MaskTranslation.cantelli' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MaskTranslation.decode' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MaskTranslation.recover' depends on axioms: [propext, Classical.choice, Quot.sound]

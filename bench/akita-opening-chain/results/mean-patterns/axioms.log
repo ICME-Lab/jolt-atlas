@@ -1,0 +1,7 @@
+'Akita.MeanPatterns.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MeanPatterns.doubled' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MeanPatterns.direct' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MeanPatterns.half' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MeanPatterns.allowed' depends on axioms: [propext, Quot.sound]
+'Akita.MeanPatterns.compatible' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MeanPatterns.terminal' depends on axioms: [propext, Quot.sound]

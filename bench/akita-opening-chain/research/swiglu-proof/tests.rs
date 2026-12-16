@@ -48,6 +48,7 @@ fn signed_support() -> Result<()> {
     let c = Shape {
         t: 199,
         bits: 19,
+        expanded_tail: false,
         control: false,
     };
     let r = c.radius();
@@ -89,6 +90,7 @@ fn both_radices() -> Result<()> {
         let c = Shape {
             t: 301,
             bits: 10,
+            expanded_tail: false,
             control,
         };
         let values = (0..c.m())
@@ -156,4 +158,27 @@ fn poles_and_ranges() -> Result<()> {
         .collect::<Vec<_>>();
     assert_eq!(dot(&sc::equality(&x), &direct), v);
     Ok(())
+}
+
+#[test]
+fn expanded_capacity() {
+    for (expanded_tail, r, e) in [(false, 458752, 131072), (true, 229376, 589824)] {
+        let c = Shape {
+            t: 137,
+            bits: 20,
+            control: false,
+            expanded_tail,
+        };
+        assert_eq!((c.radius(), c.exceptions()), (r, e));
+        let mut a = Alphabet {
+            counts: vec![0; WORDS],
+            sum: 0,
+            extra: (r..r + e as i32).collect(),
+        };
+        a.counts[0] = (L * c.n() * 2) as u32;
+        assert!(Alphabet::parse(c, &a.wire()).is_ok());
+        assert_eq!(a.slot(c, r + e as i32 - 1), c.m() - 1);
+        a.extra.push(r + e as i32);
+        assert!(Alphabet::parse(c, &a.wire()).is_err());
+    }
 }

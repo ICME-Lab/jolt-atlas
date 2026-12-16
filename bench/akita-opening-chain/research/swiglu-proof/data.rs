@@ -13,6 +13,7 @@ const WORDS: usize = 1 << 16;
 struct Shape {
     t: usize,
     bits: usize,
+    expanded_tail: bool,
     control: bool,
 }
 impl Shape {
@@ -32,7 +33,10 @@ impl Shape {
         self.bits + if self.control { 1 } else { 3 }
     }
     fn radius(self) -> i32 {
-        (7 * self.m() / 16) as i32
+        (7 * self.m() / if self.expanded_tail { 32 } else { 16 }) as i32
+    }
+    fn exceptions(self) -> usize {
+        self.m() - 2 * self.radius() as usize
     }
 }
 
@@ -129,7 +133,14 @@ impl Public {
         if hex(&pair) != pin {
             return Err("stage binding".into());
         }
-        let id = digest(&[TAG, &pair, &[c.control as u8, c.bits as u8]]);
+        let id = digest(&[
+            TAG,
+            &pair,
+            &[
+                c.control as u8,
+                c.bits as u8 | ((c.expanded_tail as u8) << 7),
+            ],
+        ]);
         let p = Self {
             c,
             id,
@@ -356,7 +367,7 @@ impl Public {
         }
         extra.sort_unstable();
         extra.dedup();
-        if extra.len() > c.m() / 8 {
+        if extra.len() > c.exceptions() {
             return Err(format!("too many exceptions {}", extra.len()).into());
         }
         Ok((Witness { parts, early }, Alphabet { counts, extra, sum }))
@@ -371,7 +382,7 @@ impl Alphabet {
     }
     fn parse(c: Shape, b: &[u8]) -> Result<Self> {
         const START: usize = 8 + WORDS * 4;
-        if b.len() < START || b.len() > START + c.m() / 2 || b.len() % 4 != 0 {
+        if b.len() < START || b.len() > START + 4 * c.exceptions() || b.len() % 4 != 0 {
             return Err("side length".into());
         }
         let sum = i64::from_le_bytes(b[..8].try_into().unwrap());

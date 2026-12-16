@@ -4,6 +4,7 @@ virtual,honest,verify,1
 virtual,wrong_catalog,verify,0
 virtual,wrong_registration,verify,0
 virtual,wrong_stage,verify,0
+virtual,other_geometry,verify,0
 virtual,other_mode,verify,0
 virtual,wrong_length,verify,0
 virtual,h-0_old_pin,verify,0
@@ -32,6 +33,7 @@ activation,honest,verify,1
 activation,wrong_catalog,verify,0
 activation,wrong_registration,verify,0
 activation,wrong_stage,verify,0
+activation,other_geometry,verify,0
 activation,other_mode,verify,0
 activation,wrong_length,verify,0
 activation,h-0_old_pin,verify,0

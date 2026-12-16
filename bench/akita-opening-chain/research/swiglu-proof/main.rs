@@ -25,7 +25,12 @@ fn main() -> Result<()> {
     };
     let c = Shape {
         t: args[4].parse()?,
-        bits: args[5].parse()?,
+        bits: if args[5] == "20e" {
+            20
+        } else {
+            args[5].parse()?
+        },
+        expanded_tail: args[5] == "20e",
         control,
     };
     if !(129..=1024).contains(&c.t) || !(19..=23).contains(&c.bits) {
@@ -60,7 +65,7 @@ fn main() -> Result<()> {
     let read_s = elapsed(t);
     if action == "verify" {
         let io = Instant::now();
-        if fs::metadata("side")?.len() > (8 + 4 * WORDS + c.m() / 2) as u64 {
+        if fs::metadata("side")?.len() > (8 + 4 * WORDS + 4 * c.exceptions()) as u64 {
             return Err("side bytes".into());
         }
         let side = fs::read("side")?;

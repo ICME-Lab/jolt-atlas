@@ -4,7 +4,9 @@ import csv, hashlib, os, re, struct, subprocess, sys, time
 
 kind=sys.argv[1]
 binary,data,plans,out=map(lambda p:Path(p).resolve(),sys.argv[2:6])
-bits=int(sys.argv[6])
+size=sys.argv[6]
+bits=20 if size=='20e' else int(size)
+reverse=int(size=='20e')
 assert 19<=bits<=23 and kind in ('check','time','replay')
 assert os.getenv('RAYON_NUM_THREADS')=='4' and 'AKITA_QA' not in os.environ
 results=Path(__file__).resolve().parents[2]/'results'
@@ -55,7 +57,7 @@ def pin(i,t):
     return digest(reg,struct.pack('<I',t),data/f'h-{i}',data/f'y-{i}').hex()
 def command(action,i,t,mode,key):
     cat,catpin=catalogs[15+(t-1).bit_length(),mode]
-    return list(map(str,[binary,action,data,i,t,bits,mode,cat,catpin,reg.hex(),key]))
+    return list(map(str,[binary,action,data,i,t,size,mode,cat,catpin,reg.hex(),key]))
 
 def run(req,action):
     start=time.monotonic()
@@ -102,6 +104,10 @@ def adversarial(mode,t,rows):
         cmd=verify.copy()
         cmd[j]='0'*64
         record('wrong_'+label,cmd)
+    if bits==20:
+        swap=verify.copy()
+        swap[5]='20' if reverse else '20e'
+        record('other_geometry',swap)
     record('other_mode',command('verify',0,t,modes[1-modes.index(mode)],pair))
     cmd=verify.copy()
     cmd[4]=str(t+1)
@@ -145,7 +151,7 @@ def adversarial(mode,t,rows):
 if kind=='check':
     rows=[]
     for mode in modes:adversarial(mode,137,rows)
-    save(f'checks-{bits}',rows)
+    save(f'checks-{size}',rows)
 else:
     panel=read('answer-proof/fixed.csv')
     fixtures=[r for r in read('swiglu-quality/items.csv') if r['mode']=='v16']
@@ -158,12 +164,12 @@ else:
         if kind=='replay' and str(i) not in sys.argv[7:]:continue
         assert all(sha(data/f'{k}-{i}')==v[k+'_sha256'] for k in ('h','y'))
         key=pin(i,t)
-        for j,mode in enumerate(modes[::1-2*(i%2)]):
+        for j,mode in enumerate(modes[::1-2*((i+reverse)%2)]):
             for action in cols:
                 row=run(command(action,i,t,mode,key),action)
                 if action=='prove':
-                    assert int(row['extra'])==int(v[f'exc{bits}'])
+                    assert int(row['extra'])==int(v[f'exc{bits-reverse}'])
                 trials[action].append(dict(index=i,item=r['item'],inputs=t,padded=1<<(t-1).bit_length(),stage=key,order=j,mode=mode,**row))
                 print(i,mode,action,row['warm'],flush=True)
         if kind=='time':
-            for action,records in trials.items():save(f'{action}-{bits}',records)
+            for action,records in trials.items():save(f'{action}-{size}',records)

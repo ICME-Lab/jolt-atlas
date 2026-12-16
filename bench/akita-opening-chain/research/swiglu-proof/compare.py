@@ -4,7 +4,7 @@ import csv, sys
 import numpy as np
 
 out=Path(sys.argv[1])
-bits=int(sys.argv[2])
+bits=sys.argv[2]
 def read(action):
     with (out/f'{action}-{bits}.csv').open() as f:return list(csv.DictReader(f))
 
@@ -21,7 +21,7 @@ for action in ('prove','verify'):
     a,b=([r for r in data if r['mode']==mode] for mode in ('virtual','activation'))
     assert len(a)==len(b)==64
     for i,(u,v) in enumerate(zip(a,b,strict=True)):
-        assert int(u['index'])==i and int(u['order'])==i%2 and int(v['order'])==1-i%2
+        assert int(u['index'])==i and int(u['order'])==(i+int(bits=='20e'))%2 and int(v['order'])==1-int(u['order'])
         assert all(u[k]==v[k] for k in ('index','item','inputs','padded','stage'))
         if action=='prove':
             assert u['side']==v['side'] and u['extra']==v['extra']
@@ -37,7 +37,7 @@ for action in ('prove','verify'):
         measures.append(vec)
     width=col('padded')
     for label,mask in [('all',width>0),*((k,width==k) for k in (256,512,1024)),
-                      ('virtual_first',np.arange(64)%2==0),('activation_first',np.arange(64)%2==1)]:
+                      ('virtual_first',(np.arange(64)+int(bits=='20e'))%2==0),('activation_first',(np.arange(64)+int(bits=='20e'))%2==1)]:
         n=int(mask.sum())
         ix=rng.integers(0,n,(30000,n))
         for k in measures[0]:

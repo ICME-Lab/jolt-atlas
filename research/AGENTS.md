@@ -6,9 +6,13 @@ Record a research question as an Intent, a proved proposition as a Fact and a re
 
 Actively investigate existing discoveries, inventions and methods to avoid reinventing the wheel. Search the graph by keyword and text, follow relevant `from` links in both directions and check the [decision log](events.md) for earlier work, including work predating the graph. Check which assumptions carry over. An existing result may still need a Lean proof or a test in this setting.
 
-When suspending a research direction, record the unresolved problem, the obstacle, and the conditions for reconsideration in an Event.
+New insights can make an old problem tractable or reveal a direction that was hard to imagine earlier.
 
-When you gain a significant new insight, check whether it could resolve a previously recorded obstacle. If so, capture the opportunity as an Intent, link the Event and the new insight in `from`, and continue the current research.
+When a line of research is put on hold, an Event describing the open question, what stood in the way and what would make it worth revisiting can help a future researcher recognize when that obstacle has lifted.
+
+An Intent can preserve a promising idea while work on the current question continues. Linking the earlier Event and the new insight in `from` helps explain why the idea is worth considering now.
+
+When progress stalls, looking across the whole research graph can bring other possibilities into view. Pursuing the first promising idea can make others easy to miss. Recording ideas as Intents as they emerge makes it possible to compare them after the review and choose which to pursue.
 
 ## Language and metadata
 

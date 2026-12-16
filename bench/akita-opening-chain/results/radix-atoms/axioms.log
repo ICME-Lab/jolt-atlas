@@ -1,0 +1,4 @@
+'Akita.RadixAtoms.reduceCost' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadixAtoms.vanish' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadixAtoms.best' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadixAtoms.capacity' depends on axioms: [propext, Classical.choice, Quot.sound]

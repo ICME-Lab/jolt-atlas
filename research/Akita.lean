@@ -306,3 +306,4 @@ import Akita.MaskTranslation
 import Akita.GroupScales
 import Akita.SparseIndex
 import Akita.GreedyRadius
+import Akita.RadixAtoms

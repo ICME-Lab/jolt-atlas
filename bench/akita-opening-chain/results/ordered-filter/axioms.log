@@ -1,0 +1,5 @@
+'Akita.OrderedFilter.first' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OrderedFilter.survives' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OrderedFilter.price' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OrderedFilter.exclude' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OrderedFilter.unique' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -1,0 +1,5 @@
+'Akita.QuadraticForks.triples' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QuadraticForks.secant' depends on axioms: [propext, Quot.sound]
+'Akita.QuadraticForks.diagonal' depends on axioms: [propext, Quot.sound]
+'Akita.QuadraticForks.two' depends on axioms: [propext, Quot.sound]
+'Akita.QuadraticForks.extract' depends on axioms: [propext, Classical.choice, Quot.sound]

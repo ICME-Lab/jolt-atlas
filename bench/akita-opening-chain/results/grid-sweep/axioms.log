@@ -1,0 +1,6 @@
+'Akita.GridSweep.align' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GridSweep.clipped' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GridSweep.step' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GridSweep.completion' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GridSweep.discard' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GridSweep.reciprocal' depends on axioms: [propext, Classical.choice, Quot.sound]

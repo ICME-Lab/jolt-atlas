@@ -35,3 +35,5 @@ Round this threshold down to the divisor lattice. Charge 2k−1 units of energy 
 ## Scope
 
 [Formal results](../Akita/RadiusSearch.lean) and [axiom checks](../../bench/akita-opening-chain/results/radius-search/axioms.log) cover the endpoints, event predicate, ordering of the magnitudes and jump budget. The host computes a squared length in an unsigned 128-bit accumulator, which is safe under the input bound. Its integer square root, scratch arrays and sorting do not enter the proof. The reduced relation still checks the vector. Code correctness and the fastest schedule are separate empirical questions.
+
+The [constructed panels](../observations/O0174-radius-search.md) favor the narrower binary search for dense rows. Sorting helps most on sparse or ordered increments. Keep this question open for a real read distribution. The differences do not change the proof relation.

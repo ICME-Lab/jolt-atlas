@@ -1,0 +1,7 @@
+'Akita.RemoteBuckets.cover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RemoteBuckets.limits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RemoteBuckets.latest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RemoteBuckets.unique' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RemoteBuckets.transpose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RemoteBuckets.expand' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RemoteBuckets.covariance' depends on axioms: [propext, Quot.sound]

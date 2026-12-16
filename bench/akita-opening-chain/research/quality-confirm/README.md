@@ -22,3 +22,11 @@ The statistical report can be regenerated without MLX or new generations. In thi
 ```sh
 python3 -B -c 'from pathlib import Path; from compare import report; report(Path("../../results/quality-confirm"))'
 ```
+
+To check the local generations against the saved results, run
+
+```sh
+python3 -B audit.py "$r" "$d" "$QWEN"
+```
+
+The [independent check](audit.py) decodes the cached replies, grades them against the test file and checks the digests and membership flags. It evaluates the binomial tails directly on the grid and packs the bootstrap polynomial into an integer with 11693 bits per coefficient. Each coefficient is at most 1063¹⁰⁶³ < 2¹¹⁶⁹³. The [check output](../../results/quality-confirm/audit.log) covers all primary comparisons.

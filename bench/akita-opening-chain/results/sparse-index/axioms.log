@@ -1,0 +1,5 @@
+'Akita.SparseIndex.minor' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseIndex.attain' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseIndex.transfer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseIndex.membership' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseIndex.short' depends on axioms: [propext, Classical.choice, Quot.sound]

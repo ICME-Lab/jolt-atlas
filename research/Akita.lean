@@ -304,3 +304,4 @@ import Akita.DeltaForgetting
 import Akita.FpMask
 import Akita.MaskTranslation
 import Akita.GroupScales
+import Akita.SparseIndex

@@ -1,0 +1,5 @@
+'Akita.RootDifference.trials' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RootDifference.sides' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RootDifference.few' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RootDifference.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RootDifference.cost' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -1,0 +1,8 @@
+'Akita.ExactStrips.valid' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ExactStrips.cover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ExactStrips.localRows' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ExactStrips.exactArea' depends on axioms: [propext]
+'Akita.ExactStrips.strips' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ExactStrips.factors' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ExactStrips.highCut' depends on axioms: [propext, Quot.sound]
+'Akita.ExactStrips.next' depends on axioms: [propext, Classical.choice, Quot.sound]

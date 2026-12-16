@@ -363,3 +363,4 @@ import Akita.CurvedCell
 import Akita.PoleTransfer
 import Akita.BandEnergy
 import Akita.WeakDivision
+import Akita.DyadicLift

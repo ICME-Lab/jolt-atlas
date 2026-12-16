@@ -8,7 +8,7 @@ open Finset
 /--
 id: F3026
 from: [I0444, F0058, F2965, F2968, F3021, E03135]
-keywords: [integer lift, signed rescale, exact quotient, saturation, Goldilocks]
+keywords: [integer lift, signed rescale, exact quotient, saturation, Akita fp64]
 
 At the full numerator bound the rounded value can need thirty magnitude
 bits. Even the largest allowed reconstructed word lifts uniquely. -/

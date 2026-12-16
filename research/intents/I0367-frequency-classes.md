@@ -8,6 +8,8 @@ keywords: [grand product, frequency classes, histogram, table permutation, low-b
 
 The [layer proof](I0256-binary-trace.md) uses one position per bit of each multiplicity, as in [FlashProve §11.1](https://github.com/anthropics/FlashProve/blob/9e2bdd8ff5bf9c62f18263d7dac189b0400b260c/docs/format/11-1-machinery.md#L110-L172). The [profile](../observations/O0113-low-bit-operators.md) suggests looking beyond a narrower fixed radix. [Halo2](https://zcash.github.io/halo2/design/proving-system/lookup.html) uses permuted columns of both the input and lookup table. Here the input can stay in its original order, including a virtual linear expression. Only the dictionary is permuted.
 
+[Celer §§3–4](https://opencryptology.org/2026/1453/text) groups the rows by exponent digit in Pippenger’s algorithm and authenticates a table permutation for each window. The full-count order here corresponds to using one window. The questions for Akita are how to avoid work proportional to a large maximum count, how to verify the occupied classes on tuples and how few short coordinates their physical representation needs.
+
 ## One row per key
 
 Take a public dictionary D with M rows and a bag K of N required occurrences. For each distinct multiplicity j, collect the rows of multiplicity j in a bucket Bⱼ. Include all unused rows in B₀. Commit by Akita to a concatenation of the buckets and bind the increasing list of occupied pairs (j,|Bⱼ|) before the product challenges. Within a bucket the order does not matter. The verifier checks nonempty lengths, Σ |Bⱼ|=M and Σ j |Bⱼ|=N as natural numbers. Every factor must be tied to the actual source.

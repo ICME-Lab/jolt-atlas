@@ -1,0 +1,6 @@
+'Akita.PackedFeedback.rectangle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PackedFeedback.project' depends on axioms: [propext, Quot.sound]
+'Akita.PackedFeedback.lattice' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PackedFeedback.stride' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PackedFeedback.span' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PackedFeedback.obstruction' depends on axioms: [propext, Classical.choice, Quot.sound]

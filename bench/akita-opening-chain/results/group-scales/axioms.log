@@ -1,0 +1,5 @@
+'Akita.GroupScales.center' depends on axioms: [propext, Quot.sound]
+'Akita.GroupScales.project' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupScales.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GroupScales.tile' depends on axioms: [propext, Quot.sound]
+'Akita.GroupScales.missed' depends on axioms: [propext, Classical.choice, Quot.sound]

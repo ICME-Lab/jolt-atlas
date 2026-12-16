@@ -1,0 +1,4 @@
+'Akita.TwistedChannels.diagonal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistedChannels.expand' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistedChannels.correlation' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistedChannels.image' depends on axioms: [propext, Classical.choice, Quot.sound]

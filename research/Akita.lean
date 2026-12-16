@@ -284,3 +284,4 @@ import Akita.WeightedSecant
 import Akita.PanelProduct
 import Akita.PanelTensor
 import Akita.PanelRead
+import Akita.TwistedChannels

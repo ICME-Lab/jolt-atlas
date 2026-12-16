@@ -1,0 +1,8 @@
+'Akita.CubicSampler.fixed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicSampler.disjointRoots' depends on axioms: [propext, Quot.sound]
+'Akita.CubicSampler.factors' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicSampler.count' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicSampler.descend' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicSampler.sample' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicSampler.embeddings' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicSampler.family' depends on axioms: [propext, Classical.choice, Quot.sound]

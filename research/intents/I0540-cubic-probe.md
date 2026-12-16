@@ -39,3 +39,5 @@ Use the ordinary merge on N=wK(g), D=P(g). After fixing both projected siblings 
 The last sumcheck needs at most degree three in the folded inputs, with the equality polynomial handled separately. It ends at just two ordinary reads. Compare the [gap cache](I0440-pole-cache.md) including the cubic finite differences, the extra degree, the cheaper first folds and the cost of restoring true terminal values. The distinction between a prime-field denominator and a general extension-field numerator is a property of honest inputs only.
 
 [F3626–F3634](../Akita/CubicProbe.lean) and [axiom report](../../bench/akita-opening-chain/results/cubic-probe/axioms.log) cover the projected gate, moments, finite counting and histogram conditional on the stated root and sampling assumptions. No speed claim follows from reducing the tree count.
+
+The [finite-field construction](I0541-cubic-sampler.md) now instantiates the family for every prime p with coefficients in the bottom subfield. Check the implementation cost of this comparison against the original and mixed schedules.

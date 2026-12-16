@@ -1,0 +1,6 @@
+'Akita.BlockFilter.isolate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockFilter.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockFilter.count' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockFilter.transpose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockFilter.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockFilter.foldBit' depends on axioms: [propext, Classical.choice, Quot.sound]

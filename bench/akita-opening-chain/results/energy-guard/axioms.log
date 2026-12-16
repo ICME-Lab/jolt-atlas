@@ -1,0 +1,5 @@
+'Akita.EnergyGuard.lift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EnergyGuard.marked' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EnergyGuard.untested' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EnergyGuard.endpoints' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.EnergyGuard.edge' depends on axioms: [propext, Classical.choice, Quot.sound]

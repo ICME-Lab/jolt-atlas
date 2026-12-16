@@ -1,0 +1,7 @@
+'Akita.FoldedPrefix.rounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FoldedPrefix.directTerm' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FoldedPrefix.virtual' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FoldedPrefix.direct' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FoldedPrefix.price' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FoldedPrefix.update' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FoldedPrefix.carry' depends on axioms: [propext, Classical.choice, Quot.sound]

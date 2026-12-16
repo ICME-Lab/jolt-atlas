@@ -1,0 +1,7 @@
+'Akita.ConstantSuffix.pair' depends on axioms: [propext, Quot.sound]
+'Akita.ConstantSuffix.fold' depends on axioms: [propext, Quot.sound]
+'Akita.ConstantSuffix.block' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ConstantSuffix.aggregate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ConstantSuffix.dense' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ConstantSuffix.mixed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ConstantSuffix.rows' depends on axioms: [propext, Quot.sound]

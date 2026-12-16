@@ -347,3 +347,4 @@ import Akita.RadiusDigits
 import Akita.RadiusDirection
 import Akita.RadiusPivot
 import Akita.RadiusEnvelope
+import Akita.ConstantSuffix

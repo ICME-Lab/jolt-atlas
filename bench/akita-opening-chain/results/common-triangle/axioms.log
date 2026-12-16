@@ -1,0 +1,6 @@
+'Akita.CommonTriangle.degree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonTriangle.defect' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonTriangle.honest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonTriangle.continuation' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonTriangle.first' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonTriangle.second' depends on axioms: [propext, Classical.choice, Quot.sound]

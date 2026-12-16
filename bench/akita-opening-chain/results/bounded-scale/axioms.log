@@ -1,0 +1,5 @@
+'Akita.BoundedScale.floorSpec' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BoundedScale.limited' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BoundedScale.registered' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BoundedScale.label' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BoundedScale.centered' depends on axioms: [propext, Quot.sound]

@@ -1,0 +1,8 @@
+'Akita.TwoFaces.span' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwoFaces.face' depends on axioms: [propext, Quot.sound]
+'Akita.TwoFaces.carry' depends on axioms: [propext, Quot.sound]
+'Akita.TwoFaces.value' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwoFaces.point' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwoFaces.limits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwoFaces.link' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwoFaces.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

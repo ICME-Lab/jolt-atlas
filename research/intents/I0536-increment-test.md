@@ -31,3 +31,5 @@ Bind the whole summed polynomial before the column challenge z, checking the tar
     (A+B)/Q + (N+D−1)²/Q².
 
 [F3598–F3604](../Akita/IncrementTest.lean) cover the basis change, functionals, arbitrary common unit coefficient and ideal reduction. [Axiom audit](../../bench/akita-opening-chain/results/increment-test/axioms.log). This assumes fixed keys, functions, masks and claimed projection, one fixed histogram after z, valid degree checks, rejection of zero denominators and true terminal evaluations. Other sumchecks, PCS, integer lifting and noninteractive security are separate.
+
+[Two independent variables](I0539-two-faces.md) allow different matrix refinements at a cost of five or six free field elements. The exact carry perturbation depends on the same table increments.

@@ -431,3 +431,4 @@ import Akita.LevelModel
 import Akita.IncrementTest
 import Akita.FeedbackCover
 import Akita.FiveStrips
+import Akita.TwoFaces

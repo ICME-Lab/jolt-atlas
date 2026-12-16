@@ -46,3 +46,5 @@ One original key per site and one late vector still require the author to comput
 The two model families with recurrent state also use the gated FFN. The same algebra could apply to a projected recurrent read with a scalar weight key. It gives no automatic truncation of a state feedback path or of the required response. Test the full fixed workload before attributing time savings.
 
 The [FFN](../observations/O0242-level-ffn.md) and [attention](../observations/O0244-level-value.md) screens both improve local precision at a fixed prefix exponent. For attention the choice of mass bits matters even at the same number of levels. The fine threshold alone permits a negative diagonal in lower coefficients with a [checked integer bound](I0534-level-value.md). Assess the actual model and lookup work before choosing levels.
+
+For two nonuniform digit steps, the [two-face version](I0539-two-faces.md) keeps the fine–fine product as well. A second lookup challenge allows four independent labels, without changing the requirement of one final histogram. Compare its error and attainable digit ranges with another dense refinement.

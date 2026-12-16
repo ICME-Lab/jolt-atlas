@@ -48,3 +48,5 @@ The two model families with recurrent state also use the gated FFN. The same alg
 The [FFN](../observations/O0242-level-ffn.md) and [attention](../observations/O0244-level-value.md) screens both improve local precision at a fixed prefix exponent. For attention the choice of mass bits matters even at the same number of levels. The fine threshold alone permits a negative diagonal in lower coefficients with a [checked integer bound](I0534-level-value.md). Assess the actual model and lookup work before choosing levels.
 
 For two nonuniform digit steps, the [two-face version](I0539-two-faces.md) keeps the fine–fine product as well. A second lookup challenge allows four independent labels, without changing the requirement of one final histogram. Compare its error and attainable digit ranges with another dense refinement.
+
+In [the propagated test](../observations/O0248-level-history.md) the equal-scale allocations differ considerably. Check the registered digit cost of the smallest competitive operator per role. The unrolled product count for forward inference and the terminal of a projected proof are different costs.

@@ -1,0 +1,8 @@
+'Akita.RadiusLadder.start' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusLadder.snap' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusLadder.gap' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusLadder.digits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusLadder.spread' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusLadder.choose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusLadder.radial' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusLadder.direction' depends on axioms: [propext, Classical.choice, Quot.sound]

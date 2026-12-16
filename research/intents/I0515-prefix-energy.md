@@ -27,3 +27,5 @@ See [axiom output](../../bench/akita-opening-chain/results/prefix-energy/axioms.
 The [ten original traces](../observations/O0226-prefix-energy.md) localize every observed exception of both slope tests and the energy guard to 11 initial positions. The high channel support remains substantial. Reconsider its bounds independently of the integer quotient.
 
 In the [propagated switch check](../observations/O0229-prefix-switch.md) the same initial position accounts for all 3200 or 3264 corrected rows in each affected family. The [centered response](I0516-centered-lanes.md) compares the contribution of these initial rows to honest filter failures.
+
+The [propagated denominator comparison](../observations/O0231-scale-history.md) extends the attribution to four rules that operate directly on recomposed X. The simple rank-one rules retain many wide or short rows beyond the isolated orbit. A prefix optimization and the choice of arithmetic interact.

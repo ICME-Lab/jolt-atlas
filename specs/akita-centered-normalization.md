@@ -36,7 +36,7 @@ No claim about adjacent updates, generation, privacy of the disclosed side data,
 ### Acceptance criteria
 
 - [x] Check complete time geometries including the first position, support sizes and honest failure estimates. Prove the algebra used to transport time weights and authenticate the high scatter. State the probabilistic and integer assumptions.
-- [ ] Compute conditional quality at all fixed targets and report the cost of variable divisors, with matched controls, uncertainty and coverage.
+- [x] Compute conditional quality at all fixed targets and report the cost of variable divisors, with matched controls, uncertainty and coverage.
 - [ ] Prove and independently read all three arms, including a non-dyadic case with all 57 stages and a full 1024-position case. Check original and adaptive values against an independent integer calculation. Match the original commitment between direct and projected proofs.
 - [ ] Test off-grid contraction, signed boundary cases, all padding, malformed transcripts, altered statement, side data, commitment, reductions and opening, and fresh inconsistent arithmetic. Check a forced fallback. Preserve commands and compact results.
 - [ ] Rotate matched runs on the same machine. Include warm setup policy, author and reader times, phase costs, peak memory, source counts, proof and side bytes. Count failed attempts. Report losses too.

@@ -32,3 +32,5 @@ Here 2y−w+1 = 2(aXg−qY)+2floor(q/2)−2h−w+1. The identity applies at Bool
 [F3454–F3458](../Akita/BoundedScale.lean) cover the lower choice, budget, label equivalence and product identity. See the [axiom check](../../bench/akita-opening-chain/results/bounded-scale/axioms.log).
 
 The [same-input comparison](../observations/O0223-bounded-scale.md) includes a second compromise. Use nonadjacent coefficients whenever their certified denominator fits B and the ceiling rank-one rule otherwise. This avoids both a dense correction and a second factor at the expense of more public row projections. Test these choices with downstream propagation, and ultimately compare verified Akita work at equal coverage.
+
+[Full r20 trajectories](../observations/O0231-scale-history.md) favor testing the rank switch as a one-label path. Every adaptive wide row can be attributed to the isolated first input in this panel. Lower leaves many short intervals to check. Mixed spends fewer index bits at the cost of nonseparable exceptional slopes. Keep all quality comparisons conditional on the supplied histories.

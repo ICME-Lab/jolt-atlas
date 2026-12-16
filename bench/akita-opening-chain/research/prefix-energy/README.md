@@ -21,3 +21,11 @@ python3 -Bu prefix.py "$QWEN" "$TEST" "$WORK/norm-history" ../../results/prefix-
 ```
 
 [The replay](prefix.py) saves one-token additive counts and the sum of per-request differences against that one-token run. First_step equal to 57 means all tested stages matched. The digest includes both X and Y in stage order for the single-token run. Repeat_vs_first and full_vs_first count mismatches of the first position. Unequal counts mismatches within a repeated initial run. Other refers to 284,284,76325. Full replays the shortest complete item, comparing its output digest and all instrumented integer fields to the earlier full panel.
+
+For the [seven r20 denominator rules](../bounded-scale/README.md) run the same replay after their complete trajectories.
+
+```sh
+python3 -Bu prefix.py "$QWEN" "$TEST" "$WORK/bounded-scale" ../../results/prefix-energy
+```
+
+The [output](../../results/prefix-energy/bounded-scale.csv) splits wide and short rows, numerator rules, packed bits and forced shifts. The same initial-vector, repeat and counter checks apply.

@@ -1,0 +1,5 @@
+'Akita.DeltaEnergy.balance' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaEnergy.budget' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaEnergy.horizon' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaEnergy.track' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaEnergy.precision' depends on axioms: [propext, Classical.choice, Quot.sound]

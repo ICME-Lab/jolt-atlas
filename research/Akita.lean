@@ -296,3 +296,4 @@ import Akita.DeltaAdjoint
 import Akita.DeltaProjection
 import Akita.DeltaScan
 import Akita.DeltaRounding
+import Akita.DeltaEnergy

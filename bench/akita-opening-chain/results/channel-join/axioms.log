@@ -1,0 +1,5 @@
+'Akita.ChannelJoin.channel' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelJoin.high' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelJoin.collision' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelJoin.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ChannelJoin.same' depends on axioms: [propext, Classical.choice, Quot.sound]

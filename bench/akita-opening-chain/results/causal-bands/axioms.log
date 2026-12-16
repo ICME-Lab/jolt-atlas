@@ -1,0 +1,5 @@
+'Akita.CausalBands.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CausalBands.cap' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CausalBands.previous' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CausalBands.continuation' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CausalBands.bad' depends on axioms: [propext, Classical.choice, Quot.sound]

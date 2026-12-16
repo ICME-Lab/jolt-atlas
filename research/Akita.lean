@@ -265,3 +265,4 @@ import Akita.SignProducts
 import Akita.CommonSquares
 import Akita.QuadraticForks
 import Akita.QuadraticState
+import Akita.CausalBands

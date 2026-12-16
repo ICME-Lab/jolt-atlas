@@ -1,0 +1,7 @@
+'Akita.LowEnergy.filtered' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LowEnergy.pull' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LowEnergy.state' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LowEnergy.delta' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LowEnergy.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LowEnergy.scale' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LowEnergy.normalized' depends on axioms: [propext, Classical.choice, Quot.sound]

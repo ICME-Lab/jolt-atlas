@@ -1,0 +1,8 @@
+'Akita.FrequencyClasses.honest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FrequencyClasses.sizes' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FrequencyClasses.covered' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FrequencyClasses.exactCount' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FrequencyClasses.reuse' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FrequencyClasses.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FrequencyClasses.triangle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FrequencyClasses.price' depends on axioms: [propext, Classical.choice, Quot.sound]

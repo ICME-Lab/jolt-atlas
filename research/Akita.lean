@@ -269,3 +269,4 @@ import Akita.CausalBands
 import Akita.BandRank
 import Akita.CommonTriangle
 import Akita.BlockAsymmetry
+import Akita.FrequencyClasses

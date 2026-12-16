@@ -362,3 +362,4 @@ import Akita.FilterEval
 import Akita.CurvedCell
 import Akita.PoleTransfer
 import Akita.BandEnergy
+import Akita.WeakDivision

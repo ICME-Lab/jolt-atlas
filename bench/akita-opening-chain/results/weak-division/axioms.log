@@ -1,0 +1,8 @@
+'Akita.WeakDivision.mass' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakDivision.integer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakDivision.invert' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakDivision.decode' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakDivision.clear' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakDivision.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakDivision.stridePrime' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakDivision.price' depends on axioms: [propext, Classical.choice, Quot.sound]

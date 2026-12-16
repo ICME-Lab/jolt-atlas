@@ -1,0 +1,3 @@
+carrier,ones,twos,divisor,numerator,field_value,max_abs_product
+64,31,10,1024,512,9223372036854775779,2
+128,31,0,1024,512,9223372036854775779,1

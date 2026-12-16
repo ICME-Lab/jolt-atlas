@@ -1,0 +1,5 @@
+'Akita.ProductGrid.expand' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductGrid.normal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductGrid.move' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductGrid.search' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductGrid.switch' depends on axioms: [propext, Classical.choice, Quot.sound]

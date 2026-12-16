@@ -1,0 +1,5 @@
+'Akita.HalfKeys.projection' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HalfKeys.transfer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HalfKeys.clear' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HalfKeys.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HalfKeys.prices' depends on axioms: [propext, Classical.choice, Quot.sound]

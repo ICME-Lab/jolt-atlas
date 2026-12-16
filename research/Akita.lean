@@ -386,3 +386,4 @@ import Akita.CubicRead
 import Akita.ModularRound
 import Akita.ShortRectangle
 import Akita.LowEnergy
+import Akita.RotaryRectangle

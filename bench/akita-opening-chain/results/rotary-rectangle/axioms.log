@@ -1,0 +1,7 @@
+'Akita.RotaryRectangle.rough' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RotaryRectangle.head' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RotaryRectangle.digits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RotaryRectangle.tighten' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RotaryRectangle.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RotaryRectangle.inverse' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RotaryRectangle.value' depends on axioms: [propext, Classical.choice, Quot.sound]

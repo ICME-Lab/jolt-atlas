@@ -21,3 +21,7 @@ At one fixed real occurrence with an incorrect pair, each supported table entry 
 A−1 fits the signed source through +32768. At the Boolean grid subtract Σw from the Down projection and θΣp from the activation part of each key terminal, with p including the active mask. F3030 permits their random linear combination as a single opening functional. This is one witness per active hidden cell in the control. At aligned dimensions the virtual arm removes N activation scalars and replaces 2M count limbs by 8M extension limbs. The difference N−6M excludes layout, padding, auxiliary reductions, opening costs and the two sides' common work. Check the actual planner and native timings.
 
 [Lean checks](../../bench/akita-opening-chain/results/activation-control/axioms.log) cover these identities under the indicated assumptions. The executable, full interactive soundness and linkage to the rest of inference remain independent obligations.
+
+## Current assessment
+
+The [matched native comparison](../observations/O0173-swiglu-proof.md) leaves the activation-only mode the cheaper reader in both dictionaries, with little difference in packet size at a fixed geometry. Its linear reduction work and higher memory account for much of its cost at the author. Retain it as the control for changes to the terminal projections. Further improvements should price every producer and consumer of the claims.

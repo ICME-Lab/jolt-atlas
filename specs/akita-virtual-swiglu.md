@@ -35,10 +35,10 @@ No claim of model-linked end-to-end inference, generative acceptance, privacy of
 
 ### Acceptance criteria
 
-- [ ] Check delayed projection, the contraction of Boolean-grid products, support and cancellation, and integer energy bounds in Lean. Verify the registered and rescaled weights in the original model.
-- [ ] Compare alternative FFNs against BF16 and g26 on every fixed target, plus a task-quality pilot with paired uncertainty. Report actual gate support, the side bytes needed and peak values for eligibility.
-- [ ] Complete native signed Akita proofs for all 28 MLPs at matched complete requests, with ordinary output rescaling and both hidden proof treatments. Independent readers must agree. Include non-dyadic lengths. Report timed matched effects with enough data to distinguish witness generation and proof savings.
-- [ ] Validate terminal projections, off-support behavior, signs, padding and integer arithmetic by direct checks and malicious changes to public data, commitments, reductions, counts, exceptional support or openings. Retain commands and compact results for replay.
+- [x] Check delayed projection, the contraction of Boolean-grid products, support and cancellation, and integer energy bounds in Lean. Verify the registered and rescaled weights in the original model.
+- [x] Compare alternative FFNs against BF16 and g26 on every fixed target, plus a task-quality pilot with paired uncertainty. Report actual gate support, the side bytes needed and peak values for eligibility.
+- [x] Complete native signed Akita proofs for all 28 MLPs at matched complete requests, with ordinary output rescaling and both hidden proof treatments. Independent readers must agree. Include non-dyadic lengths. Report timed matched effects with enough data to distinguish witness generation and proof savings.
+- [x] Validate terminal projections, off-support behavior, signs, padding and integer arithmetic by direct checks and malicious changes to public data, commitments, reductions, counts, exceptional support or openings. Retain commands and compact results for replay.
 
 ### Testing strategy
 

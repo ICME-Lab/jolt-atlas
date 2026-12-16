@@ -37,3 +37,5 @@ F2859 excludes two isolated 16-bit reads for D>2³² if a deterministic decoder 
 At 65536<D≤2³¹ divisible by 32768 take q=32768 and C=D/32768−2. F2858 gives one source h in [0,32768] and a virtual remainder in [0,65536). This needs different inference precision, for example W=5,H=8 with the same L,J. It trades a larger static dictionary against fewer tests on every channel. Count both costs. The change in model quality requires its own decision.
 
 See [Lean statements](../Akita/WindowRadix.lean) and [axioms](../../bench/akita-opening-chain/results/window-radix/axioms.log).
+
+The [finite-window contraction](I0467-band-energy.md) makes the mantissa endpoints matter even when the projected divisor and the number of digits are unchanged. At W=9,H=256 use [256,510] or [257,512] for that guarantee. The [59-step example](../observations/O0185-band-energy.md) excludes universal nonnegative energy for the canonical [256,511]. Both the original and canonical tables remain options when using only the causal lifting bound.

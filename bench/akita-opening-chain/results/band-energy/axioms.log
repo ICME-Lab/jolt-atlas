@@ -1,0 +1,8 @@
+'Akita.BandEnergy.advance' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandEnergy.shift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandEnergy.convex' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandEnergy.dissipate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandEnergy.history' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandEnergy.bands' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandEnergy.innovation' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BandEnergy.cut' depends on axioms: [propext, Classical.choice, Quot.sound]

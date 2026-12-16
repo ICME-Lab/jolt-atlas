@@ -40,3 +40,5 @@ For rows with mass bound Aᵢ, a sufficient honest K is b Σᵢ floor(Aᵢ/tᵢ)
 ## Current assessment
 
 The projection can remove an early quotient when another representation of its numerator is available. [The previous Q10 state layout](I0147-residual-product.md) already carries signed low words with [sparse corrections](../observations/O0005-high.md). At a 16-bit normalization shift, replacing the low state by δ can leave exactly the same dense word count. Count corrections, extra projections and the effect on the actual opening. A changed integer function that shares a single normalized and skip row is also worth testing against this exact alternative.
+
+[Tiny controls and archived row energies](../observations/O0182-filter-eval.md) make the dense cost visible. At the estimated state sizes direct evaluation costs billions of additions. Retain the [adaptive bound](I0461-filter-count.md) and the [fresh-point projection](I0462-filter-eval.md) as a general option. Defer the residual version while the old sparse representation needs the same number of dense low words.

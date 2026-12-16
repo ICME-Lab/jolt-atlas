@@ -23,3 +23,5 @@ Fix any strategy returning one short polynomial of degree at most 256 per pair o
 The resulting ideal error is at most 2⁻¹²⁸ + 256/|E| for a single bad band under the [integer hypotheses](I0460-row-divisibility.md). This is about 2⁻¹²⁰ for a quadratic extension of the prime field at 2⁶⁴−59. Selecting two independent points after committing a common answer can shrink the evaluation term. The filter term and all outer protocol errors remain. See the [axiom check](../../bench/akita-opening-chain/results/filter-eval/axioms.log).
 
 The input matrix must already be fixed by the protocol. A production check needs binding, sampling, safe integer encodings, an actual reduction to Akita evaluations, and an error budget for each stage. The row and column vectors depend on z and are generally not multilinear equality weights. Reusing an early direction in a later reduction without independence would change the experiment.
+
+[O0182](../observations/O0182-filter-eval.md) illustrates why the order and lift matter. Replacing an ordered equality by a check whose point comes before the answer increases the passing count from 725 to 1304 in the tiny example.

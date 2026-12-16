@@ -1,0 +1,5 @@
+'Akita.BlockAsymmetry.mirror' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockAsymmetry.lower' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockAsymmetry.balance' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockAsymmetry.shared' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.BlockAsymmetry.linear' depends on axioms: [propext, Classical.choice, Quot.sound]

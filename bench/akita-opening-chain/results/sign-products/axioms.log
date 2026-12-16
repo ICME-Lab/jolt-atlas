@@ -1,0 +1,8 @@
+'Akita.SignProducts.uniform' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SignProducts.evaluate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SignProducts.nonzero' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SignProducts.degree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SignProducts.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SignProducts.opposite' depends on axioms: [propext, Quot.sound]
+'Akita.SignProducts.residual' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SignProducts.boolean' depends on axioms: [propext, Classical.choice, Quot.sound]

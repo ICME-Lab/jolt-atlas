@@ -1,0 +1,6 @@
+'Akita.SpectrumSize.quotients' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SpectrumSize.lengths' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SpectrumSize.gaps' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SpectrumSize.series' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SpectrumSize.bits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SpectrumSize.metadata' depends on axioms: [propext, Classical.choice, Quot.sound]

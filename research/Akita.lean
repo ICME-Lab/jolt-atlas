@@ -271,3 +271,4 @@ import Akita.CommonTriangle
 import Akita.BlockAsymmetry
 import Akita.FrequencyClasses
 import Akita.TupleClasses
+import Akita.SpectrumSize

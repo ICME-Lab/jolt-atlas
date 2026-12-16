@@ -1,0 +1,8 @@
+'Akita.CommonSquares.gates' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonSquares.late' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonSquares.point' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonSquares.packed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonSquares.quadratic' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonSquares.localRisk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonSquares.rows' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CommonSquares.endRisk' depends on axioms: [propext, Classical.choice, Quot.sound]

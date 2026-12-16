@@ -262,3 +262,4 @@ import Akita.AnchorProduct
 import Akita.ParityPair
 import Akita.AffineCopies
 import Akita.SignProducts
+import Akita.CommonSquares

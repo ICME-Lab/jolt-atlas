@@ -393,3 +393,4 @@ import Akita.ShortPair
 import Akita.PairTypes
 import Akita.PlateauRepair
 import Akita.GroupEnergy
+import Akita.NormHistory

@@ -1,0 +1,5 @@
+'Akita.NormHistory.thresholds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NormHistory.plain' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NormHistory.corrected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NormHistory.causal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.NormHistory.downstream' depends on axioms: [propext, Classical.choice, Quot.sound]

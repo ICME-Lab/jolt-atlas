@@ -1,0 +1,7 @@
+'Akita.ObliquePair.make' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ObliquePair.unique' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ObliquePair.invert' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ObliquePair.error' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ObliquePair.before' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ObliquePair.square' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ObliquePair.terminal' depends on axioms: [propext, Quot.sound]

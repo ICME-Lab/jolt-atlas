@@ -27,3 +27,5 @@ Account for the changed scans, the signed 64- and 128-bit products, the size of 
 ## Result
 
 [EnergyWindow](../Akita/EnergyWindow.lean) proves the contraction, trace, linear term, restoration, signed bounds and logical sizes. [The implementation](../../bench/akita-opening-chain/research/qwen-fold/energy.inc) takes the same three random challenges as before. It uses the upper triangle for squares and the whole matrix for linear terms. [O0026](../observations/O0026-energy-window.md) compares the two inclusive phases, the entire request and materialized tables. The [controls](../../bench/akita-opening-chain/results/energy-window/tests.log) exercise the largest signed inputs and the older dense equations as well as random points. These checks address the finite-width method and cost. The original proof assumptions are unchanged.
+
+[A later use across time](../observations/O0233-lane-gram.md) resolves a small physical Gram before restoring extension elements. It preserves all five wire frames even when the energy rows are mixed with a signed projection.

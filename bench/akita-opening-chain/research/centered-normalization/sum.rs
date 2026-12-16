@@ -73,6 +73,7 @@ struct Terminal {
     answers: Vec<E>,
 }
 struct Mask<'a> {
+    fast: bool,
     bits: &'a [u8],
     z: &'a [i64],
 }
@@ -93,22 +94,49 @@ fn joint(
     } else {
         Vec::new()
     };
-    let mut table = if let Some(source) = w {
-        (0..S * K * c.t)
-            .into_par_iter()
-            .with_min_len(1024)
-            .map(|i| d.cell(p, a, source, i / c.t, i % c.t))
-            .collect::<Vec<_>>()
-    } else {
-        vec![]
-    };
     let mut time = Vec::new();
     let mut mask = vec![];
     let mut clock = 0.;
-    for b in 0..c.bits() {
+    let mut stride = c.t;
+    let mut table = if let Some(source) = w {
+        if response.fast {
+            stride = c.blocks();
+            early(
+                ch, p, a, source, d, &mut eta, &mut extra, &mut goal, &mut time,
+            )?
+        } else {
+            (0..S * K * c.t)
+                .into_par_iter()
+                .with_min_len(1024)
+                .map(|i| d.cell(p, a, source, i / c.t, i % c.t))
+                .collect::<Vec<_>>()
+        }
+    } else {
+        vec![]
+    };
+    for b in time.len()..=c.bits() {
+        if !c.direct && (1 << (b)) == c.lanes() {
+            let t = Instant::now();
+            mask = join(ch, &mut goal, response.bits, response.z, a.parity, &time)?;
+            table
+                .par_chunks_exact_mut(stride)
+                .with_min_len(64)
+                .enumerate()
+                .for_each(|(i, line)| {
+                    for z in 0..c.blocks() {
+                        for k in 0..2 {
+                            line[z].f[k] += mask[i * c.blocks() + z][k]
+                        }
+                    }
+                });
+            clock = elapsed(t);
+        }
+        if b == c.bits() {
+            break;
+        }
         let n = c.t >> b;
         let mut m = table
-            .par_chunks_exact(c.t)
+            .par_chunks_exact(stride)
             .with_min_len(32)
             .enumerate()
             .map(|(i, line)| {
@@ -129,31 +157,15 @@ fn joint(
         time.push(r);
         fold(&mut eta, r);
         table
-            .par_chunks_exact_mut(c.t)
+            .par_chunks_exact_mut(stride)
             .with_min_len(64)
             .for_each(|line| fold_cells(line, n, r));
         if prove && c.direct {
             fold_cells(&mut extra, n, r)
         }
-        if !c.direct && (1 << (b + 1)) == c.lanes() {
-            let t = Instant::now();
-            mask = join(ch, &mut goal, response.bits, response.z, a.parity, &time)?;
-            table
-                .par_chunks_exact_mut(c.t)
-                .with_min_len(64)
-                .enumerate()
-                .for_each(|(i, line)| {
-                    for z in 0..c.blocks() {
-                        for k in 0..2 {
-                            line[z].f[k] += mask[i * c.blocks() + z][k]
-                        }
-                    }
-                });
-            clock = elapsed(t);
-        }
     }
     let mut cells = table
-        .chunks_exact(c.t)
+        .chunks_exact(stride)
         .map(|line| line[0])
         .collect::<Vec<_>>();
     drop(table);

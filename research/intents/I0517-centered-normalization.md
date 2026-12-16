@@ -43,3 +43,5 @@ Every fallback and preliminary interval check must refer to the same committed r
 The [replay](../observations/O0230-lane-permutation.md) supports the 256 cap on these complete histories. The first positions can remain in the same projected check as the suffix. A public template chosen independently of the realized support matrix also eliminates any need to try multiple layouts after seeing challenges.
 
 The [native rotation](../observations/O0232-centered-normalization.md) favors the centered branch for author time at identical outputs and favors the direct branch for reader time and bytes. The single-label arm decreases author time further at fixed old inputs. Its new arithmetic still needs independent task evidence. Reuse the exact reader when testing the first time folds.
+
+[Contracting the first time rounds](../observations/O0233-lane-gram.md) speeds up all three writers while keeping the reader fixed. On p1001 their respective times fall to 6.589, 4.772 and 3.430 seconds. The single arm changes the numerical procedure.

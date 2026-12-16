@@ -1,0 +1,5 @@
+'Akita.SharedSlopes.drop' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SharedSlopes.slopes' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SharedSlopes.bracket' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SharedSlopes.compareParts' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SharedSlopes.bounded' depends on axioms: [propext, Classical.choice, Quot.sound]

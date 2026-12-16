@@ -23,3 +23,5 @@ After two time rounds, restore only X using the first four equality weights. Car
 Keep the original reader, statement, commitment and all round messages, including the opening claims. A change in a single reduction byte at fixed inputs or moving an expensive operation to a new public proof would defeat this specific question. Include extra passes for the channel projections, raw Gram entries, restoring source values, high columns and writer. Compare peak residency and end-to-end warm proof times for all three arms, since the same improvement may also help the direct control.
 
 The [partial-time identities](../Akita/LaneGram.lean) F3481–F3484 retain the independent time weight, the signed accumulator and the late projection. See the [axiom check](../../bench/akita-opening-chain/results/lane-gram/axioms.log).
+
+All [48 paired packets](../observations/O0233-lane-gram.md) match under the original reader. The reduction of the time and channel portion also improves every measured median for the whole author. The next bottlenecks are witness preparation, the product and the opening.

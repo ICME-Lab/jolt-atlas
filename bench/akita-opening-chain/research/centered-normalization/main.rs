@@ -4,6 +4,7 @@ include!("data.rs");
 include!("sign.rs");
 include!("coeff.rs");
 include!("sum.rs");
+include!("gram.rs");
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +29,7 @@ fn reduce(
     a: &Side,
     bits: &[u8],
     reply: &[u8],
+    fast: bool,
     mut w: Option<&mut Witness>,
 ) -> Result<(Opening, [f64; 4])> {
     let c = p.c;
@@ -61,7 +63,16 @@ fn reduce(
     let mu = ext_challenge::<E, _>(ch, site(110, 0))?;
     let eta = ext_challenges::<E, _>(ch, site(111, 0), c.t * S)?;
     let (d, goal) = Direction::separate(p, a, main, high, mu, &eta)?;
-    let (out, join) = joint(ch, p, a, w.as_deref(), &d, goal, eta, Mask { bits, z: &z })?;
+    let (out, join) = joint(
+        ch,
+        p,
+        a,
+        w.as_deref(),
+        &d,
+        goal,
+        eta,
+        Mask { fast, bits, z: &z },
+    )?;
     let time = elapsed(start) - join;
     let start = Instant::now();
     let open = rebase(ch, p, w.as_deref(), &d, out)?;
@@ -118,7 +129,7 @@ fn main() -> Result<()> {
         let t = Instant::now();
         let bits = prelude(&mut ch, &p, &side, &commit)?;
         let support = elapsed(t);
-        let (out, [tree, eval, join, scatter]) = reduce(&mut ch, &p, &a, &bits, &z, None)?;
+        let (out, [tree, eval, join, scatter]) = reduce(&mut ch, &p, &a, &bits, &z, false, None)?;
         ch.check_eof()?;
         let t = Instant::now();
         let claim = PolynomialGroupClaims::new(out.point, out.values, &parsed)?;
@@ -170,7 +181,13 @@ fn main() -> Result<()> {
     }
     if !matches!(
         action,
-        "prove" | "overflow" | "false_energy" | "false_reply" | "false_gain" | "false_high"
+        "prove"
+            | "gram"
+            | "overflow"
+            | "false_energy"
+            | "false_reply"
+            | "false_gain"
+            | "false_high"
     ) {
         return Err("action".into());
     }
@@ -237,8 +254,15 @@ fn main() -> Result<()> {
         z[0] ^= 1
     }
     let support = elapsed(t);
-    let (out, [tree, eval, join, scatter]) =
-        reduce(&mut ch, &p, &a, &bits, &z, Some(&mut witness))?;
+    let (out, [tree, eval, join, scatter]) = reduce(
+        &mut ch,
+        &p,
+        &a,
+        &bits,
+        &z,
+        action == "gram",
+        Some(&mut witness),
+    )?;
     let t = Instant::now();
     let red = ch.narg_string().to_vec();
     let claim = PolynomialGroupClaims::new(out.point, out.values, group.committed_group)?;

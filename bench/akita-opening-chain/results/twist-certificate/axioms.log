@@ -1,0 +1,5 @@
+'Akita.TwistCertificate.rows' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistCertificate.pairRead' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistCertificate.pair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistCertificate.total' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistCertificate.crossover' depends on axioms: [propext, Classical.choice, Quot.sound]

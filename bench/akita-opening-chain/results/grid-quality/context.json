@@ -1,0 +1,91 @@
+{
+  "checkpoint": "c1899de289a04d12100db370d81485cdf75e47ca",
+  "device": "Apple M3 Pro",
+  "versions": {
+    "mlx": "0.32.5",
+    "mlx-lm": "0.32.2",
+    "numpy": "2.5.5",
+    "pyarrow": "26.0.1",
+    "transformers": "5.27.0"
+  },
+  "prompt_digest": "9cdf9dad04f3fc343ea846a8d1e557fed71cc3b8d9230a8ce35002ab3aceb053",
+  "modes": {
+    "base": [
+      "bf",
+      0,
+      0,
+      0,
+      0
+    ],
+    "q10": [
+      "compact",
+      10,
+      10,
+      0,
+      0
+    ],
+    "mixed": [
+      "compact",
+      12,
+      10,
+      0,
+      0
+    ],
+    "q12": [
+      "compact",
+      12,
+      12,
+      0,
+      0
+    ],
+    "bf_q10": [
+      "bf",
+      10,
+      10,
+      0,
+      0
+    ],
+    "bf_mixed": [
+      "bf",
+      12,
+      10,
+      0,
+      0
+    ],
+    "cap24": [
+      "compact",
+      12,
+      12,
+      24,
+      256
+    ],
+    "cap20": [
+      "compact",
+      10,
+      10,
+      20,
+      512
+    ],
+    "q8": [
+      "compact",
+      8,
+      8,
+      0,
+      0
+    ],
+    "fine_q10": [
+      "fine",
+      10,
+      10,
+      0,
+      0
+    ],
+    "fine_mixed": [
+      "fine",
+      12,
+      10,
+      0,
+      0
+    ]
+  }
+}

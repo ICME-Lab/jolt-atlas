@@ -1,0 +1,6 @@
+'Akita.SparseMean.choose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseMean.cover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseMean.complete' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseMean.sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseMean.checked' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SparseMean.projection' depends on axioms: [propext, Quot.sound]

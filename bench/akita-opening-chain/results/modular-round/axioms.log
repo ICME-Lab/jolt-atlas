@@ -1,0 +1,6 @@
+'Akita.ModularRound.window' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModularRound.decode' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModularRound.usual' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModularRound.signed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModularRound.planAt' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModularRound.covered' depends on axioms: [propext, Classical.choice, Quot.sound]

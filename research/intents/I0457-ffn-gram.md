@@ -41,3 +41,7 @@ If nonnegative integer route weights sum to M, F3127 bounds the mixture by M tim
 A uniform 2⁶² numerator bound at divisor 2³² suffices for both completeness and exact lifting with |y|≤2³⁰. If an upper bound B is larger, B+2⁶²+2³¹ < 2⁶⁴−59 still rules out a nonzero multiple of the prime for an admitted y and a 32-bit remainder. A restricted output check may then reject valid rows. Accumulation precision is a separate question. Removing the cap changes inference and requires its own quality comparison.
 
 [Lean](../Akita/FFNGram.lean) and [axiom report](../../bench/akita-opening-chain/results/ffn-gram/axioms.log) cover the finite algebra and inequalities. The model computation and the registration process are separate obligations.
+
+## Assessment
+
+[All v16 channels](../observations/O0177-ffn-gram.md) support a higher common cap. Removing the cap entirely leaves only the last layer’s output 35 above the sufficient threshold. Try a signed bound, an explicit input witness and a local alternative for this row. Recompute the same inequalities on each new matrix family. The worst-case slack is not a property of the architecture alone.

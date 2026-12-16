@@ -1,0 +1,7 @@
+'Akita.PrefixTerminal.reflect' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrefixTerminal.moments' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrefixTerminal.bound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrefixTerminal.tail' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrefixTerminal.project' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrefixTerminal.transpose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrefixTerminal.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]

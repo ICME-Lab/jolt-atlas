@@ -51,3 +51,5 @@ Represent both ranges by a virtual low word and [early digits](I0524-weak-tags.m
 [F3530–F3537](../Akita/ScoreWindow.lean) and the [axiom audit](../../bench/akita-opening-chain/results/score-window/axioms.log) establish the deductions given the stated checks. Always account for a fallback, boundary divisors without a predecessor, the logical ranges, proof of the selector, sparse corrections, filters, counts, row coefficients, sumcheck and openings. Compare with transmitting moment words in a common authenticated packet.
 
 On [the ten frozen histories](../observations/O0236-score-window.md) there are only 13 forced middle choices in 1929336 rows despite a nominal three-way test on almost all of them. Retain a binary vector and encode the exceptions sparsely. Test that conclusion when every subsequent projection consumes the changed direction.
+
+[Reflect the right ticket](I0529-prefix-terminal.md) beforehand to use a single mixed coefficient for all three choices. The smaller score range and the energy range then use the same two Gram contractions as direct moment checks.

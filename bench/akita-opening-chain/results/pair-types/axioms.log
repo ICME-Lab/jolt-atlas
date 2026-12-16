@@ -1,0 +1,6 @@
+'Akita.PairTypes.distances' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairTypes.mirrors' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairTypes.sorted' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairTypes.image' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairTypes.checked' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairTypes.projection' depends on axioms: [propext, Quot.sound]

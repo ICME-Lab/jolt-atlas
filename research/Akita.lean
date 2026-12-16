@@ -357,3 +357,4 @@ import Akita.FFNGram
 import Akita.SignedGate
 import Akita.ChannelGram
 import Akita.RowDivisibility
+import Akita.FilterCount

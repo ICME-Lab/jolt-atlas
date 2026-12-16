@@ -1,0 +1,5 @@
+'Akita.FilterCount.difference' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FilterCount.erase' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FilterCount.reduced' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FilterCount.count' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FilterCount.binary' depends on axioms: [propext, Classical.choice, Quot.sound]

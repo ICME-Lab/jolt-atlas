@@ -34,3 +34,5 @@ Adapt the [recurrent crossing](I0446-radius-crossing.md) to 1024 channels and a 
 In the [frozen comparison](../observations/O0183-curved-cell.md), the ordinary linear crossing is more accurate. Keep this quadratic option on hold. Reconsider it where a material saving from eliminating a code range remains, a low-error predictor is already present and full-model quality can be tested.
 
 [Exact wide moments](I0520-wide-gram.md) now give an alternative to sweeping the pivot. A cheap signed cap on H changes the case for the quadratic cell. The open question is whether the wide proof can be compressed enough to justify the altered normalization and residual state.
+
+[A discrete quadratic envelope](I0521-discrete-radius.md) preserves the linear cell and fixes the common divisor. The [first carry comparison](../observations/O0234-discrete-radius.md) favors using every bit of the raw prefix over storing the rounded direction at each stage.

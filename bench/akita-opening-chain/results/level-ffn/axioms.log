@@ -1,0 +1,5 @@
+'Akita.LevelFFN.transpose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelFFN.before' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelFFN.beforeDegree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelFFN.envelope' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelFFN.deviation' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -16,6 +16,8 @@ When progress stalls, looking across the whole research graph can bring other po
 
 As a research question takes shape, an Intent can bring together the question, why it matters, what related Facts and Observations establish and what remains open.
 
+When new evidence emerges, it helps to know whether a direction still looks promising or why it was put on hold or abandoned. Events can trace how the evidence shaped each decision, while the Intent can summarize the current assessment and the reasons behind it.
+
 ## Language and metadata
 
 - Write titles, descriptions and other research prose in English. Preserve technical identifiers, equations, source links and literal data.

@@ -1,0 +1,17 @@
+# Integer certificates from frozen gain tables
+
+Use [the gate slice cache](../qwen-gates/README.md), the common WORK parent containing [grid-phase](../grid-phase/README.md) and [phase-gram](../phase-gram/README.md), and MODEL as in [grid-quality](../grid-quality/README.md). Reproduce [the balanced gain hashes](../grid-balance/README.md). Run from here with Python 3.12 and NumPy 2.5.5.
+
+```sh
+set -eu
+mkdir -p "$WORK/budget-results"
+python3 -B caps.py "$MODEL" "$GATE_CACHE" "$WORK" "$WORK/budget-results"
+```
+
+[caps.py](caps.py) verifies the relevant hash receipts. The script loads only the two sets of Q/K gain slices for the hybrid targets. Use the model subdirectories under GATE_CACHE created by inspect_gates.py. The gain extraction uses one plus the raw tensor for both hybrid models. It uses the stored Qwen3 value directly. All final certificates operate on integers. Real trig functions and norm ratios in the Qwen3 reconstruction are numerical and the balanced and fitted gain bytes are checked against the actual inference inputs when available.
+
+- [Hybrid heads](../../results/head-budget/hybrid.csv) use 256 channels, m=16, shifts 8/8, 32 rotary pairs (j,j+32) and 192 ordinary channels. The original route uses λ=1. Minimax uses λ²=B/A from [I0425](../../../../research/intents/I0425-head-budget.md), where A,B are maxima in the pair or absolute gain on a single channel. Both multiply continuous gains by n/256 before rounding to Q8. Nearest with ties upward is evaluated using integer square roots and a perfect-half test. Unit uses n=256. Common and layer use the largest accepted n on that grid shared over a model or within one layer. Absolute rounded components are monotone in n. The search checks the next n for failure and uses the uniform 257 phase bound. split_gap refines the phase cap to 256 on untouched components. The digest covers Q then K as signed little-endian 16-bit codes.
+- [Direct Qwen3](../../results/head-budget/direct.csv) uses m=32 and the b or s grids of [the gain experiment](../../results/grid-balance/gains.csv). Radius columns here and in the hybrid file are upper bounds in units 2⁻¹⁶. Each integer ceiling is verified by squaring. Code and gap bounds round outward using integrality. A failed sufficient test gives no lower bound.
+- [Reciprocal Qwen3](../../results/head-budget/reciprocal.csv) uses the measured phase norm squared maxima over 4096 positions for each frequency and signed Q/K gain tables. Apply F2887 independently to each pair.
+- [Direct examples](../../results/head-budget/gap-witness.csv) use positions 0,1 and the last query. Reverse the key sign on the second position. Every unmentioned component is zero. [Failing blocks](../../results/head-budget/fallback.csv) are those where joint10fit exceeds the signed 22-bit certificate. An actual out-of-range code is checked for the identified block.
+- [Repair](../../results/head-budget/repair.csv) keeps the phase and the first zero query gain fixed, then enumerates the nonnegative second query gain up to the certified common cap. For each nonzero value the two independent key gains minimize the quadratic score objective by nearest within the same box. Negating both roles leaves products unchanged. A zero second gain gives the zero operator and its loss is the full target energy. Compare the local relative operator norm with the original and the unit-change solution. No global optimum over the first query gain or activation-dependent error is claimed.

@@ -1,0 +1,5 @@
+'Akita.PrefixEnergy.common' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrefixEnergy.stacked' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrefixEnergy.grouped' depends on axioms: [propext, Quot.sound]
+'Akita.PrefixEnergy.small' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrefixEnergy.edge' depends on axioms: [propext, Classical.choice, Quot.sound]

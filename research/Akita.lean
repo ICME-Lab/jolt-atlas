@@ -407,3 +407,4 @@ import Akita.DiagonalPair
 import Akita.PairClock
 import Akita.BoundedScale
 import Akita.PackedFeedback
+import Akita.PrefixEnergy

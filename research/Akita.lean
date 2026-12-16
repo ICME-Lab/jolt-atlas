@@ -367,3 +367,4 @@ import Akita.DyadicLift
 import Akita.GuardedNorm
 import Akita.SmallNorm
 import Akita.PackedDivision
+import Akita.WeakCheckpoint

@@ -1,0 +1,5 @@
+'Akita.WeakCheckpoint.scalar' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakCheckpoint.integer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakCheckpoint.fieldAlone' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakCheckpoint.filter' depends on axioms: [propext, Quot.sound]
+'Akita.WeakCheckpoint.strengthen' depends on axioms: [propext, Classical.choice, Quot.sound]

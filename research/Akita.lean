@@ -381,3 +381,4 @@ import Akita.ScaledWindow
 import Akita.CoarseWinner
 import Akita.DirectionalCover
 import Akita.RecurrentSources
+import Akita.CubicCircle

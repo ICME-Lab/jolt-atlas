@@ -1,0 +1,5 @@
+'Akita.CubicCircle.normalize' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicCircle.cubic' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicCircle.layer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicCircle.limit' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CubicCircle.witness' depends on axioms: [propext, Classical.choice, Quot.sound]

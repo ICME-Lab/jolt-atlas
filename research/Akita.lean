@@ -285,3 +285,4 @@ import Akita.PanelProduct
 import Akita.PanelTensor
 import Akita.PanelRead
 import Akita.TwistedChannels
+import Akita.FrobeniusPivots

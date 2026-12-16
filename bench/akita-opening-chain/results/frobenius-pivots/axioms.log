@@ -1,0 +1,4 @@
+'Akita.FrobeniusPivots.degree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FrobeniusPivots.dimension' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FrobeniusPivots.pivots' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FrobeniusPivots.separate' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -203,7 +203,10 @@ def score(tag):
             assert a[6]>=0 and a[8]<=m.A<a[9] and 0<=a[10]<=a[11]<m.K
             assert a[12]>=0 and a[14]<0 and a[15]==0
             assert a[4]<=2**23 and a[5]<=2**52 and b[3]<=2**25
-            assert int(b[0])*(1<<m.mass_bits)<=1<<62 and b[1]<=1<<62 and b[2]<=1<<22
+            # Reserve 2^48 for recombining the 22-bit split and positive half offset.
+            limit=(1<<63)-(1<<48) if m.mass_bits==28 else 1<<62
+            assert int(b[0])*(1<<m.mass_bits)<=limit,(tag,off,l,b)
+            assert b[1]<=1<<62 and b[2]<=1<<22,(tag,off,l,b)
             row=dict(mode=tag,offset=off,length=n,layer=l)
             row.update(zip('gap overflow q k v num min_weight shift max_mass min_previous kmin kmax dmin dmax excess mass_error dsum ksum'.split(),
                            map(int,a),strict=True))
@@ -243,7 +246,8 @@ def main():
         summary_row.update({k:int(val(name,k).sum()) for k in ('changed','correct','strong','strong_changed')})
         summary_row.update({k:max(r[k] for r in t) for k in ('gap','shift','q','k','v','num','envelope','accumulator','output','norm','dmax')})
         summary_row.update(overflow=sum(r['overflow'] for r in t),
-            lift_bound=summary_row['envelope']*(1<<c['bits']),anchor_ppm=1e6*sum(r['dsum'] for r in t)/
+            lift_bound=summary_row['envelope']*(1<<c['bits']),
+            old_envelope_failures=sum((r['envelope']<<c['bits'])>1<<62 for r in t),anchor_ppm=1e6*sum(r['dsum'] for r in t)/
                 (sum(r['length']*16 for r in t)*(1<<c['bits'])))
         summary.append(summary_row)
         for ref in ('full','sink128','r20','r20sep','r28'):

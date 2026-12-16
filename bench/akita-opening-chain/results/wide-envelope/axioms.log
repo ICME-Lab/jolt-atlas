@@ -1,0 +1,5 @@
+'Akita.WideEnvelope.widen' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WideEnvelope.parts' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WideEnvelope.exactSplit' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WideEnvelope.partials' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WideEnvelope.envelope' depends on axioms: [propext, Classical.choice, Quot.sound]

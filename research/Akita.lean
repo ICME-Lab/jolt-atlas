@@ -353,3 +353,4 @@ import Akita.AffineChannels
 import Akita.BilinearUnits
 import Akita.SplitContraction
 import Akita.RoutedFFN
+import Akita.FFNGram

@@ -1,0 +1,3 @@
+# Compare exposure within each statement
+
+Run `python3 bench/akita-opening-chain/research/program-review/audit.py` from the repository root with the standard library. It reads [direct bins](../../results/direct-bins/compare.csv), [layer clocks](../../results/causal-maverick/all/h100), [compact FFNs](../../results/constant-suffix/time.csv) and [attention](../../results/strip-proof/prove.csv). The [observation](../../../../research/observations/O0184-program-review.md) describes the architecture counts and why the scenarios in [scope.csv](../../results/program-review/scope.csv) must be interpreted separately.

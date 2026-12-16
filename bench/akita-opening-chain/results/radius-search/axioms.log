@@ -1,0 +1,7 @@
+'Akita.RadiusSearch.endpoints' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusSearch.taxicab' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusSearch.rounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusSearch.event' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusSearch.bracket' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusSearch.jumps' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusSearch.work' depends on axioms: [propext, Classical.choice, Quot.sound]

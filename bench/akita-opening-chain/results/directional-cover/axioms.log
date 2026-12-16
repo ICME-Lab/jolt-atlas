@@ -1,0 +1,5 @@
+'Akita.DirectionalCover.gram' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionalCover.necessary' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionalCover.exclude' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionalCover.member' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionalCover.strict' depends on axioms: [propext, Classical.choice, Quot.sound]

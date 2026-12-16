@@ -1,0 +1,5 @@
+'Akita.HeadCells.interval' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadCells.axis' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadCells.bound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadCells.before' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadCells.recover' depends on axioms: [propext, Classical.choice, Quot.sound]

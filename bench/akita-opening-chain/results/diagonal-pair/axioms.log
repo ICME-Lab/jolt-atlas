@@ -1,0 +1,7 @@
+'Akita.DiagonalPair.existsPair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DiagonalPair.unique' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DiagonalPair.errors' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DiagonalPair.allowance' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DiagonalPair.lift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DiagonalPair.middle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DiagonalPair.product' depends on axioms: [propext, Quot.sound]

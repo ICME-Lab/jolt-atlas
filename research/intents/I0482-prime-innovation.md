@@ -19,7 +19,7 @@ Use L=128, W=9, A=L²2^W=2²³, integer gate 0≤b≤256, integer gain g≥1 and
 
 RN uses half ties upward. The prime is denoted Q in [the Lean module](../Akita/PrimeInnovation.lean). Both ratios are computed with the same constant. The code U has deliberately variable units. The forward and reverse reductions see the separable factor in [F2684](../Akita/DeltaClock.lean). The projected write uses the gate alone. The mantissa still multiplies the current input in the U numerator.
 
-Interpret the state as N/(L M) and both U and Y in units D/M, all scaled by g. For a write i, put kᵢ=Kᵢ/L, βᵢ=A bᵢ/D and U*ᵢ=D Uᵢ/Mᵢ. Its contribution at t is
+Interpret the state as L N/M and both U and Y in units D/M, all scaled by g. For a write i, put kᵢ=Kᵢ/L, βᵢ=A bᵢ/D and U*ᵢ=D Uᵢ/Mᵢ. Its contribution at t is
 
     (2^nᵢ Mᵢ)/(2^nₜ Mₜ) · kᵢ βᵢ U*ᵢ.
 

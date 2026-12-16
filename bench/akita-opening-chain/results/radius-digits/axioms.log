@@ -1,0 +1,5 @@
+'Akita.RadiusDigits.pad' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusDigits.geometry' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusDigits.digits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusDigits.lift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusDigits.clear' depends on axioms: [propext, Classical.choice, Quot.sound]

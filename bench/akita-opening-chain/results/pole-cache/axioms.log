@@ -1,0 +1,6 @@
+'Akita.PoleCache.quadratic' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PoleCache.offset' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PoleCache.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PoleCache.indices' depends on axioms: [propext, Quot.sound]
+'Akita.PoleCache.ledger' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PoleCache.wire' depends on axioms: [propext, Classical.choice, Quot.sound]

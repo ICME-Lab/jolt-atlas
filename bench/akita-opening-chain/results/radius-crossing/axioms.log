@@ -1,0 +1,8 @@
+'Akita.RadiusCrossing.nearest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusCrossing.mag' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusCrossing.grid' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusCrossing.monotone' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusCrossing.start' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusCrossing.room' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusCrossing.existsUnique' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusCrossing.deficit' depends on axioms: [propext, Classical.choice, Quot.sound]

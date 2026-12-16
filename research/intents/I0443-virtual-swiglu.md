@@ -47,8 +47,14 @@ For each Up column let Mⱼ=floor(L ‖Wuⱼ‖₂) for effective weights. With 
 
     A Σⱼ |Dⱼₖ| Mⱼ ≤ 2⁶² for every k.
 
-F3020–F3021 give the integer proof, applicable with a common denominator cleared. Apply the analogous Gate bound to distinguish signed addresses in the field. F2968 applies to an output divisor 2³² with the specified output and digit ranges. All these are isolated [proved facts](../../bench/akita-opening-chain/results/virtual-swiglu/axioms.log), independent of model quality. The actual S for total Up bits v, label bits f, Down bits b and output Q10 is 2^(v+f+b−10).
+F3020–F3021 give the integer proof, applicable with a common denominator cleared. Apply the analogous Gate bound to distinguish signed addresses in the field. F2968 handles the restricted output range. At output divisor 2³² the complete signed envelope in [F3026–F3027](I0444-activation-control.md) permits |y|≤2³⁰. All these are isolated [proved facts](../../bench/akita-opening-chain/results/virtual-swiglu/axioms.log), independent of model quality. The actual S for total Up bits v, label bits f, Down bits b and output Q10 is 2^(v+f+b−10).
 
 ## Broader scope
 
 A dense or shared expert has the same form. For a routed expert include its selection, routing score and scale in the weights and test those separately. The [two larger Qwen targets](I0392-qwen-targets.md) have different routing and use gated recurrent layers, so one cannot extend the measured Qwen3 result by multiplying by a layer count. The structure also permits other univariate activations. [SPA](https://arxiv.org/abs/2610.32065) keeps the odd term in SiLU and approximates an even correction. [Polynomial approximations for LLMs](https://arxiv.org/abs/2610.00049) motivate alternative gate functions. Replacing the lookup by a polynomial would have to absorb integer growth and demonstrate a favorable accuracy and proof-time tradeoff. The present identities permit an arbitrary exact table instead.
+
+## Current assessment
+
+The earlier cost question in E00386 involved fewer roundings but wider inputs to the final product. In [64 fixed responses](../observations/O0170-swiglu-quality.md) the original g26 arithmetic with only these two roundings removed changes KL by +0.0000092 [−0.0000553,+0.0000872]. The spherical v16 variant adds +0.0005711 [+0.0004749,+0.0006717] against g26 and loses less on the supplied targets in this sample. Keep the two interventions separate. Neither establishes task-level quality.
+
+At the same v16 function a [single activation](I0444-activation-control.md) is the stronger cost control. Both proof variants can omit the expanded Up projection and product. The extra change here removes the activation too, in exchange for a late histogram with extension coefficients. Of the 64 complete requests, 22 exceed the initial 2^20 geometry. Reallocating more slots to the exceptional tail fits all, with a larger disclosure than the 2^21 table. Compare both layouts with the same row pairs. Include witness generation, independent verification and all public data. A gain with trusted layer boundaries would still leave the model openings and inter-layer checks open.

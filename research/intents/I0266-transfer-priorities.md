@@ -32,3 +32,16 @@ For each family use the actual diagram of integer operations, with explicit fano
 3. Use [the observed low-bit distributions](I0265-low-bit-operators.md) to choose between provably exact representations or fast paths. Separate model-independent bounds, a one-time certificate for a fixed model and a measured exception rate. Match the workload only after the improvement survives this accounting.
 
 This order is provisional. A candidate whose only gain is an unoccupied part of a padded table needs a second use for that capacity or a different proof schedule before committing to a new end-to-end implementation.
+
+## Revisit after the fixed-workload clarification
+
+Hold the complete prompt and response fixed as in [I0001](I0001-goal.md). A tolerated loss of predictive quality changes the set of usable arithmetic relations. Screen broad changes before filling in a narrow precision sweep.
+
+| Change | Potentially removed work | New costs or risks | Priority evidence |
+|---|---|---|---|
+| [Virtual SwiGLU](I0443-virtual-swiglu.md) | Every early hidden plane and intermediate rescale in the FFN | Raw gate alphabet, weighted late data, one projected product of registered weights, integer envelopes | The [static certificate](../observations/O0169-virtual-mlp.md) passes in all 28 layers. Test accuracy and total time against an activation-only control. |
+| [Rank-one innovations](I0417-delta-innovation.md) and [blocked reads](I0398-delta-band.md) | Position-by-position matrix state in the recurrent majority of both [future models](I0392-qwen-targets.md) | Drift and decay quantization, new vector features, proof of forgetting and boundaries | Prioritize the cost and stability of the compressed recurrence alongside the FFN. |
+| Kernel or selective attention | Quadratic occurrences in the remaining global attention heads | Adaptation, missed keys and retrieval accuracy | The [fixed mask](../observations/O0163-sink-quality.md) changed high-margin predictions. [LoLCATs](https://arxiv.org/abs/2410.10254) motivates training a replacement. Evaluate the cost of obtaining comparable quality. |
+| [Shared rounding cells](I0442-coupled-rounding.md) | A fraction of the remainder words and product leaves | New rounding errors and catalog thresholds | A useful primitive wherever a final rounding survives. The [previous attention profile](../observations/O0167-common-proof.md) spends most time outside these words. |
+
+The first candidate can affect every layer of the small dense control and both larger targets. In a routed model, multiply by the routing weights before contraction and account separately for routing and expert selection. The second targets many recurrent layers but depends on a different state geometry. A result about the public stage of one layer alone does not rank complete inference proofs.

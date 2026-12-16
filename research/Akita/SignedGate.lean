@@ -178,4 +178,57 @@ theorem complete (x : ℤ)
     -(2^31) ≤ (x+2^31)/2^32+2^28 ∧ (x+2^31)/2^32+2^28 < 2^31 := by
   omega
 
+/--
+id: F3141
+from: [I0458, F3028, F3135, F3136, E03247]
+keywords: [cleared input, integer quadratic, signed matrix, diagonal multiplier]
+
+Use the matrix on a common integer multiple of the normalized
+row. Remove both factors before rounding the upper bound. -/
+theorem clear (k C L P : ℤ) (d a b U G : J → ℤ) (u g : J → I → ℤ) (x : I → ℤ)
+    (hc : 0 < C) (hp : 0 ≤ P) (hx : dot x x ≤ (C*L)^2)
+    (hu : ∀ j, dot x (u j) = C*U j) (hg : ∀ j, dot x (g j) = C*G j)
+    (hw : L^4 * dot (mat k d a b u g) (mat k d a b u g) < (P+1)^2) :
+    (∑ j, quad k (d j) (a j) (b j) (U j) (G j)) ≤ P := by
+  have eq : dot (pair x x) (mat k d a b u g) =
+      C^2 * ∑ j, quad k (d j) (a j) (b j) (U j) (G j) := by
+    rw [combine,mul_sum]
+    apply sum_congr rfl
+    intro j _
+    rw [hu,hg]
+    unfold quad
+    ring
+  have bound : (C*L)^4 * dot (mat k d a b u g) (mat k d a b u g) <
+      (C^2*(P+1)-1+1)^2 := by
+    rw [sub_add_cancel,mul_pow,mul_pow,← pow_mul,mul_assoc]
+    exact mul_lt_mul_of_pos_left hw (by positivity)
+  have t := frobenius x _ (C*L) (C^2*(P+1)-1)
+    (by
+      have he : 0 < C^2*(P+1) := by positivity
+      omega) hx bound
+  rw [eq] at t
+  by_contra! bad
+  have n := mul_le_mul_of_nonneg_left (Int.add_one_le_iff.mpr bad) (sq_nonneg C)
+  omega
+
+/--
+id: F3142
+from: [I0458, F3028, F3134, F3137, F3141, E03247]
+keywords: [diagonal SwiGLU, one-sided bound, physical projection, nearest table]
+
+The cleared certificate tests the actual integer addresses and
+unscaled raw Up values consumed by the activation rule. -/
+theorem original (k C L P M : ℤ) (d a b U G f : J → ℤ) (u g : J → I → ℤ) (x : I → ℤ)
+    (hk : 0 ≤ k) (hc : 0 < C) (hp : 0 ≤ P) (hx : dot x x ≤ (C*L)^2)
+    (hu : ∀ j, dot x (u j) = C*U j) (hg : ∀ j, dot x (g j) = C*G j)
+    (ha : ∀ j, 0 ≤ a j) (hb : ∀ j, 0 ≤ b j) (hab : ∀ j, k^2 ≤ a j*b j)
+    (hf : ∀ j, min 0 ((G j+32)/64) ≤ f j ∧ f j ≤ max 0 ((G j+32)/64))
+    (hm : (∑ j, |d j| * |U j|) ≤ M)
+    (hw : L^4 * dot (mat k d a b u g) (mat k d a b u g) < (P+1)^2) :
+    256*k*(∑ j, d j*(U j*f j)) ≤ P + 128*k*M := by
+  have h := clear k C L P d a b U G u g x hc hp hx hu hg hw
+  apply le_trans _ (add_le_add h (mul_le_mul_of_nonneg_left hm (by positivity : 0 ≤ 128*k)))
+  rw [mul_sum,mul_sum,← sum_add_distrib]
+  exact sum_le_sum fun j _ => term _ _ _ _ _ _ _ hk (ha j) (hb j) (hab j) (hf j)
+
 end Akita.SignedGate

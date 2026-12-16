@@ -20,7 +20,7 @@ where
 
     A = Σⱼ [ |Dⱼ| (aⱼ uⱼ uⱼᵀ + bⱼ gⱼ gⱼᵀ) + k Dⱼ (uⱼ gⱼᵀ + gⱼ uⱼᵀ) ].
 
-The cross terms retain the signs of the actual Down matrix. Reversing D can change the bound even though all individual magnitude bounds are unchanged. Clear the input diagonal as before. The quadratic is a dot product against x⊗x, whose Euclidean norm is at most L². For U₁ bounding Σ |Dⱼ Uⱼ|, F3135–F3137 yield
+The cross terms retain the signs of the actual Down matrix. Reversing D can change the bound even though all individual magnitude bounds are unchanged. For v16 set xᵢ=Hᵢ/cᵢ. Work on 8x with radius 8L and the effective u,g. F3141 cancels the factor 64 on the quadratic before taking the floor. F3142 applies the label bound at G, the true integer projection, even when Hᵢ is not divisible by cᵢ. The quadratic is a dot product against x⊗x, whose Euclidean norm is at most L². For U₁ bounding Σ |Dⱼ Uⱼ|, F3135–F3137 yield
 
     Y ≤ floor((floor √(L⁴ Σᵢₗ Aᵢₗ²) + 128 k U₁)/(256 k)).
 
@@ -45,3 +45,7 @@ At p=2⁶⁴−59, let y store the signed 32-bit value round(X/2³²)+2²⁸. Ch
 For X between −10157667644275083161 and 6228066523695970725, F3139 forces the precise quotient and remainder and F3140 admits every true rounded word. Subtract the bias before using the result in the residual. A linear projection absorbs the constant with the sum of its active coefficients. The shifted quotient has to be range-checked or publicly validated. The unshifted quotient need not fit int32. A downstream accumulator, final normalization and any residual range must still be checked.
 
 [Lean proofs](../Akita/SignedGate.lean) and [axiom report](../../bench/akita-opening-chain/results/signed-gate/axioms.log) cover the algebraic conditions. The numerical endpoints are an instance of the lift. Their derivation from the checkpoint is a separate computation.
+
+## Assessment
+
+[O0178](../observations/O0178-signed-gate.md) establishes a real local obstruction and verifies the signed certificate. Use the simpler absolute Gram check on ordinary rows. For exceptional rows this once-per-model calculation is preferable to a per-occurrence range witness if it passes. Measure the identity tail separately from the original control, carrying the wider unshifted value into the final residual.

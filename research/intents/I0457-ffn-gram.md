@@ -45,3 +45,5 @@ A uniform 2⁶² numerator bound at divisor 2³² suffices for both completeness
 ## Assessment
 
 [All v16 channels](../observations/O0177-ffn-gram.md) support a higher common cap. Removing the cap entirely leaves only the last layer’s output 35 above the sufficient threshold. Try a signed bound, an explicit input witness and a local alternative for this row. Recompute the same inequalities on each new matrix family. The worst-case slack is not a property of the architecture alone.
+
+The [signed test](../observations/O0178-signed-gate.md) found an input outside the old quotient interval. A one-sided quadratic on each sign and a biased lift close the remaining case independently of how often it occurs.

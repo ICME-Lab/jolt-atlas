@@ -7,3 +7,5 @@
 'Akita.SignedGate.intervals' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Akita.SignedGate.lift' depends on axioms: [propext, Classical.choice, Quot.sound]
 'Akita.SignedGate.complete' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SignedGate.clear' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SignedGate.original' depends on axioms: [propext, Classical.choice, Quot.sound]

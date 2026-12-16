@@ -49,3 +49,5 @@ For X between −10157667644275083161 and 6228066523695970725, F3139 forces the 
 ## Assessment
 
 [O0178](../observations/O0178-signed-gate.md) establishes a real local obstruction and verifies the signed certificate. Use the simpler absolute Gram check on ordinary rows. For exceptional rows this once-per-model calculation is preferable to a per-occurrence range witness if it passes. Measure the identity tail separately from the original control, carrying the wider unshifted value into the final residual.
+
+[On frozen inputs](../observations/O0181-channel-gram.md), layer 2 is responsible for a large change on the first position even though the total clipped fraction is tiny. Separate a first-position override and the layer-27-only intervention before drawing conclusions about the role of the identity tail.

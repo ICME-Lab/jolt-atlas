@@ -34,3 +34,7 @@ For λ≥0 the solution remains optimal in each output direction. One can solve 
 Having only retained products as features allows the fitted correction to be absorbed into the registered Down weights. [WLR](https://www.sciencedirect.com/science/article/pii/S0893608026003023) is a related structured reconstruction. [ZipLM](https://arxiv.org/abs/2302.04089) relates selection to inference cost. Here price the actual change in occurrence blocks, the Akita layout, signed weight bounds and the quality of the complete new integer function. Unchanged H as an extra feature can be useful but adds another map and opening. Compare against a control at the same mask size. Use disjoint data to choose and confirm a correction.
 
 [Lean module](../Akita/ChannelGram.lean) and [axiom report](../../bench/akita-opening-chain/results/channel-gram/axioms.log) verify the finite identities, without a model of downstream propagation.
+
+## Assessment
+
+[The frozen-position diagnostic](../observations/O0181-channel-gram.md) puts the calibration shift ahead of aggregate off-diagonal terms in this example. A few selected units account for most of the diagonal loss. First obtain calibration histories closer to the intended workloads and a separate generalization screen. A joint least-squares recovery fitted to the original windows alone could miss those same units. Keep the Gram correction as an inner optimization on the selected short grid.

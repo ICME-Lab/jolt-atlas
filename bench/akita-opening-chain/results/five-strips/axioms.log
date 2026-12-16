@@ -1,0 +1,6 @@
+'Akita.FiveStrips.interior' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FiveStrips.cover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FiveStrips.feedback' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FiveStrips.terminal' depends on axioms: [propext, Quot.sound]
+'Akita.FiveStrips.partner' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FiveStrips.count' depends on axioms: [propext, Classical.choice, Quot.sound]

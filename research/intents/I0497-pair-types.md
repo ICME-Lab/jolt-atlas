@@ -37,3 +37,5 @@ Consider three descriptions on the same public partition.
 3. One early word indexing the type. Use four public functions and the displayed block weights plus a unit in [I0286](I0286-affine-lookup.md). Bind all totals before projecting the columns and checking two poles against one late histogram. Count one weighted occurrence per block, the additional reductions producing these block weights and all reads.
 
 [O0209](../observations/O0209-pair-types.md) compares logical positions. The whole problem includes signed Akita schedules, the common range count product, opening points, communication, verification and any privacy requirement. A reduction in early words may be offset by more range work.
+
+[Five types](I0538-five-strips.md) suffice even for an asymmetric rectangle. At 24 bits the resulting [sparse list](../observations/O0247-five-strips.md) costs more than the 2048-type tree on the recorded inputs. Retain both controls for a shared-terminal comparison.

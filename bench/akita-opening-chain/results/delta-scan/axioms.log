@@ -1,0 +1,5 @@
+'Akita.DeltaScan.compose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaScan.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaScan.applySegment' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaScan.virtualRead' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaScan.quadratic' depends on axioms: [propext, Classical.choice, Quot.sound]

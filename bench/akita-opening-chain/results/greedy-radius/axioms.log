@@ -1,0 +1,5 @@
+'Akita.GreedyRadius.stable' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GreedyRadius.lower' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GreedyRadius.one' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GreedyRadius.achieve' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GreedyRadius.diminishing' depends on axioms: [propext, Classical.choice, Quot.sound]

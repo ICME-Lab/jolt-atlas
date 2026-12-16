@@ -1,7 +1,7 @@
 ---
 id: I0432
 from: [I0001, I0127, I0149, I0218, I0221, I0225, I0266, I0327, I0406, O0072, O0075, O0111, O0128, O0134, O0149, O0154, O0157, O0160, E00390, E00392, E00394, E02977, E02979, E02996, E03009, E03011, E03012]
-keywords: [Akita, proof time, quality constraint, noninferiority, useful throughput, generation, paired losses, eligible procedures]
+keywords: [Akita, proof time, quality constraint, noninferiority, fixed prompt and response, generation, paired losses, eligible procedures]
 ---
 
 # At a given inference quality, how fast can the Akita prover become?
@@ -16,13 +16,11 @@ For every feasible procedure and sound schedule, measure the time to produce an 
 
 Do not compare a powered-on full inference run to a reduction supplied with unpriced inputs. Match the accepted outputs, prefill and generation semantics, security assumptions and verifier resources. The complete [Q10](../observations/O0075-paired-memory.md) and [Maverick](../observations/O0111-causal-maverick.md) records use different machines, models and protocols. They identify expensive parts within their own settings. No cross-model ratio follows. A new verifier claim that proves only a stage remains a stage result.
 
-## Time per correct answer
+## Matched requests
 
-A decoding procedure can change its own workload. For n comparable requests, let C be total scored successes, t total warm prover time and R the allocated registration cost. The second objective is (t+R)/C. Include time from errors, caps, rejected completions and retries under the policy. C=0 gives no useful throughput. If only a workload counter X has been measured, compare X/C and give its unit. A schedule with count X₁ and C₁ successes beats the corresponding stage of a baseline with X₀ and C₀ only when the ratio of average costs per counted unit is below
+Fix each complete prompt and response before any timing comparison. Include all pairs even when the reference response has a poor task score. Reuse the same token IDs, boundary, positions, output rule, model revision and declared randomness. If a model cannot prove a given claim, report the case and the reason. A failed or incomplete proof cannot obtain credit for a faster time. Accuracy is a constraint on the candidate procedure. The matched proof cost is per request. [E03098](../events.md) supersedes the earlier use of free-generation work per correct answer as an efficiency objective.
 
-    (X₀ C₁)/(X₁ C₀).
-
-This test is different for positions, live pairs, padded leaves and arithmetic work. If time is a sum of terms, compare the total. For a fixed complete profile with time T and a separately removable disjoint part A, replacing that part by one costing A/r and adding work H gives T′=T−A+A/r+H under unchanged other costs. The limiting speedup at H=0 is T/(T−A). A byte reduction alone supplies neither r nor A. Nested or asynchronous timings cannot be freely added.
+For a fixed complete profile with time T and a separately removable disjoint part A, replacing that part by one costing A/r and adding work H gives T′=T−A+A/r+H under unchanged other costs. The limiting speedup at H=0 is T/(T−A). A byte reduction alone supplies neither r nor A. Nested or asynchronous timings cannot be freely added.
 
 ## Evidence for eligibility
 

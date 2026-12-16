@@ -366,3 +366,4 @@ import Akita.WeakDivision
 import Akita.DyadicLift
 import Akita.GuardedNorm
 import Akita.SmallNorm
+import Akita.PackedDivision

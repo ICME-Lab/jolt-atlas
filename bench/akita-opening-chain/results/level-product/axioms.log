@@ -1,0 +1,7 @@
+'Akita.LevelProduct.triangular' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelProduct.forward_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelProduct.backward_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelProduct.diagonal_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelProduct.gate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelProduct.attention' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LevelProduct.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

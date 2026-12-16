@@ -1,0 +1,5 @@
+'Akita.ShortRectangle.unit' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortRectangle.corner' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortRectangle.extract' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortRectangle.density' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortRectangle.sampled' depends on axioms: [propext, Classical.choice, Quot.sound]

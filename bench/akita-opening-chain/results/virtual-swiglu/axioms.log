@@ -1,0 +1,8 @@
+'Akita.VirtualSwiGLU.gain' depends on axioms: [propext, Quot.sound]
+'Akita.VirtualSwiGLU.radius' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualSwiGLU.column' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualSwiGLU.envelope' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualSwiGLU.project' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualSwiGLU.read' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualSwiGLU.missing' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VirtualSwiGLU.uniqueMask' depends on axioms: [propext, Classical.choice, Quot.sound]

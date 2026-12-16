@@ -1,0 +1,6 @@
+'Akita.WeakPairs.vanish' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakPairs.scale' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakPairs.rescale' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakPairs.invert' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakPairs.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakPairs.prices' depends on axioms: [propext, Classical.choice, Quot.sound]

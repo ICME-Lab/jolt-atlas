@@ -1,0 +1,4 @@
+'Akita.WeightedSecant.inner' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeightedSecant.line' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeightedSecant.pooled' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeightedSecant.identify' depends on axioms: [propext, Classical.choice, Quot.sound]

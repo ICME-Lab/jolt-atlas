@@ -280,3 +280,4 @@ import Akita.VectorSpectrum
 import Akita.NestedGram
 import Akita.ForkRectangle
 import Akita.SharedSecant
+import Akita.WeightedSecant

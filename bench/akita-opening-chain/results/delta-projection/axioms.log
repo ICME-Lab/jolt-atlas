@@ -1,0 +1,3 @@
+'Akita.DeltaProjection.column' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaProjection.reduce' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaProjection.missed' depends on axioms: [propext, Classical.choice, Quot.sound]

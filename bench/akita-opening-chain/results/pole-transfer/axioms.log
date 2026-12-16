@@ -1,0 +1,8 @@
+'Akita.PoleTransfer.quartet' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PoleTransfer.project' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PoleTransfer.evaluate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PoleTransfer.degree' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PoleTransfer.endpoints' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PoleTransfer.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PoleTransfer.transfer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PoleTransfer.bind' depends on axioms: [propext, Classical.choice, Quot.sound]

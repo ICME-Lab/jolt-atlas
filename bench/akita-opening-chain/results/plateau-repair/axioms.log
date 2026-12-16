@@ -1,0 +1,6 @@
+'Akita.PlateauRepair.preserve' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PlateauRepair.window' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PlateauRepair.width' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PlateauRepair.monotone' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PlateauRepair.group' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PlateauRepair.bank' depends on axioms: [propext, Classical.choice, Quot.sound]

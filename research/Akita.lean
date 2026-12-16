@@ -391,3 +391,4 @@ import Akita.SparseMean
 import Akita.MeanPatterns
 import Akita.ShortPair
 import Akita.PairTypes
+import Akita.PlateauRepair

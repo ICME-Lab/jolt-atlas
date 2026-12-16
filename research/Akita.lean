@@ -380,3 +380,4 @@ import Akita.PrimeInnovation
 import Akita.ScaledWindow
 import Akita.CoarseWinner
 import Akita.DirectionalCover
+import Akita.RecurrentSources

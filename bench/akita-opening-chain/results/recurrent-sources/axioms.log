@@ -1,0 +1,4 @@
+'Akita.RecurrentSources.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RecurrentSources.adjusted' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RecurrentSources.localRow' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RecurrentSources.prefixRows' depends on axioms: [propext, Classical.choice, Quot.sound]

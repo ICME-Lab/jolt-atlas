@@ -354,3 +354,4 @@ import Akita.BilinearUnits
 import Akita.SplitContraction
 import Akita.RoutedFFN
 import Akita.FFNGram
+import Akita.SignedGate

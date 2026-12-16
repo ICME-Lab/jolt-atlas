@@ -272,3 +272,4 @@ import Akita.BlockAsymmetry
 import Akita.FrequencyClasses
 import Akita.TupleClasses
 import Akita.SpectrumSize
+import Akita.RepeatBlocks

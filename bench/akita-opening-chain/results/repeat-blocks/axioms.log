@@ -1,0 +1,5 @@
+'Akita.RepeatBlocks.power' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RepeatBlocks.low' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RepeatBlocks.collapse' depends on axioms: [propext, Quot.sound]
+'Akita.RepeatBlocks.eval' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RepeatBlocks.gate' depends on axioms: [propext, Classical.choice, Quot.sound]

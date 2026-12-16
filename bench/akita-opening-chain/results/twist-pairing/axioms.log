@@ -1,0 +1,5 @@
+'Akita.TwistPairing.dual' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistPairing.honest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistPairing.wrong' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistPairing.project' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TwistPairing.step' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -291,3 +291,4 @@ import Akita.KnownTwist
 import Akita.TwistEnergy
 import Akita.TwistCertificate
 import Akita.LagSpace
+import Akita.TwistPairing

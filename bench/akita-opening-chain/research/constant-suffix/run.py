@@ -49,6 +49,11 @@ for i,row in enumerate(panel):
                    side_sha256=hashlib.sha256(side).hexdigest(),reader=check['warm'])
         for key in ('full','short'):
             entry.update({key+'_'+k:v for k,v in pair[key].items()})
+        if op=='time':
+            # Outside both timed processes. Reuse the validated request
+            # when comparing algebraically equivalent independent readers.
+            Path(f'packet-{m}-{i}').write_bytes(packet)
+            Path(f'side-{m}-{i}').write_bytes(side)
         records.append(entry)
         print(i,m,pair['full']['warm'],pair['short']['warm'],flush=True)
     save(op,records)

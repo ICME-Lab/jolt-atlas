@@ -1,0 +1,6 @@
+'Akita.SplitContraction.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitContraction.small' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitContraction.partialDot' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitContraction.bounds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitContraction.restore' depends on axioms: [propext, Quot.sound]
+'Akita.SplitContraction.contraction' depends on axioms: [propext, Classical.choice, Quot.sound]

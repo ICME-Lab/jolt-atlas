@@ -351,3 +351,4 @@ import Akita.ConstantSuffix
 import Akita.RadiusSearch
 import Akita.AffineChannels
 import Akita.BilinearUnits
+import Akita.SplitContraction

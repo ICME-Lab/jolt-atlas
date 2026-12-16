@@ -349,3 +349,4 @@ import Akita.RadiusPivot
 import Akita.RadiusEnvelope
 import Akita.ConstantSuffix
 import Akita.RadiusSearch
+import Akita.AffineChannels

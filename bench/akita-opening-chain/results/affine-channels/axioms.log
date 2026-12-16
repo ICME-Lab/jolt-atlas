@@ -1,0 +1,7 @@
+'Akita.AffineChannels.linear' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineChannels.total' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineChannels.smaller' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineChannels.read' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineChannels.box' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineChannels.regression' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineChannels.score' depends on axioms: [propext, Classical.choice, Quot.sound]

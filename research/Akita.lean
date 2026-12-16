@@ -260,3 +260,4 @@ import Akita.RadixProduct
 import Akita.AnchorPadding
 import Akita.AnchorProduct
 import Akita.ParityPair
+import Akita.AffineCopies

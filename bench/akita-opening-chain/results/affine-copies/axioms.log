@@ -1,0 +1,5 @@
+'Akita.AffineCopies.contract' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineCopies.dummy' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineCopies.transpose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineCopies.finalRisk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AffineCopies.twoProducts' depends on axioms: [propext, Classical.choice, Quot.sound]

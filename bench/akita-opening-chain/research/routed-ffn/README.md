@@ -1,0 +1,5 @@
+# Repricing a routed FFN on recorded supports
+
+Run `python3 -B schedule.py ../../results/routed-ffn` from this directory with NumPy and the [O0082 archive](../maverick-routes/README.md) in the sibling result directory. The output directory must exist. [schedule.py](schedule.py) checks the archived array digest, all support-window summaries and the full layer counts.
+
+The [648 window rows](../../results/routed-ffn/windows.csv) cover six prefixes and seven consecutive batch sizes. A client contributes at most one use per layer-expert pair. One matrix has 8192 × 5120 weights. The low variant shares five blocks of 1024 features, storing a single final result for each singleton and five partials for each reused pair. The table peaks are maxima over layers for a window. The second pass always charges 24 × 128 × 3 full matrices. The [means](../../results/routed-ffn/summary.csv) average over equal-sized windows. The [histogram](../../results/routed-ffn/support.csv) includes unused experts. See [O0176](../../../../research/observations/O0176-routed-ffn.md) for scope and [I0456](../../../../research/intents/I0456-routed-ffn.md) for the proof obligations.

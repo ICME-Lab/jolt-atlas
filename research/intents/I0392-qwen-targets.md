@@ -29,3 +29,7 @@ Can the recurrent proof remove the history of key-by-value matrices? A rank-one 
 4. Each gated residual write has one channel vector and four multipliers. Test the changes across streams as one outer product before any coordinate rounding. The rank-256 bottleneck feeds elementwise gates. It does not make the final input mixer rank one.
 
 Choose the next benchmark only when the surviving obligations and the corresponding integer function are explicit.
+
+## Common FFN reduction
+
+[The routed virtual FFN](I0456-routed-ffn.md) uses the same model point for Gate, Up and transposed Down. The dense case has a single expert. For Qwen4 the 512 hidden entries make it possible to project each genuinely selected expert first. Retain all eight coefficients and the shared branch, with its own precision. The second reduction can still read every registered matrix. Evaluate this cost on actual routes before predicting a saving. [Maverick supports](../observations/O0176-routed-ffn.md) illustrate how the projection cost changes with batch size. They do not predict Qwen4 occupancy.

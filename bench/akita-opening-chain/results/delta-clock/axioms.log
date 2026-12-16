@@ -1,0 +1,5 @@
+'Akita.DeltaClock.existsEdge' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaClock.included' depends on axioms: [propext, Quot.sound]
+'Akita.DeltaClock.factor' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaClock.stale' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeltaClock.difference' depends on axioms: [propext, Classical.choice, Quot.sound]

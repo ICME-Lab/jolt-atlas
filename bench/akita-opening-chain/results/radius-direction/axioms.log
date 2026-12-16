@@ -1,0 +1,6 @@
+'Akita.RadiusDirection.tight' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusDirection.coordinate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusDirection.total' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusDirection.radial' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusDirection.close' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusDirection.normalized' depends on axioms: [propext, Classical.choice, Quot.sound]

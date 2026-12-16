@@ -1,0 +1,4 @@
+'Akita.CalibratedMass.major' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CalibratedMass.changeLoss' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CalibratedMass.descent' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CalibratedMass.update' depends on axioms: [propext, Classical.choice, Quot.sound]

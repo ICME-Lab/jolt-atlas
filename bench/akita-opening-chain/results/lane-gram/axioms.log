@@ -1,0 +1,4 @@
+'Akita.LaneGram.partialTime' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LaneGram.cubic' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LaneGram.partialBound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LaneGram.late' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -1,0 +1,8 @@
+'Akita.ScoreWindow.energyWindow' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ScoreWindow.small' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ScoreWindow.nonpos' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ScoreWindow.thresholds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ScoreWindow.bounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ScoreWindow.cover' depends on axioms: [propext, Quot.sound]
+'Akita.ScoreWindow.both' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ScoreWindow.crossing' depends on axioms: [propext, Classical.choice, Quot.sound]

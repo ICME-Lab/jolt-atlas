@@ -417,3 +417,4 @@ import Akita.DiscreteRadius
 import Akita.RadiusLadder
 import Akita.FoldedPrefix
 import Akita.WeakTags
+import Akita.ScoreWindow

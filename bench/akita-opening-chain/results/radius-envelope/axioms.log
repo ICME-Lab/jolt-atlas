@@ -1,0 +1,7 @@
+'Akita.RadiusEnvelope.narrow' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusEnvelope.column' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusEnvelope.length' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusEnvelope.transfer' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusEnvelope.shares' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusEnvelope.combine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RadiusEnvelope.row' depends on axioms: [propext, Classical.choice, Quot.sound]

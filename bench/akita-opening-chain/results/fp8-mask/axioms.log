@@ -1,0 +1,5 @@
+'Akita.FpMask.alphabet' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FpMask.certificate' depends on axioms: [propext]
+'Akita.FpMask.support' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FpMask.cap' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FpMask.sharp' depends on axioms: [propext, Classical.choice, Quot.sound]

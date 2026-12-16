@@ -1,0 +1,6 @@
+'Akita.WeakTags.repack' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakTags.affine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakTags.multiplied' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakTags.secure' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakTags.filtered' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeakTags.saturate' depends on axioms: [propext, Quot.sound]

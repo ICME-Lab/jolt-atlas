@@ -6,6 +6,10 @@ Record a research question as an Intent, a proved proposition as a Fact and a re
 
 Actively investigate existing discoveries, inventions and methods to avoid reinventing the wheel. Search the graph by keyword and text, follow relevant `from` links in both directions and check the [decision log](events.md) for earlier work, including work predating the graph. Check which assumptions carry over. An existing result may still need a Lean proof or a test in this setting.
 
+When suspending a research direction, record the unresolved problem, the obstacle, and the conditions for reconsideration in an Event.
+
+When you gain a significant new insight, check whether it could resolve a previously recorded obstacle. If so, capture the opportunity as an Intent, link the Event and the new insight in `from`, and continue the current research.
+
 ## Language and metadata
 
 - Write titles, descriptions and other research prose in English. Preserve technical identifiers, equations, source links and literal data.

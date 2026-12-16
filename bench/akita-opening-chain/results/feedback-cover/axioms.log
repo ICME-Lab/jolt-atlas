@@ -1,0 +1,7 @@
+'Akita.FeedbackCover.two' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FeedbackCover.every' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FeedbackCover.affine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FeedbackCover.rectangle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FeedbackCover.nearestPair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FeedbackCover.projected' depends on axioms: [propext, Quot.sound]
+'Akita.FeedbackCover.size' depends on axioms: [propext, Classical.choice, Quot.sound]

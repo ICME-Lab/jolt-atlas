@@ -36,3 +36,5 @@ Use [fresh trials](I0368-tuple-classes.md) on (fixed mixed key, public dictionar
 The arithmetic does not establish extraction, matching, security of the composed protocol or proof timing. Compare native signed roots and the alternative of changing the rounding basis itself.
 
 [The standalone screen](../observations/O0240-weak-pairs.md) puts two byte planes close to one full plane at 2²⁰ in output witness length. Packed setup is still smaller. Radix room holds even across two independent multipliers in all three byte profiles. For four nibbles use [the opposite halves](I0531-half-keys.md) to fit the two-residue words at the smaller heights. Compare the cost of a separately encoded role with [weak tags](I0524-weak-tags.md) when there is room for an additional bounded displacement.
+
+A [variable gate](I0537-feedback-cover.md) uses exactly one byte, one bit and seven query bits in the common-multiplier triple. The displacement lets the same tuple dictionary work for all 256 positive gate indices without changing the arithmetic.

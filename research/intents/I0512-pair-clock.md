@@ -36,3 +36,5 @@ Write P for the integer matrix accumulated with clock weights 2^(W+nᵢ−nₜ),
 - With W=9,L=128 keep the original K and write j K U. Take M=2²³sₜ, a=32768,b=2,k=32768. Use m=M gV−KᵀP⁻. This 31+17 allocation keeps a full alphabet for each digit. The drive has its original gain, and the effective gate is j/256. The query Y is much larger. Recheck the next norm and signed response. The small difference from the original prime control also includes changing the old divisor from 2³¹+245 to 2³¹ in the innovation.
 
 The [coordinate replay](../observations/O0222-pair-clock.md) supports keeping the original history and does not settle the accuracy of quantizing a general 128-component direction to radius j. Key formation, the cost of a variable middle alphabet and large output magnitudes remain open.
+
+For the 25+23 schedule [the new cover](I0537-feedback-cover.md) preserves scalar nearest rounding independently. The [dense comparison](../observations/O0246-feedback-cover.md) exposes a second design choice. The same ideal gate allows different key radii and innovation units.

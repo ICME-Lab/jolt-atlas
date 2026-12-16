@@ -37,3 +37,5 @@ A final control keeps the original [affine pair](I0512-pair-clock.md). For the o
 [F3459–F3462](../Akita/PackedFeedback.lean) cover the rectangle, its projection, the structured query and stride. See the [axiom audit](../../bench/akita-opening-chain/results/packed-feedback/axioms.log). The full soundness, evaluation work, key and query quantization quality and following normalization are separate questions.
 
 The [coordinate test](../observations/O0225-packed-feedback.md) isolates exact ties but always has the structured residue. The constant-alphabet stride perturbs many active innovations. Test the cost of an exact variable-support representation before paying that quality price. Compare general directions with the same clock and exposure.
+
+[Two translated banks](I0537-feedback-cover.md) remove the 25+23 variable-alphabet obstruction using three short coordinates. The [dense control](../observations/O0246-feedback-cover.md) contains both query residues outside the structured class and exact ties. The gate no longer needs to perturb the divisor for a fixed tuple alphabet.

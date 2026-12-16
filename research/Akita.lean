@@ -404,3 +404,4 @@ import Akita.GuardedUpdate
 import Akita.ReverseScale
 import Akita.SplitGate
 import Akita.DiagonalPair
+import Akita.PairClock

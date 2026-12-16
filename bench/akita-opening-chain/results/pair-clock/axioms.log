@@ -1,0 +1,7 @@
+'Akita.PairClock.read' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairClock.update' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairClock.decode' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairClock.unique' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairClock.localError' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairClock.allowance' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PairClock.endpoint' depends on axioms: [propext, Quot.sound]

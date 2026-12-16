@@ -20,7 +20,7 @@ for label in ['base','g26']+labels:
         if not path.exists():
             assert not common
             if m is None:
-                m,fresh=load([tags(label)])
+                m,fresh=load([] if label=='defer' else [tags(label)])
                 m.select(label)
             sample=g.rollout(label,m,fresh,tasks[start:start+g.batch],start in (0,240))
             tmp=path.with_suffix('.part')
@@ -42,7 +42,9 @@ for label in ['base','g26']+labels:
     results=[]
     for mode,items in completed.items():
         if mode=='base':continue
-        for control in (['base'] if mode=='g26' else ['base','g26']):
+        controls=['base'] if mode=='g26' else ['base','g26']
+        if mode=='v16':controls+=[a for a in ('defer','s16') if a in completed]
+        for control in controls:
             ref=completed[control]
             for metric in ('correct','last','boxed','stop','repeated16'):
                 n=len(items)
@@ -59,3 +61,32 @@ for label in ['base','g26']+labels:
     del m,fresh
     gc.collect()
     mx.clear_cache()
+
+if {'g26','defer','s16','v16'}<=set(completed):
+    # Paired difference of changes in strict hit rates. Each observed
+    # tuple maps to a single integer in [-2,2] before resampling.
+    from collections import Counter
+    values=[]
+    for group in zip(*(completed[k] for k in ('v16','s16','defer','g26')),strict=True):
+        assert len({r['question_sha256'] for r in group})==1
+        a,b,c,d=[int(r['correct']) for r in group]
+        values.append((a-b)-(c-d))
+    n=len(values)
+    freq=Counter(values)
+    poly=[1]
+    for _ in values:
+        updated=[0]*(len(poly)+4)
+        for d,mass in freq.items():
+            for j,k in enumerate(poly):updated[j+d+2]+=k*mass
+        poly=updated
+    assert sum(poly)==n**n
+    def endpoint(q):
+        s=0
+        for j,k in enumerate(poly):
+            s+=k
+            if 40*s>=q*n**n:return 100*(j-2*n)/n
+    row=dict(metric='correct',n=n,c_m2=freq[-2],c_m1=freq[-1],c_0=freq[0],
+             c_p1=freq[1],c_p2=freq[2],delta_pp=100*sum(values)/n,
+             lo_pp=endpoint(1),hi_pp=endpoint(39))
+    save(out/'interaction.csv',[row])
+    print(row,flush=True)

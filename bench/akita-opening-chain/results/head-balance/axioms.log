@@ -1,0 +1,5 @@
+'Akita.HeadBalance.isotropic' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadBalance.perturb' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadBalance.noise' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadBalance.cost' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.HeadBalance.monotone' depends on axioms: [propext, Classical.choice, Quot.sound]

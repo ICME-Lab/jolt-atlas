@@ -1,0 +1,81 @@
+case,mode,label,action,status,accepted,reason
+p54,legacy,honest,prove,0,1,
+p54,legacy,independent reader,verify,0,1,
+p54,legacy,alter commit,verify,1,0,"""changed statement"""
+p54,legacy,alter side,verify,1,0,"""histogram length"""
+p54,legacy,alter reduction,verify,1,0,"""product terminal"""
+p54,legacy,alter opening,verify,1,0,InvalidProof
+p54,legacy,moved padding,verify,1,0,"""padding energy"""
+p54,legacy,count sum,verify,1,0,"""histogram length"""
+p54,legacy,trailer,verify,1,0,"""trailing proof"""
+p54,legacy,cut,verify,1,0,"Error { kind: UnexpectedEof, message: ""failed to fill whole buffer"" }"
+p54,legacy,wrong receipt,verify,1,0,"""changed statement"""
+p54,legacy,wrong catalog,verify,1,0,"""schedule pin"""
+p54,legacy,changed gain,verify,1,0,"""changed statement"""
+p54,legacy,changed old.dir,verify,1,0,"""changed statement"""
+p54,legacy,fresh wrong energy,false_energy,1,0,"""channel identity"""
+p54,legacy,fresh high histogram,false_high,1,0,"""channel identity"""
+p54,legacy,fresh gain disagreement,false_gain,1,0,"""channel identity"""
+p54,legacy,reader restored,verify,0,1,
+p54,centered,honest,prove,0,1,
+p54,centered,independent reader,verify,0,1,
+p54,centered,alter commit,verify,1,0,"""changed statement"""
+p54,centered,alter side,verify,1,0,"""histogram length"""
+p54,centered,alter responses,verify,1,0,"""product terminal"""
+p54,centered,alter reduction,verify,1,0,"""product terminal"""
+p54,centered,alter opening,verify,1,0,InvalidProof
+p54,centered,moved padding,verify,1,0,"""padding energy"""
+p54,centered,count sum,verify,1,0,"""histogram length"""
+p54,centered,wrong parity,verify,1,0,"""product terminal"""
+p54,centered,answer cap,verify,1,0,"""answer magnitude"""
+p54,centered,trailer,verify,1,0,"""trailing proof"""
+p54,centered,cut,verify,1,0,"Error { kind: UnexpectedEof, message: ""failed to fill whole buffer"" }"
+p54,centered,wrong receipt,verify,1,0,"""changed statement"""
+p54,centered,wrong catalog,verify,1,0,"""schedule pin"""
+p54,centered,changed gain,verify,1,0,"""changed statement"""
+p54,centered,changed old.dir,verify,1,0,"""changed statement"""
+p54,centered,fresh wrong energy,false_energy,1,0,"""channel identity"""
+p54,centered,fresh wrong answer,false_reply,1,0,"""channel identity"""
+p54,centered,forced overflow,overflow,74,0,"overflow,7691360,0.1727625,1867776"
+p54,centered,direct after overflow,prove,0,1,
+p54,centered,reader after overflow,verify,0,1,
+p54,single,honest,prove,0,1,
+p54,single,independent reader,verify,0,1,
+p54,single,alter commit,verify,1,0,"""changed statement"""
+p54,single,alter side,verify,1,0,"""histogram length"""
+p54,single,alter responses,verify,1,0,"""product terminal"""
+p54,single,alter reduction,verify,1,0,"""product terminal"""
+p54,single,alter opening,verify,1,0,InvalidProof
+p54,single,moved padding,verify,1,0,"""padding energy"""
+p54,single,count sum,verify,1,0,"""histogram length"""
+p54,single,wrong parity,verify,1,0,"""product terminal"""
+p54,single,answer cap,verify,1,0,"""answer magnitude"""
+p54,single,alter all wide indices,verify,1,0,"""product terminal"""
+p54,single,trailer,verify,1,0,"""trailing proof"""
+p54,single,cut,verify,1,0,"Error { kind: UnexpectedEof, message: ""failed to fill whole buffer"" }"
+p54,single,wrong receipt,verify,1,0,"""changed statement"""
+p54,single,wrong catalog,verify,1,0,"""schedule pin"""
+p54,single,changed gain,verify,1,0,"""changed statement"""
+p54,single,changed switch.dir,verify,1,0,"""changed statement"""
+p54,single,fresh wrong energy,false_energy,1,0,"""channel identity"""
+p54,single,fresh wrong answer,false_reply,1,0,"""channel identity"""
+p54,single,forced overflow,overflow,74,0,"overflow,7951972,0.164438167,1867776"
+p54,single,direct after overflow,prove,0,1,
+p54,single,reader after overflow,verify,0,1,
+p54,fallback,honest,prove,0,1,
+p54,fallback,independent reader,verify,0,1,
+p54,fallback,alter commit,verify,1,0,"""changed statement"""
+p54,fallback,alter side,verify,1,0,"""histogram length"""
+p54,fallback,alter reduction,verify,1,0,"""product terminal"""
+p54,fallback,alter opening,verify,1,0,InvalidProof
+p54,fallback,moved padding,verify,1,0,"""padding energy"""
+p54,fallback,count sum,verify,1,0,"""histogram length"""
+p54,fallback,trailer,verify,1,0,"""trailing proof"""
+p54,fallback,cut,verify,1,0,"Error { kind: UnexpectedEof, message: ""failed to fill whole buffer"" }"
+p54,fallback,wrong receipt,verify,1,0,"""changed statement"""
+p54,fallback,wrong catalog,verify,1,0,"""schedule pin"""
+p54,fallback,changed gain,verify,1,0,"""changed statement"""
+p54,fallback,changed switch.dir,verify,1,0,"""changed statement"""
+p54,fallback,fresh wrong energy,false_energy,1,0,"""channel identity"""
+p54,fallback,fresh high histogram,false_high,1,0,"""channel identity"""
+p54,fallback,reader restored,verify,0,1,

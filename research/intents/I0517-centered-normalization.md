@@ -12,7 +12,7 @@ The [prefix analysis](I0515-prefix-energy.md) suggested handling a short initial
 
 Use 57 stages s from 0, channels j from 0 to 1023, T the next power of two for the input count with minimum 64. Store chronological position t at τ=t XOR s. Apply the same map to S, X, Y, displacements, auxiliaries and any occupied high time vector. A chronological weighted read now needs the public weight evaluated at τ XOR s. For multilinear equality weights this complements the point coordinates where the bit of s is set. Adjacent stages may require different weights. An independent check of updates and the cost of translating their reads remain open.
 
-The first m=min(256,T) physical residues give the lanes. A support symbol belongs to (s, X or Y, channel, floor(τ/m)). The same symbol acts on all lanes of that row. Bind a parity bit per lane before sampling all symbols. Fold the bounded responses at a fresh lane point and use independent fresh weights per bit. By [F3474](../Akita/CenteredLanes.lean) this gives a public coefficient per source row times a common lane vector. Mix this equation into a weighted sum before reducing time. A nonzero error over the lanes survives evaluation except with probability at most log₂(m)/Q and a surviving vector fails the fresh linear test except with probability at most 1/Q for independent uniform draws in a field of size Q. Count the other combinations too. The underlying 128-bit representative argument requires a fixed source before drawing the binary matrix. These interactive statements leave the hash transform, opening and composition as separate obligations.
+The first m=min(256,T) physical residues give the lanes. A support symbol belongs to (s, X or Y, channel, floor(τ/m)). The same symbol acts on all lanes of that row. Bind a parity bit per lane before sampling all symbols. Bind the bounded responses before the product and time challenges. Fold them at the first log₂(m) time challenges and use independent fresh weights per bit. By [F3474](../Akita/CenteredLanes.lean) this gives a public coefficient per source row times a common lane vector. Use the [late join](I0507-channel-join.md) at that point, after the low time rounds and before reducing the remaining axes. A nonzero error over the lanes survives evaluation except with probability at most log₂(m)/Q and a surviving vector fails the fresh linear test except with probability at most 1/Q for independent uniform draws in a field of size Q. Count the other combinations too. The underlying 128-bit representative argument requires a fixed source before drawing the binary matrix. These interactive statements leave the hash transform, opening and composition as separate obligations.
 
 ## Integer boundary
 
@@ -29,7 +29,7 @@ The third arm uses [the nonadjacent and ceiling switch](I0513-bounded-scale.md).
 
 ## Join all the claims
 
-At two independent poles verify each product against its prebound histogram, then take the implied label read. Mix it with an independently weighted row energy and the selected preliminary bound check. The result is a sum over Boolean addresses of
+At two independent poles verify each product against its prebound histogram, then take the implied label read. Mix it with independently weighted row energies and the direct preliminary bound check when present. Add the centered test at the lane point when selected. The result is a sum over Boolean addresses of
 
     λ(s,τ)X² + P(s,j,τ)X + Q(s,j,τ)Y + Acoef(s,j,τ)A.
 
@@ -41,3 +41,5 @@ Every fallback and preliminary interval check must refer to the same committed r
 
 
 The [replay](../observations/O0230-lane-permutation.md) supports the 256 cap on these complete histories. The first positions can remain in the same projected check as the suffix. A public template chosen independently of the realized support matrix also eliminates any need to try multiple layouts after seeing challenges.
+
+The [native rotation](../observations/O0232-centered-normalization.md) favors the centered branch for author time at identical outputs and favors the direct branch for reader time and bytes. The single-label arm decreases author time further at fixed old inputs. Its new arithmetic still needs independent task evidence. Reuse the exact reader when testing the first time folds.

@@ -37,9 +37,9 @@ No claim about adjacent updates, generation, privacy of the disclosed side data,
 
 - [x] Check complete time geometries including the first position, support sizes and honest failure estimates. Prove the algebra used to transport time weights and authenticate the high scatter. State the probabilistic and integer assumptions.
 - [x] Compute conditional quality at all fixed targets and report the cost of variable divisors, with matched controls, uncertainty and coverage.
-- [ ] Prove and independently read all three arms, including a non-dyadic case with all 57 stages and a full 1024-position case. Check original and adaptive values against an independent integer calculation. Match the original commitment between direct and projected proofs.
-- [ ] Test off-grid contraction, signed boundary cases, all padding, malformed transcripts, altered statement, side data, commitment, reductions and opening, and fresh inconsistent arithmetic. Check a forced fallback. Preserve commands and compact results.
-- [ ] Rotate matched runs on the same machine. Include warm setup policy, author and reader times, phase costs, peak memory, source counts, proof and side bytes. Count failed attempts. Report losses too.
+- [x] Prove and independently read all three arms, including a non-dyadic case with all 57 stages and a full 1024-position case. Check original and adaptive values against an independent integer calculation. Match the original commitment between direct and projected proofs.
+- [x] Test off-grid contraction, signed boundary cases, all padding, malformed transcripts, altered statement, side data, commitment, reductions and opening, and fresh inconsistent arithmetic. Check a forced fallback. Preserve commands and compact results.
+- [x] Rotate matched runs on the same machine. Include warm setup policy, author and reader times, phase costs, peak memory, source counts, proof and side bytes. Count failed attempts. Report losses too.
 
 ### Testing strategy
 
@@ -55,7 +55,7 @@ Compare within each shape and arithmetic boundary. Separate setup and trace extr
 
 Implement the isolated driver under bench/akita-opening-chain/research/centered-normalization. Use the [existing two-pole product descent](../bench/akita-opening-chain/research/common-proof/ranges.rs) with one public count histogram per tree. At a Boolean site verify the original 24-bit remainder using two 16-bit labels or an adaptive shifted remainder using one label. Direct range checks add two signed low labels and a separate small high tree. Projected checks use [centered responses](../research/intents/I0516-centered-lanes.md) on the complete recomposed X and Y. Choose a 256-position cap on the low time lanes and XOR the time with the stage.
 
-Mix the energy, membership and projected checks. Sumcheck time before channels so the public coefficient times the square has degree three only in time. Evaluate the public factorization at the mixed point, rebase the sparse high scatter by a linear inner-product check, then use the [signed group interface](../bench/akita-opening-chain/research/qwen-fold/residual.rs) with one common opening. Keep input geometry and registered parameters bound throughout.
+Mix energy and membership, then join the prebound projections after the low time rounds. Sumcheck time before channels so the public coefficient times the square has degree three only in time. Evaluate the public factorization at the mixed point, rebase the sparse high scatter by a linear inner-product check, then use the [signed group interface](../bench/akita-opening-chain/research/qwen-fold/residual.rs) with one common opening. Keep input geometry and registered parameters bound throughout.
 
 ### Alternatives considered
 

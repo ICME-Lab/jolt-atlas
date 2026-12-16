@@ -1,0 +1,7 @@
+running 4 tests
+test tests::roots_signs_and_ranges ... ok
+test tests::cubic_off_cube ... ok
+test tests::dummy_rows_and_signed_lift ... ok
+test tests::bit_buckets_and_transpose ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s

@@ -1,9 +1,9 @@
 {
-  "as_of": "2026-12-16T18:04:02Z",
+  "as_of": "2026-12-16T19:04:07Z",
   "provisioned": "2026-12-15T10:15:09Z",
   "GB": 300,
-  "count": 32,
-  "posted_usd": 1.8666666746139526,
+  "count": 33,
+  "posted_usd": 1.9250000081956387,
   "rows": [
     {
       "startTime": "2026-12-15T10:00:00Z",
@@ -225,6 +225,13 @@
     {
       "startTime": "2026-12-16T17:00:00Z",
       "endTime": "2026-12-16T18:00:00Z",
+      "standardAmount": 0,
+      "highPerformanceAmount": 0.05833333358168602,
+      "totalAmount": 0.05833333358168602
+    },
+    {
+      "startTime": "2026-12-16T18:00:00Z",
+      "endTime": "2026-12-16T19:00:00Z",
       "standardAmount": 0,
       "highPerformanceAmount": 0.05833333358168602,
       "totalAmount": 0.05833333358168602

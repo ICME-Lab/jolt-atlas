@@ -71,6 +71,22 @@ Both arrays are nonempty. IDs range from 0 to 151935. The author arguments after
 
 [The input codec](src/device.rs) writes six little-endian u32 words (prompt length, R, limit, policy number, seed, key), then both ID arrays, padded with zero to an eight-byte boundary. Greedy uses three zero policy words. Sampling uses number 1. For repeated service append more pairs to one invocation. Check each replay status and the process exit code. A rejected device request yields zero bytes. A file or preparation error terminates the command.
 
+## Experimental verification profiles
+
+Use the default commands for the original format. To test the [H100 comparison](../research/observations/O0309-paired-device.md), select the profile on both sides. The suffixes `single` and `split` keep their accumulator meanings.
+
+| Author argument | Strict reader | Evaluation reader | Packet |
+|---|---|---|---|
+| `single` or `split` | `check` | `verify` | Q3cuda01 |
+| `vectors-single` or `vectors-split` | `check-vectors` | `verify-vectors` | Q3cuda02 |
+| `pair-single` or `pair-split` | `check-pair` | `verify-pair` | Q3pair02 |
+
+The caller chooses the required profile from trusted policy. Do not fall back to an easier check on rejection. All three profiles use the same pin, complete history, policy decisions and stopping condition. Vector entries replace the equality vectors in the final hidden channel and in the time and channel components of the update test. The reader sets padded time entries to zero. The three native opening groups are unchanged.
+
+The pair packet starts with `Q3pair02`, followed by little-endian u32 lengths of the lead and the first complete vector proof, then the first proof followed by the second suffix. The reader re-parses the seal boundary in both lanes, enforces their order, checks all six openings and requires EOF for each. The GPU captures the suffix once and replays it twice. The second run uses a distinct transcript start. The shared header carries no security level.
+
+These profiles are research controls. Neither the [conditional probability budget](../research/observations/O0307-query-budgets.md) nor the [published lattice cost model](../research/observations/O0308-lattice-assessment.md) establishes an end-to-end security level for these packets.
+
 ## What the reader checks
 
 The source of truth is the [integer reference](src/forward.rs), [arithmetic rules](src/arithmetic.rs) and [reader](src/protocol.rs). This is the once24 profile of Qwen3-0.6B. It is a quantized model, so verification does not imply BF16 equivalence.

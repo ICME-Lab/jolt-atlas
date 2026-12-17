@@ -91,7 +91,7 @@ inline Exact exact(Program& p,bool single){
 
 struct Prescribed { E *tags,*col,*time; };
 inline Prescribed prescribed(Program& p){
-    return {p.draw(ST*p.h.t),p.eq(p.draw(10),10),p.draw(p.h.r)};
+    return {p.draw(ST*p.h.t),p.h.vectors?p.draw(K):p.eq(p.draw(10),10),p.draw(p.h.r)};
 }
 D int ff_tile(int b){return EMB+21*(b/3)+b%3;}
 D int out_tile(int b){return EMB+21*(b/2)+4+b%2;}
@@ -118,7 +118,9 @@ struct Test {
 };
 inline Test make_test(Program& p){
     auto h=p.h;
-    return {p.eq(p.draw(h.b),h.b,h.t),p.eq(p.draw(10),10),p.draw(ST),p.draw(A*h.t*2),
+    E* time=h.vectors?p.draw(h.n):p.eq(p.draw(h.b),h.b,h.t);
+    if(h.vectors&&h.t<h.n)GPU(cudaMemsetAsync(time+h.t,0,(h.n-h.t)*sizeof(E),p.s));
+    return {time,h.vectors?p.draw(K):p.eq(p.draw(10),10),p.draw(ST),p.draw(A*h.t*2),
             p.a.get<E>((2*F+2*L)*K),p.a.get<E>(A*h.n),nullptr};
 }
 G void down_rows(Model m,Test a){

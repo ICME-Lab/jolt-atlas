@@ -67,14 +67,14 @@ size_t arena_bytes(Shape h){
     return live+fields*sizeof(E);
 }
 struct Graphs {
-    device::Capture lead,range,scores,lookup,moments,mat,trace,pack,send;
+    device::Capture lead,range,scores,lookup,moments,mat,trace,pack,next,send;
 };
-constexpr int PHASES=11;
+constexpr int PHASES=11,SUFFIX=8;
 const char* names[PHASES]={"upload","lead","range","exact","lookup","moments","matrix",
                           "trace","openings","pack","return"};
 int run(int argc,char** argv){
     need(argc>=10&&argc%2==0,
-        "author MODEL_DIR REG PIN LIVE RESP KEEP single|split INPUT OUTPUT [INPUT OUTPUT ...]");
+        "author MODEL_DIR REG PIN LIVE RESP KEEP [vectors-|pair-]single|split INPUT OUTPUT [INPUT OUTPUT ...]");
     auto t0=Clock::now();
     Shape h(std::stoi(argv[4]),std::stoi(argv[5]),std::stoi(argv[6]));
     h.grid=!std::getenv("Q3_FIXED");
@@ -83,8 +83,12 @@ int run(int argc,char** argv){
     h.fuse=!std::getenv("Q3_SEPARATE");
     h.rebuild=h.fuse&&!std::getenv("Q3_KEEP_PAIRS");
     h.thin=h.compact&&!std::getenv("Q3_MOMENT_PAIRS");
-    bool single=std::string(argv[7])=="single";
-    need(single||std::string(argv[7])=="split","unknown bins");
+    std::string method_name=argv[7];
+    bool paired=method_name.rfind("pair-",0)==0;
+    h.vectors=paired||method_name.rfind("vectors-",0)==0;
+    if(h.vectors)method_name.erase(0,paired?5:8);
+    bool single=method_name=="single";
+    need(single||method_name=="split","unknown bins");
     printf("shape %d %d %d %d %s\n",h.t,h.n,h.r,h.k,argv[7]);
     cudaStream_t s;
     GPU(cudaStreamCreateWithFlags(&s,cudaStreamNonBlocking));
@@ -136,18 +140,20 @@ int run(int argc,char** argv){
     g.trace.build(s,[&]{q[1]=finish_trace(p,f,trace);bind_all(p,groups,q);});
     printf("watermarks %zu %zu %zu\n",lookup_peak,moment_peak,a.peak);
     g.pack.build(s,[&]{
-        Output out{packet,mailbox,p.head,p.fields,p.nf,{}};
+        Output out{packet,mailbox,p.head,p.fields,p.nf,{},paired};
         for(int i=0;i<3;i++){
             auto graph=groups[i]->graph;
             out.native[i]={opening_records(graph),opening_bytes(graph),opening_capacity(graph)};
         }
         pack_result<<<4096,256,0,s>>>(out);
     });
+    if(paired)g.next.build(s,[&]{next_lane<<<1,1,0,s>>>(packet,mailbox);});
     g.send.build(s,[&]{
         return_packet<<<4096,256,0,s>>>(packet,mailbox,mapped,reinterpret_cast<unsigned*>(mapped+MAX_BYTES));
     });
     GPU(cudaGetLastError());
-    cudaEvent_t event[PHASES+1];
+    const int phases=PHASES+(paired?SUFFIX:0);
+    cudaEvent_t event[PHASES+SUFFIX+1];
     for(auto& v:event)GPU(cudaEventCreate(&v));
     printf("ready %.6f %zu %zu %d %d\n",seconds(t1),device::device_used()-base,a.peak,p.nf,p.nc);
     bool overlap=std::getenv("Q3_SERIAL")==nullptr;
@@ -169,28 +175,35 @@ int run(int argc,char** argv){
         auto mark=[&](){GPU(cudaEventRecord(event[idx++],s));};
         mark();
         GPU(cudaMemcpyAsync(ids,request,h.bytes(),cudaMemcpyHostToDevice,s));
-        mark();g.lead.run(s);mark();g.range.run(s);mark();g.scores.run(s);mark();
-        g.lookup.run(s);mark();g.moments.run(s);mark();g.mat.run(s);mark();g.trace.run(s);mark();
-        if(overlap){
-            // Each plan has its own source, challenges, scratch and output.
-            // The trace graph binds all three queries before any of them run.
-            for(int i=0;i<2;i++){
-                GPU(cudaStreamWaitEvent(side[i],event[idx-1],0));
-                groups[i]->open(side[i]);
-                GPU(cudaEventRecord(done[i],side[i]));
-            }
-            groups[2]->open(s);
-            for(auto v:done)GPU(cudaStreamWaitEvent(s,v,0));
-        }else for(auto group:groups)group->open(s);
-        mark();g.pack.run(s);mark();g.send.run(s);mark();
+        mark();g.lead.run(s);mark();
+        auto suffix=[&](){
+            g.range.run(s);mark();g.scores.run(s);mark();
+            g.lookup.run(s);mark();g.moments.run(s);mark();g.mat.run(s);mark();g.trace.run(s);mark();
+            if(overlap){
+                // Each plan has its own source, challenges, scratch and output.
+                // The trace graph binds all three queries before any of them run.
+                for(int i=0;i<2;i++){
+                    GPU(cudaStreamWaitEvent(side[i],event[idx-1],0));
+                    groups[i]->open(side[i]);
+                    GPU(cudaEventRecord(done[i],side[i]));
+                }
+                groups[2]->open(s);
+                for(auto v:done)GPU(cudaStreamWaitEvent(s,v,0));
+            }else for(auto group:groups)group->open(s);
+            mark();g.pack.run(s);mark();
+        };
+        suffix();
+        if(paired){g.next.run(s);suffix();}
+        g.send.run(s);mark();
         GPU(cudaStreamSynchronize(s));
         auto ms=seconds(start)*1000;
-        need(idx==PHASES+1,"event count");
+        need(idx==phases+1,"event count");
         printf("replay %d %.6f %u %u %zu\n",(step-8)/2,ms,status[0],status[1],device::device_used()-base);
-        for(int i=0;i<PHASES;i++){
+        for(int i=0;i<phases;i++){
             float delta{};
             GPU(cudaEventElapsedTime(&delta,event[i],event[i+1]));
-            printf("phase %s %.6f\n",names[i],delta);
+            int j=i==phases-1?PHASES-1:i>=PHASES-1?i-SUFFIX:i;
+            printf("phase %s%s %.6f\n",j!=i&&i!=phases-1?"second_":"",names[j],delta);
         }
         if(status[1]||!status[0]||status[0]>MAX_BYTES){
             if(status[1]>=32&&status[1]<=34)groups[status[1]-32]->diagnose();

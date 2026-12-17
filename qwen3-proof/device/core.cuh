@@ -143,7 +143,7 @@ struct Scope {
 
 struct Shape{
     int t,r,k,n,b,m,core;
-    bool grid=true,fuse=true,rebuild=true,compact=true,thin=true,narrow=true;
+    bool grid=true,fuse=true,rebuild=true,compact=true,thin=true,narrow=true,vectors=false;
     Shape(int live,int targets,int keep):t(live),r(targets),k(keep){
         need(t>=r&&r>=1&&t<=1024&&(k==1||k==20),"public shape");
         n=ceil2(std::max(t,16)); b=bits(n); m=n*K;
@@ -227,7 +227,7 @@ struct Trace{
     }
 };
 struct Mail{
-    unsigned err,bytes,public_len;
+    unsigned err,bytes,public_len,first,vectors;
     U seed[4];
 };
 struct Program{

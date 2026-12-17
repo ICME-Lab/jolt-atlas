@@ -1,0 +1,8 @@
+run,index,case,error
+small,2,badid,1
+small,3,badtarget,1
+small,4,badseed,1
+small,5,badlimit,1
+small,6,badsplit,1
+small,7,badpolicy,1
+changed,4,badlast,1

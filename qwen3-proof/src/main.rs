@@ -20,6 +20,8 @@ const HELP:&str="qwen3-proof 0.1
   prove MODEL-DIR REG PIN REQUEST PACKET [REQUEST PACKET ...]
   verify REG PIN REQUEST PACKET [REQUEST PACKET ...]
   check REG PIN REQUEST PACKET [REQUEST PACKET ...]
+  verify-vectors|check-vectors REG PIN REQUEST PACKET [REQUEST PACKET ...]
+  verify-pair|check-pair REG PIN REQUEST PACKET [REQUEST PACKET ...]
 verify reports every decision. check additionally requires exact reproduction and a valid boundary.";
 
 fn author_engine(m: Model) -> Box<dyn Engine> {
@@ -59,7 +61,8 @@ fn command() -> Result<()> {
                 );
             }
         }
-        "prove" | "verify" | "check" => {
+        "prove" | "verify" | "check" | "verify-vectors" | "check-vectors" | "verify-pair"
+        | "check-pair" => {
             let author = op == "prove";
             let n = 2 + usize::from(author);
             check(
@@ -99,7 +102,16 @@ fn command() -> Result<()> {
                     f.flush()?;
                     out
                 } else {
-                    protocol::verify(&reg, &req, read_file(path, MAX_PACKET as u64)?)?
+                    let proof = read_file(path, MAX_PACKET as u64)?;
+                    match op {
+                        "verify-pair" | "check-pair" => {
+                            protocol::verify_vectors(&reg, &req, proof, true)?
+                        }
+                        "verify-vectors" | "check-vectors" => {
+                            protocol::verify_vectors(&reg, &req, proof, false)?
+                        }
+                        _ => protocol::verify(&reg, &req, proof)?,
+                    }
                 };
                 let seconds = start.elapsed().as_secs_f64();
                 println!(
@@ -108,7 +120,7 @@ fn command() -> Result<()> {
                     "pin":reg.pin,"sources":req.live(),"targets":req.response.len(),"packet_bytes":result.bytes.len(),
                     "report":result.report,"profile":result.profile})
                 );
-                if op == "check" {
+                if op.starts_with("check") {
                     check(
                         result.report.generated,
                         "response does not reproduce under this policy and limit",

@@ -37,3 +37,26 @@ python3 -B "$src/owners.py" "$dst"
 ```
 
 This reruns the ledger and computes the [conditional scenarios](../../../../research/observations/O0307-query-budgets.md) using the same schedule and the alternative projections. The budget for common failures and the completion allowance are hypotheses. No end-to-end or native security claim is made.
+
+## Paired GPU measurements
+
+Use the [H100 experiment](../../../../research/observations/O0309-paired-device.md) to compare the cost of the three explicitly requested formats. The summary needs only the committed tables.
+
+```sh
+python3 -B "$src/profile_summary.py" "$dst/paired"
+```
+
+For a new run, use a prepared application and the public replay controls for the 16 run-66 histories plus the seven invalid ID tapes. The separate plan is the same one used for capture. The first two arguments to `profiles.py` are the prepared control directory and a new staging directory. Place all eight layouts and setups in the latter's `plan` directory. Adapt the paths to the local model volume. The worker expects the verified registered model and an unprivileged CUDA process. Use an independent reader binary after retrieving the results.
+
+```sh
+bench=bench/akita-opening-chain/research/qwen3-device
+truth=bench/akita-opening-chain/results/qwen3-device/run66
+python3 -B "$src/profiles.py" "$controls" "$stage"
+python3 -B "$bench/pack.py" "$app" "$stage/plan" "$bundle" 23 24 25 26 27 28 29 30 --author
+# Run the bundled h100.py on the prepared H100 and retrieve results to "$raw".
+python3 -B "$src/paired_reader.py" "$reader" "$truth" "$dst" "$plan" "$stage" "$raw" "$scratch" "$out"
+python3 -B "$bench/collect.py" "$raw" "$scratch" "$stage/bench.json" "$out"
+python3 -B "$src/profile_summary.py" "$out"
+```
+
+The archived worker used `--cache` for the verified setup files. The initial run under `paired/initial` retains one incorrect shape choice for provenance. Only the corrected run is used for the reported medians. The original capture code still expects the frozen V1 sources from O0304.

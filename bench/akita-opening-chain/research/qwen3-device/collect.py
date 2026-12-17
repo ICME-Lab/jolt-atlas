@@ -7,7 +7,7 @@ out.mkdir(exist_ok=True,parents=True)
 cases=json.loads(plan.read_bytes())
 def dump(name,rows):
     with (out/name).open('w') as f:
-        w=csv.DictWriter(f,rows[0].keys(),lineterminator='\n')
+        w=csv.DictWriter(f,dict.fromkeys(k for r in rows for k in r),lineterminator='\n')
         w.writeheader();w.writerows(rows)
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 shutil.copyfile(raw/'machine.json',out/'machine.json')

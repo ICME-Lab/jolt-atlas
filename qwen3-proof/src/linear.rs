@@ -94,7 +94,11 @@ impl Linear {
         }
         let k = p.final_h.len() / K;
         let mut time = vec![E::zero(); p.shape.n];
-        let col = eq(&io.draw(10));
+        let col = if io.vectors {
+            io.draw(K)
+        } else {
+            eq(&io.draw(10))
+        };
         time[p.shape.live - k..p.shape.live].copy_from_slice(&io.draw(k));
         for (x, &a) in p
             .final_h

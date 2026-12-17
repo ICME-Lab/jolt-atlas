@@ -133,7 +133,7 @@ G void lead_length(Shape h,Trace x,Lead w){
     }
     *x.nedge=edges;
     w.m->public_len=unsigned(n);
-    store64(w.data,tag8("Q3cuda01"));w.data[8]=h.grid?2:0;
+    store64(w.data,h.vectors?tag8("Q3cuda02"):tag8("Q3cuda01"));w.data[8]=h.grid?2:0;
 }
 G void write_dir(Shape h,Trace x,Lead w){
     if(!w.m->public_len)return;

@@ -105,6 +105,32 @@ pub fn verify(r: &Registration, req: &Request, proof: Vec<u8>) -> Result<Output>
     run(r, req, io, None, Meter::new())
 }
 
+pub fn verify_vectors(
+    r: &Registration,
+    req: &Request,
+    proof: Vec<u8>,
+    paired: bool,
+) -> Result<Output> {
+    use crate::device::{split, Lane};
+    req.validate()?;
+    check(r.device, "device registration required")?;
+    let read = |data, lane, lead| {
+        let io = Wire::lane(&r.pin, req, data, lane, lead)?;
+        run(r, req, io, None, Meter::new())
+    };
+    if !paired {
+        return read(proof, Lane::First, None);
+    }
+    let (lead, first, suffix) = split(&proof)?;
+    let mut a = read(first.to_vec(), Lane::First, Some(lead))?;
+    a.bytes = Vec::new();
+    let b = read([&first[..lead], suffix].concat(), Lane::Second, Some(lead))?;
+    check(a.report == b.report, "different lane decisions")?;
+    a.profile.extend(b.profile);
+    a.bytes = proof;
+    Ok(a)
+}
+
 fn run(
     r: &Registration,
     req: &Request,
@@ -163,6 +189,9 @@ fn run(
     timer.tick("range_inputs", &io);
     let mut f = Linear::default();
     let mut terms = vec![];
+    if let Some(end) = io.expected_lead {
+        check(io.position() == end, "pair seal boundary")?;
+    }
     f.prescribed(&mut io, &advice);
     range.reduce(&mut io, r, &advice, &top, &mut f, &mut terms)?;
     timer.tick("range_products", &io);

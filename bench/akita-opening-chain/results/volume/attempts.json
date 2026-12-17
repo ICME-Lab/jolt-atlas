@@ -1856,5 +1856,33 @@
     "retained": true,
     "storage_usd": 0.26,
     "upper_usd": 34.90495616
+  },
+  {
+    "outcome": "Corrected shape and repeated all original, vector and ordered two-lane measurements. 18 distinct packets validated, 17 previous hashes reproduced, 7 invalid requests refused. Reader 60 checks including all six native frames.",
+    "previous_usd": 34.64495616,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T13:49:33Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 265.099,
+    "end": "2026-12-17T13:53:58Z",
+    "guarded_usd": 35.0548162,
+    "reconciled_usd": 35.05481528,
+    "compute_usd": 35.0548162,
+    "retained": true,
+    "storage_usd": 0.26,
+    "upper_usd": 35.3148162
   }
 ]

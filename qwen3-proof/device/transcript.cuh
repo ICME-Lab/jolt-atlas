@@ -45,9 +45,10 @@ D void samples(U v,int first,U* out,int count){
         first=0;
     }
 }
-G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes){
+G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
     int l=lane();
-    constexpr U magic=tag8("Q3cuda01");
+    U magic=!vectors?tag8("Q3cuda01"):m->first?tag8("Q3twin02"):tag8("Q3cuda02");
+    if(!l)m->vectors=vectors;
     U head=l==0?magic:l<9?pin[l-1]:0;
     U h=sponge<9>(head,ids,bytes,6);
     if(l<4)m->seed[l]=h;
@@ -56,18 +57,20 @@ G void stripes(const Mail* m,const B* head,U* hashes){
     int i=gid()/32,l=lane(),len=int(m->public_len);
     int step=8*((len+8191)/8192);
     int j=min(i*step,len);
-    U v=sponge<0>(0,head+j,min(step,len-j),6);
+    U v=m->vectors?sponge<1>(tag8("Q3leaf02"),head+j,min(step,len-j),6)
+                  :sponge<0>(0,head+j,min(step,len-j),6);
     if(l<4)hashes[i*4+l]=v;
 }
 G void seal_lead(const Mail* m,const U* leaves,U* digest){
-    constexpr U domain=tag8("Q3lead01");
+    U domain=m->vectors?tag8("Q3lead02"):tag8("Q3lead01");
     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
     if(lane()<4)digest[lane()]=x;
 }
 D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
     int l=lane();
-    U header=l<4?m->seed[l]:U(l==4?n:bytes);
-    U v=sponge<6>(header,data,bytes,31);
+    int j=l-int(m->vectors);
+    U header=j<0?tag8("Q3step02"):j<4?m->seed[j]:U(j==4?n:bytes);
+    U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
     if(l<4)m->seed[l]=v;
     if(n<=6)samples(v,4,reinterpret_cast<U*>(coins),2*n);
 }
@@ -77,8 +80,8 @@ G void step_seed(Mail* m,const void* data,int bytes,E* coins,int n){
 G void bulk(Mail* m,E* coins,int n){
     int i=gid()>>5;
     if(i*8>=n)return;
-    constexpr U domain=tag8("Q3bulk01");
-    U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i);
+    U domain=m->vectors?tag8("Q3bulk02"):tag8("Q3bulk01");
+    U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
     U v=sponge<6>(head,nullptr,0,31);
     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
 }
@@ -88,7 +91,7 @@ inline E* Program::draw(int n){
         need(nf==0,"unexpected fields before seal");
         Scope scratch(a);
         U* tree=a.get<U>(4100);
-        start_seed<<<1,32,0,s>>>(mail,model.pin,request,h.bytes());
+        start_seed<<<1,32,0,s>>>(mail,model.pin,request,h.bytes(),h.vectors);
         stripes<<<128,256,0,s>>>(mail,head,tree);
         seal_lead<<<1,32,0,s>>>(mail,tree,tree+4096);
         step_seed<<<1,32,0,s>>>(mail,tree+4096,32,ptr,n);
@@ -134,13 +137,15 @@ struct Output {
     const E* fields;
     int n;
     Fragment native[3];
+    bool paired;
 };
 G void pack_result(Output out){
     // Only the device consumes the variable lengths. Each grid section
     // writes disjoint offsets and no host callback joins the openings.
     auto m=out.m;
-    unsigned pub=m->public_len;
-    size_t offset=pub+out.n*sizeof(E);
+    unsigned pub=m->first?0:m->public_len;
+    unsigned begin=m->first?m->first:(out.paired?16:0);
+    size_t offset=begin+pub+out.n*sizeof(E);
     if(pub>MAX_PUBLIC||offset>MAX_BYTES){if(!gid())bad(&m->err,31);return;}
     for(int i=0;i<3;i++){
         auto f=out.native[i];
@@ -149,8 +154,8 @@ G void pack_result(Output out){
         offset+=4+f.result->size;
     }
     if(!gid())m->bytes=unsigned(offset);
-    for(int i=gid();i<int(pub);i+=stride())out.packet[i]=out.head[i];
-    offset=pub;
+    for(int i=gid();i<int(pub);i+=stride())out.packet[begin+i]=out.head[i];
+    offset=begin+pub;
     auto body=reinterpret_cast<const B*>(out.fields);
     for(int i=gid();i<out.n*16;i+=stride())out.packet[offset+i]=body[i];
     offset+=out.n*16;
@@ -161,6 +166,15 @@ G void pack_result(Output out){
         for(int i=gid();i<n;i+=stride())out.packet[offset+4+i]=f.data[i];
         offset+=4+n;
     }
+}
+// After the first pack all of its byte offsets are immutable. Subsequent
+// kernels reuse their workspaces but append only the next suffix.
+G void next_lane(B* packet,Mail* m){
+    if(m->err)return;
+    store64(packet,tag8("Q3pair02"));
+    store32(packet+8,m->public_len);
+    store32(packet+12,m->bytes-16);
+    m->first=m->bytes;
 }
 G void return_packet(const B* packet,const Mail* m,B* output,unsigned* status){
     unsigned n=m->err?0:m->bytes;

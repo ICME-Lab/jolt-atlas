@@ -1,0 +1,13 @@
+{
+  "author": "282345bfe6273e26f965d74fed0ff17ab1d550fc9bb12e3a115b0f289c69d0dc",
+  "compiler": "/usr/local/cuda-13.2/bin/nvcc",
+  "cxx": "/usr/bin/g++",
+  "device": "NVIDIA H100 80GB HBM3, 81559 MiB, 595.112.13, 9.0",
+  "library": "c1ca0b847d04bf107274403c471c14d0856d680f425df09c3d317d3a59d1b43a",
+  "make": "/usr/bin/make",
+  "manifest": "cb2bfbabb58f4f8a454aee68623ffef7f4437095ad15d745bdb5f212d6296ac4",
+  "nvcc": "Build cuda_13.2.r13.2/compiler.37953736_0",
+  "python": "3.12.3",
+  "quota": "1360000 100000",
+  "threads": 13
+}

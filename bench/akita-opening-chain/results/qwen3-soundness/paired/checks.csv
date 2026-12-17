@@ -1,0 +1,61 @@
+test,case,operation,accepted,reason
+original,fresh,check,1,
+original,fresh,check-vectors,1,
+original,fresh,check-pair,1,
+original,demo,check-pair,1,
+original,mini,verify-pair,1,
+strict-mismatch,mini,check-pair,0,response does not reproduce under this policy and limit
+original,other,verify-pair,1,
+strict-mismatch,other,check-pair,0,response does not reproduce under this policy and limit
+original,sample,check-pair,1,
+original,p1001,verify-pair,1,
+strict-mismatch,p1001,check-pair,0,response does not reproduce under this policy and limit
+original,constant,check-pair,1,
+original,last,verify-pair,1,
+strict-mismatch,last,check-pair,0,response does not reproduce under this policy and limit
+original,shape16,verify-pair,1,
+strict-mismatch,shape16,check-pair,0,response does not reproduce under this policy and limit
+original,shape17,verify-pair,1,
+strict-mismatch,shape17,check-pair,0,response does not reproduce under this policy and limit
+original,shape33,verify-pair,1,
+strict-mismatch,shape33,check-pair,0,response does not reproduce under this policy and limit
+original,shape65,verify-pair,1,
+strict-mismatch,shape65,check-pair,0,response does not reproduce under this policy and limit
+original,shape129,verify-pair,1,
+strict-mismatch,shape129,check-pair,0,response does not reproduce under this policy and limit
+original,shape257,verify-pair,1,
+strict-mismatch,shape257,check-pair,0,response does not reproduce under this policy and limit
+original,shape513,verify-pair,1,
+strict-mismatch,shape513,check-pair,0,response does not reproduce under this policy and limit
+original,shape1024,verify-pair,1,
+strict-mismatch,shape1024,check-pair,0,response does not reproduce under this policy and limit
+first-only,demo,check-vectors,1,
+second-only,demo,check-vectors,0,tree descent
+pair-as-single,demo,check-vectors,0,device proof format
+pair-as-original,demo,check,0,device proof format
+vector-as-original,demo,check,0,device proof format
+original-as-vector,demo,check-vectors,0,device proof format
+original-as-pair,demo,check-pair,0,pair format
+wrong-pin,demo,check-pair,0,untrusted registration
+changed-statement,demo,verify-pair,0,tree descent
+vector-as-pair,demo,check-pair,0,pair format
+duplicated-first,demo,check-pair,0,tree descent
+duplicated-second,demo,check-pair,0,tree descent
+swapped,demo,check-pair,0,tree descent
+unknown,demo,check-pair,0,pair format
+lead-under,demo,check-pair,0,pair seal boundary
+lead-over,demo,check-pair,0,pair seal boundary
+first-under,demo,check-pair,0,truncated proof
+first-over,demo,check-pair,0,trailing proof bytes
+empty-second,demo,check-pair,0,pair lengths
+short,demo,check-pair,0,truncated proof
+trailing,demo,check-pair,0,trailing proof bytes
+shared-byte,demo,check-pair,0,range histogram
+first-field,demo,check-pair,0,tree descent
+second-field,demo,check-pair,0,tree descent
+first-opening-0,demo,check-pair,0,Invalid proof
+second-opening-0,demo,check-pair,0,Invalid proof
+first-opening-1,demo,check-pair,0,Invalid proof
+second-opening-1,demo,check-pair,0,Invalid proof
+first-opening-2,demo,check-pair,0,Invalid proof
+second-opening-2,demo,check-pair,0,Invalid proof

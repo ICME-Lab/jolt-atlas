@@ -3,9 +3,9 @@ import csv, gzip, hashlib, io, json, subprocess as sp, sys, tarfile
 from pathlib import Path
 
 if not __debug__: raise RuntimeError("enable assertions")
-if len(sys.argv) not in (7,8):raise SystemExit("history reg proof receipts reader archive [prepared_source]")
+if len(sys.argv) not in (7,8,10):raise SystemExit("history reg proof receipts reader archive [prepared_source [ordered_pair profile_receipts_csv]]")
 history, reg, proof, receipts, reader, dst = map(Path, sys.argv[1:7])
-prepared = Path(sys.argv[7]) if len(sys.argv)==8 else None
+prepared = Path(sys.argv[7]) if len(sys.argv)>=8 else None
 pin = '230f4dcab02aade2c47d3e1c1ee207a33b20beba2b9504293439e0b59998109c'
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -142,6 +142,62 @@ The reader build may still need to download Rust dependencies.
 - CUDA tree before patching `75ff960192d10e8c86cd2250e402a1f981b55a40`
 - Only the supplied public history is distributed with this local experiment.
 """.encode(), 0o644)
+if len(sys.argv)==10:
+    # The two controls are supplied separately from the historical receipts.
+    prefix='qwen3-profiles'
+    pair,extra=map(Path,sys.argv[8:])
+    with extra.open() as f:control={r['case']:r for r in csv.DictReader(f)}
+    combined=pair.read_bytes()
+    assert combined[:8]==b'Q3pair02' and digest(combined)==control['fresh']['digest']
+    n=int.from_bytes(combined[12:16],'little')
+    vector=combined[16:16+n]
+    assert digest(vector)==control['vfresh']['digest']
+    with tempfile.TemporaryDirectory() as tmp:
+        v=Path(tmp)/'vectors.proof'
+        v.write_bytes(vector)
+        for method,file in [('vectors',v),('pair',pair)]:
+            result=json.loads(sp.check_output([reader,'check-'+method,reg,pin,history,file]))
+            assert result['report']==check['report']
+            add('demo/'+method+'.proof',file)
+    files['run-profiles.sh']=(f"""#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+if [ "$#" -eq 0 ];then
+    unset CARGO_TARGET_DIR
+    ./build.sh -p qwen3-proof --bin qwen3-proof >&2
+    set -- ./target/release/qwen3-proof
+fi
+test "$#" -eq 1
+./run-demo.sh "$1"
+for method in vectors pair;do
+    "$1" "check-$method" demo/device.reg {pin} demo/request.json "demo/$method.proof"
+done
+""".encode(),0o755)
+    files['DEMO.md']=(files['DEMO.md'][0]+f"""
+## Compare three required profiles
+
+Run `./run-profiles.sh`, or pass the absolute path of the matching reader.
+The three strict checks use the same request and trusted registration. Each
+must report 1001 matches and a valid boundary. These experimental profiles
+have no certified end-to-end bit level.
+
+To reproduce the other two packets after building the original CUDA demo,
+set `model` to the absolute path of its model directory and run once.
+
+```sh
+(
+    cd build/plan
+    for mode in vectors pair; do
+        ./author "$model" ../../demo/device.reg {pin} 1024 1001 1 "$mode-split" \\
+            ../../demo/request.ids "../../work/$mode.proof"
+        cmp "../../demo/$mode.proof" "../../work/$mode.proof"
+    done
+)
+```
+
+- Standalone vector SHA-256 `{digest(vector)}`
+- Ordered pair SHA-256 `{digest(combined)}`
+""".encode(),0o644)
 files['SHA256SUMS'] = (''.join(f'{digest(data)}  {name}\n' for name, (data, _) in sorted(files.items())).encode(), 0o644)
 with dst.open('xb') as stream, gzip.GzipFile(filename='', fileobj=stream, mode='wb', mtime=0) as gz:
     with tarfile.open(mode='w|', fileobj=gz) as ts:

@@ -68,6 +68,8 @@ pub struct Wire {
     chain: [u8; 32],
     pub author: bool,
     pub device: bool,
+    pub(crate) vectors: bool,
+    pub(crate) expected_lead: Option<usize>,
 }
 impl Wire {
     pub fn new(pin: &str, request: &[u8], input: Option<Vec<u8>>) -> Result<Self> {
@@ -84,10 +86,21 @@ impl Wire {
             chain: hash(&[MAGIC, pin.as_bytes(), request]),
             author,
             device: false,
+            vectors: false,
+            expected_lead: None,
         })
     }
     pub fn device(pin: &str, r: &crate::policy::Request, data: Vec<u8>) -> Result<Self> {
-        let chain = crate::device::start(pin, r, &data)?;
+        Self::lane(pin, r, data, crate::device::Lane::Original, None)
+    }
+    pub(crate) fn lane(
+        pin: &str,
+        r: &crate::policy::Request,
+        data: Vec<u8>,
+        lane: crate::device::Lane,
+        expected_lead: Option<usize>,
+    ) -> Result<Self> {
+        let chain = crate::device::init(pin, r, &data, lane)?;
         Ok(Self {
             data,
             cursor: crate::device::MAGIC.len(),
@@ -95,6 +108,8 @@ impl Wire {
             chain,
             author: false,
             device: true,
+            vectors: lane != crate::device::Lane::Original,
+            expected_lead,
         })
     }
     pub fn position(&self) -> usize {
@@ -150,11 +165,12 @@ impl Wire {
     }
     pub fn draw(&mut self, n: usize) -> Vec<E> {
         if self.device {
-            let out = crate::device::draw(
+            let out = crate::device::challenge(
                 &mut self.chain,
                 &self.data[self.absorbed..self.cursor],
                 self.absorbed == 0,
                 n,
+                self.vectors,
             );
             self.absorbed = self.cursor;
             return out;

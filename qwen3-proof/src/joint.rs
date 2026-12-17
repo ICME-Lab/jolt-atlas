@@ -33,10 +33,27 @@ impl Test {
     fn new(io: &mut Wire, p: &Advice, prefix: Option<&crate::linear::Prefix>) -> Self {
         Self {
             p: prefix.map_or_else(
-                || masked(&io.draw(p.shape.n.ilog2() as usize), p.shape.live),
+                || {
+                    if io.vectors {
+                        let mut t = io.draw(p.shape.n);
+                        t[p.shape.live..].fill(E::zero());
+                        t
+                    } else {
+                        masked(&io.draw(p.shape.n.ilog2() as usize), p.shape.live)
+                    }
+                },
                 |q| q.p.clone(),
             ),
-            c: prefix.map_or_else(|| eq(&io.draw(10)), |q| q.c.clone()),
+            c: prefix.map_or_else(
+                || {
+                    if io.vectors {
+                        io.draw(K)
+                    } else {
+                        eq(&io.draw(10))
+                    }
+                },
+                |q| q.c.clone(),
+            ),
             lo: prefix.map(|q| q.lo.clone()).unwrap_or_default(),
             stage: io.draw(STAGES),
             masses: io.draw(HEADS * p.shape.live * 2),

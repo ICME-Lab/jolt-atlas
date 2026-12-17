@@ -1,0 +1,7 @@
+'Akita.ShortPrefix.limb' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortPrefix.bounds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortPrefix.total' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortPrefix.trial' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortPrefix.scoreTest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortPrefix.choose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortPrefix.endpoint' depends on axioms: [propext]

@@ -1106,5 +1106,33 @@
     "retained": true,
     "storage_usd": 2.8600000000000003,
     "upper_usd": 29.29406243
+  },
+  {
+    "outcome": "All 75 rotations and controls verified for the original, ten-bit and signed-byte vocabulary registrations, including the three local readers.",
+    "previous_usd": 26.43406243,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T06:18:44Z",
+    "guard_hourly": 5,
+    "resume": false,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 500.703,
+    "end": "2026-12-17T06:27:05Z",
+    "guarded_usd": 27.17114956,
+    "reconciled_usd": 27.17114861,
+    "compute_usd": 27.17114956,
+    "retained": true,
+    "storage_usd": 2.9250000000000003,
+    "upper_usd": 30.09614956
   }
 ]

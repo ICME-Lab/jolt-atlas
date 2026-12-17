@@ -37,3 +37,5 @@ For ‖H‖≤L on 1024 coordinates, ‖J‖≤16r and r‖A‖≤L+16r. Price t
 The main comparison must still be made on complete histories with identical inputs and target tokens at a given quality allowance. Frozen layers can isolate error and arithmetic feasibility before proving or adopting the procedure.
 
 [F3675–F3679](../Akita/DirectionGrid.lean) and the [axiom audit](../../bench/akita-opening-chain/results/direction-grid/axioms.log) establish the coefficient, correction, projection and radius bounds. These apply before testing the candidate on an actual network.
+
+[O0252](../observations/O0252-direction-grid.md) supports a six-bit direction correction on the FFN at E=22 and three bits on V/O at E=26 or E=28 on frozen inputs. The separate threshold control worsened all pooled comparisons. Test prefix widths and quality on propagated histories. The [shortened dictionary](I0550-corner-stride.md) now permits the six-bit correction with three short upper coordinates.

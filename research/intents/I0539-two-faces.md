@@ -50,3 +50,5 @@ With valid support, a surviving discrepancy at X forces a false polynomial at Y.
 Compare bivariate evaluation with [the increment basis](I0536-increment-test.md). The latter can keep extra message coefficients small even with another refinement. Count the actual model openings, orientations, histogram work, carry data and measured drift over full prefixes before selecting a method.
 
 The [local update results](../observations/O0249-two-faces.md) support the mixed correction on the tested grids. Two faces had nearly the earlier pooled FFN error at E=28, but attention remained sensitive to reducing the label exponent for the low digit. Favor role-specific steps, compare the same finest weight grids and account explicitly for both registration offsets and any second opening point.
+
+The [split input comparison](../observations/O0252-direction-grid.md) changes which steps are attractive. In particular (6,4) on attention can beat (4,4) once the input supplies a separate correction. At E=22 test the symmetric (6,6) FFN with its additional term.

@@ -1,8 +1,16 @@
 {
-  "as_of": "2026-12-17T10:12:27Z",
+  "as_of": "2026-12-17T11:01:40Z",
   "provisioned": "2026-12-17T10:09:39Z",
   "GB": 50,
-  "count": 0,
-  "posted_usd": 0,
-  "rows": []
+  "count": 1,
+  "posted_usd": 0.009722222574055195,
+  "rows": [
+    {
+      "startTime": "2026-12-17T10:00:00Z",
+      "endTime": "2026-12-17T11:00:00Z",
+      "standardAmount": 0,
+      "highPerformanceAmount": 0.009722222574055195,
+      "totalAmount": 0.009722222574055195
+    }
+  ]
 }

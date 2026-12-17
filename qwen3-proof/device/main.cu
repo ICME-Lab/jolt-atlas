@@ -80,8 +80,8 @@ int run(int argc,char** argv){
     for(auto g:groups)need(g->image.public_coefficients==32,"commitment width");
     GPU(cudaStreamSynchronize(s));
     auto persistent=device::device_used()-base;
-    // 451 live claims times two fields plus the first binary fold.
-    Arena a(std::max(size_t(12)<<30,(size_t(3)*PLANES*h.m*sizeof(E))+size_t(7)*h.m*1024+size_t(4)*(1<<30)));
+    // 451 coefficient arrays and the first folded pairs of values and coefficients.
+    Arena a(std::max(size_t(12)<<30,(size_t(2)*PLANES*h.m*sizeof(E))+size_t(7)*h.m*1024+size_t(4)*(1<<30)));
     auto ids=a.get<unsigned>(h.bytes()/4);
     auto mailbox=a.get<Mail>(1);
     Program p{h,m,allocate(h,a),s,a,ids,mailbox,a.get<B>(MAX_PUBLIC),a.get<E>(MAX_FIELDS),

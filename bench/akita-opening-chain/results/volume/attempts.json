@@ -1464,5 +1464,33 @@
     "retained": true,
     "storage_usd": 3.197,
     "upper_usd": 33.75856813
+  },
+  {
+    "outcome": "Integer trace path. Five controls and two additional shapes emitted packets. Error 20 on the 33-position sampled synthetic case stopped the sweep.",
+    "previous_usd": 30.56156813,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T10:56:33Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 136.896,
+    "end": "2026-12-17T10:58:50Z",
+    "guarded_usd": 30.79336746,
+    "reconciled_usd": 30.79336806,
+    "compute_usd": 30.79336806,
+    "retained": true,
+    "storage_usd": 3.197,
+    "upper_usd": 33.99036806
   }
 ]

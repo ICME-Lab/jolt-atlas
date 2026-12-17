@@ -244,18 +244,20 @@ D E rotation_form(Shape h,Trace x,Forms f,int id,int pos){
     int k=(16*(b/3)+2*(j/128))*h.n+t;
     return y+(m.keys[k]+m.keys[k+h.n])*m.local[j%128];
 }
-// The physical trace is zero outside the live rows. The logical value
-// of a centered plane there is 32768 even when its coefficient vanishes.
-G void trace_pairs(Shape h,Trace x,Forms f,const Constants* c,const E* w,E* table){
+// The signed commitment is zero outside the live rows. Its logical
+// value is still 32768 for a centered plane, including at the first fold.
+D I trace_integer(Shape h,Trace x,int id,int pos){
+    if(pos<h.t*K)return I(x.logical(id,pos,h.m));
+    return (id>=ST&&id<Y)||id>=HIGH?32768:0;
+}
+G void trace_coefficients(Shape h,Trace x,Forms f,const Constants* c,const E* w,E* table){
     for(int i=gid();i<PLANES*h.m;i+=stride()){
         int id=i/h.m,pos=i%h.m;
-        E v{},y{};
-        if(pos<h.t*K){
-            v=num(x.logical(id,pos,h.m));
+        E y{};
+        if(pos<h.t*K)
             y=id<Y?state_form(h,x,f,w,id,pos):id<ROT?qkv_form(h,c,f,id-Y,pos):
                                                              rotation_form(h,x,f,id,pos);
-        }else if((id>=ST&&id<Y)||id>=HIGH)v=num(32768);
-        table[2*i]=v;table[2*i+1]=y;
+        table[i]=y;
     }
 }
 G void jumps(Shape h,Trace x,Prescribed f,E* v){
@@ -264,21 +266,45 @@ G void jumps(Shape h,Trace x,Prescribed f,E* v){
     if(j>=d.nj)return;
     int k=i/h.t*h.m+i%h.t*K+d.j[j];
     E z=times(f.tags[i],2*d.v[j]);
-    addto(v[2*k+1],times(z,d.d-d.a));
-    addto(v[2*(ST*h.m+k)+1],times(z,d.c));
-    addto(v[2*(2*ST*h.m+k)+1],z);
+    addto(v[k],times(z,d.d-d.a));
+    addto(v[ST*h.m+k],times(z,d.c));
+    addto(v[2*ST*h.m+k],z);
+}
+template<bool Fold> G void trace_start(Shape h,Trace x,const E* weight,E* out,const E* r){
+    E sum[2]{};
+    for(int i=gid();i<PLANES*h.m/2;i+=stride()){
+        int j=2*i,id=j/h.m,pos=j%h.m;
+        I a=trace_integer(h,x,id,pos),b=trace_integer(h,x,id,pos+1);
+        E l=weight[j],q=weight[j+1];
+        if constexpr(Fold){
+            out[j]=num(a)+times(*r,b-a);out[j+1]=fold(l,q,*r);
+        }else{
+            addto(sum[0],times(l,a));addto(sum[1],times(q-l,b-a));
+        }
+    }
+    if constexpr(!Fold)sums(sum,out+2*blockIdx.x);
 }
 inline Query finish_trace(Program& p,Forms f,const device::Stack& trace){
     Scope tmp(p.a);
     auto h=p.h;auto s=p.s;
-    auto w=p.a.get<E>(ST*h.n),table=p.a.get<E>(size_t(2)*PLANES*h.m);
-    normal_times<<<blocks(ST*h.n),256,0,s>>>(h,f,w);
-    trace_pairs<<<blocks(PLANES*h.m),256,0,s>>>(h,p.x,f,p.model.c,w,table);
-    jumps<<<ST*h.t,64,0,s>>>(h,p.x,f.fixed,table);
-    auto last=batch<2>(p,table,PLANES,h.b+10);
+    auto point=p.coins+p.nc;
+    auto table=p.a.get<E>(size_t(PLANES)*h.m);
+    {
+        Scope first(p.a);
+        auto w=p.a.get<E>(ST*h.n),coef=p.a.get<E>(size_t(PLANES)*h.m);
+        normal_times<<<blocks(ST*h.n),256,0,s>>>(h,f,w);
+        trace_coefficients<<<blocks(PLANES*h.m),256,0,s>>>(h,p.x,f,p.model.c,w,coef);
+        jumps<<<ST*h.t,64,0,s>>>(h,p.x,f.fixed,coef);
+        int grid=blocks(PLANES*h.m/2);
+        auto part=p.a.get<E>(2*grid);
+        trace_start<false><<<grid,256,0,s>>>(h,p.x,coef,part,nullptr);
+        p.total<2>(p.emit(2),part,grid);
+        trace_start<true><<<grid,256,0,s>>>(h,p.x,coef,table,p.draw());
+    }
+    batch<2>(p,table,PLANES,h.b+9);
     auto y=p.grab(PLANES);
-    signed_eval(p,trace.source,PLANES,h.b+10,last.point,y);
+    signed_eval(p,trace.source,PLANES,h.b+10,point,y);
     GPU(cudaGetLastError());
-    return {last.point,y};
+    return {point,y};
 }
 } // namespace q3

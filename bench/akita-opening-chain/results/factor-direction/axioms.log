@@ -1,0 +1,8 @@
+'Akita.FactorDirection.small' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FactorDirection.divide' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FactorDirection.chain' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FactorDirection.source' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FactorDirection.joint' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FactorDirection.before' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FactorDirection.after' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.FactorDirection.energy' depends on axioms: [propext, Classical.choice, Quot.sound]

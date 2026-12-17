@@ -444,3 +444,4 @@ import Akita.RectangularStride
 import Akita.PrimeKeys
 import Akita.CornerStride
 import Akita.TripleLayout
+import Akita.FactorDirection

@@ -29,3 +29,5 @@ For a power-of-two carrier of size ≥4 and a prime d equal to 5 modulo 8, [F323
 ## Lifting the energy
 
 If |Xᵢ|≤Uᵢ the recovered H has |Hᵢ|≤floor((Uᵢ+floor(d/2))/d). Require the sum of squares of these upper bounds below P. [F3323](../Akita/CubicRead.lean) then identifies the actual energy from its field value. This condition cannot be inferred from the small claimed energy. Check it at the divisor in the certificate, including one maliciously chosen far too small. The energy window, score comparison, prefix carry and all other application tests are still required. Consider a registered update norm, the recovered convolution on A* or a separate filter when these bounds are too large.
+
+[F3718–F3725](../Akita/FactorDirection.lean) and the [axiom audit](../../bench/akita-opening-chain/results/factor-direction/axioms.log) cover the units, repeated division, field-source recovery and the energy test. The list lemma applies to any supplied factors satisfying its hypotheses. The two-factor specialization concerns a large prime and 61.

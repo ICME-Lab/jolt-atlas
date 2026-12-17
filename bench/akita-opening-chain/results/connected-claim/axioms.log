@@ -1,0 +1,6 @@
+'Akita.ConnectedClaim.carry' depends on axioms: [propext, Quot.sound]
+'Akita.ConnectedClaim.stable' depends on axioms: [propext, Quot.sound]
+'Akita.ConnectedClaim.batch' depends on axioms: [propext, Quot.sound]
+'Akita.ConnectedClaim.decisions' depends on axioms: [propext, Quot.sound]
+'Akita.ConnectedClaim.accepted' depends on axioms: [propext, Quot.sound]
+'Akita.ConnectedClaim.first_difference' depends on axioms: [propext, Quot.sound]

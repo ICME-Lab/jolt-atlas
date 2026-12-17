@@ -29,3 +29,11 @@ Use the registered integer model directory from [preparation](../../../../qwen3-
 ```sh
 python3 -B "$src/integers.py" "$model" "$registration" "$dst"
 ```
+## Query sensitivity
+
+```sh
+src=bench/akita-opening-chain/research/qwen3-soundness
+python3 -B "$src/owners.py" "$dst"
+```
+
+This reruns the ledger and computes the [conditional scenarios](../../../../research/observations/O0307-query-budgets.md) using the same schedule and the alternative projections. The budget for common failures and the completion allowance are hypotheses. No end-to-end or native security claim is made.

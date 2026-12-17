@@ -6,7 +6,7 @@ keywords: [Qwen3-0.6B, composition, soundness, accepted statement, knowledge err
 
 # What guarantee applies to a complete accepted device proof?
 
-Use the [prepared H100 baseline](../observations/O0303-trace-forms.md) at about 1522 predictions per second. The engineering objective is at least 100 bits, preferably 120 or more, at the highest practical speed. A target, a conditional bound and a proved end-to-end claim are three different results.
+Use the [prepared H100 baseline](../observations/O0303-trace-forms.md) at about 1522 predictions per second. The engineering objective is at least 100 bits of [SNARK work-factor security](I0607-work-factor.md), preferably 120 or more, at the highest practical speed. For example, the linear 120-bit comparison at 2⁶⁴ work units requires failure probability at most 2⁻⁵⁶. See the [reassessment](../observations/O0312-work-factor.md) for a sufficient conditional bound across all positive work budgets. A target, a conditional bound and a proved end-to-end claim are three different results.
 
 ## Statement
 

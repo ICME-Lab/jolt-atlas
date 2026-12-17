@@ -18,6 +18,8 @@ An alternative uses independent entries instead of equality vectors for the last
 
 ## Conditional sensitivity
 
+All exponents in this section are residual bounds at a stated query budget. Use the [work-factor comparison](O0312-work-factor.md) for the engineering target.
+
 Fix q = (2⁶⁴ − 59)². Let n be an upper bound on all fresh charged owners, including verifier completions. Suppose each fresh trial costs at most d/q on every history cell, and earlier hits are observable in that history. For a false claim, assume acceptance requires either a shared failure or two distinct hits. F4037–F4039 give an upper bound of n(n−1)d²/(2q²) plus the shared probability. The histories may interleave arbitrarily. Reusing a single transcript twice fails the distinctness hypothesis.
 
 For a numerical stress test allocate at most 20n²/q² to all shared errors and add 2²⁰ possible completion calls. Both allocations are illustrative. The table reports minus log₂ of the resulting upper bounds. The [scenario file](../../bench/akita-opening-chain/results/qwen3-soundness/query-scenarios.csv) also gives the price if there is a further once-only n/2¹²⁸ term.

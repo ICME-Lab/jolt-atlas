@@ -493,3 +493,6 @@ import Akita.OnlineRetries
 import Akita.ScalarRetries
 import Akita.CandidateChoice
 import Akita.LaneBudget
+import Akita.WorkPasses
+import Akita.WorkCurve
+import Akita.WorkLevel

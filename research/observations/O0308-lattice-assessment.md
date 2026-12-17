@@ -22,7 +22,7 @@ The written scope matters more than the dates. The 169-bit quantum Core-SVP targ
 
 ## Consequence for the 100- and 120-bit goals
 
-Keep four separate entries for an explicit adversary and verification budget.
+Use the [SNARK work comparison](O0312-work-factor.md) and keep four separate entries for an explicit adversary and verification budget.
 
 1. Price the probability of a false algebraic check given authentic tables. Include all applications, native sites, query work, and the chosen random-oracle model. The upstream 128-bit rate is local and classical.
 2. Account for replacing the ideal transcript by the implementation and the cost and error of the extractor.

@@ -77,3 +77,13 @@ python3 -B "$src/completion.py" "$dst"
 ```
 
 See the [native channel observations](../../../../research/observations/O0311-native-channel.md) for what each count covers. The headroom table uses fixed-budget residual probability exponents.
+
+## Work comparison
+
+```sh
+python3 -B "$src/owners.py" "$dst"
+python3 -B "$src/completion.py" "$dst"
+python3 -B "$src/work.py" "$dst"
+```
+
+[Work-factor interpretation](../../../../research/observations/O0312-work-factor.md) gives the hypotheses, formulas and limits. The files under `work/` contain conditional upper bounds and comparisons to a linear envelope. A pointwise ratio can differ from a global work factor. The paired-only row is just one term, with no common losses. A negative room is a deficit, and a blank native ceiling indicates that even the independent application rate is above the chosen limit.

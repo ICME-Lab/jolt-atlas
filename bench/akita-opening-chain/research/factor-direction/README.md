@@ -1,0 +1,13 @@
+# I0552 — normalization at factored divisors
+
+Use Python 3.12, NumPy, Apple clang, the [historic traces](../discrete-radius/README.md) and the Qwen3-0.6B BF16 snapshot checked by [registered.py](../folded-prefix/registered.py).
+
+```sh
+VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python3 -Bu frozen.py "$TRACE" "$MODEL" "$WORK/factor-direction" ../../results/factor-direction
+```
+
+[The runner](frozen.py) replaces the candidate search in the [two-trial kernel](../discrete-radius/radius.cpp), retaining the [window](../prefix-history/stage.cpp) at p=12. Keep assertions enabled. The first ladder uses trial division by primes through 2¹⁸ for candidates below 2³⁶. The other also allows products below 2²⁴. It checks the sieve using the smallest factor and checks a square root of −1 for each prime factor. Band zero pools all steps. The SHA-256 covers the selected d values as little-endian signed i64. Every row checks its index, predecessor, nearest quotient, energy and byte correction. One sample per stage and all corrections or escapes also receive an independent Python score check. Stage digests cover the signed i32 direction followed by the kernel's i64 log matrix.
+
+The second test uses budgets for a different rule, described in [O0255](../../../../research/observations/O0255-factor-direction.md). For x at FFN input let H=61A+J and g be SiLU on raw Q18 Gate, with |g| bounded by the absolute Gate input. With u,d the two weight digits at i,k, put j=i+k. Use H·u with label RN(256g/61ʲ) and A·u with the difference between RN(256g/61^(j−1)) and 61 times the first label. The difference has magnitude at most 30 for j≤1 by translation of nearest rounding by an integer. At j=2 omit the first label and retain the entire second. The bound assumes a common exact real or common rational table value at all scales with the stated magnitude. Price each dot product by the registered column norm with radii L and (L+16·61)/61. Contract against |d|, sum, and multiply by four to enter E=24. Rounded V with nonnegative mass has the same coordinate budgets as the earlier p=14 registration in these units. The entry row uses the actual registered inputs of that case. The budget vectors are hashed as little-endian i64.
+
+Use the byte profiles of [O0240](../../../../research/observations/O0240-weak-pairs.md) for a provisional mass and response envelope, allowing a correction of at most eight. A new joint schedule must be checked separately. The maximum-coordinate and Euclidean controls test different sufficient conditions. A missed test does not imply an invalid inference. No new projection changes the historic residuals in this run.

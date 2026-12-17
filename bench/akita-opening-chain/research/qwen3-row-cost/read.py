@@ -22,6 +22,11 @@ pin=(inputs/'pin').read_text().strip()
 assert sha((inputs/'device.reg').read_bytes())==pin
 digests=load(raw/'digests.json')
 domain=dict(control='0',center='a',interval='b',factored='c')
+extended=any(c['arm']=='final' for c in load(meta/'bench.json'))
+if extended:domain['final']='d'
+energies=[]
+gain=np.frombuffer((inputs/'device.reg').read_bytes(),'<i2',1024,len(b'Q3once24-reg-G\0')+64).astype('<i8')
+assert np.max(abs(gain))==15680
 def request(key):return requests['fresh' if key in ('basefresh','vfresh') else key]
 def kind(key):return {'basefresh':'','vfresh':'-vectors'}.get(key,'-pair')
 def baseline():
@@ -72,7 +77,24 @@ def parse(arm,key,n,b,row,vocab):
             assert b[t:t+160*n]==source[s:s+160*n]
             t+=160*n
         s+=160*n
-    assert s-t==n*dict(control=0,center=4480,interval=7840,factored=7840)[arm]
+    assert s-t==n*dict(control=0,center=4480,interval=7840,factored=7840,final=7840)[arm]
+    if arm=='final':
+        nr=struct.unpack_from('<I',(inputs/(key+'.ids')).read_bytes(),4)[0]
+        hidden=np.frombuffer(source,'<i2',nr*1024,s).reshape(nr,1024)
+        joint=hidden*gain
+        claim=np.frombuffer(b,[('N','<u4'),('D','<i8')],nr,t)
+        step=8192*(1+np.frombuffer(b,'u1',nr,row).astype('<i8')[:,None])
+        c=(joint+step//2)//step
+        n2=np.sum(c*c,axis=1)
+        d2=np.sum((joint-step*c)**2,axis=1)
+        assert np.array_equal(claim['N'],n2) and np.array_equal(claim['D'],d2)
+        assert np.all(n2<=1024**2) and np.all(d2<=(16*step[:,0])**2)
+        energies.append(dict(case=key,rows=nr,max_abs=int(np.max(abs(c))),max_N=int(n2.max()),
+                         max_D=int(d2.max()),coarse_sha256=sha(c.astype('<i2').tobytes()),
+                         energy_sha256=sha(claim.tobytes())))
+        s+=2048*nr
+        t+=12*nr
+        assert s-t==n*7840+nr*2036
     end=row+vocab
     assert end>t and b[t:end]==source[s:s+(end-t)]
     return first
@@ -144,7 +166,7 @@ for c in load(meta/'bench.json'):
     f=raw/(c['label']+'-0.proof')
     assert sha(f.read_bytes())==digests[c['label']]
     check(c['arm'],'demo',f,'regenerated '+c['label'],False)
-for arm in ('center','interval','factored'):
+for arm in (('final',) if extended else ('center','interval','factored')):
     d=paths[arm,'demo'].read_bytes()
     u=next(r for r in verified if r['arm']==arm and r['case']=='demo')
     _,a,b=struct.unpack_from('<8sII',d)
@@ -161,6 +183,12 @@ for arm in ('center','interval','factored'):
     check(arm,'demo',d[16:16+b],'original downgrade',False,'check')
     for alt in domain:
         if alt!=arm:check(alt,'demo',d,'format from '+arm,False)
-assert len(digests)==len(paths)+6
+if extended:
+    write('energies',energies)
+    for r in verified:
+        if r['arm']=='factored':
+            assert r['sha256']==next(z['sha256'] for z in csv.DictReader((out.parent/'run70/verified.csv').open())
+                                    if z['arm']=='factored' and z['case']==r['case'])
+assert len(digests)==len(paths)+(3 if extended else 6)
 write('checked',checks)
 print('distinct',len(paths),'checks',len(checks),flush=True)

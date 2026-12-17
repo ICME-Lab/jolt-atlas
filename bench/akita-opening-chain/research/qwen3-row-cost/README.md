@@ -1,12 +1,14 @@
 # Measuring Qwen3 proof size on an H100
 
-See [the experiment](../../../../specs/qwen3-row-cost.md), [the equations](../../../../research/intents/I0613-row-cost.md) and [the measurements](../../../../research/observations/O0319-row-cost.md). These cumulative patches apply to a scratch copy of the standalone Qwen3-0.6B device author and device reader at 304cb4670. They change the transcript domains. The original application and the pinned registration remain the control. Run from the repository root. The small summary needs only the published data.
+See [the experiment](../../../../specs/qwen3-row-cost.md), [the equations](../../../../research/intents/I0613-row-cost.md) [the first measurements](../../../../research/observations/O0319-row-cost.md) and [the final read](../../../../research/observations/O0320-final-read.md). These cumulative patches apply to a scratch copy of the standalone Qwen3-0.6B device author and device reader at 304cb4670. The staging step also accepts the same tree with the invariant sum hoisted and reverses that edit for the first timing control. They change the transcript domains. The original application and the pinned registration remain the control. Run from the repository root. The small summary needs only the published data.
 
 ```sh
 base=bench/akita-opening-chain
 b=$base/research/qwen3-row-cost
-dst=$base/results/qwen3-row-cost/run70
-python3 -B "$b/summary.py" "$dst"
+for run in run70 run72
+do
+  python3 -B "$b/summary.py" "$base/results/qwen3-row-cost/$run"
+done
 ```
 
 ## Private reproduction
@@ -20,13 +22,14 @@ set -eu
 app=$PWD/qwen3-proof
 export CARGO_TARGET_DIR="$work/target" CARGO_BUILD_JOBS=3 RAYON_NUM_THREADS=3
 mkdir -p "$work"
+python3 -B "$b/stage.py" "$app" "$work/control"
 (
-  cd "$app"
+  cd "$work/control"
   cargo +1.99.1 build --release --locked --bin qwen3-proof
   cp "$CARGO_TARGET_DIR/release/qwen3-proof" "$work/control.reader"
 )
 set --
-for arm in center interval factored
+for arm in center interval factored final
 do
   set -- "$@" "$arm"
   python3 -B "$b/stage.py" "$app" "$work/$arm" "$@"
@@ -39,20 +42,28 @@ do
     cp "$CARGO_TARGET_DIR/release/qwen3-proof" "$work/$arm.reader"
   )
 done
-python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job"
+python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job70"
+python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job72" final
 ```
 
-The scratch workspace omits CPU examples that consume the original public row arrays. The three readers require the device route. Unpack bundle.tar as xz in a fresh directory on the prepared H100 worker. Run python3 -Bu h100.py there as the unprivileged worker under the normal time and idle guards with the matching volume mounted at /workspace/akita-qwen3-v1. The worker checks inputs.sha256 and the cached setups before compiling. It refuses any differing control or nondeterministic duplicate. Five of the six regenerated faults flip a new row word or an interval word. The last flips the rotation guard. These experiments have a test hook added by job.py, outside the three patches. Use the retrieved results directory as raw.
+The scratch workspace omits CPU examples that consume the original public row arrays. The four experimental readers require the device route. Unpack bundle.tar as xz in a fresh directory on the prepared H100 worker. Run python3 -Bu h100.py there as the unprivileged worker under the normal time and idle guards with the matching volume mounted at /workspace/akita-qwen3-v1. The worker checks inputs.sha256 and the cached setups before compiling. It refuses any differing control or nondeterministic duplicate. In run 70 five of the six regenerated faults flip a new row word or an interval word. The last flips the rotation guard. In run 72 the three faults alter the auxiliary comparison, its norm and the reported distance. These experiments have a test hook added by job.py outside the patches. For each run number (70 then 72) set raw to its own retrieved results directory. Run 72 uses the earlier factored hash as an additional reference.
 
 ```sh
-meta=$work/job/source
-python3 -B "$b/collect.py" "$work/job" "$raw" "$dst"
-python3 -B "$b/read.py" "$work" "$meta" "$review" "$inputs" "$old" "$raw" "$work/verified" "$dst"
+dst=$base/results/qwen3-row-cost/run$number
+meta=$work/job$number/source
+python3 -B "$b/collect.py" "$work/job$number" "$raw" "$dst"
+python3 -B "$b/read.py" "$work" "$meta" "$review" "$inputs" "$old" "$raw" "$work/verified$number" "$dst"
 python3 -B "$b/reader_time.py" "$work" "$meta" "$review" "$inputs" "$old" "$raw" "$dst"
 python3 -B "$b/summary.py" "$dst"
 python3 -B "$b/transport_rows.py" "$meta" "$inputs" "$old" "$raw" "$dst"
-python3 -B "$b/challenges.py" "$app" "$meta" "$review" "$inputs" "$old" "$raw" "$work/draws" "$dst"
-python3 -B "$b/prices.py" "$work/draws" "$dst"
+python3 -B "$b/challenges.py" "$app" "$meta" "$review" "$inputs" "$old" "$raw" "$work/draws$number" "$dst"
+python3 -B "$b/prices.py" "$work/draws$number" "$dst"
 ```
 
 The last two commands use fresh instrumented copies and the earlier [application schedule](../qwen3-soundness/ledger.py) and [group charges](../qwen3-soundness/owners.py). The line identifiers are stable ledger keys. Only cursor, incoming bytes and draw length are observed in the instrumented copies. The price is conditional on the earlier ideal application assumptions. The offline transport command processes already verified bytes and has no resource limits for untrusted input.
+
+After run 72 the separate verifier comparison uses the same packets and fresh readers. Keep the original readers from the loop for the unoptimized controls. The optimized copies are built by applying cached.patch last. Use a fresh work directory for any new timing campaign.
+
+```sh
+python3 -B "$b/columns.py" "$app" "$work" "$meta" "$review" "$inputs" "$old" "$raw" "$dst"
+```

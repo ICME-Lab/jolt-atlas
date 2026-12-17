@@ -16,9 +16,10 @@ def save(stem,rows):
         w.writerows(rows)
 # Preserve the previous ledger labels as event keys even if the lines moved.
 def build(arm):
-    f=arm=='factored'
-    reduced=arm in ('interval','factored')
-    planes=455 if reduced else 453 if arm=='center' else 451
+    extra=arm=='final'
+    f=arm=='factored' or extra
+    reduced=arm in ('interval','factored','final')
+    planes=456 if extra else 455 if reduced else 453 if arm=='center' else 451
     words=943 if reduced else 1023 if arm=='center' else 1021
     s=cost[cost.index('p = 2**64'):cost.index('calls = defaultdict')]
     s+=owner[owner.index('def prices'):owner.index('profiles = []')]
@@ -40,6 +41,12 @@ def build(arm):
         for k in ['linear.rs:79','vocab.rs:240','moments.rs:166']:
             change("'"+k+"':1","'"+k+"':2")
         change('int(costs[\'all_units\'])-1','int(costs[\'all_units\'])-1+3')
+    if extra:
+        change("draw('prescribed','linear.rs:97',10)",'')
+        change("draw('prescribed','linear.rs:98',targets)",'')
+        change("'moments.rs:166',114+t","'moments.rs:166',116+t")
+        change("'moments.rs:186',394,394","'moments.rs:186',396,396")
+        change('- 17 - (9+b+8 if vectors else 0)','- 17 - (9+b+8 if vectors else 0) - (2 if vectors else 11)')
     env=dict(math=math,F=F,defaultdict=defaultdict)
     exec(s,env)
     return env

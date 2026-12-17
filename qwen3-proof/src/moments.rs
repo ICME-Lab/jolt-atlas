@@ -79,6 +79,8 @@ impl Products<'_> {
     }
     fn terminal(&self, f: &mut Linear, last: &batch::Last<2>, a: &[E], b: &[E], tags: &[E]) {
         let n = self.p.shape.live;
+        let head_sums: [E; 8] =
+            std::array::from_fn(|h| b[h * 128..][..128].iter().fold(E::zero(), |x, &y| x + y));
         for (k, &[x, y]) in last.values.iter().enumerate() {
             let id = COUNT - last.values.len() + k;
             let u = tags[2 * k];
@@ -115,9 +117,7 @@ impl Products<'_> {
                     let suffix = s.suffix(a);
                     for t in 0..n {
                         q[t * 8 + h] = u * a[t];
-                        keys[t * 8 + (k % 2 * 4 + h / 2)] += v
-                            * suffix[t]
-                            * b[h * 128..][..128].iter().fold(E::zero(), |x, &y| x + y);
+                        keys[t * 8 + (k % 2 * 4 + h / 2)] += v * suffix[t] * head_sums[h];
                     }
                 }
                 f.rank(ROT + k / 2 * 3 + k % 2, q, b.to_vec());

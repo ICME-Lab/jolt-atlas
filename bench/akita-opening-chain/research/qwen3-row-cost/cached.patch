@@ -1,0 +1,14 @@
+--- a/src/moments.rs
++++ b/src/moments.rs
+@@ -81,2 +81,4 @@
+         let n = self.p.shape.live;
++        let head_sums: [E; 8] =
++            std::array::from_fn(|h| b[h * 128..][..128].iter().fold(E::zero(), |x, &y| x + y));
+         for (k, &[x, y]) in last.values.iter().enumerate() {
+@@ -117,5 +119,3 @@
+                         q[t * 8 + h] = u * a[t];
+-                        keys[t * 8 + (k % 2 * 4 + h / 2)] += v
+-                            * suffix[t]
+-                            * b[h * 128..][..128].iter().fold(E::zero(), |x, &y| x + y);
++                        keys[t * 8 + (k % 2 * 4 + h / 2)] += v * suffix[t] * head_sums[h];
+                     }

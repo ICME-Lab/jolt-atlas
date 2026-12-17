@@ -65,9 +65,9 @@ After the factored control, [one more arm](../research/intents/I0614-final-read.
 
 Use the existing directional test with two more row tags, one extra short product and unchanged high dimensions. Retire the obsolete public row projection. Feed the matrix terminal for every coarse and exact edge into the shared signed trace. Include the step, two energies and signed plane root in the first seal. The protocol has its own domain. This remains a temporary device experiment.
 
-- [ ] Compare the factored and final arms on the same accelerator with the original long history, a single target, single and paired lanes, non-powers of two and ordered sampling. Include strict mismatch and invalid input checks.
-- [ ] Reject regenerated inconsistent coarse, norm and distance data. Reconstruct N and D independently from the reference H and registration. Check every schedule draw, opening width and protocol byte count.
-- [ ] Report the exact byte delta, warm timings and limitations alongside the existing controls.
+- [x] Compare the factored and final arms on the same accelerator with the original long history, a single target, single and paired lanes, non-powers of two and ordered sampling. Include strict mismatch and invalid input checks.
+- [x] Reject regenerated inconsistent coarse, norm and distance data. Reconstruct N and D independently from the reference H and registration. Check every schedule draw, opening width and protocol byte count.
+- [x] Report the exact byte delta, warm timings and limitations alongside the existing controls.
 
 ### Alternatives Considered
 
@@ -75,7 +75,7 @@ An offline [lossless control](../research/observations/O0316-public-prefix.md) p
 
 ## Experimental status
 
-The [matched measurements](../research/observations/O0319-row-cost.md) cover the three cumulative controls and both lane counts. The third arm uses [axis tags](../research/Akita/FactoredRows.lean) for the jumps, mass, exact scores and directions. These checks apply to the staged experiment only. Release integration remains separate.
+The [matched measurements](../research/observations/O0319-row-cost.md) cover the three cumulative controls and both lane counts. The third arm uses [axis tags](../research/Akita/FactoredRows.lean) for the jumps, mass, exact scores and directions. The [final read](../research/observations/O0320-final-read.md) compares the last two staged arms and reports the independent reader optimization separately. These checks apply to the staged experiment only. Release integration remains separate.
 
 ## Documentation
 

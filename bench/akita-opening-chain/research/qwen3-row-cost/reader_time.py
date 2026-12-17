@@ -8,7 +8,7 @@ archived={(r['arm'],r['case']):r for r in csv.DictReader((out/'verified.csv').op
 request=next(r['input'] for r in load(plans) if r['control']=='run66' and r['name']=='fresh')
 pin=(inputs/'pin').read_text().strip()
 samples=[]
-labels=['control','center','interval','factored']
+labels=list(dict.fromkeys(k for k,v in archived))
 for tape,op,repeats in [('vfresh','check-vectors',5),('basefresh','check',3),('fresh','check-pair',3)]:
     for sweep,order in enumerate([labels,labels[::-1]]):
         for arm in order:

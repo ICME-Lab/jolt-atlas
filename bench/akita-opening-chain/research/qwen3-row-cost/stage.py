@@ -10,5 +10,8 @@ for name in ('Cargo.toml','Cargo.lock','build.rs','rustfmt.toml'):
 (dst/'build').mkdir()
 for dep in ('akita','akita-cuda'):
     (dst/'build'/dep).symlink_to(app/'build'/dep,target_is_directory=True)
+# Keep the retained measurements reproducible after the reader optimization.
+if 'let head_sums: [E; 8]' in (dst/'src/moments.rs').read_text():
+    sp.run(['git','apply','--no-index','--reverse',Path(__file__).resolve().with_name('cached.patch')],cwd=dst,check=True)
 for name in sys.argv[3:]:
     sp.run(['git','apply','--no-index',Path(__file__).resolve().with_name(name+'.patch')],cwd=dst,check=True)

@@ -7,7 +7,8 @@ here=Path(__file__).resolve().parent
 bench=here.parent/'qwen3-device'
 refs=here.parents[1]/'results/qwen3-soundness/paired/verified.csv'
 dest.mkdir(parents=True)
-arms=['control','center','interval','factored']
+extended=sys.argv[5:]==['final']
+arms=['factored','final'] if extended else ['control','center','interval','factored']
 cases=[]
 def case(arm,name,method,reqs,shape=(1024,1001,1),**control):
     cases.append(dict(label=arm+'-'+name,arm=arm,method=method,requests=reqs,shape=shape,**control))
@@ -23,12 +24,13 @@ for arm in arms[1:]:
     case(arm,'small','pair-single',['mini','other','badid','badtarget','badseed',
          'badlimit','badsplit','badpolicy','other','mini'],[13,3,1])
     case(arm,'sample','pair-single',['sample']*2,[244,151,20])
-case('factored','forms','pair-single',['mini','other'],[13,3,1],direct_forms=True,half_hist=True)
-case('factored','short','pair-split',['shape257']*2,[257,8,1])
-case('factored','cross','pair-split',['shape513']*2,[513,17,20])
-case('factored','changed','pair-split',['fresh','badlast','fresh'])
-for fault in range(1,7):
-    case('factored','fault'+str(fault),'pair-single',['demo'],[1,1,1],fault=fault)
+last=arms[-1]
+case(last,'forms','pair-single',['mini','other'],[13,3,1],direct_forms=True,half_hist=True)
+case(last,'short','pair-split',['shape257']*2,[257,8,1])
+case(last,'cross','pair-split',['shape513']*2,[513,17,20])
+case(last,'changed','pair-split',['fresh','badlast','fresh'])
+for fault in range(1,4 if extended else 7):
+    case(last,'fault'+str(fault),'pair-single',['demo'],[1,1,1],fault=fault)
 assert len({x['label'] for x in cases})==len(cases)
 meta=dest/'source'
 meta.mkdir()
@@ -40,7 +42,8 @@ sp.run([sys.executable,'-B',bench/'pack.py',app,meta/'plan',dest,*map(str,range(
         '--author','--cache'],check=True)
 with tarfile.open(dest/'bundle.tar','r:xz') as f:
     files={p.name:f.extractfile(p).read() for p in f if p.name!='inputs.sha256'}
-for arm in arms[1:]:
+for arm in arms:
+    if arm=='control':continue
     for name in [k for k in files if k.startswith('app/')]:
         files[arm+'/'+name[4:]]=(stage/arm/'device'/name[4:]).read_bytes()
 def edit(path,start,end,body):
@@ -49,7 +52,14 @@ def edit(path,start,end,body):
     b=old.index(end,a)
     files[path]=(old[:a]+body+old[b:]).encode()
 # All fault graphs are explicit benchmark controls, never a device verifier switch.
-edit('factored/advice.cuh','inline void advice(','inline void advice(',r'''
+edit(last+'/advice.cuh','inline void advice(','inline void advice(',r'''
+G void inconsistent(Shape h,Trace x,int fault){
+    if(gid())return;
+    if(fault==1)x.coarse[(h.t-h.r)*K]^=1;
+    if(fault==2)x.normq[0]^=1;
+    if(fault==3)x.error2[0]^=1;
+}
+''' if extended else r'''
 G void inconsistent(Shape h,Trace x,int fault){
     if(gid())return;
     int base[]={ROW_WORD,ROW_WORD+1,ROW_WORD+1,BIN_WORD,BIN_WORD+2,454};
@@ -57,12 +67,14 @@ G void inconsistent(Shape h,Trace x,int fault){
     x.word[i]^=1;
 }
 ''')
-edit('factored/advice.cuh','    source_words<<<','    source_words<<<',r'''    if(const char* fault=std::getenv("Q3_FAULT")){
+edit(last+'/advice.cuh','    source_words<<<','    source_words<<<',r'''    if(const char* fault=std::getenv("Q3_FAULT")){
         int f=std::atoi(fault);
         need(f>=1&&f<=6,"negative control");
         inconsistent<<<1,32,0,s>>>(h,x,f);
     }
 ''')
+if extended:
+    files['final/advice.cuh']=files['final/advice.cuh'].replace(b'f<=6,"negative control"',b'f<=3,"negative control"')
 files['baseline.json']=json.dumps({r['case']:r['digest'] for r in csv.DictReader(refs.open())},
                                     sort_keys=True).encode()
 edit('h100.py','        def author(name,archive):','        save(\'machine.json\',info)',r'''        from concurrent.futures import ThreadPoolExecutor

@@ -87,7 +87,7 @@ def transform(ids,packet=None,split=None):
     magic=hand('rows',8)
     pair=magic[:6]==b'Q3pair'
     family=magic[6:7]
-    assert family in (b'0',b'a',b'b',b'c')
+    assert family in (b'0',b'a',b'b',b'c',b'd')
     if pair:hand('rows',16)
     assert hand('rows',1)==b'\x02'
     dt=np.dtype([('d','<u8'),('energy','<u4'),('cross','<i8'),('count','u1')])
@@ -135,7 +135,9 @@ def transform(ids,packet=None,split=None):
         else:
             a['prior']+=4097
             wire.write(a.tobytes())
-    if enc:
+    if family==b'd':
+        direct('final',np.dtype([('N','<u4'),('D','<i8')]),R)
+    elif enc:
         a=np.frombuffer(wire.read(2048*R),'<i2')
         plane('final','<u2',1024*R,(a<<1)^(a>>15),1024)
     else:

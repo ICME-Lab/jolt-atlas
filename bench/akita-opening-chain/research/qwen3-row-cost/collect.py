@@ -53,7 +53,8 @@ for case in cases:
             replay[v[0]]=v[1]
     assert idx==len(case['requests'])
 assert len(timings)+len(errors)+len(faults)==sum(len(c['requests']) for c in cases)
-assert len(setup)==len(cases) and len(faults)==6 and len(errors)==19
+extended=any(c['arm']=='final' for c in cases)
+assert len(setup)==len(cases) and len(faults)==(3 if extended else 6) and len(errors)==(7 if extended else 19)
 assert all('return' in r and ('second_range' in r)==(r['case'] not in ('basefresh','vfresh')) for r in timings)
 assert len(json.loads((raw/'digests.json').read_bytes()))==len(seen)+len(faults)
 for stem,rows in [('setup',setup),('replays',timings),('bad-requests',errors),('inconsistent',faults)]:

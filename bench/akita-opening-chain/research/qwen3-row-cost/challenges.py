@@ -17,7 +17,7 @@ def index(plan,root):
 paths=dict(index(inputs,old))
 paths.update(index(meta,raw))
 os.environ.update(RAYON_NUM_THREADS='3',CARGO_BUILD_JOBS='3')
-layers=[]
+layers=[] if any(r["arm"]=="control" for r in refs) else ["center","interval"]
 for arm in dict.fromkeys(r['arm'] for r in refs):
     if arm!='control':layers.append(arm)
     dest=scratch/arm

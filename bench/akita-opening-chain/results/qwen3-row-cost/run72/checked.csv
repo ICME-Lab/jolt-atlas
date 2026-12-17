@@ -1,0 +1,37 @@
+arm,case,test,action,accepted,reason
+factored,vfresh,valid,check-vectors,1,
+final,vfresh,valid,check-vectors,1,
+factored,basefresh,valid,check,1,
+final,basefresh,valid,check,1,
+final,fresh,valid,check-pair,1,
+factored,fresh,valid,check-pair,1,
+final,demo,valid,check-pair,1,
+final,mini,valid,verify-pair,1,
+final,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+final,other,valid,verify-pair,1,
+final,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+final,sample,valid,check-pair,1,
+final,shape257,valid,verify-pair,1,
+final,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+final,shape513,valid,verify-pair,1,
+final,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+final,demo,regenerated final-fault1,check-pair,0,sumcheck terminal
+final,demo,regenerated final-fault2,check-pair,0,sumcheck terminal
+final,demo,regenerated final-fault3,check-pair,0,sumcheck terminal
+final,demo,head code,check-pair,0,head code
+final,demo,trace root,check-pair,0,tree descent
+final,demo,histogram,check-pair,0,range histogram
+final,demo,first sum,check-pair,0,tree descent
+final,demo,first opening,check-pair,0,Invalid proof
+final,demo,second sum,check-pair,0,tree descent
+final,demo,second opening,check-pair,0,Invalid proof
+final,demo,short,check-pair,0,truncated proof
+final,demo,trailing,check-pair,0,trailing proof bytes
+final,demo,wrong input,check-pair,0,predecessor direction score
+final,mini,same shape substitution,verify-pair,0,tree descent
+final,demo,duplicated lane,check-pair,0,tree descent
+final,demo,original downgrade,check,0,device proof format
+control,demo,format from final,check-pair,0,pair format
+center,demo,format from final,check-pair,0,pair format
+interval,demo,format from final,check-pair,0,pair format
+factored,demo,format from final,check-pair,0,pair format

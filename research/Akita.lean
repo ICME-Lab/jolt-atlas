@@ -513,3 +513,4 @@ import Akita.QueryRadius
 import Akita.ProjectedBin
 import Akita.FactoredRows
 import Akita.FinalRead
+import Akita.TiedScale

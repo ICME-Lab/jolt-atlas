@@ -1,0 +1,1104 @@
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -69,7 +69,7 @@
+     D unsigned fix(Shape h,int b)const{
+         return dirs(h)+4*b+5*unsigned(changes[b*h.t])+24*h.t*(b-b/4);
+     }
+-    D unsigned leaders(Shape h,Trace x)const{return fix(h,4*L)+h.r*K*2+4+4*(*x.ntail);}
++    D unsigned leaders(Shape h,Trace x)const{return fix(h,4*L)+h.r*12+4+4*(*x.ntail);}
+     D unsigned vocab(Shape h,Trace x,int b)const{
+         U v=changes[4*L*h.t+b*h.r]-changes[4*L*h.t];
+         return leaders(h,x)+(h.grid?h.r:0)+12*h.r*h.k+4*b+5*unsigned(v)+8*unsigned(v>>32);
+@@ -133,7 +133,7 @@
+     }
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudac2"):tag8("Q3cudac1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudad2"):tag8("Q3cudad1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+     if(!w.m->public_len)return;
+@@ -166,8 +166,11 @@
+         }
+     }
+     B* f=w.data+w.fix(h,4*L);
+-    for(int i=gid();i<h.r*K;i+=stride())store16(f+2*i,x.logical(ST-1,(h.t-h.r)*K+i,h.m));
+-    f+=2*h.r*K;
++    for(int i=gid();i<h.r;i+=stride()){
++        store32(f+12*i,unsigned(x.normq[i]));
++        store64(f+12*i+4,U(x.error2[i]));
++    }
++    f+=12*h.r;
+     if(!gid())store32(f,*x.ntail);
+     for(int i=gid();i<*x.ntail;i+=stride())store32(f+4+4*i,x.tails[i]);
+     B* a=w.data+w.leaders(h,x);
+--- a/device/core.cuh
++++ b/device/core.cuh
+@@ -22,7 +22,7 @@
+ using U32 = uint32_t;
+ using Z = __int128;
+ constexpr int K=1024, L=28, ST=57, F=84, A=448, V=151936, EMB=149, M=737, TILE=K*K;
+-constexpr int Y=171, ROT=283, HIGH=367, ROWS=451, BINS=ROWS+2, PLANES=BINS+2, OUT=788, ROW_WORD=OUT+EMB, BIN_WORD=ROW_WORD+2, WORDS=BIN_WORD+4;
++constexpr int Y=171, ROT=283, HIGH=367, ROWS=451, BINS=ROWS+2, AUX=BINS+2, PLANES=AUX+1, OUT=788, ROW_WORD=OUT+EMB, BIN_WORD=ROW_WORD+2, WORDS=BIN_WORD+4;
+ constexpr int BITS=18, DICT=1<<BITS, DB=25, GAP=131072, EDGE=1<<18;
+ constexpr int MAX_BYTES=192<<20, MAX_PUBLIC=160<<20, MAX_FIELDS=1<<19;
+ constexpr E ONE{1,0}, MARK{0,1};
+@@ -210,9 +210,11 @@
+     int* raw;
+     int* coarse;
+     int* step;
++    I *normq,*error2;
+     Edge* edges;
+     int* nedge;
+     D int logical(int plane,int i,int m)const{
++        if(plane==AUX)return coarse[i];
+         if(plane<ST)return int(word[(4*plane)*m+i])-32768;
+         if(plane<2*ST)return int(word[(4*(plane-ST)+1)*m+i])+(int(upper[(plane-ST)*m+i])<<16);
+         if(plane<Y)return int(word[(4*(plane-2*ST)+3)*m+i]);
+@@ -222,6 +224,7 @@
+         return int(word[(ROW_WORD+plane-ROWS)*m+i]);
+     }
+     D int signed_plane(int plane,int i,int m)const{
++        if(plane==AUX)return coarse[i];
+         if(plane>=ROWS)return logical(plane,i,m)-32768;
+         int q=plane<Y ? (plane/ST==0?0:plane/ST==1?1:3)+4*(plane%ST):
+               plane<ROT?228+2*(plane-Y):plane<HIGH?452+4*(plane-ROT):453+4*(plane-HIGH);
+--- a/device/inference.cuh
++++ b/device/inference.cuh
+@@ -338,7 +338,7 @@
+     for(int j=threadIdx.x;j<K;j+=blockDim.x){
+         int i=t*K+j;
+         I a=x.raw[i],q=rd(a,s),d=a-q*s;
+-        x.coarse[i]=int(q);
++        x.coarse[(h.t-h.r)*K+i]=int(q);
+         in[i]=double(q);
+         sqerr+=d*d;sqq+=q*q;
+     }
+@@ -346,6 +346,7 @@
+     if(!threadIdx.x){
+         int e=err?int(rootfloor(err-1)/s+1):0;
+         if(normq>K*K||e>16)bad(&m->err,18);
++        x.normq[t]=normq;x.error2[t]=err;
+         x.step[t]=int(s);
+         errors[t]=e;
+         limits[t]=cut>=0?cut/s:-1-((-1-cut)/s);
+@@ -415,6 +416,7 @@
+     GPU(cudaMemsetAsync(x.word,0,size_t(1024)*h.m*sizeof(W),s));
+     GPU(cudaMemsetAsync(x.upper,0,size_t(ST)*h.m,s));
+     GPU(cudaMemsetAsync(x.y,0,size_t(4*L)*h.m*sizeof(int),s));
++    GPU(cudaMemsetAsync(x.coarse,0,size_t(h.m)*sizeof(int),s));
+     check_request<<<1,256,0,s>>>(h,p.request,p.mail);
+     embed<<<blocks(h.m),256,0,s>>>(h,model,p.request+6,state);
+     direction<<<h.n,256,0,s>>>(h,0,x,state,hv,p.mail);
+--- a/device/linear.cuh
++++ b/device/linear.cuh
+@@ -35,7 +35,7 @@
+             for(int t=0;t<h.t;t++)addto(acc,times(u[t],x.logical(2*(term/4),t*K+j,h.m)));
+         }else if(term<RAW){
+             auto u=r.time+(OUT+term-COARSE)*h.n;
+-            for(int t=0;t<h.r;t++)addto(acc,times(u[t],x.coarse[t*K+j]));
++            for(int t=0;t<h.r;t++)addto(acc,times(u[t],x.coarse[(h.t-h.r+t)*K+j]));
+         }else if(term<GATES){
+             acc=e.col[j];
+         }else if(term<INPUT){
+@@ -201,7 +201,7 @@
+     if(id<ST){
+         E y=r.coeff(4*s,pos,h)+times(step,d.d)+moment*m.tags[2*s]+v*m.dirs[2*i]
+              +w[s*h.n+t]*f.q.col[j];
+-        if(s==ST-1&&t>=h.t-h.r)addto(y,f.fixed.time[t-h.t+h.r]*f.fixed.col[j]);
++
+         return y;
+     }
+     E z=step+v*m.dirs[2*i+1];
+@@ -280,7 +280,7 @@
+             E channel=f.r.channel[4*s/f.r.group*K+j];
+             auto r=f.r.time+4*s*h.n+t;
+             value=r[0]*channel+z.scaled*a+z.energy*m+w[s*h.n+t]*f.q.col[j];
+-            if(s==ST-1&&t>=h.t-h.r)addto(value,f.fixed.time[t-h.t+h.r]*f.fixed.col[j]);
++
+             high=(r[h.n]+r[2*h.n])*channel+times(u,x.dirs[b].c);
+             low=r[3*h.n]*channel+u;
+         }
+@@ -388,6 +388,34 @@
+         out[trace_slot(h,BINS*h.m+i)]=v;
+     }
+ }
++// F4174. Each column terminal is shared by all 149 tiles.
++G void final_times(Shape h,Forms f,E* w){
++    for(int r=gid();r<h.r;r+=stride()){
++        E u{},v{};
++        for(int i=0;i<EMB;i++){
++            addto(u,f.q.mix[COARSE+i]*f.r.time[(OUT+i)*h.n+r]);
++            addto(v,f.q.mix[RAW+i]);
++        }
++        w[2*r]=u;w[2*r+1]=v*f.e.time[r];
++    }
++}
++// F4172 and F4173. Both the straight and blocked state paths finish here.
++G void final_columns(Shape h,Trace x,const Constants* c,Forms f,const E* w,E* out){
++    for(int i=gid();i<h.m;i+=stride()){
++        int t=i/K,j=i%K,r=t-h.t+h.r;
++        E y{};
++        if(r>=0&&r<h.r){
++            auto m=f.m;
++            auto a=m.dirs+2*(ST*h.t+t);
++            E moment=m.time[t]*m.channels[j],u=m.tags[2*OUTPUT],v=m.tags[2*OUTPUT+1];
++            I s=x.step[r],g=c->gain[j];
++            y=moment*(u+v*(a[0]+times(a[1],s*s)))+w[2*r]*f.q.col[j];
++            E z=moment*a[1]*(times(m.tags[2*(ST-1)+1],g*g)-times(v,2*s*g));
++            addto(out[trace_slot(h,(ST-1)*h.m+i)],z+times(w[2*r+1]*f.q.col[j],g));
++        }
++        out[trace_slot(h,AUX*h.m+i)]=y;
++    }
++}
+ inline Query finish_trace(Program& p,Forms f,const device::Stack& trace){
+     Scope tmp(p.a);
+     auto h=p.h;auto s=p.s;
+@@ -410,6 +438,8 @@
+         }
+         row_columns<<<blocks(h.m),256,0,s>>>(h,f,coef);
+         bin_columns<<<blocks(2*h.m),256,0,s>>>(h,f.r,coef);
++        final_times<<<blocks(h.r),256,0,s>>>(h,f,w);
++        final_columns<<<blocks(h.m),256,0,s>>>(h,p.x,p.model.c,f,w,coef);
+         jumps<<<ST*h.t,64,0,s>>>(h,p.x,f.fixed,coef);
+         if(!h.compact){
+             int grid=blocks(PLANES*h.m/2);
+--- a/device/lookup.cuh
++++ b/device/lookup.cuh
+@@ -80,9 +80,9 @@
+     factors<<<blocks(rows*cols*lanes),256,0,p.s>>>(out,v,rows,cols,lanes);
+     return out;
+ }
+-struct Exact { E *beta,*col; };
++struct Exact { E *beta,*col,*time; };
+ inline Exact exact(Program& p,bool single){
+-    Exact e{p.a.get<E>(EMB*K),p.a.get<E>(K)};
++    Exact e{p.a.get<E>(EMB*K),p.a.get<E>(K),p.a.get<E>(ceil2(p.h.r))};
+     Scope tmp(p.a);
+     auto h=p.h;int n=ceil2(h.r);
+     auto tags=factored(p,512,512);
+@@ -94,7 +94,8 @@
+         raw_pairs<<<blocks(n*K),256,0,p.s>>>(h,p.x,target,table,n);
+     }
+     auto last=batch<2>(p,table,K,bits(n),false);
+-    auto time=p.eq(last.point,bits(n));
++    auto time=e.time;
++    expand_eq<<<blocks(n),256,0,p.s>>>(time,last.point,bits(n),n);
+     auto merge=p.draw();
+     Bins ids=empty(p,EMB*K,single);
+     combine_ids<<<blocks(EDGE),256,0,p.s>>>(p.x,ids,tags,time);
+@@ -102,9 +103,9 @@
+     return e;
+ }
+
+-struct Prescribed { E *tags,*col,*time; };
++struct Prescribed { E *tags; };
+ inline Prescribed prescribed(Program& p){
+-    return {factored(p,ST,p.h.t),p.h.vectors?p.draw(K):p.eq(p.draw(10),10),p.draw(p.h.r)};
++    return {factored(p,ST,p.h.t)};
+ }
+ D int ff_tile(int b){return EMB+21*(b/3)+b%3;}
+ D int out_tile(int b){return EMB+21*(b/2)+4+b%2;}
+--- a/device/main.cu
++++ b/device/main.cu
+@@ -54,7 +54,8 @@
+     return {a.get<W>(1024*h.m),a.get<B>(ST*h.m),a.get<int>(4*L*h.m),a.get<int>(F*h.m),
+         a.get<int>(F*h.m),a.get<int>(F*h.m),a.get<int>(A*h.n*h.n),a.get<Dir>(ST*h.t),
+         a.get<Head>(F*h.t*8),a.get<Row>(A*h.t),a.get<int>(1<<21),a.get<int>(1),
+-        a.get<int>(h.r*K),a.get<int>(h.r*K),a.get<int>(h.r),a.get<Edge>(EDGE),a.get<int>(1)};
++        a.get<int>(h.r*K),a.get<int>(h.m),a.get<int>(h.r),a.get<I>(h.r),a.get<I>(h.r),
++        a.get<Edge>(EDGE),a.get<int>(1)};
+ }
+ size_t arena_bytes(Shape h){
+     if(!h.thin||!h.rebuild)
+--- a/device/moments.cuh
++++ b/device/moments.cuh
+@@ -98,12 +98,13 @@
+     GPU(cudaGetLastError());
+     return o;
+ }
+-constexpr int HEADS=ST+F, MOM=HEADS+2*L;
++constexpr int HEADS=ST+F, OUTPUT=HEADS+2*L, MOM=OUTPUT+1;
+ // The logical trace carries a bias outside live rows. Moment products
+ // are masked independently and use zero for both operands there.
+ template<bool Moment> D I integer_at(Shape h,Trace x,int id,int pos){
+     if constexpr(Moment){
+         if(pos>=h.t*K)return 0;
++        if(id==OUTPUT)return pos<(h.t-h.r)*K?0:x.coarse[pos];
+         if(id<ST)return x.logical(id,pos,h.m);
+         if(id<HEADS){
+             int g=id-ST;
+@@ -113,7 +114,7 @@
+         return x.logical(ROT+b/2*3+b%2,pos,h.m);
+     }
+     if(pos<h.t*K)return I(x.logical(id,pos,h.m));
+-    return (id>=ST&&id<Y)||id>=HIGH?32768:0;
++    return (id>=ST&&id<Y)||(id>=HIGH&&id<AUX)?32768:0;
+ }
+ D int coefficient_slot(int count,int i){
+     return 2*(i/4)+(i&1)+((i&2)?count/2:0);
+@@ -200,8 +201,9 @@
+     total=all(total);
+     if(!threadIdx.x)subtotal[blockIdx.x]=total;
+ }
+-G void energy_pairs(Shape h,Trace x,Moments m,E* v){
+-    for(int i=gid();i<HEADS*h.m;i+=stride()){
++G void energy_pairs(Shape h,Trace x,Moments m,const Constants* c,E* v){
++    for(int k=gid();k<(HEADS+1)*h.m;k+=stride()){
++        int i=k>=HEADS*h.m?k+(OUTPUT-HEADS)*h.m:k;
+         int b=i/h.m,j=i%h.m,t=j/K;
+         E l{},r{};
+         if(t<h.t){
+@@ -211,6 +213,18 @@
+                 I e=I(row.c)*x.logical(b+ST,j,h.m)+x.logical(b+2*ST,j,h.m)-row.d/2;
+                 auto q=m.dirs+2*(b*h.t+t);
+                 l=num(z);r=times(q[0],z)+times(q[1],e);
++                if(b==ST-1 && t>=h.t-h.r){
++                    I g=c->gain[j%K];
++                    addto(r,times(m.dirs[2*(ST*h.t+t)+1],g*g*z));
++                }
++            }else if(b==OUTPUT){
++                if(t>=h.t-h.r){
++                    int a=t-h.t+h.r;
++                    I s=x.step[a],z=x.coarse[j],y=x.raw[a*K+j%K];
++                    auto q=m.dirs+2*(ST*h.t+t);
++                    l=num(z);
++                    r=times(q[0],z)+times(q[1],s*s*z-2*s*y);
++                }
+             }else{
+                 int g=b-ST,z=x.y[(4*(g/3)+g%3)*h.m+j];
+                 l=num(z);r=times(m.heads[g*h.t*8+j/128],z);
+@@ -262,8 +276,8 @@
+         causal_pairs<<<nb,256,0,s>>>(h,p.x,o,v,sums);
+         head_share<<<groups,256,0,s>>>(h,p.x,r,m.heads,sums+nb);
+         p.total<1>(p.emit(),sums,nb+groups);
+-        m.dirs=factored(p,ST,h.t,2);
+-        energy_pairs<<<blocks(HEADS*h.m),256,0,s>>>(h,p.x,m,v);
++        m.dirs=factored(p,ST+1,h.t,2);
++        energy_pairs<<<blocks((HEADS+1)*h.m),256,0,s>>>(h,p.x,m,p.model.c,v);
+         point=p.coins+p.nc;
+         if(h.thin)compact_product<true>(p,v);
+         else batch<2>(p,v,MOM,h.b+10);
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudac1"):m->first?tag8("Q3twinc2"):tag8("Q3cudac2");
++    U magic=!vectors?tag8("Q3cudad1"):m->first?tag8("Q3twind2"):tag8("Q3cudad2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+     U h=sponge<9>(head,ids,bytes,6);
+@@ -57,19 +57,19 @@
+     int i=gid()/32,l=lane(),len=int(m->public_len);
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leafc2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafd2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leadc2"):tag8("Q3leadc1");
++    U domain=m->vectors?tag8("Q3leadd2"):tag8("Q3leadd1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+ }
+ D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepc2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepd2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+     if(n<=6)samples(v,4,reinterpret_cast<U*>(coins),2*n);
+@@ -80,7 +80,7 @@
+ G void bulk(Mail* m,E* coins,int n){
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulkc2"):tag8("Q3bulkc1");
++    U domain=m->vectors?tag8("Q3bulkd2"):tag8("Q3bulkd1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
+@@ -171,7 +171,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pairc2"));
++    store64(packet,tag8("Q3paird2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -11,10 +11,10 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudac1";
+-const VECTOR: &[u8; 8] = b"Q3cudac2";
+-const SECOND: &[u8; 8] = b"Q3twinc2";
+-const PAIR: &[u8; 8] = b"Q3pairc2";
++pub const MAGIC: &[u8; 8] = b"Q3cudad1";
++const VECTOR: &[u8; 8] = b"Q3cudad2";
++const SECOND: &[u8; 8] = b"Q3twind2";
++const PAIR: &[u8; 8] = b"Q3paird2";
+
+ #[derive(Clone, Copy, PartialEq)]
+ pub(crate) enum Lane {
+@@ -94,14 +94,14 @@
+             let j = (i * stride).min(bytes.len());
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leafc2");
++                h.update(b"Q3leafd2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+             h.finalize()
+         })
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leadc2" } else { b"Q3leadc1" });
++    h.update(if vectors { b"Q3leadd2" } else { b"Q3leadd1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+         h.update(v)
+@@ -148,7 +148,7 @@
+         data
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepc2" } else { b"" },
++        if vectors { b"Q3stepd2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+         &(msg.len() as u64).to_le_bytes(),
+@@ -160,7 +160,7 @@
+         sample(s, &mut out)
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulkc2" } else { b"Q3bulkc1" };
++            let domain = if vectors { b"Q3bulkd2" } else { b"Q3bulkd1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+         });
+--- a/src/linear.rs
++++ b/src/linear.rs
+@@ -92,27 +92,6 @@
+                 self.goal += scale(tag, 2 * v * (row.p.d / 2) + row.p.a * v * v);
+             }
+         }
+-        let k = p.final_h.len() / K;
+-        let mut time = vec![E::zero(); p.shape.n];
+-        let col = if io.vectors {
+-            io.draw(K)
+-        } else {
+-            eq(&io.draw(10))
+-        };
+-        time[p.shape.live - k..p.shape.live].copy_from_slice(&io.draw(k));
+-        for (x, &a) in p
+-            .final_h
+-            .as_chunks::<K>()
+-            .0
+-            .iter()
+-            .zip(&time[p.shape.live - k..])
+-        {
+-            self.goal += a * x
+-                .iter()
+-                .zip(&col)
+-                .fold(E::zero(), |z, (&v, &b)| z + scale(b, i64::from(v)));
+-        }
+-        self.rank(H + STAGES - 1, time, col)
+     }
+
+     pub fn finish(
+--- a/src/matrix.rs
++++ b/src/matrix.rs
+@@ -6,7 +6,7 @@
+     linear::{scaled, Linear},
+     model::*,
+     pcs::{Query, E, F, P},
+-    trace::Y,
++    trace::{AUX, STAGES, Y},
+     wire::{dot, eq, scale, Wire},
+     Result,
+ };
+@@ -17,6 +17,8 @@
+ pub enum Input {
+     Known(Vec<E>),
+     Direction(usize, Vec<E>),
++    // Either the auxiliary comparison input or the exact gained H.
++    Readout { plane: usize, time: Vec<E> },
+     // Per-token weights for the eight heads of this O tile.
+     Values(usize, Vec<E>),
+ }
+@@ -99,18 +101,7 @@
+     a[0] += x[0] * i128::from(w);
+     a[1] += x[1] * i128::from(w);
+ }
+-/// At most 2^18 exact edges times a 64-bit coordinate times a signed
+-/// 16-bit weight is below 2^97. Reduce once per output coordinate.
+-pub fn embedding_sum(model: &Model, ids: &[(usize, E)]) -> Vec<E> {
+-    let mut v = vec![[0; 2]; K];
+-    for &(id, tag) in ids {
+-        let z = words(tag);
+-        for (a, &w) in v.iter_mut().zip(model.embed(id as u32)) {
+-            accumulate(a, z, i64::from(w))
+-        }
+-    }
+-    v.into_iter().map(lift).collect()
+-}
++
+ /// The inputs are signed integer witnesses, with at most 1024 terms per sum.
+ pub fn transpose_sum(a: &[i32], r: &[E]) -> Vec<E> {
+     let mut v = vec![[0; 2]; K];
+@@ -160,6 +151,7 @@
+
+ fn coordinates(tr: &Trace, read: &Read) -> Vec<E> {
+     match &read.input {
++        Input::Readout { .. } => unreachable!("device reader only"),
+         Input::Known(x) => x.clone(),
+         Input::Direction(id, r) => transpose_sum(&tr.stages[*id].h, r),
+         Input::Values(b, tags) => {
+@@ -312,6 +304,8 @@
+         logical[i / TILE] += scale(r[i / K % K] * q[i % K], i64::from(d))
+     }
+     let mix = io.draw(reads.len());
++    let mut coarse = vec![];
++    let mut hidden = vec![];
+     for (((read, tag), &[w, v, s]), z) in reads.iter().zip(&cols.values).zip(mix) {
+         let tile = read.tile;
+         let mut wr = logical[tile];
+@@ -329,6 +323,18 @@
+         check(s == *tag * weight, "column shifts")?;
+         match &read.input {
+             Input::Known(y) => check(dot(y, &q) == v, "public channel")?,
++            Input::Readout { plane, time } => {
++                f.goal += z * v;
++                let mixed = if *plane == AUX {
++                    &mut coarse
++                } else {
++                    &mut hidden
++                };
++                mixed.resize(time.len(), E::zero());
++                for (slot, &a) in mixed.iter_mut().zip(time) {
++                    *slot += z * a
++                }
++            }
+             Input::Direction(h, time) => {
+                 f.goal += z * v;
+                 f.rank(*h, scaled(time, z), q.clone());
+@@ -336,6 +342,14 @@
+             _ => unreachable!(),
+         }
+     }
++    // F4174. The column challenge is shared across every output tile.
++    let gained = q
++        .iter()
++        .zip(&c.gain)
++        .map(|(&a, &g)| scale(a, i64::from(g)))
++        .collect();
++    f.rank(AUX, coarse, q);
++    f.rank(STAGES - 1, hidden, gained);
+     let mut point = cols.point;
+     point.extend(rows.point);
+     Ok(Query { point, values })
+--- a/src/moments.rs
++++ b/src/moments.rs
+@@ -2,81 +2,28 @@
+ //! terms, rotary input energies and projected causal QK products.
+ use crate::{
+     batch, check,
+-    forward::Trace,
+     linear::{masked, Causal, Linear},
+     model::*,
+     pcs::E,
+     trace::*,
+-    wire::{eq, num, scale, Wire},
++    wire::{eq, scale, Wire},
+     Result,
+ };
+ use jolt_field::Zero;
+-use rayon::prelude::*;
+
+ const INPUTS: usize = STAGES + 3 * L;
+-const COUNT: usize = INPUTS + 2 * L;
++const OUTPUT: usize = INPUTS + 2 * L;
++const COUNT: usize = OUTPUT + 1;
+
+ struct Products<'a> {
+     p: &'a Advice,
+     dirs: Vec<E>,
+     heads: Vec<E>,
+     scores: &'a [Causal],
++    steps: &'a [i64],
++    gain: &'a [i16],
+ }
+ impl Products<'_> {
+-    fn data(&self, id: usize, tr: &Trace) -> Vec<[E; 2]> {
+-        let n = self.p.shape.live;
+-        let mut v = vec![[E::zero(); 2]; self.p.shape.size()];
+-        if id < STAGES {
+-            let stage = &tr.stages[id];
+-            for t in 0..n {
+-                let d = stage.d[t];
+-                let q = (id * n + t) * 2;
+-                for (k, z) in v[t * K..][..K].iter_mut().enumerate() {
+-                    let j = t * K + k;
+-                    let h = i64::from(stage.h[j]);
+-                    *z = [
+-                        num(h),
+-                        scale(self.dirs[q], h) + scale(self.dirs[q + 1], stage.x[j] - d * h),
+-                    ];
+-                }
+-            }
+-        } else if id < INPUTS {
+-            let b = id - STAGES;
+-            let y = &tr.blocks[b / 3].y[b % 3];
+-            for (i, (&x, z)) in y.iter().zip(&mut v).enumerate() {
+-                *z = [
+-                    num(i64::from(x)),
+-                    scale(self.heads[b * 8 * n + i / 128], i64::from(x)),
+-                ]
+-            }
+-        } else {
+-            let b = id - INPUTS;
+-            let a = &tr.blocks[b / 2];
+-            for h in 0..8 {
+-                let s = &self.scores[b * 8 + h];
+-                let kv = (b % 2 * 4 + h / 2) * 128;
+-                let mut acc = [E::zero(); 128];
+-                let mut rev = [E::zero(); 128];
+-                let size = self.p.shape.n;
+-                for t in 0..n {
+-                    for (k, x) in acc.iter_mut().enumerate() {
+-                        let w = i64::from(a.rot[2][t * K + kv + k]);
+-                        *x += scale(s.key[t], w);
+-                        let j = t * K + h * 128 + k;
+-                        let y = if t < size / 2 {
+-                            let z = s.query[t] * rev[k] + scale(s.diagonal[t], w);
+-                            rev[k] += scale(s.key[size - 1 - t], w);
+-                            z
+-                        } else {
+-                            s.query[t] * *x
+-                        };
+-                        v[j] = [crate::wire::num(i64::from(a.rot[b % 2][j])), y];
+-                    }
+-                }
+-            }
+-        }
+-        v
+-    }
+     fn terminal(&self, f: &mut Linear, last: &batch::Last<2>, a: &[E], b: &[E], tags: &[E]) {
+         let n = self.p.shape.live;
+         for (k, &[x, y]) in last.values.iter().enumerate() {
+@@ -99,6 +46,36 @@
+                 f.rank(id, h, b.to_vec());
+                 f.rank(U + id, hi, b.to_vec());
+                 f.rank(LO + id, lo, b.to_vec());
++                if id == STAGES - 1 {
++                    // F4172. Reuse the H product for the gained square.
++                    let mut time = vec![E::zero(); a.len()];
++                    for t in n - self.steps.len()..n {
++                        time[t] = a[t] * v * self.dirs[2 * (STAGES * n + t) + 1];
++                    }
++                    let col = b
++                        .iter()
++                        .zip(self.gain)
++                        .map(|(&q, &g)| scale(q, i64::from(g).pow(2)))
++                        .collect();
++                    f.rank(id, time, col);
++                }
++            } else if id == OUTPUT {
++                // F4173. Both factors are zero before the prediction suffix.
++                let mut q = vec![E::zero(); a.len()];
++                let mut h = q.clone();
++                for (r, &s) in self.steps.iter().enumerate() {
++                    let t = n - self.steps.len() + r;
++                    let j = 2 * (STAGES * n + t);
++                    q[t] = a[t] * (u + v * (self.dirs[j] + scale(self.dirs[j + 1], s * s)));
++                    h[t] = scale(a[t] * v * self.dirs[j + 1], -2 * s);
++                }
++                let col = b
++                    .iter()
++                    .zip(self.gain)
++                    .map(|(&z, &g)| scale(z, i64::from(g)))
++                    .collect();
++                f.rank(AUX, q, b.to_vec());
++                f.rank(STAGES - 1, h, col);
+             } else if id < INPUTS {
+                 let k = id - STAGES;
+                 let mut t = vec![E::zero(); a.len() * 8];
+@@ -136,35 +113,16 @@
+     io: &mut Wire,
+     f: &mut Linear,
+     p: &Advice,
+-    tr: Option<&Trace>,
++    steps: &[i64],
+     scores: &[Causal],
+-    implicit: bool,
++    gain: &[i16],
+     heads: Vec<E>,
+ ) -> Result<()> {
+     check(scores.len() == 16 * L, "causal coefficient count")?;
+     let n = p.shape.live;
+-    let causal = Products {
+-        p,
+-        dirs: vec![],
+-        heads: vec![],
+-        scores,
+-    };
+-    let q = io.field(if let Some(tr) = tr {
+-        (INPUTS..COUNT)
+-            .into_par_iter()
+-            .map(|i| {
+-                causal
+-                    .data(i, tr)
+-                    .into_iter()
+-                    .fold(E::zero(), |s, [a, b]| s + a * b)
+-            })
+-            .reduce(E::zero, |a, b| a + b)
+-    } else {
+-        E::zero()
+-    })?;
++    let q = io.field(E::zero())?;
+     f.goal -= q;
+-    let start = if implicit { STAGES } else { 0 };
+-    let rows = 2 * (STAGES - start);
++    let rows = 2 * (STAGES + 1);
+     let axes = io.draw(rows + n);
+     let u: Vec<_> = (0..rows * n)
+         .map(|i| axes[(i / 2 / n) * 2 + i % 2] * axes[rows + (i / 2) % n])
+@@ -175,17 +133,23 @@
+         dirs: u,
+         heads,
+         scores,
++        steps,
++        gain,
+     };
+     let mut target = q;
+     for (i, d) in p.dirs.iter().take(products.dirs.len() / 2).enumerate() {
+         target += scale(products.dirs[2 * i], d.norm) + scale(products.dirs[2 * i + 1], d.cross);
+     }
+-    // F4164. The one scalar q now includes the energy projection.
+-    let last = batch::streamed(io, COUNT - start, p.shape.vars(), target, |id| {
+-        products.data(start + id, tr.unwrap())
++    for (r, &(norm, residual)) in p.readout.iter().enumerate() {
++        let t = n - steps.len() + r;
++        let j = 2 * (STAGES * n + t);
++        target += scale(products.dirs[j], norm) + scale(products.dirs[j + 1], residual);
++    }
++    let last = batch::streamed(io, COUNT, p.shape.vars(), target, |_| {
++        unreachable!("device reader only")
+     })?;
+     let a = masked(&last.point[10..], n);
+     let b = eq(&last.point[..10]);
+-    products.terminal(f, &last, &a, &b, &io.draw((COUNT - start) * 2));
++    products.terminal(f, &last, &a, &b, &io.draw(COUNT * 2));
+     Ok(())
+ }
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -162,7 +162,7 @@
+     let advice = Advice::exchange(&mut io, req, t)?;
+     let alphabet = Alphabet::exchange(&mut io, advice.shape, t)?;
+     timer.tick("row_advice", &io);
+-    let (top, output) = Top::exchange(&mut io, r, &advice, req.policy, w, route == 2)?;
++    let (top, output) = Top::exchange(&mut io, r, &advice, req.policy, route == 2)?;
+     let report = forward::decide(req, &top.leaders)?;
+     timer.tick("vocabulary", &io);
+     let ids: Vec<_> = (0..PLANES)
+@@ -199,7 +199,7 @@
+     f.prescribed(&mut io, &advice);
+     let heads = range.reduce(&mut io, r, &advice, &top, &mut f, &mut terms)?;
+     timer.tick("range_products", &io);
+-    top.exact(&mut io, w.map(|(e, _)| e.model()), &mut f, &mut terms)?;
++    top.exact(&mut io, &mut f, &mut terms)?;
+     timer.tick("exact_scores", &io);
+     let prefix = if implicit {
+         let x = f.prefix(&mut io, &r.c, &advice, planes.as_deref())?;
+@@ -222,7 +222,15 @@
+     };
+     let lookup = joint::run(&mut io, &inst, &alphabet, &mut f, &mut terms)?;
+     timer.tick("weighted_lookup", &io);
+-    moments::run(&mut io, &mut f, &advice, t, &lookup.scores, implicit, heads)?;
++    moments::run(
++        &mut io,
++        &mut f,
++        &advice,
++        &top.steps,
++        &lookup.scores,
++        &r.c.gain,
++        heads,
++    )?;
+     timer.tick("moments", &io);
+     let mq = matrix::finish(&mut io, &mut f, &r.c, &terms, matrix_source)?;
+     timer.tick("weight_reduction", &io);
+--- a/src/trace.rs
++++ b/src/trace.rs
+@@ -11,7 +11,8 @@
+ pub const HIGH: usize = ROT + 3 * L;
+ pub const ROWS: usize = HIGH + 3 * L;
+ pub const BINS: usize = ROWS + 2;
+-pub const PLANES: usize = BINS + 2;
++pub const AUX: usize = BINS + 2;
++pub const PLANES: usize = AUX + 1;
+
+ #[derive(Clone, Copy, Debug)]
+ pub struct Shape {
+@@ -195,7 +196,7 @@
+     pub shape: Shape,
+     pub dirs: Vec<Dir>,
+     pub roots: Vec<Root>,
+-    pub final_h: Vec<i16>,
++    pub readout: Vec<(i64, i64)>,
+     /// Public high multiples of 2^16, in increasing order within each plane.
+     pub extra: Vec<Vec<(usize, i64)>>,
+ }
+@@ -212,7 +213,6 @@
+         let mut dirs = Vec::with_capacity(t * STAGES);
+         let mut extra = vec![vec![]; PLANES];
+         let mut roots = Vec::with_capacity(t * L * 24);
+-        let mut final_h = vec![];
+         for s in 0..STAGES {
+             for j in 0..t {
+                 let source = tr.map(|tr| {
+@@ -301,25 +301,22 @@
+                 }
+             }
+         }
+-        let mut bytes = Vec::new();
+-        if let Some(tr) = tr {
+-            for &v in &tr.stages[STAGES - 1].h[(req.prompt.len() - 1) * K..] {
+-                bytes.extend_from_slice(&i16::try_from(v)?.to_le_bytes())
+-            }
+-        }
+-        for &b in io
+-            .fixed(req.response.len() * K * 2, &bytes)?
+-            .as_chunks::<2>()
+-            .0
+-        {
+-            final_h.push(i16::from_le_bytes(b))
++        let mut readout = Vec::with_capacity(req.response.len());
++        for _ in &req.response {
++            let norm = i64::from(io.u32(0)?);
++            let residual = word(io, 0)?;
++            check(
++                norm <= 1024 * 1024 && (0..=1i64 << 50).contains(&residual),
++                "coarse energies",
++            )?;
++            readout.push((norm, residual));
+         }
+         Ok(Self {
+             shape,
+             dirs,
+             extra,
+             roots,
+-            final_h,
++            readout,
+         })
+     }
+ }
+@@ -346,7 +343,7 @@
+ }
+
+ pub fn center(id: usize) -> i64 {
+-    if (U..Y).contains(&id) || id >= HIGH {
++    if (U..Y).contains(&id) || (HIGH..AUX).contains(&id) {
+         B / 2
+     } else {
+         0
+--- a/src/vocab.rs
++++ b/src/vocab.rs
+@@ -3,39 +3,30 @@
+ use crate::{
+     arithmetic::{rn, B},
+     check,
+-    forward::{Engine, Trace},
+-    gkr,
+     linear::{scaled, Linear},
+-    matrix::{plain, transpose_sum, Term},
++    matrix::{Input, Read, Term},
+     model::*,
+     pcs::{Registration, E},
+     policy::Leader,
+-    trace::{byte, word, Advice},
+-    wire::{eq, num, scale, Wire},
++    trace::{byte, word, Advice, Shape, AUX, STAGES},
++    wire::{eq, scale, Wire},
+     Result,
+ };
+ use jolt_field::Zero;
+-use rayon::prelude::*;
+
+ const STEP: i64 = 786432;
+ const UNIT: i64 = 1 << 20;
+ const EDGE_LIMIT: usize = 1 << 18;
+ pub struct Top {
+     pub leaders: Vec<[Leader; 20]>,
+-    raw: Vec<i32>,
+-    coarse: Vec<i32>,
++    pub steps: Vec<i64>,
++    shape: Shape,
+     error: Vec<i64>,
+     limit: Vec<i64>,
+     corrections: Vec<Vec<(usize, i64)>>,
+     edges: Vec<(usize, usize, i64)>,
+ }
+-fn score(m: &Model, y: &[i32], id: usize) -> i64 {
+-    m.embed(id as u32)
+-        .iter()
+-        .zip(y)
+-        .map(|(&w, &x)| i64::from(w) * i64::from(x))
+-        .sum()
+-}
++
+ fn precedes(a: Leader, b: Leader) -> bool {
+     a.1 > b.1 || a.1 == b.1 && a.0 < b.0
+ }
+@@ -60,48 +51,34 @@
+         r: &Registration,
+         p: &Advice,
+         policy: crate::policy::Policy,
+-        source: Option<(&dyn Engine, &Trace)>,
++
+         grid: bool,
+     ) -> Result<(Self, Vec<Vec<u16>>)> {
+-        let n = p.final_h.len() / K;
++        let n = p.readout.len();
++        check(
++            r.c.gain.len() == K && r.c.gain.iter().all(|x| x.unsigned_abs() <= 15680),
++            "readout gain",
++        )?;
+         let kept = if policy == crate::policy::Policy::Greedy {
+             1
+         } else {
+             20
+         };
+-        let mut raw = vec![];
+-        let mut coarse = vec![];
++
+         let mut error = vec![];
+         let mut limit = vec![];
+         let mut leaders = vec![];
+         let mut edges = vec![];
+         let mut corrections = vec![vec![]; EMB];
+-        // Only the step is supplied by the device. The public reader
+-        // recomputes both integer guards for every possible byte (F3954).
++        // F4170 and F4171 authenticate these two integers through moments.
+         let mut steps = vec![STEP; n];
+         if grid {
+             for s in &mut steps {
+                 *s = (1 + i64::from(byte(io, 0)?)) * 8192;
+             }
+         }
+-        for (t, h) in p.final_h.as_chunks::<K>().0.iter().enumerate() {
++        for (t, &(_, residual)) in p.readout.iter().enumerate() {
+             let step = steps[t];
+-            let mut norm = 0;
+-            let mut residual = 0;
+-            let mut norm_q = 0;
+-            for (&x, &g) in h.iter().zip(&r.c.gain) {
+-                let y = i64::from(x) * i64::from(g);
+-                let q = rn(y, step);
+-                raw.push(y as i32);
+-                coarse.push(q as i32);
+-                norm += i64::from(x).pow(2);
+-                residual += (y - q * step).pow(2);
+-                norm_q += q * q;
+-            }
+-            check(
+-                norm <= 32786i64.pow(2) && norm_q <= 1024i64.pow(2),
+-                "readout direction bound",
+-            )?;
+             let e = if residual == 0 {
+                 0
+             } else {
+@@ -110,15 +87,10 @@
+             check(e <= 16 && residual <= (step * e).pow(2), "readout error")?;
+             error.push(e);
+             let mut list = [(0, 0); 20];
+-            for (j, v) in list[..kept].iter_mut().enumerate() {
+-                let id = io.u32(source.map_or(0, |(_, tr)| tr.leaders[t][j].0))?;
++            for v in &mut list[..kept] {
++                let id = io.u32(0)?;
+                 check((id as usize) < V, "leader ID")?;
+-                let a = word(
+-                    io,
+-                    source.map_or(0, |(engine, _)| {
+-                        score(engine.model(), &raw[t * K..], id as usize)
+-                    }),
+-                )?;
++                let a = word(io, 0)?;
+                 check(a.unsigned_abs() <= 1 << 40, "leader magnitude")?;
+                 *v = (id, rn(a, UNIT) as i32);
+                 edges.push((t, id as usize, a));
+@@ -127,38 +99,13 @@
+             limit.push((i64::from(list[kept - 1].1) * UNIT - UNIT / 2 - 1).div_euclid(step));
+             leaders.push(list);
+         }
+-        let q = if io.author {
+-            coarse.iter().map(|&x| i64::from(x)).collect::<Vec<_>>()
+-        } else {
+-            vec![]
+-        };
+-        let mut words = vec![];
+         for (tile, edits) in corrections.iter_mut().enumerate() {
+-            let mut fix = vec![];
+-            if let Some((e, _)) = source {
+-                let a = e.project(tile, &q, false);
+-                let mut v = vec![0; p.shape.size()];
+-                let m = (V - tile * K).min(K);
+-                for t in 0..n {
+-                    for j in 0..m {
+-                        let pos = t * K + j;
+-                        let z = limit[t] - error[t] * i64::from(r.radii[tile * K + j]) - a[pos];
+-                        let d = z.div_euclid(B);
+-                        if d != 0 {
+-                            fix.push((pos, d));
+-                        }
+-                        v[pos] = z as u16;
+-                    }
+-                }
+-                words.push(v);
+-            }
+-            let count = io.u32(fix.len().try_into()?)? as usize;
++            let count = io.u32(0)? as usize;
+             check(count <= n * K, "readout corrections")?;
+             let mut last = None;
+-            for j in 0..count {
+-                let (idx, d) = fix.get(j).copied().unwrap_or_default();
+-                let i = io.u32(idx as u32)? as usize;
+-                let d = i64::from(byte(io, i8::try_from(d)? as u8)? as i8);
++            for _ in 0..count {
++                let i = io.u32(0)? as usize;
++                let d = i64::from(byte(io, 0)? as i8);
+                 let t = i / K;
+                 let id = tile * K + i % K;
+                 check(
+@@ -168,12 +115,7 @@
+                 last = Some(i);
+                 edits.push((i, d * B));
+                 if d < 0 && !leaders[t][..kept].iter().any(|e| e.0 as usize == id) {
+-                    let a = word(
+-                        io,
+-                        source.map_or(0, |(engine, _)| {
+-                            score(engine.model(), &raw[t * K..][..K], id)
+-                        }),
+-                    )?;
++                    let a = word(io, 0)?;
+                     check(
+                         a.unsigned_abs() <= 1 << 40
+                             && precedes(leaders[t][kept - 1], (id as u32, rn(a, UNIT) as i32)),
+@@ -187,18 +129,31 @@
+         Ok((
+             Self {
+                 leaders,
+-                raw,
+-                coarse,
++                steps,
++                shape: p.shape,
+                 error,
+                 limit,
+                 corrections,
+                 edges,
+             },
+-            words,
++            vec![],
+         ))
+     }
+-    /// One product-tree terminal. The integer bound for the other entries
+-    /// follows from the public L2 radii, including the direction rounding error.
++    fn readout(&self, tile: usize, plane: usize, weights: &[E], beta: Vec<E>) -> Term {
++        let mut time = vec![E::zero(); self.shape.n];
++        let rows = self.leaders.len();
++        time[self.shape.live - rows..self.shape.live].copy_from_slice(&weights[..rows]);
++        Term {
++            beta,
++            lhs: Read {
++                tile,
++                mix: None,
++                input: Input::Readout { plane, time },
++            },
++            rhs: None,
++        }
++    }
++    /// Each coarse tile is evaluated through the additional signed plane.
+     pub fn direct(
+         &self,
+         r: &Registration,
+@@ -222,17 +177,10 @@
+             f.goal += scale(time[i / K] * col[i % K], d)
+         }
+         // W has registered zero rows past V, including at a non-Boolean point.
+-        let x = transpose_sum(&self.coarse, &time[..n]);
+-        terms.push(plain(tile, x, col.iter().map(|&v| -v).collect()))
+-    }
+-
+-    pub fn exact(
+-        &self,
+-        io: &mut Wire,
+-        m: Option<&Model>,
+-        f: &mut Linear,
+-        terms: &mut Vec<Term>,
+-    ) -> Result<()> {
++        terms.push(self.readout(tile, AUX, time, col.iter().map(|&v| -v).collect()))
++    }
++
++    pub fn exact(&self, io: &mut Wire, f: &mut Linear, terms: &mut Vec<Term>) -> Result<()> {
+         // Edge numbers are unique, including the exact comparison tail.
+         let rows = self.leaders.len();
+         let n = rows.next_power_of_two();
+@@ -245,37 +193,9 @@
+             .iter()
+             .zip(&tags)
+             .fold(E::zero(), |s, (&(_, _, a), &u)| s + scale(u, a));
+-        let mut table = vec![];
+-        if let Some(m) = m {
+-            let mut lists = vec![vec![]; rows];
+-            for (&(t, id, _), &tag) in self.edges.iter().zip(&tags) {
+-                lists[t].push((id, tag));
+-            }
+-            let by_time: Vec<_> = lists
+-                .par_iter()
+-                .map(|ids| crate::matrix::embedding_sum(m, ids))
+-                .collect();
+-            table = (0..K)
+-                .into_par_iter()
+-                .map(|j| {
+-                    let mut v = Vec::with_capacity(n);
+-                    for (t, row) in by_time.iter().enumerate() {
+-                        v.push([row[j], num(i64::from(self.raw[t * K + j]))]);
+-                    }
+-                    v.resize(n, [E::zero(); 2]);
+-                    v
+-                })
+-                .collect::<Vec<_>>();
+-        }
+         let mut point = vec![];
+         for _ in 0..n.ilog2() {
+-            let msg = table
+-                .par_iter()
+-                .map(|a| gkr::message(a))
+-                .reduce(|| [E::zero(); 3], gkr::add);
+-            let x = io.round(&mut goal, msg, 2)?;
+-            table.par_iter_mut().for_each(|a| gkr::fold(a, x));
+-            point.push(x);
++            point.push(io.round(&mut goal, [E::zero(); 3], 2)?);
+         }
+         let weights = eq(&point);
+         let merge = io.coin();
+@@ -284,11 +204,8 @@
+         for (&(t, id, _), &tag) in self.edges.iter().zip(&tags) {
+             a[id] += weights[t] * tag;
+         }
+-        let y = transpose_sum(&self.raw, &weights[..rows]);
+         for (tile, v) in a.as_chunks::<K>().0.iter().enumerate() {
+-            if io.device || v.iter().any(|x| !x.is_zero()) {
+-                terms.push(plain(tile, y.clone(), scaled(v, merge)))
+-            }
++            terms.push(self.readout(tile, STAGES - 1, &weights, scaled(v, merge)))
+         }
+         Ok(())
+     }

@@ -27,3 +27,13 @@ python3 -B "$base/short_grid.py" "$work/ffn"
 ```
 
 The [source reader](weights.py) extracts just 64 corresponding Up and Down channels in each selected layer. The Down panel is strided, so the source range spans its full matrix. [The exact optimizer](short_grid.py) consumes the resulting nine temporary arrays. Its output has the squared operator discrepancies relative to the target, along with squared reference norm, breakpoint counts and a hash of the two signed code arrays. The [summary](../../results/qwen35-transfer/short-summary.csv) takes a square root after norm-weighted aggregation. No local wall times or full-model predictions enter the fit.
+
+## Separating query and state errors
+
+After query.py run the [ablation](ablation.py) with the same numerical environment.
+
+```sh
+VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python3 -B "$base/ablation.py" "$work/ablation"
+```
+
+The extra replay accepts a fractional gate or a prescribed innovation and retains the original expiration rule. [O0318](../../../../research/observations/O0318-query-radius.md) defines the interventions. Feedback compares the full integer state read with real q to the original reference. Read compares the final delivered code to that same real-q integer state read. The four clock runs are equally sized.

@@ -467,3 +467,4 @@ import Akita.DeferredUpdates
 import Akita.OneWeight
 import Akita.AxisOffsets
 import Akita.ShortSource
+import Akita.JointColumn

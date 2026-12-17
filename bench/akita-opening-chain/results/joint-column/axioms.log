@@ -1,0 +1,6 @@
+'Akita.JointColumn.typed' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.JointColumn.wrap' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.JointColumn.restore' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.JointColumn.gate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.JointColumn.address' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.JointColumn.risk' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -1,4 +1,6 @@
 """Show the separate work comparison and fixed-budget residuals with exact integer tests."""
+from collections import defaultdict
+import hashlib, json
 from fractions import Fraction as F
 from math import comb
 from ledger import app, bits, dimension, dst, height, native, q, rows, save
@@ -7,6 +9,25 @@ from ledger import app, bits, dimension, dst, height, native, q, rows, save
 tiny = F(1,2**153)
 assert (F(5,4)**2048 / 2**1024 + F(1,4)**77) <= tiny
 assert (F(5,4)**2048 / 2**1024) <= tiny/2
+# Cross-check the separately instrumented check_grind boundaries.
+gates = defaultdict(list)
+for x in rows('native'):
+    if int(x['grind']):
+        gates[int(x['vars'])].append((x['kind'],int(x['grind']),int(x['nonce']),x['site']))
+bindings = defaultdict(int)
+checked = rows('native-channel/gates')
+for gate,frame in zip(checked,rows('native-channel/duplex'),strict=True):
+    assert all(gate[k]==frame[k] for k in ('case','lane','group','variables'))
+    plan = gates[int(frame['variables'])]
+    assert int(frame['streams'])==len(plan)==int(gate['work'])
+    assert sum(g for _,g,_,_ in plan)==int(gate['bits'])
+    assert sum(g>=2 for _,g,_,_ in plan)==int(gate['heavy'])
+    raw = json.dumps(plan,separators=(',',':')).encode()
+    assert hashlib.sha256(raw).hexdigest()==gate['order_sha256']
+    bindings[frame['case'],frame['lane']] += int(gate['heavy'])
+assert len(bindings)==34 and min(bindings.values())>=1100
+print('typed',len(checked),sum(int(x['work']) for x in checked),sum(bindings.values()))
+
 sizes = {(int(x['sources']),int(x['targets']),x['projection']):x
          for x in rows('native-channel/logical') if int(x['lanes'])==1}
 replay = []

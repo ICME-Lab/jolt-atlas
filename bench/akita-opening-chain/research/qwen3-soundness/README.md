@@ -69,7 +69,7 @@ Use the recorded `moves.csv`, `duplex.csv` and `streams.csv` with the reader and
 python3 -B "$src/completion.py" "$dst"
 ```
 
-For a fresh trace use a new scratch directory, the [three-format application](../../../../research/observations/O0310-replay-profiles.md), the local copy of the locked spongefish 0.8.0 package, the review JSON with the run66 input paths, and the packet directory matching the verified digests. This stages both diagnostic modifications outside the sources.
+For a fresh trace use a new scratch directory, the [three-format application](../../../../research/observations/O0310-replay-profiles.md), the local copy of the locked spongefish 0.8.0 package, the review JSON with the run66 input paths, and the packet directory matching the verified digests. This stages diagnostic copies of the application, Akita and spongefish. The typed trace also checks the order of work sites against the parent directory’s `native.csv`, and uniqueness of the observed per-packet bindings.
 
 ```sh
 python3 -B "$src/channel.py" "$app" "$spongefish" "$scratch" "$registration" "$review" "$raw" "$dst/paired" "$dst/native-channel"
@@ -86,4 +86,4 @@ python3 -B "$src/completion.py" "$dst"
 python3 -B "$src/work.py" "$dst"
 ```
 
-[Work-factor interpretation](../../../../research/observations/O0312-work-factor.md) gives the hypotheses, formulas and limits. The files under `work/` contain conditional upper bounds and comparisons to a linear envelope. A pointwise ratio can differ from a global work factor. The paired-only row is just one term, with no common losses. A negative room is a deficit, and a blank native ceiling indicates that even the independent application rate is above the chosen limit.
+[Work-factor interpretation](../../../../research/observations/O0312-work-factor.md) gives the hypotheses, formulas and limits. The last command also checks `native-channel/gates.csv` against every frame. The files under `work/` contain conditional upper bounds and comparisons to a linear envelope. A pointwise ratio can differ from a global work factor. The paired-only row is just one term, with no common losses. A negative room is a deficit, and a blank native ceiling indicates that even the independent application rate is above the chosen limit.

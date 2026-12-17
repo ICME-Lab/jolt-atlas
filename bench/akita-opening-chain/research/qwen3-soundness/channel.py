@@ -1,4 +1,4 @@
-"""Trace only sizes, boundaries and permutation counts on a staged independent reader."""
+"""Trace challenge boundaries, work parameters and counts on a staged reader."""
 import csv, hashlib, json, os, shutil, subprocess as sp, sys
 from pathlib import Path
 if not __debug__:raise RuntimeError('enable assertions')
@@ -18,7 +18,14 @@ def build():
     src.mkdir()
     shutil.copytree(spg,vendor)
     (src/'build').mkdir()
-    (src/'build/akita').symlink_to(app/'build/akita',target_is_directory=True)
+    shutil.copytree(app/'build/akita',src/'build/akita')
+    patch(src/'build/akita/crates/akita-types/src/transcript_grinding/replay.rs',[
+        ('        verifier_context(state, nonce_record);',
+         '''        verifier_context(state, nonce_record);
+        eprintln!("work {kind:?} {bits} {} {site:?}", entry.nonce_bits);''',1),
+        ('        verifier_context(state, check_record);',
+         '''        eprintln!("passed");
+        verifier_context(state, check_record);''',1)])
     for k in ('src','native'):shutil.copytree(app/k,src/k)
     for k in ('Cargo.toml','Cargo.lock','build.rs'):shutil.copyfile(app/k,src/k)
     stanza='name = "spongefish"\nversion = "0.8.0"\n'
@@ -41,6 +48,12 @@ fn trace_size(tag: &str, w: usize, r: usize, len: usize) {
     patch(src/'src/device.rs',[
         ('    let digest;','    eprintln!("draw {first} {vectors} {} {count}",data.len());\n    let digest;',1),
         ('        g.verify(root, q, &binding, &proof)?;', '''        eprintln!("frame {} {} {}", i, q.point.len(), proof.len());
+        static SESSIONS: std::sync::Mutex<Vec<Vec<u8>>> = std::sync::Mutex::new(Vec::new());
+        let mut prior = SESSIONS.lock().unwrap();
+        assert_eq!(binding.len(), 32);
+        assert!(!prior.contains(&binding));
+        prior.push(binding.clone());
+        drop(prior);
         g.verify(root, q, &binding, &proof)?;
         eprintln!("done");''',1)])
     env=dict(os.environ,CARGO_TARGET_DIR=str(work/'target'),CARGO_BUILD_JOBS='2',RAYON_NUM_THREADS='3')
@@ -59,6 +72,7 @@ def dump(file,data):
 def parse(k,log):
     cur=None
     lane=0
+    state=None
     for line in log.splitlines():
         tag,*v=line.split()
         if tag=='draw':
@@ -79,11 +93,27 @@ def parse(k,log):
             a=s=p=0
             fresh=True
             first=len(groups)
+            gates=[]
+            state='ready'
+        elif tag=='work':
+            assert state=='ready' and cur is not None
+            kind,bits,nonce,*site=v
+            site=' '.join(site)
+            assert catalog[n][len(gates)]==(kind,int(bits),int(nonce),site)
+            gates.append(int(bits))
+            state='nonce'
+        elif tag=='passed':
+            assert state=='checked'
+            state='challenge'
         elif tag=='duplex':
             mode,w,r,m=v
             assert (w,r)==('200','136') and cur is not None,(k,tag,v)
             m=int(m)
             if mode=='A':
+                if state=='nonce':
+                    assert m==8
+                    state='word'
+                else:assert state=='ready'
                 cur['absorbs']+=1
                 cur['absorb_B']+=m
                 s=0
@@ -91,6 +121,12 @@ def parse(k,log):
                 p+=(a+m-1)//136
                 a=(a+m-1)%136+1
             elif mode=='S':
+                if state=='word':
+                    assert fresh and m==8
+                    state='checked'
+                else:
+                    assert state=='challenge' and not fresh and m>0
+                    state='ready'
                 cur['squeezes']+=1
                 cur['squeeze_B']+=m
                 if fresh:
@@ -107,13 +143,24 @@ def parse(k,log):
                 cur['turns']+=1
         elif tag=='done':
             assert cur and p==cur['turns'] and len(groups)-first==cur['streams'],(k,p,cur)
+            assert state=='ready' and len(gates)==len(catalog[n])==cur['streams']
+            typed.append(dict(case=k,lane=lane,group=i,variables=n,work=len(gates),
+                              heavy=sum(g>=2 for g in gates),bits=sum(gates),
+                              order_sha256=sha_order(catalog[n])))
             frames.append(cur)
             cur=None
         else:raise ValueError(line[:64])
     assert lane==(1 if k in ['basefresh','vfresh'] else 2)
     assert cur is None
 dest.mkdir(exist_ok=True,parents=True)
-frames=[];draws=[];groups=[]
+frames=[];draws=[];groups=[];typed=[]
+catalog={}
+for r in rows(report.parent/'native.csv'):
+    if int(r['grind']):
+        catalog.setdefault(int(r['vars']),[]).append(
+            (r['kind'],int(r['grind']),int(r['nonce']),r['site']))
+def sha_order(plan):
+    return hashlib.sha256(json.dumps(plan,separators=(',',':')).encode()).hexdigest()
 inputs={r['name']:r['input'] for r in json.loads(plan.read_bytes()) if r['control']=='run66'}
 files={sha(f):f for f in raw.glob('*.proof')}
 for rec in rows(report/'verified.csv'):
@@ -139,3 +186,4 @@ for z in groups:
     if k in runs:assert runs[k]==z['sizes']
     runs[k]=z['sizes']
 dump('streams.csv',[dict(variables=n,stream=i,sizes=v) for (n,i),v in sorted(runs.items())])
+dump('gates.csv',typed)

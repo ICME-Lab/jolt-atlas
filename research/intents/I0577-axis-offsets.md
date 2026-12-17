@@ -29,3 +29,5 @@ to the projected short matrix. Do the corresponding correction already at each p
 Compare zero offset, one constant, either single axis and both axes. Count slots, nonzero offsets, stored bytes, public leakage, extra applications, exceptional cells and native Akita schedules before drawing any conclusion about proving time. Keep the fixed workload and use the CUDA path for an actual ranking.
 
 [F3868–F3872](../Akita/AxisOffsets.lean) and the [axiom audit](../../bench/akita-opening-chain/results/axis-offsets/axioms.log) give the integer path criterion and the field correction for arbitrary directions. The measurements also need to check the actual signed grids and the links between opened values and their logical uses.
+
+[The finite screen](../observations/O0277-axis-offsets.md) certifies every minimum on 373 blocks. The largest opportunities by dense count are the embedding and the base Down blocks. Direct point corrections frequently use fewer terms. Check whether combining the two reduces both costs at a common physical width.

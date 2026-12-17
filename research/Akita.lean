@@ -496,3 +496,10 @@ import Akita.LaneBudget
 import Akita.WorkPasses
 import Akita.WorkCurve
 import Akita.WorkLevel
+import Akita.SquaredRadius
+import Akita.SparseDirection
+import Akita.WideDirection
+import Akita.DirectionExists
+import Akita.DirectQuery
+import Akita.JointRemainder
+import Akita.DirectionDistance

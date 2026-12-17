@@ -1,0 +1,5 @@
+model,H,MLP,layers,full,queries,keys,head,delta,delta_keys,delta_values,states,state_scalars,vocab,tied,eps,Q10_escape
+Qwen3-0.6B,1024,3072,28,28,16,8,128,0,0,0,0,0,151936,1,1e-06,1
+Qwen3-4B-Instruct-2507,2560,9728,36,36,32,8,128,0,0,0,0,0,151936,1,1e-06,2
+Qwen3.5-0.8B,1024,3584,24,6,8,2,256,18,16,16,288,4718592,248320,1,1e-06,1
+Qwen4-35B-A3B,2048,,40,10,16,2,256,30,16,32,960,15728640,248320,0,1e-06,2

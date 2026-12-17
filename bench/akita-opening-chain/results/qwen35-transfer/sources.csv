@@ -1,0 +1,8 @@
+name,sha256,url
+qwen3.py,49acd3901cf143ef59bdedecde6dde2389b3b2b36e82edfda7d0bd8e2f2b14d4,https://raw.githubusercontent.com/huggingface/transformers/bdc94eee07d5198917c6f1a6fbe7d9dfa49c272b/src/transformers/models/qwen3/modeling_qwen3.py
+qwen3_5.py,7f729016a5c68894a704cf0fd4fa42a7ed245a35f0ab5b58972268521847af7c,https://raw.githubusercontent.com/huggingface/transformers/6829bfa6a398c5c0cfab26a4f652586c2a2641c2/src/transformers/models/qwen3_5/modeling_qwen3_5.py
+qwen4_moe.py,db8c31e725baca9fad26efdde5d6e36728e387b23738cceb64a7514c71605b90,https://raw.githubusercontent.com/huggingface/transformers/6829bfa6a398c5c0cfab26a4f652586c2a2641c2/src/transformers/models/qwen4_moe/modeling_qwen4_moe.py
+Qwen3-0.6B.json,660db3b73d788119c04535e48cf9be5f55bc3100841a718637ae695b442f27dd,https://huggingface.co/Qwen/Qwen3-0.6B/raw/c1899de289a04d12100db370d81485cdf75e47ca/config.json
+Qwen3-4B-Instruct-2507.json,5beea1a4a34c62782bfb2f911c606741a3bab8f92d80a118fa053c28af12e8ba,https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/raw/cdbee75f17c01a7cc42f958dc650907174af0554/config.json
+Qwen3.5-0.8B.json,b90b86f35c8e6925ef74ee04d0e758f0a845c83a42089ad82bbaa948de9b4204,https://huggingface.co/Qwen/Qwen3.5-0.8B/raw/2fc06364715b967f1860aea9cf38778875588b17/config.json
+Qwen4-35B-A3B.json,14f1a7430d1af641c545ad54bff3c0541994dc5a8061cd58245ff6f484a0b1ba,https://huggingface.co/Qwen/Qwen4-35B-A3B/raw/c93e56b88723044caa5fb44d752795e41f7a0cc8/config.json

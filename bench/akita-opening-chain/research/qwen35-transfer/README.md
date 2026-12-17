@@ -91,3 +91,26 @@ python3 -B "$base/column.py" "$work/first-layer" "$local" "$request" "$VALID" "$
 ```
 
 In column-plan.csv the 128 multipliers are in natural value order. The scale of channel i is 64G divided by multiplier i. In column-heads.csv each digest covers 1024 sequential post-write directions of width 128 with the selected scale incorporated, before the learned gain and gate.
+
+## Short quotient and recurrent intervention
+
+For [O0335](../../../../research/observations/O0335-short-quotient.md) use the same cached tables and packet as ceiling.py and the committed tails and ceiling CSVs. Costs are pooled over positions independently for each policy. The finite grid is an oracle. The forecast uses just one step.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=2 OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2
+python3 -B "$base/quotient.py" "$work/ffn" "$local" "$fresh"
+```
+
+For [O0336](../../../../research/observations/O0336-decoder-intervention.md) run the following after column.py. The original study used Python 3.12, NumPy 2.5.5, MLX 0.32.5 and mlx-lm 0.32.2 on Apple silicon. Use the same eight held histories and frozen head schedule. The first step verifies the existing ranges and fills only gaps in the text decoder. Later steps run offline. Keep the aligned work directory when using the earlier shape script.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
+cp "$work/metadata/Qwen3.5-0.8B.json" "$work/"
+python3 -B "$base/decoder_data.py" "$work"
+export HF_HUB_OFFLINE=1
+python3 -B "$base/intervention.py" "$work/first-layer" "$local" "$request" "$VALID" "$TEST" "$GSM"
+python3 -B "$base/decoder.py" "$work"
+python3 -B "$base/next_token.py" "$work"
+```
+
+The controls check layer-zero head digests, matched input tokens, residual errors, strict layer loading, an independent prefix, and sampled projection dot products. Probability reductions cover all tied rows. The eight histories contain six WikiText-2 windows beginning at 16000 + 30000i and two GSM8K windows beginning at 0 and 40000. A label is the token following the current position within the same window.

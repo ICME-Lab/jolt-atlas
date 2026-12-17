@@ -1,0 +1,117 @@
+arm,case,test,action,accepted,reason
+gaps,vfresh,valid,check-vectors,1,
+counts,vfresh,valid,check-vectors,1,
+gaps,basefresh,valid,check,1,
+counts,basefresh,valid,check,1,
+counts,fresh,valid,check-pair,1,
+gaps,fresh,valid,check-pair,1,
+gaps,demo,valid,check-pair,1,
+gaps,mini,valid,verify-pair,1,
+gaps,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,other,valid,verify-pair,1,
+gaps,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,sample,valid,check-pair,1,
+counts,demo,valid,check-pair,1,
+counts,mini,valid,verify-pair,1,
+counts,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,other,valid,verify-pair,1,
+counts,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,sample,valid,check-pair,1,
+counts,shape257,valid,verify-pair,1,
+counts,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape513,valid,verify-pair,1,
+counts,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape1024,valid,verify-pair,1,
+counts,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape1024,valid,verify-pair,1,
+gaps,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape257,valid,verify-pair,1,
+gaps,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape513,valid,verify-pair,1,
+gaps,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,p1001,valid,verify-pair,1,
+gaps,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,constant,valid,check-pair,1,
+gaps,last,valid,verify-pair,1,
+gaps,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape16,valid,verify-pair,1,
+gaps,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape17,valid,verify-pair,1,
+gaps,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape33,valid,verify-pair,1,
+gaps,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape65,valid,verify-pair,1,
+gaps,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape129,valid,verify-pair,1,
+gaps,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,p1001,valid,verify-pair,1,
+counts,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,constant,valid,check-pair,1,
+counts,last,valid,verify-pair,1,
+counts,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape16,valid,verify-pair,1,
+counts,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape17,valid,verify-pair,1,
+counts,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape33,valid,verify-pair,1,
+counts,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape65,valid,verify-pair,1,
+counts,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape129,valid,verify-pair,1,
+counts,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,demo,regenerated counts-fault1,check-pair,0,sumcheck terminal
+counts,demo,regenerated counts-fault2,check-pair,0,sumcheck terminal
+counts,demo,regenerated counts-fault3,check-pair,0,sumcheck terminal
+counts,demo,regenerated counts-fault4,check-pair,0,sumcheck terminal
+counts,demo,regenerated counts-fault5,check-pair,0,sumcheck terminal
+counts,demo,regenerated counts-fault6,check-pair,0,sumcheck terminal
+counts,demo,regenerated counts-fault7,check-pair,0,sumcheck terminal
+counts,vfresh,regenerated counts-fault8,check-vectors,0,sumcheck terminal
+counts,vfresh,regenerated counts-fault9,check-vectors,0,sumcheck terminal
+counts,demo,regenerated counts-fault10,check-pair,0,sumcheck terminal
+counts,demo,regenerated counts-fault11,check-pair,0,sumcheck terminal
+counts,demo,regenerated counts-fault12,check-pair,0,range product
+counts,demo,regenerated counts-fault13,check-pair,0,Invalid proof
+counts,demo,regenerated counts-fault14,check-pair,0,range product
+counts,demo,regenerated counts-fault15,check-pair,0,sumcheck terminal
+counts,demo,regenerated counts-fault16,check-pair,0,tree descent
+gaps,demo,trace root,check-pair,0,tree descent
+gaps,demo,counts,check-pair,0,range histogram
+gaps,demo,first sum,check-pair,0,tree descent
+gaps,demo,first opening,check-pair,0,Invalid proof
+gaps,demo,second sum,check-pair,0,tree descent
+gaps,demo,second opening,check-pair,0,Invalid proof
+gaps,demo,short,check-pair,0,truncated proof
+gaps,demo,trailing,check-pair,0,trailing proof bytes
+gaps,demo,wrong input,check-pair,0,direction label
+gaps,mini,same shape substitution,verify-pair,0,tree descent
+gaps,demo,duplicated lane,check-pair,0,tree descent
+gaps,demo,original downgrade,check,0,device proof format
+counts,demo,format from gaps,check-pair,0,pair format
+gaps,fresh,opening tail,check-pair,0,Invalid proof
+gaps,vfresh,opening tail,check-vectors,0,Invalid proof
+gaps,basefresh,opening tail,check,0,Invalid proof
+counts,demo,trace root,check-pair,0,tree descent
+counts,demo,counts,check-pair,0,upper count population
+counts,demo,first sum,check-pair,0,tree descent
+counts,demo,first opening,check-pair,0,Invalid proof
+counts,demo,second sum,check-pair,0,tree descent
+counts,demo,second opening,check-pair,0,Invalid proof
+counts,demo,short,check-pair,0,truncated proof
+counts,demo,trailing,check-pair,0,trailing proof bytes
+counts,demo,wrong input,check-pair,0,direction label
+counts,mini,same shape substitution,verify-pair,0,tree descent
+counts,demo,duplicated lane,check-pair,0,tree descent
+counts,demo,original downgrade,check,0,device proof format
+gaps,demo,format from counts,check-pair,0,pair format
+counts,fresh,opening tail,check-pair,0,Invalid proof
+counts,vfresh,opening tail,check-vectors,0,Invalid proof
+counts,basefresh,opening tail,check,0,Invalid proof
+counts,demo,count root,check-pair,0,tree descent
+counts,demo,count child,check-pair,0,tree descent
+counts,shape17,count root,verify-pair,0,tree descent
+counts,shape17,count child,verify-pair,0,tree descent
+counts,shape33,count root,verify-pair,0,tree descent
+counts,shape33,count child,verify-pair,0,tree descent
+counts,vfresh,count root,check-vectors,0,tree descent
+counts,vfresh,count child,check-vectors,0,tree descent

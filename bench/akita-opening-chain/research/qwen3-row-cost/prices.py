@@ -16,7 +16,7 @@ def save(stem,rows):
         w.writerows(rows)
 # Preserve the previous ledger labels as event keys even if the lines moved.
 def build(arm):
-    hide=arm in ('hidden','slack','price','gaps')
+    hide=arm in ('hidden','slack','price','gaps','counts')
     extra=hide or arm in ('final','box','four','eight')
     count=dict(four=4,eight=8).get(arm,0)
     f=arm=='factored' or extra
@@ -50,8 +50,27 @@ def build(arm):
         change("'moments.rs:186',394,394","'moments.rs:186',396,396")
         change('- 17 - (9+b+8 if vectors else 0)','- 17 - (9+b+8 if vectors else 0) - (2 if vectors else 11)')
     if hide:
-        change("'moments.rs:166',116+t",f"'moments.rs:166',{4934 if arm in ('slack','price','gaps') else 4820}+t")
+        change("'moments.rs:166',116+t",f"'moments.rs:166',{4934 if arm in ('slack','price','gaps','counts') else 4820}+t")
         change("'moments.rs:186',396,396","'moments.rs:186',410,410")
+    if arm=='counts':
+        # The fixed table and the public part are bound before all four coordinates.
+        change("    for _ in range(2):\n        draw('range poles','ranges.rs:276')",
+               "    draw('range poles','ranges.rs:276',4)")
+        change("    for _ in ranges:\n        draw('range terminals'", """    r = min(6,b)
+    draw('count roots','count vector',r,1<<r)
+    for j in range(16):
+        layer('count',r+j,1)
+        draw('count','gkr.rs:177')
+    draw('count terminal','ranges.rs:316')
+    for _ in ranges:
+        draw('range terminals'""")
+        change("'device.rs:117',27,2*470","'device.rs:117',27,2*(470+min(32,2048>>b))")
+        change("rp = F((nr-1)**2,q)","""digits = min(32,n//2)
+    degree = 65536*((1<<digits)-1)+(nr if digits<32 else 0)
+    assert degree < 2**48
+    rp = F(degree**2,q)
+    rc.append(min(6,b)+3*(16*min(6,b)+120)+16)""")
+        change("'ranges.rs:276':F(costs['range_pair'])","'count vector':min(6,b),'ranges.rs:276':F(costs['range_pair'])")
     env=dict(math=math,F=F,defaultdict=defaultdict)
     exec(s,env)
     return env

@@ -35,11 +35,11 @@ No inference quantization change, ONNX integration, generalized histogram librar
 
 ### Acceptance Criteria
 
-- [ ] Derive and check the seven padded capacities, high count rule, conditional two-pair risk, total mass and terminal identity. Record Lean builds, dependencies and axiom checks.
-- [ ] Build a clean staged reader with the pinned tools. Exercise the smallest and largest high counts, full last bit, missing or surplus markers, inadmissible masses and all seven layouts. Reject a change to the table products or an inconsistency between committed digits and the count descent even on regenerated messages.
-- [ ] Compare the matched original, vector and paired GPU examples with the independent j reader reports. Exercise all seven heights, incomplete live groups, strict mismatches, malformed requests and both short and full tables. Reject altered prefix, application, native opening and boundaries. Confirm the first paired lane at the matching standalone input.
-- [ ] Account for byte deltas exactly outside variable native openings. Reconcile challenge frames and conditional prices, including the vector root interpolation, dummy degree, short public factors, changed depth and complete trace endpoints. Preserve raw numbers for independent reproduction.
-- [ ] Compare setup, measured reserve, warm device time including transfer, proof bytes and separate reader timing. Include at least five retained H100 vector replays per arm of the 1,001-prediction public request. A regression is an acceptable measurement. Retain a usable local kit when the comparison passes.
+- [x] Derive and check the seven padded capacities, high count rule, conditional two-pair risk, total mass and terminal identity. Record Lean builds, dependencies and axiom checks.
+- [x] Build a clean staged reader with the pinned tools. Exercise the smallest and largest high counts, full last bit, missing or surplus markers, inadmissible masses and all seven layouts. Reject a change to the table products or an inconsistency between committed digits and the count descent even on regenerated messages.
+- [x] Compare the matched original, vector and paired GPU examples with the independent j reader reports. Exercise all seven heights, incomplete live groups, strict mismatches, malformed requests and both short and full tables. Reject altered prefix, application, native opening and boundaries. Confirm the first paired lane at the matching standalone input.
+- [x] Account for byte deltas exactly outside variable native openings. Reconcile challenge frames and conditional prices, including the vector root interpolation, dummy degree, short public factors, changed depth and complete trace endpoints. Preserve raw numbers for independent reproduction.
+- [x] Compare setup, measured reserve, warm device time including transfer, proof bytes and separate reader timing. Include at least five retained H100 vector replays per arm of the 1,001-prediction public request. A regression is an acceptable measurement. Retain a usable local kit when the comparison passes.
 
 ### Testing Strategy
 

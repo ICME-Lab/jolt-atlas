@@ -2127,5 +2127,33 @@
     "retained": true,
     "storage_usd": 3.305,
     "upper_usd": 42.16238504
+  },
+  {
+    "outcome": "Matched clean family j and k authors on seven shapes. All 113 ordinary replays, 13 input errors and 16 regenerated inconsistencies completed.",
+    "previous_usd": 38.85738504,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T19:54:09Z",
+    "guard_hourly": 5,
+    "resume": false,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 497.328,
+    "end": "2026-12-17T20:02:26Z",
+    "guarded_usd": 39.5897845,
+    "reconciled_usd": 39.58978472,
+    "compute_usd": 39.58978472,
+    "retained": true,
+    "storage_usd": 3.317,
+    "upper_usd": 42.90678472
   }
 ]

@@ -5,7 +5,7 @@ See [the experiment](../../../../specs/qwen3-row-cost.md), [the equations](../..
 ```sh
 base=bench/akita-opening-chain
 b=$base/research/qwen3-row-cost
-for run in run70 run72 run73 run74 run76 run78
+for run in run70 run72 run73 run74 run76 run78 run79
 do
   python3 -B "$b/summary.py" "$base/results/qwen3-row-cost/$run"
 done
@@ -201,3 +201,41 @@ tar -xzf "$kit.tar.gz" -C "$app/build"
 ```
 
 See the [kit instructions](compact.md) for H100 use. The 78 test binary additionally had a controlled fault hook. The three included packets have no such mutation. The old standalone application continues to use its own formats.
+
+## Run 79 and the committed counts kit
+
+Use [the count design](../../../../research/intents/I0626-count-planes.md), a fresh work directory and the same inputs as for run 78. Keep the verified j hashes from run 78. Build the two independent reader copies as in the run 78 loop, with the following arm list.
+
+```sh
+set -- center interval factored final box four cached projective hidden slack price
+for arm in gaps counts
+do
+  set -- "$@" "$arm"
+  python3 -B "$b/stage.py" "$app" "$work/$arm" "$@"
+  (
+    cd "$work/$arm"
+    touch src/lib.rs
+    cargo +1.99.1 fmt --all --check
+    RUSTFLAGS="-D warnings" cargo +1.99.1 clippy --locked --workspace --all-targets
+    cargo +1.99.1 nextest run --locked --workspace --test-threads 2
+    cargo +1.99.1 build --release --locked --bin qwen3-proof
+    cp "$CARGO_TARGET_DIR/release/qwen3-proof" "$work/$arm.reader"
+  )
+done
+python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job79" counts
+```
+
+The two timed CUDA authors use exactly the clean source trees. A separate executable supplies the sixteen fault controls. Run the guarded device and collection commands with number=79 and [count_read.py](count_read.py) in place of read.py. The verifier comparison also checks the count bitmaps, native size variation, product and trace phase lengths, paired boundaries and all j reference digests. See [the resulting comparison](../../../../research/observations/O0334-count-planes.md).
+
+Use the same public request as for the compact kit. The extra counts argument selects the [k reader and CUDA author](counts.md). The [k manifest](../../results/qwen3-row-cost/run79/counts.sha256) covers the payload of the archive before compilation.
+
+```sh
+kit=$app/build/qwen3-counts
+python3 -B "$b/kit.py" "$request" "$inputs/device.reg" "$raw" "$work/counts.reader" "$kit.tar.gz" counts
+tar -xzf "$kit.tar.gz" -C "$app/build"
+(
+    cd "$kit"
+    shasum -a 256 -c SHA256SUMS
+    ./demo.sh check
+)
+```

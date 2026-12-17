@@ -1,0 +1,820 @@
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -209,7 +209,7 @@
+ }
+ G void lead_length(Shape h,Trace x,Lead w){
+     U extra=w.changes[4*L*h.t+EMB*h.r]>>32;
+-    U n=w.vocab(h,x,EMB)+256+65536*4;
++    U n=w.vocab(h,x,EMB)+256+h.upper_bytes();
+     int edges=h.r*h.k+int(extra);
+     if(n>MAX_PUBLIC||edges>EDGE){
+         bad(&w.m->err,20);
+@@ -219,7 +219,7 @@
+     }
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudaj2"):tag8("Q3cudaj1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudak2"):tag8("Q3cudak1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+     if(!w.m->public_len)return;
+@@ -255,13 +255,31 @@
+         store32(a+12*i,w.top[i].id);store64(a+12*i+4,w.top[i].score);
+     }
+ }
+-G void write_root(Lead w,const U* root,const unsigned* hist){
+-    if(!w.m->public_len)return;
+-    B* base=w.data+w.m->public_len-65536*4;
+-    if(gid()<32)store64(base-256+gid()*8,root[gid()]);
++// F4268-F4270. Count only the original range words, after the
++// coarse writes. Pack every digit, including times past the live prefix.
++G void reduce_counts(Trace x,const unsigned* hist){
+     unsigned v=0;
+     for(int i=gid();i<65536*256;i+=65536)v+=hist[i];
+-    store32(base+4*gid(),v);
++    x.counts[gid()]=v;
++}
++G void count_planes(Shape h,Trace x,void* dst){
++    for(int i=gid();i<65536*h.digits();i+=stride())
++        write_root_word(dst,h.narrow,PLANES*h.m+i,x.digit(i));
++}
++G void upper_counts(int* a,Trace x,int b){
++    if(!gid())a[65536]=0;
++    a[gid()]=int(x.counts[gid()]>>b);
++}
++G void mark_counts(unsigned* out,const int* a,Mail* m){
++    int i=gid(),bit=i+a[i+1];
++    if(unsigned(bit)>=131072){bad(&m->err,29);return;}
++    atomicOr(out+(bit>>5),1u<<(bit&31));
++}
++G void write_root(Shape h,Lead w,const U* root,const unsigned* bitmap){
++    if(!w.m->public_len)return;
++    B* base=w.data+w.m->public_len-h.upper_bytes();
++    if(gid()<32)store64(base-256+gid()*8,root[gid()]);
++    if(gid()<h.upper_bytes()/4)store32(base+4*gid(),bitmap[gid()]);
+ }
+ // F4224–F4234. The signed products and quotient form stay wide until checked.
+ D int margin_radix(I d){return d<=(I(1)<<32)?65536:d<=(I(1)<<36)?512:64;}
+@@ -299,6 +317,13 @@
+     select_channels(p);
+     write_slacks<<<blocks(ST*h.t),256,0,s>>>(h,x,p.mail);
+     source_words<<<32768,256,0,s>>>(trace.source,h,x);
++    {
++        Scope local(p.a);
++        auto hist=p.a.get<unsigned>(256*65536);
++        count_range(h,x.word,hist,s,method);
++        reduce_counts<<<256,256,0,s>>>(x,hist);
++        count_planes<<<blocks(65536*h.digits()),256,0,s>>>(h,x,trace.source);
++    }
+     trace.commit(s);
+     dictionary(p);
+     int a=ST*h.t,b=4*L*h.t+EMB*h.r;
+@@ -314,9 +339,16 @@
+     write_dir<<<a,64,0,s>>>(h,x,w);
+     write_rows<<<4096,256,0,s>>>(h,x,w);
+     write_gaps<<<GATE_WARPS/8,256,0,s>>>(h,x,w);
+-    auto hist=p.a.get<unsigned>(256*65536);
+-    count_range(h,x.word,hist,s,method);
+-    write_root<<<256,256,0,s>>>(w,trace.image.public_payload,hist);
++    unsigned* bitmap=nullptr;
++    if(h.n<64){
++        auto a=p.a.get<int>(65537);
++        bitmap=p.a.get<unsigned>(4096);
++        upper_counts<<<256,256,0,s>>>(a,x,h.digits());
++        scan(p,a,65537);
++        GPU(cudaMemsetAsync(bitmap,0,16384,s));
++        mark_counts<<<256,256,0,s>>>(bitmap,a,p.mail);
++    }
++    write_root<<<16,256,0,s>>>(h,w,trace.image.public_payload,bitmap);
+     GPU(cudaGetLastError());
+ }
+ } // namespace q3
+--- a/device/core.cuh
++++ b/device/core.cuh
+@@ -151,6 +151,9 @@
+         n=ceil2(std::max(t,16)); b=bits(n); m=n*K;
+         core=1<<std::min(21,b+13);
+     }
++    __host__ __device__ int digits()const{return n<64?n/2:32;}
++    __host__ __device__ int width()const{return PLANES+65536*digits()/m;}
++    __host__ __device__ int upper_bytes()const{return n<64?16384:0;}
+     int bytes()const{return ((t+8)/2)*8;}
+ };
+ struct Run { int x,v,w; };
+@@ -215,6 +218,8 @@
+     Edge* edges;
+     int* nedge;
+     int *slot,*origin;
++    unsigned* counts;
++    D int digit(int i)const{return int((counts[i&65535]>>(i>>16))&1u);}
+     D bool selected(int column)const{return slot[column]!=slot[column+1];}
+     D int logical(int plane,int i,int m)const{
+         if(plane>=CARRY)return int(word[(CARRY_WORD+plane-CARRY)*m+i])-32768;
+--- a/device/linear.cuh
++++ b/device/linear.cuh
+@@ -470,17 +470,24 @@
+         table[trace_slot(h,CARRY*h.m+i)]=weight;
+     }
+ }
++// The digit address is not masked by live time. Fold the copy axis
++// only after forming the exact public coefficient on each key.
++G void count_columns(Shape h,Ranges r,int bits,const E* low,const E* high,E* table){
++    E u=fold(r.z[1],r.z[3],r.count[bits]);
++    for(int i=gid();i<65536*h.digits();i+=stride())
++        table[trace_slot(h,PLANES*h.m+i)]=(*r.tag*low[i%K])*high[i/K]*(u-num(i&65535));
++}
+ inline Query finish_trace(Program& p,Forms f,const device::Stack& trace){
+     Scope tmp(p.a);
+     auto h=p.h;auto s=p.s;
+     auto point=p.coins+p.nc;
+-    auto table=p.a.get<E>(size_t(PLANES)*h.m);
++    auto table=p.a.get<E>(size_t(h.width())*h.m);
+     {
+         Scope first(p.a);
+-        auto w=p.a.get<E>(ST*h.n),coef=h.compact?table:p.a.get<E>(size_t(PLANES)*h.m);
++        auto w=p.a.get<E>(ST*h.n),coef=h.compact?table:p.a.get<E>(size_t(h.width())*h.m);
+         normal_times<<<blocks(ST*h.n),256,0,s>>>(h,f,w);
+         if(std::getenv("Q3_DIRECT_FORMS"))
+-            trace_coefficients<<<blocks(PLANES*h.m),256,0,s>>>(h,p.x,f,p.model.c,w,coef);
++            trace_coefficients<<<blocks(ROWS*h.m),256,0,s>>>(h,p.x,f,p.model.c,w,coef);
+         else{
+             need(h.m==h.n*K && h.n<=1024 && f.r.group%128==0,"range grouping");
+             auto d=p.a.get<StateRow>(ST*h.t);
+@@ -496,8 +503,11 @@
+         final_columns<<<blocks(h.m),256,0,s>>>(h,p.x,p.model.c,f,w,coef);
+         jumps<<<ST*h.t,64,0,s>>>(h,p.x,f.fixed,coef);
+         carry_columns<<<blocks(EXTRA*h.m),256,0,s>>>(h,p.x,f.r,coef);
++        int db=16+bits(h.digits());
++        auto cl=p.eq(f.r.count,10),ch=p.eq(f.r.count+10,db-10);
++        count_columns<<<blocks(65536*h.digits()),256,0,s>>>(h,f.r,db,cl,ch,coef);
+         if(!h.compact){
+-            int grid=blocks(PLANES*h.m/2);
++            int grid=blocks(h.width()*h.m/2);
+             auto part=p.a.get<E>(2*grid);
+             integer_start<false,false><<<grid,256,0,s>>>(h,p.x,coef,part,nullptr);
+             p.total<2>(p.emit(2),part,grid);
+@@ -505,9 +515,9 @@
+         }
+     }
+     if(h.compact)compact_product<false>(p,table);
+-    else batch<2>(p,table,PLANES,h.b+9);
+-    auto y=p.grab(PLANES);
+-    signed_eval(p,trace.source,PLANES,h.b+10,point,y);
++    else batch<2>(p,table,h.width(),h.b+9);
++    auto y=p.grab(h.width());
++    signed_eval(p,trace.source,h.width(),h.b+10,point,y);
+     GPU(cudaGetLastError());
+     return {point,y};
+ }
+--- a/device/main.cu
++++ b/device/main.cu
+@@ -55,15 +55,15 @@
+         a.get<int>(F*h.m),a.get<int>(F*h.m),a.get<int>(A*h.n*h.n),a.get<Dir>(ST*h.t),
+         a.get<Row>(A*h.t),a.get<int>(1<<21),a.get<int>(1),
+         a.get<int>(h.r*K),a.get<int>(h.m),a.get<int>(h.r),a.get<I>(h.r),a.get<I>(h.r),
+-        a.get<Edge>(EDGE),a.get<int>(1),a.get<int>(4*L*K+1),a.get<int>(EXTRA*K)};
++        a.get<Edge>(EDGE),a.get<int>(1),a.get<int>(4*L*K+1),a.get<int>(EXTRA*K),a.get<unsigned>(65536)};
+ }
+ size_t arena_bytes(Shape h){
+     if(!h.thin||!h.rebuild)
+-        return std::max(size_t(12)<<30,2*size_t(PLANES)*h.m*sizeof(E)+size_t(7)*h.m*1024+(size_t(4)<<30));
++        return std::max(size_t(12)<<30,2*size_t(h.width())*h.m*sizeof(E)+size_t(7)*h.m*1024+(size_t(4)<<30));
+     // Live integer planes, attention gaps, control buffers and margin
+     // for CUB. Reserve only the largest of the disjoint workspaces.
+     size_t live=(size_t(1)<<30)+size_t(3712)*h.m+sizeof(int)*A*h.n*h.n;
+-    size_t fields=std::max(PLANES*h.m,std::min(1024*h.m,1<<27));
++    size_t fields=std::max(h.width()*h.m,std::min(1024*h.m,1<<27));
+     for(auto piece:pieces(h))fields=std::max(fields,size_t(6)*piece.n);
+     return live+fields*sizeof(E);
+ }
+@@ -97,7 +97,7 @@
+     device::Stack model,trace,late;
+     auto m=prepare(argv[1],argv[2],argv[3],model,s,h.narrow);
+     if(h.narrow){
+-        trace.build(h.b+19,device::alloc<S>(size_t(PLANES)*h.m),s,size_t(PLANES)*h.m);
++        trace.build(h.b+19,device::alloc<S>(size_t(h.width())*h.m),s,size_t(h.width())*h.m);
+         late.build(26,device::alloc<S>(8*CELLS),s,8*CELLS);
+     }else{
+         trace.build(h.b+19,device::alloc<U>(size_t(512)*h.m),s);
+--- a/device/moments.cuh
++++ b/device/moments.cuh
+@@ -151,6 +151,7 @@
+         int b=id-HEADS;
+         return x.logical(ROT+b/2*3+b%2,pos,h.m);
+     }
++    if(id>=PLANES)return x.digit((id-PLANES)*h.m+pos);
+     // Only the last trace product uses X, split from the logical Y in F4197.
+     if(pos<h.t*K){
+         if(id>=Y&&id<ROT&&x.selected((id-Y)*K+pos%K))
+@@ -163,11 +164,11 @@
+     return 2*(i/4)+(i&1)+((i&2)?count/2:0);
+ }
+ D int trace_slot(Shape h,int i){
+-    return h.compact?coefficient_slot(PLANES*h.m,i):i;
++    return h.compact?coefficient_slot(h.width()*h.m,i):i;
+ }
+ template<bool Moment,bool Fold> G void integer_start(Shape h,Trace x,const E* weight,E* out,const E* r){
+     E sum[2]{};
+-    for(int i=gid();i<(Moment?MOM:PLANES)*h.m/2;i+=stride()){
++    for(int i=gid();i<(Moment?MOM:h.width())*h.m/2;i+=stride()){
+         int j=2*i,id=j/h.m,pos=j%h.m;
+         I a=integer_at<Moment>(h,x,id,pos),b=integer_at<Moment>(h,x,id,pos+1);
+         int k=Moment?coefficient_slot(MOM*h.m,j):trace_slot(h,j);
+@@ -183,7 +184,7 @@
+ // F3979-F3984. Each thread owns logical quartet i. It replaces both
+ // coefficient pairs only after reading them and forms the next message.
+ template<bool Moment> G void quartet_fold(Shape h,Trace x,E* table,E* partial,const E* r){
+-    int half=(Moment?MOM:PLANES)*h.m/2;
++    int half=(Moment?MOM:h.width())*h.m/2;
+     E sum[2]{};
+     for(int i=gid();i<half/2;i+=stride()){
+         int j=4*i,id=j/h.m,pos=j%h.m;
+@@ -206,7 +207,7 @@
+ }
+ template<bool Moment> inline void compact_product(Program& p,E* table){
+     Scope tmp(p.a);
+-    constexpr int cols=Moment?MOM:PLANES;
++    int cols=Moment?MOM:p.h.width();
+     int n=cols*p.h.m/2,grid=blocks(n),g=blocks(n/2);
+     auto part=p.a.get<E>(2*grid);
+     integer_start<Moment,false><<<grid,256,0,p.s>>>(p.h,p.x,table,part,nullptr);
+--- a/device/sumcheck.cuh
++++ b/device/sumcheck.cuh
+@@ -314,13 +314,13 @@
+ // Store a complete tree at its standard heap indices. After a level's
+ // claim is checked its ancestors are dead and can hold this level's folds.
+ template<int C> E* descend_layer(Program& p,E* heap,const E* point,int n,const E* tag,bool child,
+-                                const E* sites=nullptr,Poles z={}){
++                                const E* sites=nullptr,Poles z={},bool vector_start=false){
+     Scope tmp(p.a);
+     auto v=heap+size_t(2*C)*(1<<n);
+     auto r=p.coins+p.nc;
+     int lo=n/2,hi=n-lo;
+     E *eq=p.a.get<E>((2<<lo)+(2<<hi)),*upper=eq+(2<<lo);
+-    auto st=p.h.fuse&&n>=2?p.a.get<Carry>(1):nullptr;
++    auto st=!vector_start&&p.h.fuse&&n>=2?p.a.get<Carry>(1):nullptr;
+     if(n)suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi,st,p.mail);
+     auto part=p.a.get<E>(3*32768);
+     for(int j=0;j<n;j++){
+@@ -334,7 +334,9 @@
+             if(st){v=continue_layer<C>(p,st,v,part,n,point,eq,tag,sites,z);break;}
+             factor_fold<<<grid,256,0,p.s>>>(dst,sites,m,tag,p.draw(),z);
+         }else{
+-            if(!j){
++            // The first table level has an entire vector of roots.
++            // The previous pair alone cannot give either of its endpoints.
++            if(!j&&!vector_start){
+                 first_difference<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
+                 first<C>(p,part,grid,point,tag,{},st);
+                 if(st){v=continue_layer<C>(p,st,v,part,n,point,eq,tag,nullptr,{});break;}
+@@ -508,10 +510,34 @@
+     prepend<<<1,32,0,p.s>>>(next,r,depth);
+     return next;
+ }
++// F4272-F4274. Lay out key, digit, then trial. Each affine
++// leaf has a private slope and both trials survive the last product.
++G void count_leaves(E* out,int n,const E* z,Trace x){
++    for(int i=gid();i<2*n;i+=stride()){
++        auto pair=z+(i>=n?2:0);
++        E u=pair[1];
++        int bit=x.digit(i&(n-1));
++        out[i]=pair[0]-u+times(u-num(i&65535),bit);
++    }
++}
++inline E* count_layer(Program& p,const E* z){
++    Scope tmp(p.a);
++    int r=bits(2*p.h.digits()),n=1<<(16+r);
++    E* heap=p.a.get<E>(2*n);
++    count_leaves<<<blocks(n),256,0,p.s>>>(heap+n,n/2,z,p.x);
++    for(int m=n/2;m>=(1<<r);m>>=1)
++        ascend<1><<<blocks(m),256,0,p.s>>>(heap+m,heap+2*m,m);
++    copy(p,p.emit(1<<r),heap+(1<<r),1<<r);
++    auto point=p.draw(r);
++    for(int i=0;i<16;i++)
++        point=descend_layer<1>(p,heap,point,r+i,nullptr,true,nullptr,Poles{},!i);
++    return point;
++}
+ struct Ranges {
+     E* time;
+     E* channel;
+     int group;
++    const E *z{},*count{},*tag{};
+     D E coeff(int w,int pos,Shape h)const{
+         return time[w*h.n+pos/K]*channel[w/group*K+pos%K];
+     }
+@@ -525,11 +551,14 @@
+     int group=std::min(1024,(1<<27)/h.m);
+     int depth=bits(group*h.m),n=1<<depth;
+     Ranges ret{p.a.get<E>(1024*h.n),p.a.get<E>(1024/group*K),group};
+-    auto a=p.draw();
+-    auto b=p.draw();
++    auto z=p.draw(4);
++    auto a=z,b=z+2;
+     E* end[8];
+     for(int i=0;i<1024/group;i++)
+         end[i]=word_layer(p,p.x.word+i*n,depth-int(h.n==1024&&i==7),a,b);
++    ret.z=z;
++    ret.count=count_layer(p,z);
++    ret.tag=p.draw();
+     for(int i=0;i<1024/group;i++){
+         auto tag=p.draw();
+         int cut=int(h.n==1024&&i==7);
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudaj1"):m->first?tag8("Q3twinj2"):tag8("Q3cudaj2");
++    U magic=!vectors?tag8("Q3cudak1"):m->first?tag8("Q3twink2"):tag8("Q3cudak2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+     U h=sponge<9>(head,ids,bytes,6);
+@@ -57,19 +57,19 @@
+     int i=gid()/32,l=lane(),len=int(m->public_len);
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leafj2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafk2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leadj2"):tag8("Q3leadj1");
++    U domain=m->vectors?tag8("Q3leadk2"):tag8("Q3leadk1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+ }
+ D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepj2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepk2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+     if(n<=6)samples(v,4,reinterpret_cast<U*>(coins),2*n);
+@@ -80,7 +80,7 @@
+ G void bulk(Mail* m,E* coins,int n){
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulkj2"):tag8("Q3bulkj1");
++    U domain=m->vectors?tag8("Q3bulkk2"):tag8("Q3bulkk1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
+@@ -118,7 +118,7 @@
+ inline void bind_all(Program& p,device::Stack* const (&groups)[3],Query (&q)[3]){
+     auto high=p.draw(27);
+     auto sessions=p.draw(6);
+-    const int cols[]={200,PLANES,737};
++    const int cols[]={200,p.h.width(),737};
+     for(int i=0,j=0;i<3;j+=8+i,++i){
+         auto& g=*groups[i];
+         stack_query<<<1,256,0,p.s>>>(g.point,g.binding,q[i].point,q[i].values,
+@@ -171,7 +171,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pairj2"));
++    store64(packet,tag8("Q3pairk2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -11,10 +11,10 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudaj1";
+-const VECTOR: &[u8; 8] = b"Q3cudaj2";
+-const SECOND: &[u8; 8] = b"Q3twinj2";
+-const PAIR: &[u8; 8] = b"Q3pairj2";
++pub const MAGIC: &[u8; 8] = b"Q3cudak1";
++const VECTOR: &[u8; 8] = b"Q3cudak2";
++const SECOND: &[u8; 8] = b"Q3twink2";
++const PAIR: &[u8; 8] = b"Q3pairk2";
+
+ #[derive(Clone, Copy, PartialEq)]
+ pub(crate) enum Lane {
+@@ -94,14 +94,14 @@
+             let j = (i * stride).min(bytes.len());
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leafj2");
++                h.update(b"Q3leafk2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+             h.finalize()
+         })
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leadj2" } else { b"Q3leadj1" });
++    h.update(if vectors { b"Q3leadk2" } else { b"Q3leadk1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+         h.update(v)
+@@ -148,7 +148,7 @@
+         data
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepj2" } else { b"" },
++        if vectors { b"Q3stepk2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+         &(msg.len() as u64).to_le_bytes(),
+@@ -160,7 +160,7 @@
+         sample(s, &mut out)
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulkj2" } else { b"Q3bulkj1" };
++            let domain = if vectors { b"Q3bulkk2" } else { b"Q3bulkk1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+         });
+@@ -170,7 +170,11 @@
+
+ // All three ordered evaluation vectors are fixed before any of these 27 coins.
+ // The registered order is late histogram, signed trace, then model.
+-pub fn stacked(io: &mut Wire, groups: [(&Group, &[u8], Query); 3]) -> Result<()> {
++pub fn stacked(
++    io: &mut Wire,
++    trace_width: usize,
++    groups: [(&Group, &[u8], Query); 3],
++) -> Result<()> {
+     let high = io.draw(27);
+     let sessions = io.draw(6);
+     let mut offset = 0;
+@@ -178,10 +182,7 @@
+         let width = [8, 9, 10][i];
+         let h = &high[offset..offset + width];
+         offset += width;
+-        check(
+-            q.values.len() == [200, crate::trace::PLANES, 737][i],
+-            "plane count",
+-        )?;
++        check(q.values.len() == [200, trace_width, 737][i], "plane count")?;
+         q.values
+             .resize(1 << width, E::new(F::from_u64(0), F::from_u64(0)));
+         q.values = vec![dot(&eq(h), &q.values)];
+--- a/src/gkr.rs
++++ b/src/gkr.rs
+@@ -286,7 +286,17 @@
+     Ok((total, MixedEnd { x, key, weight }))
+ }
+
+-pub fn pow(mut x: E, mut n: u32) -> E {
++/// The full digit and lane axes survive all sixteen levels.
++pub fn count_tree(io: &mut Wire, bits: usize) -> Result<(Vec<E>, End)> {
++    let mut roots = vec![E::zero(); 2 * bits];
++    io.fields(&mut roots)?;
++    let point = io.draw(roots.len().ilog2() as usize);
++    let initial = crate::wire::dot(&roots, &eq(&point));
++    let (x, value) = descend(io, &mut vec![], 16, point, [initial])?;
++    Ok((roots, End { x, v: value[0] }))
++}
++
++pub fn pow(mut x: E, mut n: u64) -> E {
+     let mut p = E::one();
+     while n > 0 {
+         if n & 1 == 1 {
+--- a/src/linear.rs
++++ b/src/linear.rs
+@@ -35,12 +35,12 @@
+     x
+ }
+
+-impl Default for Linear {
+-    fn default() -> Self {
++impl Linear {
++    pub fn new(width: usize) -> Self {
+         Self {
+             goal: E::zero(),
+             low_only: vec![],
+-            planes: (0..PLANES).map(|_| Coeff::default()).collect(),
++            planes: (0..width).map(|_| Coeff::default()).collect(),
+         }
+     }
+ }
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -12,7 +12,7 @@
+     pcs::{Group, Query, Registration, Secret},
+     policy::{Report, Request},
+     ranges::Range,
+-    trace::{self, Advice, PLANES},
++    trace::{self, Advice},
+     vocab::Top,
+     wire::Wire,
+     Result,
+@@ -165,7 +165,8 @@
+     let (top, output) = Top::exchange(&mut io, r, &advice, req.policy, route == 2)?;
+     let report = forward::decide(req, &top.leaders)?;
+     timer.tick("vocabulary", &io);
+-    let ids: Vec<_> = (0..PLANES)
++    let width = advice.shape.trace_width();
++    let ids: Vec<_> = (0..width)
+         .filter(|i| !implicit || !(trace::LO..trace::Y).contains(i))
+         .collect();
+     let early = if io.device {
+@@ -191,7 +192,7 @@
+     let keys = w.zip(planes.as_deref()).map(|((e, t), z)| (e, t, z));
+     let range = Range::exchange(&mut io, &advice, keys, output)?;
+     timer.tick("range_inputs", &io);
+-    let mut f = Linear::default();
++    let mut f = Linear::new(width);
+     let mut terms = vec![];
+     if let Some(end) = io.expected_lead {
+         check(io.position() == end, "pair seal boundary")?;
+@@ -245,6 +246,7 @@
+     if io.device {
+         crate::device::stacked(
+             &mut io,
++            width,
+             [
+                 (&table.group, &table.root, lookup.query),
+                 (&early, &trace_root, tq),
+--- a/src/ranges.rs
++++ b/src/ranges.rs
+@@ -10,7 +10,7 @@
+     pcs::{Registration, E},
+     trace::*,
+     vocab::Top,
+-    wire::{eq, num, scale, Wire},
++    wire::{eq, line, num, scale, Wire},
+     Result,
+ };
+ use jolt_field::{One, Zero};
+@@ -63,7 +63,8 @@
+ pub struct Range {
+     words: Vec<Word>,
+     data: Vec<Vec<u16>>,
+-    counts: Vec<u32>,
++    high: Vec<(usize, u64)>,
++    dummy: u64,
+ }
+ fn materialize(
+     w: Word,
+@@ -219,6 +220,67 @@
+     }
+ }
+
++// F4268-F4270. Position i plus the cumulative upper part, including i.
++type Upper = (Vec<(usize, u64)>, u64);
++fn upper_counts(bytes: &[u8], digits: usize, total: u64) -> Result<Upper> {
++    let mut high = vec![];
++    let mut index = 0;
++    let mut start = 0;
++    if digits < 32 {
++        check(bytes.len() == 16384, "upper count size")?;
++        for (byte, &v) in bytes.iter().enumerate() {
++            let mut mask = v;
++            while mask != 0 {
++                let mark = 8 * byte + mask.trailing_zeros() as usize;
++                if mark != start {
++                    high.push((index, (mark - start) as u64));
++                }
++                index += 1;
++                start = mark + 1;
++                mask &= mask - 1;
++            }
++        }
++        check(index == 65536, "upper count population")?;
++    } else {
++        check(bytes.is_empty(), "unexpected upper counts")?;
++    }
++    let h = ((start - index) as u64) << digits;
++    let capacity = 65536 * ((1u64 << digits) - 1) + h;
++    check(h <= total && total <= capacity, "upper count mass")?;
++    Ok((high, capacity - total))
++}
++
++fn combine(roots: &[E]) -> E {
++    roots.iter().rev().fold(E::one(), |x, &y| x * x * y)
++}
++
++// F4271 and F4274. All time rows of a count plane carry data.
++fn count_terminal(f: &mut Linear, shape: Shape, end: End, z: &[E], tag: E) {
++    let (lane, point) = end.x.split_last().unwrap();
++    let pole = line(z[0], z[2], *lane);
++    let dummy = line(z[1], z[3], *lane);
++    f.goal += tag * (end.v - (pole - dummy));
++    let col = eq(&point[..10]);
++    let neg: Vec<_> = col
++        .iter()
++        .enumerate()
++        .map(|(i, &v)| scale(v, -(i as i64)))
++        .collect();
++    for (p, time) in eq(&point[10..]).chunks_exact(shape.n).enumerate() {
++        let a = scaled(time, tag);
++        let b = a
++            .iter()
++            .enumerate()
++            .map(|(t, &x)| {
++                let h = (p * shape.n + t) % 64;
++                x * (dummy - num((h * K) as i64))
++            })
++            .collect();
++        f.rank(PLANES + p, b, col.clone());
++        f.rank(PLANES + p, a, neg.clone());
++    }
++}
++
+ const CHUNK: usize = 1 << 25;
+ impl Range {
+     pub fn exchange(
+@@ -229,7 +291,7 @@
+     ) -> Result<Self> {
+         let words = layout(p, io.device);
+         let mut data = Vec::new();
+-        let mut counts = vec![0u32; 65536];
++        check(io.device && !io.author, "device count reader")?;
+         let group = (if io.device { 1 << 27 } else { CHUNK }) / p.shape.size();
+         let mut total = 0;
+         for chunk in words.chunks(group) {
+@@ -241,44 +303,15 @@
+             }
+             data.extend(output);
+             check(data.len() == words.len(), "range table count")?;
+-            counts = data
+-                .par_iter()
+-                .fold(
+-                    || vec![0u32; 65536],
+-                    |mut a, v| {
+-                        for &x in v {
+-                            a[x as usize] += 1
+-                        }
+-                        a
+-                    },
+-                )
+-                .reduce_with(|mut x, y| {
+-                    for (a, b) in x.iter_mut().zip(y) {
+-                        *a += b
+-                    }
+-                    x
+-                })
+-                .unwrap();
+-            counts[0] += (total - words.len() * p.shape.size()) as u32;
+-        }
+-        let bytes: Vec<u8> = counts.iter().flat_map(|a| a.to_le_bytes()).collect();
+-        for (&b, v) in io
+-            .fixed(65536 * 4, &bytes)?
+-            .as_chunks::<4>()
+-            .0
+-            .iter()
+-            .zip(&mut counts)
+-        {
+-            *v = u32::from_le_bytes(b)
+-        }
+-        check(
+-            counts.iter().map(|&x| u64::from(x)).sum::<u64>() == total as u64,
+-            "range histogram",
+-        )?;
++        }
++        let digits = p.shape.digits();
++        let bytes = io.fixed(if digits < 32 { 16384 } else { 0 }, &[])?;
++        let (high, dummy) = upper_counts(bytes, digits, total as u64)?;
+         Ok(Self {
+             words,
+             data,
+-            counts,
++            high,
++            dummy,
+         })
+     }
+     pub fn reduce(
+@@ -290,18 +323,10 @@
+         f: &mut Linear,
+         terms: &mut Vec<Term>,
+     ) -> Result<Vec<Turn>> {
+-        let poles = [io.coin(), io.coin()];
+-        let mut expected = [E::one(); 2];
+-        let mut product = expected;
+-        for j in 0..2 {
+-            expected[j] = self
+-                .counts
+-                .par_iter()
+-                .enumerate()
+-                .map(|(v, &n)| gkr::pow(poles[j] - num(v as i64), n))
+-                .reduce(E::one, |a, b| a * b);
+-            check(!expected[j].is_zero(), "range pole")?;
+-        }
++        // F4272-F4275. Both trials use the same early digits and upper terms.
++        let z = io.draw(4);
++        let poles = [z[0], z[2]];
++        let mut product = [E::one(); 2];
+         let group = (if io.device { 1 << 27 } else { CHUNK }) / p.shape.size();
+         let mut ends = vec![];
+         let mut data = self.data.into_iter();
+@@ -321,7 +346,25 @@
+             }
+             ends.push(end)
+         }
+-        check(product == expected, "range product")?;
++        let digits = p.shape.digits();
++        let (roots, end) = gkr::count_tree(io, digits)?;
++        for j in 0..2 {
++            let pole = poles[j];
++            let delta = pole - z[2 * j + 1];
++            check(!product[j].is_zero() && !delta.is_zero(), "range pole")?;
++            let high = self
++                .high
++                .par_iter()
++                .map(|&(i, n)| gkr::pow(pole - num(i as i64), n))
++                .reduce(E::one, |a, b| a * b);
++            let table =
++                combine(&roots[digits * j..digits * (j + 1)]) * gkr::pow(high, 1u64 << digits);
++            check(
++                product[j] * gkr::pow(delta, self.dummy) == table,
++                "range product",
++            )?;
++        }
++        count_terminal(f, p.shape, end, &z, io.coin());
+         let mut terminal = Terminal {
+             heads: (0..3 * L).map(|_| Turn::default()).collect(),
+             r,
+@@ -345,3 +388,60 @@
+ pub fn layout_size(p: &Advice) -> usize {
+     layout(p, false).len()
+ }
++
++#[cfg(test)]
++mod count_tests {
++    use super::*;
++    fn bitmap(high: &[usize]) -> Vec<u8> {
++        let mut a = vec![0; 16384];
++        let mut cursor = 0;
++        for i in 0..65536 {
++            cursor += high.get(i).copied().unwrap_or(0);
++            a[cursor / 8] |= 1 << (cursor % 8);
++            cursor += 1;
++        }
++        a
++    }
++    #[test]
++    fn cumulative_limits() {
++        let mut last = bitmap(&[65536]);
++        let (v, d) = upper_counts(&last, 8, 1 << 24).unwrap();
++        assert_eq!(v, vec![(0, 65536)]);
++        assert_eq!(d, 65536 * 255);
++        assert_eq!(last[16383], 255);
++        last[0] |= 1;
++        assert!(upper_counts(&last, 8, 1 << 24).is_err());
++        let mut small = bitmap(&[256]);
++        assert_eq!(upper_counts(&small, 8, 1 << 24).unwrap().1, 0);
++        small[32] &= !1;
++        assert!(upper_counts(&small, 8, 1 << 24).is_err());
++        assert!(upper_counts(&bitmap(&[255]), 8, 1 << 24).is_err());
++        assert!(upper_counts(&bitmap(&[513]), 16, 1 << 25).is_err());
++        assert!(upper_counts(&[], 8, 1 << 24).is_err());
++        assert!(upper_counts(&last, 32, 1 << 26).is_err());
++    }
++    #[test]
++    fn all_digit_shapes() {
++        for n in [16, 32, 64, 128, 256, 512, 1024] {
++            let shape = Shape { n, live: n - 1 };
++            let b = shape.digits();
++            assert_eq!((shape.trace_width() - PLANES) * shape.size(), 65536 * b);
++            assert!(shape.trace_width() <= 512);
++            let total = if n == 1024 { 960 << 20 } else { n << 20 };
++            let bytes = if b == 32 {
++                vec![]
++            } else {
++                bitmap(&[1, (total >> b) - 1])
++            };
++            let (v, d) = upper_counts(&bytes, b, total as u64).unwrap();
++            let h: u64 = v.iter().map(|x| x.1).sum();
++            assert_eq!(d + total as u64, 65536 * ((1u64 << b) - 1) + (h << b));
++            let roots: Vec<_> = (0..b).map(|i| num(i as i64 + 3)).collect();
++            let direct = roots
++                .iter()
++                .enumerate()
++                .fold(E::one(), |x, (i, &r)| x * gkr::pow(r, 1u64 << i));
++            assert_eq!(combine(&roots), direct);
++        }
++    }
++}
+--- a/src/trace.rs
++++ b/src/trace.rs
+@@ -30,6 +30,12 @@
+     }
+     pub fn size(self) -> usize {
+         self.n * K
++    }
++    pub fn digits(self) -> usize {
++        (self.n / 2).min(32)
++    }
++    pub fn trace_width(self) -> usize {
++        PLANES + 65536 * self.digits() / self.size()
+     }
+     pub fn vars(self) -> usize {
+         self.size().ilog2() as usize
+@@ -216,7 +222,7 @@
+         let shape = Shape::new(req);
+         let t = shape.live;
+         let mut dirs = Vec::with_capacity(t * STAGES);
+-        let mut extra = vec![vec![]; PLANES];
++        let mut extra = vec![vec![]; shape.trace_width()];
+         let mut columns = Vec::new();
+         let roots = Vec::new();
+         for s in 0..STAGES {

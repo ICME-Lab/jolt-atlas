@@ -1,18 +1,22 @@
-"""Package the family j device sources and the public O0330 example only."""
+"""Package a staged device author and the matching public example only."""
 from pathlib import Path
 import csv,gzip,hashlib,io,json,subprocess as sp,sys,tarfile,tempfile
 if not __debug__:raise RuntimeError('enable assertions')
 here=Path(__file__).resolve().parent
 root=here.parents[3]
 app=root/'qwen3-proof'
-receipts=here.parents[1]/'results/qwen3-row-cost/run78'
-history,reg,raw,reader,dest=map(lambda x:Path(x).resolve(),sys.argv[1:])
+arm=sys.argv[6] if len(sys.argv)==7 else 'gaps'
+assert len(sys.argv) in (6,7) and arm in ('counts','gaps')
+counts=arm=='counts'
+kit='counts' if counts else 'compact'
+receipts=here.parents[1]/'results/qwen3-row-cost'/('run79' if counts else 'run78')
+history,reg,raw,reader,dest=map(lambda x:Path(x).resolve(),sys.argv[1:6])
 def sha(data):return hashlib.sha256(data).hexdigest()
 pin='230f4dcab02aade2c47d3e1c1ee207a33b20beba2b9504293439e0b59998109c'
 assert sha(reg.read_bytes())==pin
 assert sha(history.read_bytes())=='2cb5ffd04633066525d4d11931adcc1bd304054a32ebfcbc660fbbd7cbd662f1'
 checks={k:v for v,k in map(str.split,(receipts/'inputs.sha256').read_text().splitlines())}
-packets={r['case']:r['sha256'] for r in csv.DictReader((receipts/'verified.csv').open()) if r['arm']=='gaps'}
+packets={r['case']:r['sha256'] for r in csv.DictReader((receipts/'verified.csv').open()) if r['arm']==arm}
 files={}
 def add(name,data,mode=0o644):
     assert name not in files and not name.startswith('/') and '..' not in Path(name).parts
@@ -26,6 +30,7 @@ def checked(name,path):
 def git(*args):return sp.check_output(['git','-C',root,*args])
 tree=git('rev-parse','HEAD:qwen3-proof').decode().strip()
 layers='center interval factored final box four cached projective hidden slack price gaps'.split()
+if counts:layers.append('counts')
 with tempfile.TemporaryDirectory() as tmp:
     src=Path(tmp)/'source'
     stage=Path(tmp)/'stage'
@@ -42,9 +47,9 @@ with tempfile.TemporaryDirectory() as tmp:
         name=file.relative_to(src).as_posix()
         if name in ('README.md','examples/counts.rs'):continue
         path=stage/name if (stage/name).is_file() else file
-        if name.startswith('device/') and ('gaps/'+path.name in checks or path.name=='stack.cuh'):
-            if path.name=='advice.cuh':assert b'Q3_FAULT' not in path.read_bytes()
-            else:checked('gaps/'+path.name if path.name!='stack.cuh' else path.name,path)
+        if name.startswith('device/') and (arm+'/'+path.name in checks or path.name=='stack.cuh'):
+            if path.name=='advice.cuh' and not counts:assert b'Q3_FAULT' not in path.read_bytes()
+            else:checked(arm+'/'+path.name if path.name!='stack.cuh' else path.name,path)
         add(name,path.read_bytes(),0o755 if name.endswith('.sh') else 0o644)
     ids=Path(tmp)/'request.ids'
     sp.run([reader,'encode',history,ids],check=True,capture_output=True)
@@ -62,7 +67,7 @@ add('build/akita.tar.gz',archive)
 add('demo/device.reg',checked('device.reg',reg))
 add('demo/request.json',history.read_bytes())
 for profile,case,label,op in [('original','basefresh','original','check'),('vectors','vfresh','vector0','check-vectors'),('pair','fresh','pair','check-pair')]:
-    path=raw/f'gaps-{label}-0.proof'
+    path=raw/f'{arm}-{label}-0.proof'
     b=path.read_bytes()
     assert sha(b)==packets[case]
     r=json.loads(sp.check_output([reader,op,reg,pin,history,path]))
@@ -70,12 +75,12 @@ for profile,case,label,op in [('original','basefresh','original','check'),('vect
     assert r['report']['predictions']==json.loads(history.read_bytes())['response']
     add('demo/'+profile+'.proof',b)
 add('demo.sh',(here/'demo.sh').read_bytes(),0o755)
-add('README.md',(here/'compact.md').read_bytes())
+add('README.md',(here/(kit+'.md')).read_bytes())
 add('SHA256SUMS',''.join(f'{sha(data)}  {name}\n' for name,(data,_) in sorted(files.items())).encode())
 with dest.open('xb') as f,gzip.GzipFile(filename='',fileobj=f,mode='wb',mtime=0,compresslevel=4) as gz:
     with tarfile.open(mode='w|',fileobj=gz) as tf:
         for name,(data,mode) in sorted(files.items()):
-            info=tarfile.TarInfo('qwen3-compact/'+name)
+            info=tarfile.TarInfo('qwen3-'+kit+'/'+name)
             info.mode,info.size=mode,len(data)
             tf.addfile(info,io.BytesIO(data))
 print(tree,len(files),dest.stat().st_size,sha(dest.read_bytes()))

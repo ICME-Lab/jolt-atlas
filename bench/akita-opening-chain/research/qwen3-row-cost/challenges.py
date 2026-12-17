@@ -24,6 +24,9 @@ layers=['center','interval','factored'] if cover else [] if any(r["arm"]=="contr
 if hidden:layers+=['final','box']
 if any(r['arm']=='slack' for r in refs):layers.append('four')
 if pricing:layers.append('hidden')
+if any(r['arm']=='counts' for r in refs):
+    hidden=True
+    layers=['center','interval','factored','final','box','four','hidden','slack','price']
 for arm in dict.fromkeys(r['arm'] for r in refs):
     if arm!='control':layers.append(arm)
     dest=scratch/arm

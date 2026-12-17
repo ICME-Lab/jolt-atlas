@@ -7,7 +7,8 @@ here=Path(__file__).resolve().parent
 bench=here.parent/'qwen3-device'
 refs=here.parents[1]/'results/qwen3-soundness/paired/verified.csv'
 dest.mkdir(parents=True)
-pricing=sys.argv[5:]==['gaps']
+counting=sys.argv[5:]==['counts']
+pricing=counting or sys.argv[5:]==['gaps']
 slack=pricing or sys.argv[5:]==['slack']
 hidden=slack or sys.argv[5:]==['hidden']
 cover=hidden or sys.argv[5:]==['columns']
@@ -15,6 +16,7 @@ extended=cover or sys.argv[5:]==['final']
 arms=['factored','final'] if extended else ['control','center','interval','factored']
 if cover:arms=['four','hidden'] if hidden else ['final','box','four','eight']
 if slack:arms=['slack','price','gaps'] if pricing else ['hidden','slack']
+if counting:arms=['gaps','counts']
 cases=[]
 def case(arm,name,method,reqs,shape=(1024,1001,1),**control):
     cases.append(dict(label=arm+'-'+name,arm=arm,method=method,requests=reqs,shape=shape,**control))
@@ -43,7 +45,7 @@ if pricing:
     for arm in arms[:-1]:
         case(arm,'short','pair-split',['shape257']*2,[257,8,1])
         case(arm,'cross','pair-split',['shape513']*2,[513,17,20])
-    case('price','edge','pair-split',['shape1024']*2,[1024,1024,20])
+    if not counting:case('price','edge','pair-split',['shape1024']*2,[1024,1024,20])
     for arm in arms:
         case(arm,'more','pair-split',['p1001','constant','last'])
         for t,r,k in [(16,3,20),(17,1,1),(33,33,20),(65,13,1),(129,7,20)]:
@@ -55,6 +57,9 @@ for fault in range(1,12 if hidden else 6 if cover else 4 if extended else 7):
     if slack and fault in (8,9):
         case(last,'fault'+str(fault),'vectors-split',['vfresh'],fault=fault)
     else:case(last,'fault'+str(fault),'pair-single',['demo'],[1,1,1],fault=fault)
+if counting:
+    for fault in range(12,17):
+        case(last,'fault'+str(fault),'pair-single',['demo'],[1,1,1],fault=fault)
 assert len({x['label'] for x in cases})==len(cases)
 meta=dest/'source'
 meta.mkdir()
@@ -75,6 +80,12 @@ def edit(path,start,end,body):
     a=old.index(start)
     b=old.index(end,a)
     files[path]=(old[:a]+body+old[b:]).encode()
+if counting:
+    # The measured binaries are the exact implementations from each kit.
+    # Only the third executable accepts deliberate disagreement controls.
+    for name in list(files):
+        if name.startswith(last+'/'):files['fault/'+name.split('/',1)[1]]=files[name]
+    last='fault'
 # All fault graphs are explicit benchmark controls, never a device verifier switch.
 edit(last+'/advice.cuh','inline void advice(','inline void advice(',r'''
 G void inconsistent(Shape h,Trace x,int fault){
@@ -143,6 +154,23 @@ elif cover:
 ''')
 elif extended:
     files['final/advice.cuh']=files['final/advice.cuh'].replace(b'f<=6,"negative control"',b'f<=3,"negative control"')
+if counting:
+    def inject(name,old,new):
+        path='fault/'+name
+        assert files[path].count(old)==1,(name,old)
+        files[path]=files[path].replace(old,new)
+    inject('core.cuh',b'    unsigned* counts;',b'    unsigned* counts;\n    int test{};')
+    inject('main.cu',b'    Blas blas(',b'    if(const char* env=std::getenv("Q3_FAULT"))p.x.test=std::atoi(env);\n    Blas blas(')
+    inject('advice.cuh',b'f<=11,"negative control"',b'f<=16,"negative control"')
+    inject('advice.cuh',b'inconsistent<<<1,32,0,s>>>(h,x,f);',b'if(f<=11)inconsistent<<<1,32,0,s>>>(h,x,f);')
+    # The first fault preserves a signed digit sum exactly.
+    inject('core.cuh',b'return int((counts[i&65535]',b'return (test==12?(i==0?2:i==65536?-1:0):0)+int((counts[i&65535]')
+    inject('advice.cuh',b'PLANES*h.m+i,x.digit(i));',b'PLANES*h.m+i,x.digit(i)^(x.test==13&&i==1234));')
+    inject('sumcheck.cuh',b'int bit=x.digit(i&(n-1));',b'int bit=x.digit(i&(n-1))^(x.test==14&&(i&(n-1))==n-1);')
+    inject('linear.cuh',b'auto cl=p.eq(f.r.count,10)',b'if(p.x.test==15)f.r.tag=f.r.z;\n        auto cl=p.eq(f.r.count,10)')
+    # Keep the weighted product invariant while falsifying the root vector.
+    inject('sumcheck.cuh',b'inline E* count_layer(',b'G void alter_roots(E* roots){if(!gid()){roots[0]=times(roots[0],4);roots[1]=times(roots[1],HALF_WORD);}}\ninline E* count_layer(')
+    inject('sumcheck.cuh',b'    auto point=p.draw(r);',b'    if(p.x.test==16)alter_roots<<<1,32,0,p.s>>>(p.fields+p.nf-(1<<r));\n    auto point=p.draw(r);')
 files['baseline.json']=json.dumps({r['case']:r['digest'] for r in csv.DictReader(refs.open())},
                                     sort_keys=True).encode()
 edit('h100.py','        def author(name,archive):','        save(\'machine.json\',info)',r'''        from concurrent.futures import ThreadPoolExecutor
@@ -169,6 +197,8 @@ edit('h100.py','            if req in fingerprints:', '        if not ok and not
                 f.unlink(missing_ok=True)
             else:fingerprints[key]=sha
 ''')
+if counting:
+    files['h100.py']=files['h100.py'].replace(b"set(c['arm'] for c in cases)",b"set(c['arm'] for c in cases)|{'fault'}").replace(b"exe='./author-'+arm",b"exe='./author-'+('fault' if 'fault' in case else arm)")
 compile(files['h100.py'],'h100.py','exec')
 def add(tar,name,data):
     item=tarfile.TarInfo(name)

@@ -57,7 +57,10 @@ pricing=any(c['arm']=='price' for c in cases)
 hidden=pricing or any(c['arm']=='hidden' for c in cases)
 cover=any(c['arm']=='eight' for c in cases)
 extended=any(c['arm']=='final' for c in cases)
-assert len(setup)==len(cases) and len(faults)==(11 if hidden else 5 if cover else 3 if extended else 6) and len(errors)==(19 if pricing else 7 if hidden or (extended and not cover) else 19)
+if any(c['arm']=='counts' for c in cases):
+    assert len(setup)==len(cases) and len(faults)==16 and len(errors)==13
+else:
+    assert len(setup)==len(cases) and len(faults)==(11 if hidden else 5 if cover else 3 if extended else 6) and len(errors)==(19 if pricing else 7 if hidden or (extended and not cover) else 19)
 assert all('return' in r and ('second_range' in r)==(r['case'] not in ('basefresh','vfresh')) for r in timings)
 assert len(json.loads((raw/'digests.json').read_bytes()))==len(seen)+len(faults)
 for stem,rows in [('setup',setup),('replays',timings),('bad-requests',errors),('inconsistent',faults)]:

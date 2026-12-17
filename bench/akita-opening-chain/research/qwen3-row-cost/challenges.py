@@ -17,11 +17,13 @@ def index(plan,root):
 paths=dict(index(inputs,old))
 paths.update(index(meta,raw))
 os.environ.update(RAYON_NUM_THREADS='3',CARGO_BUILD_JOBS='3')
-hidden=any(r['arm']=='hidden' for r in refs)
+pricing=any(r['arm']=='price' for r in refs)
+hidden=pricing or any(r['arm']=='hidden' for r in refs)
 cover=hidden or any(r['arm']=='eight' for r in refs)
 layers=['center','interval','factored'] if cover else [] if any(r["arm"]=="control" for r in refs) else ["center","interval"]
 if hidden:layers+=['final','box']
 if any(r['arm']=='slack' for r in refs):layers.append('four')
+if pricing:layers.append('hidden')
 for arm in dict.fromkeys(r['arm'] for r in refs):
     if arm!='control':layers.append(arm)
     dest=scratch/arm

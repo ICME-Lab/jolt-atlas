@@ -7,13 +7,14 @@ here=Path(__file__).resolve().parent
 bench=here.parent/'qwen3-device'
 refs=here.parents[1]/'results/qwen3-soundness/paired/verified.csv'
 dest.mkdir(parents=True)
-slack=sys.argv[5:]==['slack']
+pricing=sys.argv[5:]==['gaps']
+slack=pricing or sys.argv[5:]==['slack']
 hidden=slack or sys.argv[5:]==['hidden']
 cover=hidden or sys.argv[5:]==['columns']
 extended=cover or sys.argv[5:]==['final']
 arms=['factored','final'] if extended else ['control','center','interval','factored']
 if cover:arms=['four','hidden'] if hidden else ['final','box','four','eight']
-if slack:arms=['hidden','slack']
+if slack:arms=['slack','price','gaps'] if pricing else ['hidden','slack']
 cases=[]
 def case(arm,name,method,reqs,shape=(1024,1001,1),**control):
     cases.append(dict(label=arm+'-'+name,arm=arm,method=method,requests=reqs,shape=shape,**control))
@@ -24,7 +25,7 @@ for arm in arms:
     case(arm,'original','split',['basefresh']*7)
 for arm in arms[::-1]:
     case(arm,'pair','pair-split',['fresh']*5)
-for arm in arms[1:]:
+for arm in (arms if pricing else arms[1:]):
     case(arm,'tiny','pair-single',['demo']*2,[1,1,1])
     case(arm,'small','pair-single',['mini','other','badid','badtarget','badseed',
          'badlimit','badsplit','badpolicy','other','mini'],[13,3,1])
@@ -37,7 +38,16 @@ case(last,'changed','pair-split',['fresh','badlast','fresh'])
 if cover:
     case(last,'dupe','pair-single',['mini','other'],[13,3,1],duplicate=True,global_hist=True)
     case(last,'edge','pair-split',['shape1024']*2,[1024,1024,20])
-    case('hidden' if slack else 'four','edge','pair-split',['shape1024']*2,[1024,1024,20])
+    case(arms[0] if slack else 'four','edge','pair-split',['shape1024']*2,[1024,1024,20])
+if pricing:
+    for arm in arms[:-1]:
+        case(arm,'short','pair-split',['shape257']*2,[257,8,1])
+        case(arm,'cross','pair-split',['shape513']*2,[513,17,20])
+    case('price','edge','pair-split',['shape1024']*2,[1024,1024,20])
+    for arm in arms:
+        case(arm,'more','pair-split',['p1001','constant','last'])
+        for t,r,k in [(16,3,20),(17,1,1),(33,33,20),(65,13,1),(129,7,20)]:
+            case(arm,'pad'+str(t),'pair-single',['shape'+str(t)],[t,r,k])
 if hidden:
     case(last,'dense','pair-single',['mini','other'],[13,3,1],dense=True,canonical=True)
     case(last,'ragged','pair-split',['shape513'],[513,17,20],direct_forms=True)

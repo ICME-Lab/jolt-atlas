@@ -5,7 +5,7 @@ See [the experiment](../../../../specs/qwen3-row-cost.md), [the equations](../..
 ```sh
 base=bench/akita-opening-chain
 b=$base/research/qwen3-row-cost
-for run in run70 run72 run73 run74 run76
+for run in run70 run72 run73 run74 run76 run78
 do
   python3 -B "$b/summary.py" "$base/results/qwen3-row-cost/$run"
 done
@@ -159,3 +159,28 @@ python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job76" slack
 ```
 
 Follow the guarded device and collection procedure with number=76. Run the earlier [slack control](../qwen3-packet/README.md) first or keep its saved CSV and the [run 74 reader results](../../results/qwen3-row-cost/run74/verified.csv). The host band check exercises both score inequalities and the two encoding strips independently of actual state reachability. The two tests changing the shifted J use vfresh because it has a nonempty predecessor correction. Compare [the full results](../../../../research/observations/O0327-direction-slack.md).
+
+## Run 78
+
+Use another empty work directory. A declined restart on attempt 77 did not run the bundle. The same bundle completed on a new GPU. Reproduce [the two list baselines](../../../../research/observations/O0330-priced-gaps.md) first or keep the gate-gaps and size CSVs in qwen3-packet and the tails-steps and tails-copies CSVs in qwen35-transfer.
+
+```sh
+set -- center interval factored final box four cached projective hidden
+for arm in slack price gaps
+do
+  set -- "$@" "$arm"
+  python3 -B "$b/stage.py" "$app" "$work/$arm" "$@"
+  (
+    cd "$work/$arm"
+    touch src/lib.rs
+    cargo +1.99.1 fmt --all --check
+    RUSTFLAGS="-D warnings" cargo +1.99.1 clippy --locked --workspace --all-targets
+    cargo +1.99.1 nextest run --locked --workspace --test-threads 2
+    cargo +1.99.1 build --release --locked --bin qwen3-proof
+    cp "$CARGO_TARGET_DIR/release/qwen3-proof" "$work/$arm.reader"
+  )
+done
+python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job78" gaps
+```
+
+Follow the same collection procedure with number=78 and a 512 MiB local fetch limit. The two family i readers have identical source and the run reused the same binary. The third reader checks the family j encoding. In addition to verification, read.py checks every list against run 69, all common control digests against run 76 and both signed counts at each prediction. The top-twenty evaluation controls include mismatches. Verification and strict matching are distinct tests.

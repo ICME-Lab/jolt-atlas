@@ -113,6 +113,16 @@ Encode an ordinary row in three little-endian bytes, with the low word equal to 
 
 The [direction measurements](../research/observations/O0327-direction-slack.md) include the two nonempty jump controls on the full-length vector. This comparison keeps the same padded sizes.
 
+## Pricing vocabulary rows and encoding the sorted Gate tail
+
+Compare three cumulative device authors after [the direction trial](../research/observations/O0327-direction-slack.md). Keep the existing `slack` proof as the matched control. `price` changes only the GPU's projection step choice. For nonnegative gap g, use the two thresholds in [GapTails](../research/Akita/GapTails.lean) with e=10. Accumulate −5 at the positive threshold and +13 at the negative one when strictly between 0 and 256. For denominator zero omit the update. Use 10 times the row radius for the displacement estimate. Reject a norm floor k above 256. Choose the smallest minimizing step in [k,256], using bin j for the transition from j to j+1. Keep the existing signed scores, caps, exact checks and rejection behavior. Each signed high costs five bytes. A negative edit outside the leader set costs another eight. The fixed-step path remains fixed. Unrepresentable honest traces may still fail. No relaxation of the reader and no CPU selection.
+
+The `gaps` arm uses fresh family j domains and the same price choice. Replace only the sorted signed tail in the GPU prefix by the [32-lane code](../research/intents/I0622-gate-gaps.md). Retain the entry count bounded by min(2²¹,live·84·1024) and all other shape limits. Hash the new bytes directly. Check each width before reading its ballots and require a nonzero top plane whenever present, zero unused lanes and a bounded widened cumulative rank. Keep the dense core, lookup cells, model, policy, point sampling and independent readers unchanged.
+
+- [ ] Reconstruct the original signed tail for every archived case. Compare group widths and larger dense cores separately. Prove the rank and bit-transpose identities in Lean.
+- [ ] Match the predicted step, signed edit counts and literal leaders for covered requests. Compare the encoded bytes with a separate reference. Require equal decoded vocabulary and gate values between the two priced arms. Replay new packets, old controls, both challenge counts, invalid requests, regenerated disagreements and malformed lists including nonminimal widths and rank overflow. Require decoder-specific diagnostics. Cross-read the two family i formats.
+- [ ] Account for every prefix byte and all native and application sections. Report matched H100 timing, independent reader time, staging, reservation, return and conditional application counts separately. Include a short length, a ragged request and ordered top twenty. No throughput or size improvement is assumed.
+
 ## Documentation
 
 Keep reproduction commands, measurements and limits with the benchmark. Link conclusions to the exploration graph. The release instructions remain unchanged.

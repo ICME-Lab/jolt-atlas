@@ -1,0 +1,262 @@
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -108,4 +108,5 @@
+     if(!gid())d[n]=0;
+ }
++constexpr int GATE_WARPS=(1<<21)/32;
+ struct Lead {
+     const Top* top;
+@@ -114,4 +115,5 @@
+     unsigned* sizes;
+     U* changes;
++    unsigned* offsets;
+     B* data;
+     Mail* m;
+@@ -120,5 +122,5 @@
+         return dirs(h)+2*x.slot[b*K]+4*b+5*unsigned(changes[b*h.t]);
+     }
+-    D unsigned leaders(Shape h,Trace x)const{return fix(h,x,4*L)+h.r*12+4+4*(*x.ntail);}
++    D unsigned leaders(Shape h,Trace x)const{return fix(h,x,4*L)+h.r*12+4+offsets[GATE_WARPS];}
+     D unsigned vocab(Shape h,Trace x,int b)const{
+         U v=changes[4*L*h.t+b*h.r]-changes[4*L*h.t];
+@@ -126,4 +128,32 @@
+     }
+ };
++// F4247-F4252. Delete the dense interval before taking signed
++// differences. The predecessor of the first rank is -1.
++D I gate_rank(Shape h,int x){return I(x)+(1<<30)-(x>=h.core?2*h.core:0);}
++D unsigned gate_gap(Shape h,Trace x,int i,int n){
++    if(i>=n)return 0;
++    I prior=i?gate_rank(h,x.tails[i-1]):-1;
++    return unsigned(gate_rank(h,x.tails[i])-prior-1);
++}
++G void gap_lengths(Shape h,Trace x,Lead w){
++    int i=gid(),g=i>>5,n=*x.ntail;
++    if(!i)w.offsets[GATE_WARPS]=0;
++    unsigned delta=gate_gap(h,x,i,n);
++    unsigned bits=32-__clz(__reduce_or_sync(FULL,delta));
++    if(!lane())w.offsets[g]=i<n?1+4*bits:0;
++}
++G void write_gaps(Shape h,Trace x,Lead w){
++    int i=gid(),g=i>>5,n=*x.ntail;
++    if(32*g>=n||!w.m->public_len)return;
++    unsigned delta=gate_gap(h,x,i,n);
++    unsigned start=w.offsets[g];
++    int bits=int(w.offsets[g+1]-start-1)/4;
++    B* dest=w.data+w.fix(h,x,4*L)+12*h.r+4+start;
++    if(!lane())dest[0]=B(bits);
++    for(int j=0;j<bits;j++){
++        unsigned plane=__ballot_sync(FULL,(delta>>j)&1);
++        if(lane()==j)store32(dest+1+4*j,plane);
++    }
++}
+ // The low and high words count all edits and additional exact scores.
+ // Fewer than 261 * 1024^2 edits, so no carry can cross the boundary.
+@@ -190,5 +220,5 @@
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudai2"):tag8("Q3cudai1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudaj2"):tag8("Q3cudaj1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+@@ -217,5 +247,4 @@
+     f+=12*h.r;
+     if(!gid())store32(f,*x.ntail);
+-    for(int i=gid();i<*x.ntail;i+=stride())store32(f+4+4*i,x.tails[i]);
+     B* a=w.data+w.leaders(h,x);
+     if(h.grid){
+@@ -274,5 +303,7 @@
+     dictionary(p);
+     int a=ST*h.t,b=4*L*h.t+EMB*h.r;
+-    Lead w{top,edits,logits,p.a.get<unsigned>(a+1),p.a.get<U>(b+1),p.head,p.mail};
++    Lead w{top,edits,logits,p.a.get<unsigned>(a+1),p.a.get<U>(b+1),p.a.get<unsigned>(GATE_WARPS+1),p.head,p.mail};
++    gap_lengths<<<GATE_WARPS/8,256,0,s>>>(h,x,w);
++    scan(p,w.offsets,GATE_WARPS+1);
+     dir_lengths<<<blocks(a),256,0,s>>>(a,x.dirs,w.sizes);
+     scan(p,w.sizes,a+1);
+@@ -283,4 +314,5 @@
+     write_dir<<<a,64,0,s>>>(h,x,w);
+     write_rows<<<4096,256,0,s>>>(h,x,w);
++    write_gaps<<<GATE_WARPS/8,256,0,s>>>(h,x,w);
+     auto hist=p.a.get<unsigned>(256*65536);
+     count_range(h,x.word,hist,s,method);
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -48,5 +48,5 @@
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudai1"):m->first?tag8("Q3twini2"):tag8("Q3cudai2");
++    U magic=!vectors?tag8("Q3cudaj1"):m->first?tag8("Q3twinj2"):tag8("Q3cudaj2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+@@ -58,10 +58,10 @@
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leafi2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafj2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leadi2"):tag8("Q3leadi1");
++    U domain=m->vectors?tag8("Q3leadj2"):tag8("Q3leadj1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+@@ -70,5 +70,5 @@
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepi2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepj2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+@@ -81,5 +81,5 @@
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulki2"):tag8("Q3bulki1");
++    U domain=m->vectors?tag8("Q3bulkj2"):tag8("Q3bulkj1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+@@ -172,5 +172,5 @@
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pairi2"));
++    store64(packet,tag8("Q3pairj2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -12,8 +12,8 @@
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudai1";
+-const VECTOR: &[u8; 8] = b"Q3cudai2";
+-const SECOND: &[u8; 8] = b"Q3twini2";
+-const PAIR: &[u8; 8] = b"Q3pairi2";
++pub const MAGIC: &[u8; 8] = b"Q3cudaj1";
++const VECTOR: &[u8; 8] = b"Q3cudaj2";
++const SECOND: &[u8; 8] = b"Q3twinj2";
++const PAIR: &[u8; 8] = b"Q3pairj2";
+
+ #[derive(Clone, Copy, PartialEq)]
+@@ -95,5 +95,5 @@
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leafi2");
++                h.update(b"Q3leafj2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+@@ -102,5 +102,5 @@
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leadi2" } else { b"Q3leadi1" });
++    h.update(if vectors { b"Q3leadj2" } else { b"Q3leadj1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+@@ -149,5 +149,5 @@
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepi2" } else { b"" },
++        if vectors { b"Q3stepj2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+@@ -161,5 +161,5 @@
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulki2" } else { b"Q3bulki1" };
++            let domain = if vectors { b"Q3bulkj2" } else { b"Q3bulkj1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+--- a/src/dictionary.rs
++++ b/src/dictionary.rs
+@@ -26,4 +26,36 @@
+     blocks: usize,
+ }
++// The signed rank is bounded even when the first gap crosses the core.
++fn read_tail(io: &mut Wire, core: i32, tails: &mut [i32]) -> Result<()> {
++    let midpoint = (1i64 << 30) - i64::from(core);
++    let mut rank = -1i64;
++    for group in tails.chunks_mut(32) {
++        let width = usize::from(io.fixed(1, &[])?[0]);
++        check(width <= 31, "Gate width")?;
++        let mut gaps = [0u32; 32];
++        let planes = io.fixed(4 * width, &[])?;
++        for (j, bytes) in planes.as_chunks::<4>().0.iter().enumerate() {
++            let mut v = u32::from_le_bytes(*bytes);
++            check(j + 1 < width || v != 0, "Gate leading zero")?;
++            check(group.len() == 32 || v >> group.len() == 0, "Gate padding")?;
++            while v != 0 {
++                gaps[v.trailing_zeros() as usize] |= 1u32 << j;
++                v &= v - 1;
++            }
++        }
++        for (x, d) in group.iter_mut().zip(gaps) {
++            rank += i64::from(d) + 1;
++            check(rank <= 2 * midpoint, "Gate rank")?;
++            *x = (rank - (1i64 << 30)
++                + if rank >= midpoint {
++                    2 * i64::from(core)
++                } else {
++                    0
++                }) as i32;
++        }
++    }
++    Ok(())
++}
++
+ impl Alphabet {
+     pub fn exchange(io: &mut Wire, shape: Shape, tr: Option<&Trace>) -> Result<Self> {
+@@ -51,6 +83,11 @@
+             tails.resize(n, 0)
+         }
+-        for x in &mut tails {
+-            *x = io.u32(*x as u32)? as i32
++        if io.device {
++            check(!io.author, "Gate direction")?;
++            read_tail(io, core, &mut tails)?;
++        } else {
++            for x in &mut tails {
++                *x = io.u32(*x as u32)? as i32
++            }
+         }
+         check(
+@@ -390,4 +427,40 @@
+     use super::*;
+     #[test]
++    fn gate_boundaries() {
++        let core = 1 << 21;
++        let m = 1 << 30;
++        let decode = |code: &[u8], n: usize| -> Result<Vec<i32>> {
++            let mut wire = Wire::new("", &[], Some([crate::wire::MAGIC, code].concat()))?;
++            let mut out = vec![0; n];
++            read_tail(&mut wire, core, &mut out)?;
++            wire.finish()?;
++            Ok(out)
++        };
++        assert!(decode(&[], 0).unwrap().is_empty());
++        assert_eq!(
++            decode(&[0, 0], 33).unwrap(),
++            (-m..-m + 33).collect::<Vec<_>>()
++        );
++        let mut code = vec![31u8];
++        let last = 2u32 * ((m - core) as u32);
++        for j in 0..31 {
++            code.extend_from_slice(&((last >> j) & 1).to_le_bytes());
++        }
++        assert_eq!(decode(&code, 1).unwrap(), [m]);
++        assert!(decode(&code, 2).is_err());
++        assert!(decode(&code[..124], 1).is_err());
++        assert!(decode(&[32], 1).is_err());
++        assert!(decode(&[1, 0, 0, 0, 0], 1).is_err());
++        assert!(decode(&[1, 2, 0, 0, 0], 1).is_err());
++        let mut joint = vec![30u8];
++        let goal = (m - core - 1) as u32;
++        for j in 0..30 {
++            joint.extend_from_slice(&((goal >> j) & 1).to_le_bytes());
++        }
++        assert_eq!(decode(&joint, 2).unwrap(), [-core - 1, core]);
++        assert_eq!(decode(&[1, 0, 0, 0, 128], 32).unwrap()[31], -m + 32);
++    }
++
++    #[test]
+     fn progression_and_live_poles() {
+         for offset in [E::zero(), mark()] {

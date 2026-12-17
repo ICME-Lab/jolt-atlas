@@ -1,0 +1,36 @@
+--- a/device/inference.cuh
++++ b/device/inference.cuh
+@@ -320,16 +320,26 @@
+         for(int id=threadIdx.x;id<V;id+=blockDim.x){
+             I gap=cut-I(scores[(id/K)*h.m+t*K+id%K]);
+-            int a=gap>0?int((gap/GRID)/(65536+10*model.radius[id])):0;
+-            atomicAdd(hist+min(255,a),1);
++            // F4241-F4246. hist[j] prices moving j to j+1. Endpoint
++            // counts independent of the choice do not enter this scan.
++            if(gap<0)continue;
++            I a=gap/GRID;
++            unsigned r=10*model.radius[id],p=65536+r;
++            if(a>=I(256)*p)continue;
++            unsigned left=unsigned(a)/p;
++            if(left)atomicAdd(hist+left,-5);
++            if(r&&a<I(256)*r){
++                unsigned right=unsigned(a)/r;
++                if(right)atomicAdd(hist+right,13);
++            }
+         }
+         __syncthreads();
+         if(!threadIdx.x){
+             int k=total?int(rootfloor(total-1)/(1008*GRID)+1):1;
+-            int tail=0;
+-            for(int j=255;j>=0;j--){
+-                tail+=hist[j];
+-                if(tail>256){k=max(k,j+1);break;}
++            if(k>256){bad(&m->err,18);k=256;}
++            int cost=0,best=0;
++            for(int j=k;j<256;j++){
++                cost+=hist[j];
++                if(cost<best){best=cost;k=j+1;}
+             }
+-            if(k>256){bad(&m->err,18);k=256;}
+             scale=k*GRID;
+         }

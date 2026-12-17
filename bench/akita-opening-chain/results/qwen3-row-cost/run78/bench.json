@@ -1,0 +1,983 @@
+[
+  {
+    "label": "slack-vector0",
+    "arm": "slack",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "price-vector0",
+    "arm": "price",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "gaps-vector0",
+    "arm": "gaps",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "gaps-vector1",
+    "arm": "gaps",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "price-vector1",
+    "arm": "price",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "slack-vector1",
+    "arm": "slack",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "slack-original",
+    "arm": "slack",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "price-original",
+    "arm": "price",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "gaps-original",
+    "arm": "gaps",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "gaps-pair",
+    "arm": "gaps",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "price-pair",
+    "arm": "price",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "slack-pair",
+    "arm": "slack",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "slack-tiny",
+    "arm": "slack",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "slack-small",
+    "arm": "slack",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "slack-sample",
+    "arm": "slack",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "price-tiny",
+    "arm": "price",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "price-small",
+    "arm": "price",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "price-sample",
+    "arm": "price",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "gaps-tiny",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "gaps-small",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "gaps-sample",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "gaps-forms",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "direct_forms": true,
+    "half_hist": true
+  },
+  {
+    "label": "gaps-short",
+    "arm": "gaps",
+    "method": "pair-split",
+    "requests": [
+      "shape257",
+      "shape257"
+    ],
+    "shape": [
+      257,
+      8,
+      1
+    ]
+  },
+  {
+    "label": "gaps-cross",
+    "arm": "gaps",
+    "method": "pair-split",
+    "requests": [
+      "shape513",
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ]
+  },
+  {
+    "label": "gaps-changed",
+    "arm": "gaps",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "badlast",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "gaps-dupe",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "duplicate": true,
+    "global_hist": true
+  },
+  {
+    "label": "gaps-edge",
+    "arm": "gaps",
+    "method": "pair-split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "shape": [
+      1024,
+      1024,
+      20
+    ]
+  },
+  {
+    "label": "slack-edge",
+    "arm": "slack",
+    "method": "pair-split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "shape": [
+      1024,
+      1024,
+      20
+    ]
+  },
+  {
+    "label": "slack-short",
+    "arm": "slack",
+    "method": "pair-split",
+    "requests": [
+      "shape257",
+      "shape257"
+    ],
+    "shape": [
+      257,
+      8,
+      1
+    ]
+  },
+  {
+    "label": "slack-cross",
+    "arm": "slack",
+    "method": "pair-split",
+    "requests": [
+      "shape513",
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ]
+  },
+  {
+    "label": "price-short",
+    "arm": "price",
+    "method": "pair-split",
+    "requests": [
+      "shape257",
+      "shape257"
+    ],
+    "shape": [
+      257,
+      8,
+      1
+    ]
+  },
+  {
+    "label": "price-cross",
+    "arm": "price",
+    "method": "pair-split",
+    "requests": [
+      "shape513",
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ]
+  },
+  {
+    "label": "price-edge",
+    "arm": "price",
+    "method": "pair-split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "shape": [
+      1024,
+      1024,
+      20
+    ]
+  },
+  {
+    "label": "slack-more",
+    "arm": "slack",
+    "method": "pair-split",
+    "requests": [
+      "p1001",
+      "constant",
+      "last"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "slack-pad16",
+    "arm": "slack",
+    "method": "pair-single",
+    "requests": [
+      "shape16"
+    ],
+    "shape": [
+      16,
+      3,
+      20
+    ]
+  },
+  {
+    "label": "slack-pad17",
+    "arm": "slack",
+    "method": "pair-single",
+    "requests": [
+      "shape17"
+    ],
+    "shape": [
+      17,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "slack-pad33",
+    "arm": "slack",
+    "method": "pair-single",
+    "requests": [
+      "shape33"
+    ],
+    "shape": [
+      33,
+      33,
+      20
+    ]
+  },
+  {
+    "label": "slack-pad65",
+    "arm": "slack",
+    "method": "pair-single",
+    "requests": [
+      "shape65"
+    ],
+    "shape": [
+      65,
+      13,
+      1
+    ]
+  },
+  {
+    "label": "slack-pad129",
+    "arm": "slack",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ]
+  },
+  {
+    "label": "price-more",
+    "arm": "price",
+    "method": "pair-split",
+    "requests": [
+      "p1001",
+      "constant",
+      "last"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "price-pad16",
+    "arm": "price",
+    "method": "pair-single",
+    "requests": [
+      "shape16"
+    ],
+    "shape": [
+      16,
+      3,
+      20
+    ]
+  },
+  {
+    "label": "price-pad17",
+    "arm": "price",
+    "method": "pair-single",
+    "requests": [
+      "shape17"
+    ],
+    "shape": [
+      17,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "price-pad33",
+    "arm": "price",
+    "method": "pair-single",
+    "requests": [
+      "shape33"
+    ],
+    "shape": [
+      33,
+      33,
+      20
+    ]
+  },
+  {
+    "label": "price-pad65",
+    "arm": "price",
+    "method": "pair-single",
+    "requests": [
+      "shape65"
+    ],
+    "shape": [
+      65,
+      13,
+      1
+    ]
+  },
+  {
+    "label": "price-pad129",
+    "arm": "price",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ]
+  },
+  {
+    "label": "gaps-more",
+    "arm": "gaps",
+    "method": "pair-split",
+    "requests": [
+      "p1001",
+      "constant",
+      "last"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "gaps-pad16",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "shape16"
+    ],
+    "shape": [
+      16,
+      3,
+      20
+    ]
+  },
+  {
+    "label": "gaps-pad17",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "shape17"
+    ],
+    "shape": [
+      17,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "gaps-pad33",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "shape33"
+    ],
+    "shape": [
+      33,
+      33,
+      20
+    ]
+  },
+  {
+    "label": "gaps-pad65",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "shape65"
+    ],
+    "shape": [
+      65,
+      13,
+      1
+    ]
+  },
+  {
+    "label": "gaps-pad129",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ]
+  },
+  {
+    "label": "gaps-dense",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "dense": true,
+    "canonical": true
+  },
+  {
+    "label": "gaps-ragged",
+    "arm": "gaps",
+    "method": "pair-split",
+    "requests": [
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ],
+    "direct_forms": true
+  },
+  {
+    "label": "gaps-fault1",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 1
+  },
+  {
+    "label": "gaps-fault2",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 2
+  },
+  {
+    "label": "gaps-fault3",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 3
+  },
+  {
+    "label": "gaps-fault4",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 4
+  },
+  {
+    "label": "gaps-fault5",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 5
+  },
+  {
+    "label": "gaps-fault6",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 6
+  },
+  {
+    "label": "gaps-fault7",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 7
+  },
+  {
+    "label": "gaps-fault8",
+    "arm": "gaps",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "fault": 8
+  },
+  {
+    "label": "gaps-fault9",
+    "arm": "gaps",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "fault": 9
+  },
+  {
+    "label": "gaps-fault10",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 10
+  },
+  {
+    "label": "gaps-fault11",
+    "arm": "gaps",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 11
+  }
+]

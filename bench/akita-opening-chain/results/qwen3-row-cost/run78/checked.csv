@@ -1,0 +1,168 @@
+arm,case,test,action,accepted,reason
+slack,vfresh,valid,check-vectors,1,
+price,vfresh,valid,check-vectors,1,
+gaps,vfresh,valid,check-vectors,1,
+slack,basefresh,valid,check,1,
+price,basefresh,valid,check,1,
+gaps,basefresh,valid,check,1,
+gaps,fresh,valid,check-pair,1,
+price,fresh,valid,check-pair,1,
+slack,fresh,valid,check-pair,1,
+slack,demo,valid,check-pair,1,
+slack,mini,valid,verify-pair,1,
+slack,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,other,valid,verify-pair,1,
+slack,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,sample,valid,check-pair,1,
+price,demo,valid,check-pair,1,
+price,mini,valid,verify-pair,1,
+price,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+price,other,valid,verify-pair,1,
+price,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+price,sample,valid,check-pair,1,
+gaps,demo,valid,check-pair,1,
+gaps,mini,valid,verify-pair,1,
+gaps,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,other,valid,verify-pair,1,
+gaps,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,sample,valid,check-pair,1,
+gaps,shape257,valid,verify-pair,1,
+gaps,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape513,valid,verify-pair,1,
+gaps,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape1024,valid,verify-pair,1,
+gaps,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,shape1024,valid,verify-pair,1,
+slack,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,shape257,valid,verify-pair,1,
+slack,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,shape513,valid,verify-pair,1,
+slack,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+price,shape257,valid,verify-pair,1,
+price,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+price,shape513,valid,verify-pair,1,
+price,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+price,shape1024,valid,verify-pair,1,
+price,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,p1001,valid,verify-pair,1,
+slack,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,constant,valid,check-pair,1,
+slack,last,valid,verify-pair,1,
+slack,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,shape16,valid,verify-pair,1,
+slack,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,shape17,valid,verify-pair,1,
+slack,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,shape33,valid,verify-pair,1,
+slack,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,shape65,valid,verify-pair,1,
+slack,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,shape129,valid,verify-pair,1,
+slack,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+price,p1001,valid,verify-pair,1,
+price,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+price,constant,valid,check-pair,1,
+price,last,valid,verify-pair,1,
+price,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+price,shape16,valid,verify-pair,1,
+price,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+price,shape17,valid,verify-pair,1,
+price,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+price,shape33,valid,verify-pair,1,
+price,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+price,shape65,valid,verify-pair,1,
+price,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+price,shape129,valid,verify-pair,1,
+price,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,p1001,valid,verify-pair,1,
+gaps,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,constant,valid,check-pair,1,
+gaps,last,valid,verify-pair,1,
+gaps,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape16,valid,verify-pair,1,
+gaps,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape17,valid,verify-pair,1,
+gaps,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape33,valid,verify-pair,1,
+gaps,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape65,valid,verify-pair,1,
+gaps,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,shape129,valid,verify-pair,1,
+gaps,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+gaps,demo,regenerated gaps-fault1,check-pair,0,sumcheck terminal
+gaps,demo,regenerated gaps-fault2,check-pair,0,sumcheck terminal
+gaps,demo,regenerated gaps-fault3,check-pair,0,sumcheck terminal
+gaps,demo,regenerated gaps-fault4,check-pair,0,sumcheck terminal
+gaps,demo,regenerated gaps-fault5,check-pair,0,sumcheck terminal
+gaps,demo,regenerated gaps-fault6,check-pair,0,sumcheck terminal
+gaps,demo,regenerated gaps-fault7,check-pair,0,sumcheck terminal
+gaps,vfresh,regenerated gaps-fault8,check-vectors,0,sumcheck terminal
+gaps,vfresh,regenerated gaps-fault9,check-vectors,0,sumcheck terminal
+gaps,demo,regenerated gaps-fault10,check-pair,0,sumcheck terminal
+gaps,demo,regenerated gaps-fault11,check-pair,0,sumcheck terminal
+gaps,demo,trace root,check-pair,0,tree descent
+gaps,demo,histogram,check-pair,0,range histogram
+gaps,demo,first sum,check-pair,0,tree descent
+gaps,demo,first opening,check-pair,0,Invalid proof
+gaps,demo,second sum,check-pair,0,tree descent
+gaps,demo,second opening,check-pair,0,Invalid proof
+gaps,demo,short,check-pair,0,truncated proof
+gaps,demo,trailing,check-pair,0,trailing proof bytes
+gaps,demo,wrong input,check-pair,0,direction label
+gaps,mini,same shape substitution,verify-pair,0,tree descent
+gaps,demo,duplicated lane,check-pair,0,tree descent
+gaps,demo,original downgrade,check,0,device proof format
+slack,demo,format from gaps,check-pair,0,pair format
+price,demo,format from gaps,check-pair,0,pair format
+price,demo,trace root,check-pair,0,tree descent
+price,demo,histogram,check-pair,0,range histogram
+price,demo,first sum,check-pair,0,tree descent
+price,demo,first opening,check-pair,0,Invalid proof
+price,demo,second sum,check-pair,0,tree descent
+price,demo,second opening,check-pair,0,Invalid proof
+price,demo,short,check-pair,0,truncated proof
+price,demo,trailing,check-pair,0,trailing proof bytes
+price,demo,wrong input,check-pair,0,direction label
+price,mini,same shape substitution,verify-pair,0,tree descent
+price,demo,duplicated lane,check-pair,0,tree descent
+price,demo,original downgrade,check,0,device proof format
+gaps,demo,format from price,check-pair,0,pair format
+price,vfresh,shared format,check-vectors,1,
+gaps,vfresh,old domain slack,check-vectors,0,device proof format
+slack,vfresh,shared format,check-vectors,1,
+gaps,vfresh,old domain price,check-vectors,0,device proof format
+gaps,vfresh,entry count,check-vectors,0,Gate tail budget
+gaps,vfresh,gap width,check-vectors,0,Gate width
+gaps,vfresh,gap zero,check-vectors,0,Gate leading zero
+gaps,vfresh,gap rank,check-vectors,0,Gate rank
+gaps,vfresh,gap short,check-vectors,0,truncated proof
+gaps,vfresh,gap pad,check-vectors,0,Gate padding
+slack,vfresh,local count,check-vectors,0,QKV columns
+slack,vfresh,duplicate column,check-vectors,0,QKV column order
+slack,vfresh,column past K,check-vectors,0,QKV column order
+slack,vfresh,column capacity,check-vectors,0,QKV columns
+slack,vfresh,column and sparse,check-vectors,0,QKV corrections
+slack,vfresh,reserved,check-vectors,0,direction label
+slack,vfresh,oversized band,check-vectors,0,direction label
+slack,vfresh,base stride,check-vectors,0,direction label
+slack,vfresh,base jumps,check-vectors,0,direction label
+slack,vfresh,excluded endpoint,check-vectors,0,direction denominator
+slack,vfresh,trimmed stride,check-vectors,0,between ladder points
+slack,vfresh,jump count 0,check-vectors,0,predecessor correction count
+slack,vfresh,jump count 65,check-vectors,0,predecessor correction count
+slack,vfresh,gain -1,check-vectors,0,predecessor support
+slack,vfresh,gain 0,check-vectors,0,predecessor support
+slack,vfresh,gain 1152921504606846976,check-vectors,0,predecessor support
+slack,vfresh,jump column,check-vectors,0,predecessor support
+slack,vfresh,jump value,check-vectors,0,predecessor support
+slack,vfresh,jump duplicate,check-vectors,0,predecessor support
+price,vfresh,local count,check-vectors,0,QKV columns
+price,vfresh,duplicate column,check-vectors,0,QKV column order
+price,vfresh,column past K,check-vectors,0,QKV column order
+price,vfresh,column capacity,check-vectors,0,QKV columns
+price,vfresh,column and sparse,check-vectors,0,QKV corrections
+gaps,vfresh,local count,check-vectors,0,QKV columns
+gaps,vfresh,duplicate column,check-vectors,0,QKV column order
+gaps,vfresh,column past K,check-vectors,0,QKV column order
+gaps,vfresh,column capacity,check-vectors,0,QKV columns
+gaps,vfresh,column and sparse,check-vectors,0,QKV corrections

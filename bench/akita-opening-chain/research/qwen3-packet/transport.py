@@ -56,7 +56,7 @@ def transform(ids,packet=None,split=None):
         else:return np.cumsum(plane(k,'<u4',n),dtype='<u4').view(dtype)
     def edits(group,keys=None,tile=0):
         n=count(group)
-        if group=='qkv' and family in (b'f',b'g',b'h',b'i'):
+        if group=='qkv' and family in (b'f',b'g',b'h',b'i',b'j'):
             direct(group,'<u2',n>>21)
             n&=(1<<21)-1
         if not n:return
@@ -90,12 +90,12 @@ def transform(ids,packet=None,split=None):
     magic=hand('rows',8)
     pair=magic[:6]==b'Q3pair'
     family=magic[6:7]
-    assert family in (b'0',b'a',b'b',b'c',b'd',b'e',b'f',b'g',b'h',b'i')
+    assert family in (b'0',b'a',b'b',b'c',b'd',b'e',b'f',b'g',b'h',b'i',b'j')
     if pair:hand('rows',16)
     assert hand('rows',1)==b'\x02'
     dt=np.dtype([('d','<u8'),('energy','<u4'),('cross','<i8'),('count','u1')])
     for stage in range(57):
-        if family==b'i':
+        if family in (b'i',b'j'):
             for _ in range(T):
                 code=hand('rows',3)[2]
                 if code&32:
@@ -133,7 +133,7 @@ def transform(ids,packet=None,split=None):
     for layer in range(28):
         for b in range(4):
             edits('qkv')
-            if b<3 and family not in (b'h',b'i'):
+            if b<3 and family not in (b'h',b'i',b'j'):
                 cell='<u8' if family in (b'0',b'a') else np.dtype([('cell','<u2'),('band','u1')])
                 direct('energies',cell,8*T,8)
         if family!=b'0':continue
@@ -146,7 +146,7 @@ def transform(ids,packet=None,split=None):
         else:
             a['prior']+=4097
             wire.write(a.tobytes())
-    if family in (b'd',b'e',b'f',b'g',b'h',b'i'):
+    if family in (b'd',b'e',b'f',b'g',b'h',b'i',b'j'):
         direct('final',np.dtype([('N','<u4'),('D','<i8')]),R)
     elif enc:
         a=np.frombuffer(wire.read(2048*R),'<i2')
@@ -155,7 +155,12 @@ def transform(ids,packet=None,split=None):
         a=plane('final','<u2',1024*R,width=1024)
         wire.write(((a>>1)^(-(a&1))).tobytes())
     n=count('tail')
-    if enc:delta('tail','<i4',n,np.frombuffer(wire.read(4*n),'<i4'))
+    if family==b'j':
+        for _ in range(0,n,32):
+            width=hand('tail',1)[0]
+            assert width<=31
+            hand('tail',4*width)
+    elif enc:delta('tail','<i4',n,np.frombuffer(wire.read(4*n),'<i4'))
     else:wire.write(delta('tail','<i4',n).tobytes())
     hand('vocabulary',R)
     kept=20 if policy else 1

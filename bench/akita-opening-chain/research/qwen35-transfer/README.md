@@ -151,3 +151,15 @@ python3 -B "$base/direction_price.py"
 ```
 
 The [price and capacity comparison](../../../../research/observations/O0339-directed-price.md) uses one unsigned 16-bit low word and a sparse high byte. Each price file in [the results](../../results/qwen35-transfer) has its per-position rows in a separate .csv.xz file. The relaxation is for cost estimation only. The directional check reconciles every pooled list and the translated ceiling. It charges one bit per window or position in the two mixed estimates.
+
+## Wider virtual vocabulary words
+
+For [the 0.6B device replay](../../../../research/observations/O0341-wide-words.md), use the same first two paths as the cover pass, the archived run 69 packet and its sibling files. Keep the original run 78 and 80 CSV files in place.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python3 -B "$base/wide_device.py" "$work/ffn" "$local" "$packet"
+python3 -B "$base/wide_merge.py"
+```
+
+The first script also prices a second independent product descent. The second checks the steps and prices [one mixed table](../../../../research/intents/I0635-merged-words.md) with the old native opening lengths. Zero padding enters the marked count in the mixed table.

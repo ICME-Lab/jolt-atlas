@@ -1,0 +1,7 @@
+'Akita.TileStars.together' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TileStars.cubic' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TileStars.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TileStars.collect' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TileStars.contract' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TileStars.early' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TileStars.separate' depends on axioms: [propext, Classical.choice, Quot.sound]

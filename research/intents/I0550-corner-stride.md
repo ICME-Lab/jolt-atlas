@@ -45,3 +45,5 @@ In [Gated DeltaNet](I0537-feedback-cover.md) a 512-point shape can also serve a 
 ## Opening the top interval to arbitrary widths
 
 An odd numerical refinement r=61 allows n=1074=18·59+11+1, only 65514 valid triples with −30≤J≤30. Take u=−16 and v=3. For every d between 2B and 1024BN use [F3688](../Akita/RectangularStride.lean) with b there equal to 1024, and N=1 or N≥B with d>4N. It gives W+B≤d≤1024W. Thus S≤1023W≤1073(W−59). The general stride argument reaches every width up to the old six-bit threshold. At smaller d use the binary slice. No primality condition is needed for the interval argument. This opens the separate question of choosing prime divisors to control the quotient itself.
+
+[F3704–F3711](../Akita/CornerStride.lean) and the [axiom audit](../../bench/akita-opening-chain/results/corner-stride/axioms.log) establish the shortened-row union, the algebraic stride conditions, all nine parameter choices and the unrestricted band at 61. The choice of numerical rule and the actual root certificates remain separate.

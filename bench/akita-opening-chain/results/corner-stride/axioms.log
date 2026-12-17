@@ -1,0 +1,8 @@
+'Akita.CornerStride.cover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CornerStride.choose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CornerStride.strides' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CornerStride.band' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CornerStride.top' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CornerStride.tiny' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CornerStride.examples' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CornerStride.odd' depends on axioms: [propext, Classical.choice, Quot.sound]

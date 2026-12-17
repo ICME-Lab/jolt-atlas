@@ -210,23 +210,24 @@ def blocks(m,n,v):
         i=row['first']
         yield i,i+row['rows'],np.frombuffer(data,'<u2').reshape(-1,n)
 sources,counts,summary,costs=[],[],[],[]
-for shape in read('shape'):
-    if shape['tied']=='1':scan(shape)
-for stem,rows in [('ranges',sources),('histogram',counts),('summary',summary),('probes',costs)]:save('cover-'+stem,rows)
+if __name__=='__main__':
+    for shape in read('shape'):
+        if shape['tied']=='1':scan(shape)
+    for stem,rows in [('ranges',sources),('histogram',counts),('summary',summary),('probes',costs)]:save('cover-'+stem,rows)
 
-totals=[]
-for m,b in [(s['model'],s['bits']) for s in summary]:
-    for kind in (['synthetic','live'] if m=='Qwen3-0.6B' else ['synthetic']):
-        for k in (1,20):
-            def select(a):
-                return [r for r in costs if r['model']==m and r['bits']==b and r['kept']==k
-                        and r['probe'].startswith('live')==(kind=='live') and r['policy']==a]
-            ref=select('hist')
-            choices=[select(a) for a in ('minimum','half','hist','double','last')]
-            best5=[min(q,key=lambda x:x['payload']) for q in zip(*choices,strict=True)]
-            totals.append(dict(model=m,bits=b,kind=kind,k=k,n=len(ref),top1=sum(x['top1'] for x in ref),
-                shared20=sum(x['shared20'] for x in ref),rel_score=statistics.mean(x['rel_score'] for x in ref),
-                hist_negative=sum(int(x['negative']) for x in ref),hist_positive=sum(int(x['positive']) for x in ref),
-                **{arm[0]['policy']+'_B':sum(int(x['payload']) for x in arm) for arm in choices},
-                best5_B=sum(int(x['payload']) for x in best5),best5_max=max(x['payload'] for x in best5)))
-save('cover-lists',totals)
+    totals=[]
+    for m,b in [(s['model'],s['bits']) for s in summary]:
+        for kind in (['synthetic','live'] if m=='Qwen3-0.6B' else ['synthetic']):
+            for k in (1,20):
+                def select(a):
+                    return [r for r in costs if r['model']==m and r['bits']==b and r['kept']==k
+                            and r['probe'].startswith('live')==(kind=='live') and r['policy']==a]
+                ref=select('hist')
+                choices=[select(a) for a in ('minimum','half','hist','double','last')]
+                best5=[min(q,key=lambda x:x['payload']) for q in zip(*choices,strict=True)]
+                totals.append(dict(model=m,bits=b,kind=kind,k=k,n=len(ref),top1=sum(x['top1'] for x in ref),
+                    shared20=sum(x['shared20'] for x in ref),rel_score=statistics.mean(x['rel_score'] for x in ref),
+                    hist_negative=sum(int(x['negative']) for x in ref),hist_positive=sum(int(x['positive']) for x in ref),
+                    **{arm[0]['policy']+'_B':sum(int(x['payload']) for x in arm) for arm in choices},
+                    best5_B=sum(int(x['payload']) for x in best5),best5_max=max(x['payload'] for x in best5)))
+    save('cover-lists',totals)

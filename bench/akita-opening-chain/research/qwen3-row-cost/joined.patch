@@ -1,0 +1,159 @@
+--- a/device/sumcheck.cuh
++++ b/device/sumcheck.cuh
+@@ -563,7 +563,7 @@
+     for(int i=gid();i<h.n*group;i+=stride())
+         a[i]=i%h.n<h.t?*tag*chi(x+10,d-10,i):E{};
+ }
+-constexpr int WORD_CAP=1<<29;
++constexpr int WORD_CAP=1<<30;
+ inline Ranges ranges(Program& p){
+     auto h=p.h;
+     int group=std::min(1024,WORD_CAP/h.m);
+--- a/device/lookup.cuh
++++ b/device/lookup.cuh
+@@ -302,7 +302,7 @@
+         return t<h.t;
+     }
+ };
+-constexpr int OCC_CAP=1<<27;
++constexpr int OCC_CAP=1<<28;
+ inline std::vector<Piece> pieces(Shape h){
+     std::vector<Piece> v;
+     int total=F*h.m+A*(h.n/2)*(h.n+1);
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudap1"):m->first?tag8("Q3twinp2"):tag8("Q3cudap2");
++    U magic=!vectors?tag8("Q3cudaq1"):m->first?tag8("Q3twinq2"):tag8("Q3cudaq2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+     U h=sponge<9>(head,ids,bytes,6);
+@@ -57,19 +57,19 @@
+     int i=gid()/32,l=lane(),len=int(m->public_len);
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leafp2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafq2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leadp2"):tag8("Q3leadp1");
++    U domain=m->vectors?tag8("Q3leadq2"):tag8("Q3leadq1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+ }
+ D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepp2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepq2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+     if(n<=6)samples(v,4,reinterpret_cast<U*>(coins),2*n);
+@@ -80,7 +80,7 @@
+ G void bulk(Mail* m,E* coins,int n){
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulkp2"):tag8("Q3bulkp1");
++    U domain=m->vectors?tag8("Q3bulkq2"):tag8("Q3bulkq1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
+@@ -171,7 +171,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pairp2"));
++    store64(packet,tag8("Q3pairq2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -11,10 +11,10 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudap1";
+-const VECTOR: &[u8; 8] = b"Q3cudap2";
+-const SECOND: &[u8; 8] = b"Q3twinp2";
+-const PAIR: &[u8; 8] = b"Q3pairp2";
++pub const MAGIC: &[u8; 8] = b"Q3cudaq1";
++const VECTOR: &[u8; 8] = b"Q3cudaq2";
++const SECOND: &[u8; 8] = b"Q3twinq2";
++const PAIR: &[u8; 8] = b"Q3pairq2";
+
+ #[derive(Clone, Copy, PartialEq)]
+ pub(crate) enum Lane {
+@@ -94,14 +94,14 @@
+             let j = (i * stride).min(bytes.len());
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leafp2");
++                h.update(b"Q3leafq2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+             h.finalize()
+         })
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leadp2" } else { b"Q3leadp1" });
++    h.update(if vectors { b"Q3leadq2" } else { b"Q3leadq1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+         h.update(v)
+@@ -148,7 +148,7 @@
+         data
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepp2" } else { b"" },
++        if vectors { b"Q3stepq2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+         &(msg.len() as u64).to_le_bytes(),
+@@ -160,7 +160,7 @@
+         sample(s, &mut out)
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulkp2" } else { b"Q3bulkp1" };
++            let domain = if vectors { b"Q3bulkq2" } else { b"Q3bulkq1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+         });
+--- a/src/joint.rs
++++ b/src/joint.rs
+@@ -279,7 +279,7 @@
+     length: usize,
+     offset: usize,
+ }
+-const SLAB: usize = 1 << 27;
++const SLAB: usize = 1 << 28;
+ fn layout(n: usize, device: bool) -> Vec<Vec<Piece>> {
+     let sizes = [
+         (Kind::Gate, FF, n * K),
+--- a/src/ranges.rs
++++ b/src/ranges.rs
+@@ -384,7 +384,7 @@
+         let z = io.draw(4);
+         let poles = [z[0], z[2]];
+         let mut product = [E::one(); 2];
+-        let group = (if io.device { 1 << 29 } else { CHUNK }) / p.shape.size();
++        let group = (if io.device { 1 << 30 } else { CHUNK }) / p.shape.size();
+         let padding = if io.device && p.shape.n == 1024 {
+             64 << 20
+         } else {
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -261,7 +261,7 @@
+     }
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudap2"):tag8("Q3cudap1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudaq2"):tag8("Q3cudaq1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+     if(!w.m->public_len)return;

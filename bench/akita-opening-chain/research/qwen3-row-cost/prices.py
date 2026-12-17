@@ -16,7 +16,7 @@ def save(stem,rows):
         w.writerows(rows)
 # Preserve the previous ledger labels as event keys even if the lines moved.
 def build(arm):
-    hide=arm in ('hidden','slack','price','gaps','counts','cover','tree','wide','stride')
+    hide=arm in ('hidden','slack','price','gaps','counts','cover','tree','wide','stride','packed','joined')
     extra=hide or arm in ('final','box','four','eight')
     count=dict(four=4,eight=8).get(arm,0)
     f=arm=='factored' or extra
@@ -50,9 +50,9 @@ def build(arm):
         change("'moments.rs:186',394,394","'moments.rs:186',396,396")
         change('- 17 - (9+b+8 if vectors else 0)','- 17 - (9+b+8 if vectors else 0) - (2 if vectors else 11)')
     if hide:
-        change("'moments.rs:166',116+t",f"'moments.rs:166',{4934 if arm in ('slack','price','gaps','counts','cover','tree','wide','stride') else 4820}+t")
+        change("'moments.rs:166',116+t",f"'moments.rs:166',{4934 if arm in ('slack','price','gaps','counts','cover','tree','wide','stride','packed','joined') else 4820}+t")
         change("'moments.rs:186',396,396","'moments.rs:186',410,410")
-    if arm in ('counts','cover','tree','wide','stride'):
+    if arm in ('counts','cover','tree','wide','stride','packed','joined'):
         # The fixed table and the public part are bound before all four coordinates.
         change("    for _ in range(2):\n        draw('range poles','ranges.rs:276')",
                "    draw('range poles','ranges.rs:276',4)")
@@ -71,7 +71,7 @@ def build(arm):
     rp = F(degree**2,q)
     rc.append(min(6,b)+3*(16*min(6,b)+120)+16)""")
         change("'ranges.rs:276':F(costs['range_pair'])","'count vector':min(6,b),'ranges.rs:276':F(costs['range_pair'])")
-    if arm in ('wide','stride'):
+    if arm in ('wide','stride','packed','joined'):
         # F4321. Use the largest public high mass permitted at the given height.
         change("degree = 65536*((1<<digits)-1)+(nr if digits<32 else 0)\n    assert degree < 2**48",
             """degree = 65536*((1<<digits)-1)+(nr if digits<32 else 0)
@@ -82,7 +82,7 @@ def build(arm):
         assert s.count("min(6,b)")==4
         s=s.replace("min(6,b)","(8 if b>=8 else min(6,b))")
         change("470+min(32,2048>>b)","470+((8192>>b) if b>=8 else min(32,2048>>b))")
-    if arm=='stride':
+    if arm in ('stride','packed','joined'):
         change("'moments.rs:166',4934+t","'moments.rs:166',4991+t")
         change("    batch('trace',v,2,", """    pending += 16
     batch('stride',6+b,2)
@@ -97,6 +97,14 @@ def build(arm):
         # 1 projection unit and 3*276 + 2*23 + 1 for the independent tree.
         change("dictionary=1+2*18","dictionary=1+2*18+1+875")
         change("'count vector':min(6,b)","'public projection':1,'count vector':min(6,b)")
+    if arm in ('packed','joined'):
+        u,v=(29,27) if arm=='packed' else (30,28)
+        change('r = pieces(words,1024*n,27)', f'r = pieces(words,1024*n,{u})')
+        i=s.index('    f = []',s.index('def trees('))
+        j=s.index('    assert words*1024*n',i)
+        s=s[:i]+f'    f = pieces(84*n*1024+224*n*(n+1),1,{v})\n'+s[j:]
+        # Nonzero poles let the reader cancel these public factors first.
+        change('nr = sum(2**d for d in r)','nr = sum(2**d for d in r) - (64*2**20 if n==1024 else 0)')
     env=dict(math=math,F=F,defaultdict=defaultdict)
     exec(s,env)
     return env

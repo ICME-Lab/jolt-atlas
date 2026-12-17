@@ -7,7 +7,8 @@ here=Path(__file__).resolve().parent
 bench=here.parent/'qwen3-device'
 refs=here.parents[1]/'results/qwen3-soundness/paired/verified.csv'
 dest.mkdir(parents=True)
-striding=sys.argv[5:]==['stride']
+mixed=sys.argv[5:]==['joined']
+striding=mixed or sys.argv[5:]==['stride']
 widening=striding or sys.argv[5:]==['wide']
 comparison=sys.argv[5:]==['tree']
 counting=widening or comparison or sys.argv[5:]==['counts']
@@ -23,6 +24,7 @@ if counting:arms=['gaps','counts']
 if comparison:arms=['counts','cover','tree']
 if widening:arms=['cover','wide']
 if striding:arms=['wide','stride']
+if mixed:arms=['stride','packed','joined']
 cases=[]
 def case(arm,name,method,reqs,shape=(1024,1001,1),**control):
     cases.append(dict(label=arm+'-'+name,arm=arm,method=method,requests=reqs,shape=shape,**control))
@@ -74,6 +76,12 @@ if widening:
         case(last,'fault'+str(fault),'pair-single',['shape129'],[129,7,20],fault=fault)
 if striding:
     for fault in range(24,31):
+        case(last,'fault'+str(fault),'pair-single',['shape129'],[129,7,20],fault=fault)
+if mixed:
+    cases[:]=[c for c in cases if 'fault' not in c]
+    case('packed','edge','pair-split',['shape1024']*2,[1024,1024,20])
+    case(last,'fault31','vectors-split',['vfresh'],fault=31)
+    for fault in range(32,38):
         case(last,'fault'+str(fault),'pair-single',['shape129'],[129,7,20],fault=fault)
 assert len({x['label'] for x in cases})==len(cases)
 meta=dest/'source'
@@ -237,6 +245,20 @@ inline void stride_product(''')
         if(p.x.test==28)alter_stride<<<1,32,0,p.s>>>(p.fields+p.nf-1);''')
     inject('advice.cuh',b'u[k*(K/8)+j]=B(bits);',b'u[k*(K/8)+j]=B(bits^(x.test==29&&!k&&!j));')
     inject('linear.cuh',b'E g=state*a+tail*b;',b'E g=state*a+tail*b+(x.test==30?ONE:E{});')
+if mixed:
+    inject('advice.cuh',b'f<=30,"negative control"',b'f<=37,"negative control"')
+    inject('sumcheck.cuh',b'inline Ranges ranges(',b'''G void alter_zero(W* word){if(!gid())word[0]=1;}
+inline Ranges ranges(''')
+    inject('sumcheck.cuh',b'    auto z=p.draw(4);',b'''    if(p.x.test==31)alter_zero<<<1,32,0,p.s>>>(p.x.word+960*h.m);
+    auto z=p.draw(4);''')
+    inject('lookup.cuh',b'        sites[2*i]=key;',b'''        if(!i&&x.test==32+int(piece.kind))key=key+ONE;
+        sites[2*i]=key;''')
+    inject('lookup.cuh',b'inline void fraction(',b'''G void alter_weight(E* w){if(!gid())w[0]=ONE;}
+inline void fraction(''')
+    inject('lookup.cuh',b'    fractions<<<blocks(n)',b'''    if(end<n&&p.x.test==35)alter_weight<<<1,32,0,p.s>>>(sites+2*end+1);
+    fractions<<<blocks(n)''')
+    inject('moments.cuh',b'        int d=bits(t.n/t.step);',b'''        if((p.x.test==36&&t.kind==Triangle)||(p.x.test==37&&t.kind==Diagonal))t.offset+=t.step;
+        int d=bits(t.n/t.step);''')
 files['baseline.json']=json.dumps({r['case']:r['digest'] for r in csv.DictReader(refs.open())},
                                     sort_keys=True).encode()
 edit('h100.py','        def author(name,archive):','        save(\'machine.json\',info)',r'''        from concurrent.futures import ThreadPoolExecutor

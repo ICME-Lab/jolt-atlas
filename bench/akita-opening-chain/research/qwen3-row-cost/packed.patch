@@ -1,0 +1,618 @@
+--- a/device/main.cu
++++ b/device/main.cu
+@@ -59,14 +59,15 @@
+         h.marked()?a.get<B>(EMB*h.m):nullptr};
+ }
+ size_t arena_bytes(Shape h){
++    size_t backup=0;
+     if(!h.thin||!h.rebuild)
+-        return std::max(size_t(12)<<30,2*size_t(h.width())*h.m*sizeof(E)+size_t(7)*h.m*1024+(size_t(4)<<30));
++        backup=std::max(size_t(12)<<30,2*size_t(h.width())*h.m*sizeof(E)+size_t(7)*h.m*1024+(size_t(4)<<30));
+     // Live integer planes, attention gaps, control buffers and margin
+     // for CUB. Reserve only the largest of the disjoint workspaces.
+     size_t live=(size_t(1)<<30)+size_t(3712+(h.marked()?EMB:0))*h.m+sizeof(int)*A*h.n*h.n;
+-    size_t fields=std::max(h.width()*h.m,std::min(1024*h.m,1<<27));
++    size_t fields=std::max(size_t(h.width())*h.m,size_t(std::min(1024*h.m,WORD_CAP))*(h.rebuild?1:2));
+     for(auto piece:pieces(h))fields=std::max(fields,size_t(6)*piece.n);
+-    return live+fields*sizeof(E);
++    return std::max(backup,live+fields*sizeof(E));
+ }
+ struct Graphs {
+     device::Capture lead,range,scores,lookup,moments,mat,trace,pack,next,send;
+--- a/device/sumcheck.cuh
++++ b/device/sumcheck.cuh
+@@ -480,7 +480,7 @@
+ inline E* word_layer(Program& p,WordSlice word,int depth,const E* z,const E* t){
+     Scope tmp(p.a);
+     int n=1<<depth,d=depth-1;
+-    int count=p.h.rebuild?n:2*n;
++    size_t count=size_t(n)*(p.h.rebuild?1:2);
+     auto heap=p.a.get<E>(count);
+     E* point;
+     if(p.h.rebuild){
+@@ -563,9 +563,10 @@
+     for(int i=gid();i<h.n*group;i+=stride())
+         a[i]=i%h.n<h.t?*tag*chi(x+10,d-10,i):E{};
+ }
++constexpr int WORD_CAP=1<<29;
+ inline Ranges ranges(Program& p){
+     auto h=p.h;
+-    int group=std::min(1024,(1<<27)/h.m);
++    int group=std::min(1024,WORD_CAP/h.m);
+     int depth=bits(group*h.m),n=1<<depth;
+     Ranges ret{p.a.get<E>(1024*h.n),p.a.get<E>(1024/group*K),group};
+     auto z=p.draw(4);
+@@ -573,15 +574,14 @@
+     E* end[8];
+     for(int i=0;i<1024/group;i++){
+         WordSlice words{p.x.word+i*n,p.x.top2,i*n-OUT*h.m,h.marked()?EMB*h.m:0};
+-        end[i]=word_layer(p,words,depth-int(h.n==1024&&i==7),a,b);
++        end[i]=word_layer(p,words,depth,a,b);
+     }
+     ret.z=z;
+     ret.count=count_layer(p,z);
+     ret.tag=p.draw();
+     for(int i=0;i<1024/group;i++){
+         auto tag=p.draw();
+-        int cut=int(h.n==1024&&i==7);
+-        word_times<<<blocks(h.n*(group>>cut)),256,0,p.s>>>(ret.time+i*h.n*group,end[i],tag,h,group>>cut,depth-cut);
++        word_times<<<blocks(h.n*group),256,0,p.s>>>(ret.time+i*h.n*group,end[i],tag,h,group,depth);
+         expand_eq<<<4,256,0,p.s>>>(ret.channel+i*K,end[i],10,K);
+     }
+     GPU(cudaGetLastError());
+--- a/device/lookup.cuh
++++ b/device/lookup.cuh
+@@ -284,7 +284,7 @@
+ enum Kind{Gate,Triangle,Diagonal};
+ struct Piece {
+     Kind kind;
+-    int start,used,step,n;
++    int start,used,step,n,offset;
+     const E* point{};
+     const E* g{};
+     const E* w{};
+@@ -302,20 +302,28 @@
+         return t<h.t;
+     }
+ };
++constexpr int OCC_CAP=1<<27;
+ inline std::vector<Piece> pieces(Shape h){
+     std::vector<Piece> v;
++    int total=F*h.m+A*(h.n/2)*(h.n+1);
++    int pos=0;
+     for(Kind k:{Gate,Triangle,Diagonal}){
+-        int size=k==Gate?h.m:k==Triangle?h.n*h.n/2:h.n/2;
+-        int step=(1<<26)/size,limit=k==Gate?F:A;
+-        for(int start=0;start<limit;start+=step){
+-            int used=std::min(step,limit-start);
+-            v.push_back(Piece{k,start,used,size,ceil2(used)*size});
+-        }
+-    }
++        int step=k==Gate?h.m:k==Triangle?h.n*h.n/2:h.n/2;
++        int limit=k==Gate?F:A;
++        for(int i=0;i<limit;){
++            int offset=pos%OCC_CAP;
++            int width=ceil2(std::min(OCC_CAP,total-pos+offset));
++            int used=std::min((width-offset)/step,limit-i);
++            need(used>0&&!(offset%step),"mixed unit");
++            v.push_back(Piece{k,i,used,step,width,offset});
++            i+=used;pos+=used*step;
++        }
++    }
++    need(pos==total,"mixed length");
+     return v;
+ }
+ G void occurrences(Shape h,Trace x,Test a,Piece piece,E* sites){
+-    for(int i=gid();i<piece.n;i+=stride()){
++    for(int i=gid();i<piece.used*piece.step;i+=stride()){
+         E key{},v{};int b,t,k;
+         if(piece.slot(h,i,b,t,k)){
+             if(piece.kind==Gate){
+@@ -337,15 +345,23 @@
+         out[2*i+1]=(*z.a-k)*(*z.b-k);
+     }
+ }
+-inline void fraction(Program& p,Test a,Piece& x,Poles z){
+-    Scope tmp(p.a);
+-    int n=x.n,depth=bits(n);
++inline void fraction(Program& p,Test a,Piece* first,Piece* finish,Poles z){
++    Scope tmp(p.a);
++    int n=first->n,depth=bits(n),end=0;
+     auto sites=p.a.get<E>(2*n),heap=p.a.get<E>(4*n);
+-    occurrences<<<blocks(n),256,0,p.s>>>(p.h,p.x,a,x,sites);
++    for(auto m=first;m<finish;m++){
++        int len=m->step*m->used;
++        need(m->n==n&&m->offset==end,"mixed offset");
++        occurrences<<<blocks(len),256,0,p.s>>>(p.h,p.x,a,*m,sites+2*end);
++        end+=len;
++    }
++    need(end<=n,"mixed sites");
++    if(end<n)GPU(cudaMemsetAsync(sites+2*end,0,2*size_t(n-end)*sizeof(E),p.s));
+     fractions<<<blocks(n),256,0,p.s>>>(heap+2*n,n,sites,z);
+     auto r=descend<2>(p,heap,depth);
+     auto tag=p.draw();
+-    x.point=descend_layer<1>(p,heap,r,depth,tag,false,sites,z);
++    auto x=descend_layer<1>(p,heap,r,depth,tag,false,sites,z);
++    for(auto m=first;m<finish;m++)m->point=x;
+ }
+ G void table_pairs(E* v,Shape h,Trace x,const Constants* c,Test a,Alphabet d,Poles z,
+                       const E* eta,Mail* m){
+--- a/device/moments.cuh
++++ b/device/moments.cuh
+@@ -11,7 +11,7 @@
+ G void gate_coeff(Shape h,Test a,Piece p,Coeff o,int dim){
+     for(int i=gid();i<p.used*K;i+=stride()){
+         int b=p.start+i/K,j=i%K;
+-        E s=chi(p.point+h.b+10,dim,i/K);
++        E s=chi(p.point+h.b+10,dim,p.offset/p.step+i/K);
+         E v=s*chi(p.point,10,j);
+         o.gate_beta[2*b*K+j]=*p.g*v;
+         o.gate_beta[(2*b+1)*K+j]=*p.w*v*(*a.z);
+@@ -26,7 +26,7 @@
+     for(int i=gid();i<p.used*h.n;i+=stride()){
+         int q=h.n/2,t=i%h.n,b=p.start+i/h.n,k=t<q?q-1-t:t-q;
+         int j=b*h.n+t;
+-        E s=chi(p.point+2*h.b-1,dim,i/h.n);
++        E s=chi(p.point+2*h.b-1,dim,p.offset/p.step+i/h.n);
+         E m=t<h.t?s*chi(p.point+h.b,h.b-1,k):E{};
+         o.key[j]=chi(p.point,h.b,t);
+         o.query[j]=neg(*p.g*m);
+@@ -37,7 +37,7 @@
+     for(int i=gid();i<p.used*h.n;i+=stride()){
+         int t=i%h.n,b=p.start+i/h.n;
+         int j=b*h.n+t;
+-        E s=chi(p.point+h.b-1,dim,i/h.n);
++        E s=chi(p.point+h.b-1,dim,p.offset/p.step+i/h.n);
+         E m=t<min(h.t,h.n/2)?s*chi(p.point,h.b-1,t):E{};
+         o.diag[j]=neg(*p.g*m);
+         o.wd[j]=*p.w*m;
+@@ -81,13 +81,19 @@
+         Scope tmp(p.a);
+         auto table=bind_table(p,a,late,single);
+         Poles poles{p.draw(),p.draw(),p.draw()};
+-        for(auto& piece:v)fraction(p,a,piece,poles);
++        for(size_t i=0,j;i<v.size();i=j){
++            j=i+1;
++            while(j<v.size()&&v[j].offset)j++;
++            fraction(p,a,v.data()+i,v.data()+j,poles);
++        }
+         query=dictionary_end(p,a,table,poles,late);
+     }
+     auto g=[&](){return p.a.get<E>(A*h.n);};
+     Coeff o{p.a.get<E>(2*F*h.n),p.a.get<E>(2*F*K),g(),g(),g(),g(),g(),g(),g(),p.a.get<E>(1)};
++    E *gTag{},*wTag{};
+     for(auto& t:v){
+-        t.g=p.draw();t.w=p.draw();
++        if(!t.offset){gTag=p.draw();wTag=p.draw();}
++        t.g=gTag;t.w=wTag;
+         int d=bits(t.n/t.step);
+         if(t.kind==Gate)gate_coeff<<<blocks(t.used*K),256,0,s>>>(h,a,t,o,d);
+         if(t.kind==Triangle)triangle_coeff<<<blocks(t.used*h.n),256,0,s>>>(h,t,o,d);
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudao1"):m->first?tag8("Q3twino2"):tag8("Q3cudao2");
++    U magic=!vectors?tag8("Q3cudap1"):m->first?tag8("Q3twinp2"):tag8("Q3cudap2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+     U h=sponge<9>(head,ids,bytes,6);
+@@ -57,19 +57,19 @@
+     int i=gid()/32,l=lane(),len=int(m->public_len);
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leafo2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafp2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leado2"):tag8("Q3leado1");
++    U domain=m->vectors?tag8("Q3leadp2"):tag8("Q3leadp1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+ }
+ D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepo2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepp2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+     if(n<=6)samples(v,4,reinterpret_cast<U*>(coins),2*n);
+@@ -80,7 +80,7 @@
+ G void bulk(Mail* m,E* coins,int n){
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulko2"):tag8("Q3bulko1");
++    U domain=m->vectors?tag8("Q3bulkp2"):tag8("Q3bulkp1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
+@@ -171,7 +171,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pairo2"));
++    store64(packet,tag8("Q3pairp2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -11,10 +11,10 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudao1";
+-const VECTOR: &[u8; 8] = b"Q3cudao2";
+-const SECOND: &[u8; 8] = b"Q3twino2";
+-const PAIR: &[u8; 8] = b"Q3pairo2";
++pub const MAGIC: &[u8; 8] = b"Q3cudap1";
++const VECTOR: &[u8; 8] = b"Q3cudap2";
++const SECOND: &[u8; 8] = b"Q3twinp2";
++const PAIR: &[u8; 8] = b"Q3pairp2";
+
+ #[derive(Clone, Copy, PartialEq)]
+ pub(crate) enum Lane {
+@@ -94,14 +94,14 @@
+             let j = (i * stride).min(bytes.len());
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leafo2");
++                h.update(b"Q3leafp2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+             h.finalize()
+         })
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leado2" } else { b"Q3leado1" });
++    h.update(if vectors { b"Q3leadp2" } else { b"Q3leadp1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+         h.update(v)
+@@ -148,7 +148,7 @@
+         data
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepo2" } else { b"" },
++        if vectors { b"Q3stepp2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+         &(msg.len() as u64).to_le_bytes(),
+@@ -160,7 +160,7 @@
+         sample(s, &mut out)
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulko2" } else { b"Q3bulko1" };
++            let domain = if vectors { b"Q3bulkp2" } else { b"Q3bulkp1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+         });
+--- a/src/joint.rs
++++ b/src/joint.rs
+@@ -6,7 +6,7 @@
+     check,
+     dictionary::{mark, Alphabet, Table},
+     forward::{Engine, Trace},
+-    gkr::{add, MixedEnd, Poles},
++    gkr::{add, Poles},
+     linear::{masked, scaled, sum, Causal, Linear},
+     matrix::{self, Read, Term},
+     model::*,
+@@ -277,26 +277,69 @@
+     start: usize,
+     used: usize,
+     length: usize,
+-}
+-fn layout(n: usize, device: bool) -> Vec<Piece> {
+-    let mut v = vec![];
+-    for (kind, count, size) in [
++    offset: usize,
++}
++const SLAB: usize = 1 << 27;
++fn layout(n: usize, device: bool) -> Vec<Vec<Piece>> {
++    let sizes = [
+         (Kind::Gate, FF, n * K),
+-        (Kind::Triangle, HEADS, n / 2 * n),
++        (Kind::Triangle, HEADS, n * n / 2),
+         (Kind::Diagonal, HEADS, n / 2),
+-    ] {
+-        let step = (if device { 1 << 26 } else { BLOCK }) / size;
+-        for start in (0..count).step_by(step) {
+-            let used = (count - start).min(step);
+-            v.push(Piece {
+-                kind,
+-                start,
+-                used,
+-                length: used.next_power_of_two() * size,
+-            })
+-        }
+-    }
+-    v
++    ];
++    let mut slabs = Vec::new();
++    if !device {
++        for (kind, count, size) in sizes {
++            let step = BLOCK / size;
++            for start in (0..count).step_by(step) {
++                let used = (count - start).min(step);
++                slabs.push(vec![Piece {
++                    kind,
++                    start,
++                    used,
++                    length: used.next_power_of_two() * size,
++                    offset: 0,
++                }]);
++            }
++        }
++        return slabs;
++    }
++    // F4353-F4354. Intersect typed global intervals with dyadic slabs.
++    let total: usize = sizes.iter().map(|&(_, count, size)| count * size).sum();
++    for base in (0..total).step_by(SLAB) {
++        let length = (total - base).min(SLAB).next_power_of_two();
++        let mut slab = Vec::new();
++        let mut pos = 0;
++        for (kind, count, size) in sizes {
++            let end = pos + size * count;
++            let lo = pos.max(base);
++            let hi = end.min(base + length);
++            if lo < hi {
++                slab.push(Piece {
++                    kind,
++                    start: (lo - pos) / size,
++                    used: (hi - lo) / size,
++                    length,
++                    offset: (lo - base) / size,
++                });
++            }
++            pos = end;
++        }
++        slabs.push(slab);
++    }
++    slabs
++}
++impl Piece {
++    fn labels(self, point: &[E]) -> Vec<E> {
++        if self.kind == Kind::Diagonal && point.len() > 9 {
++            // F4356. The last diagonal starts at a 512-call boundary.
++            let hi = self.offset >> 9;
++            let x = point[9..].iter().enumerate().fold(E::one(), |v, (i, &t)| {
++                v * if hi >> i & 1 == 1 { t } else { E::one() - t }
++            });
++            return scaled(&eq(&point[..9])[..self.used], x);
++        }
++        eq(point)[self.offset..self.offset + self.used].to_vec()
++    }
+ }
+ fn reflected(n: usize, i: usize) -> (usize, usize) {
+     let t = i / n + n / 2;
+@@ -367,19 +410,15 @@
+         self.f.goal -= sum(&time) * sum(&col[..HEADS]) * (mark() - num(1 << 31));
+         self.f.rank(ROWS, time, col);
+     }
+-    fn terminal(&mut self, io: &mut Wire, piece: Piece, end: MixedEnd) {
++    fn terminal(&mut self, piece: Piece, x: &[E], g: E, w: E) {
+         let n = self.p.shape.n;
+         let t = self.p.shape.live;
+         let bits = n.ilog2() as usize;
+-        let g = io.coin();
+-        let w = io.coin();
+-        self.f.goal += g * end.key + w * end.weight;
+-        let x = &end.x;
+         match piece.kind {
+             Kind::Gate => {
+                 let b = eq(&x[..10]);
+                 let time = masked(&x[10..10 + bits], t);
+-                for (i, s) in eq(&x[10 + bits..]).into_iter().take(piece.used).enumerate() {
++                for (i, s) in piece.labels(&x[10 + bits..]).into_iter().enumerate() {
+                     let id = piece.start + i;
+                     let l = id / 3;
+                     self.f.goal -= w * s * sum(&time);
+@@ -407,7 +446,7 @@
+             Kind::Triangle => {
+                 let k = eq(&x[..bits]);
+                 let q = eq(&x[bits..2 * bits - 1]);
+-                let labels = eq(&x[2 * bits - 1..]);
++                let labels = piece.labels(&x[2 * bits - 1..]);
+                 let mut time = vec![E::zero(); n];
+                 let (mut left, mut right) = (E::zero(), E::zero());
+                 for j in 0..t {
+@@ -439,7 +478,7 @@
+             }
+             Kind::Diagonal => {
+                 let d = eq(&x[..bits - 1]);
+-                let labels = eq(&x[bits - 1..]);
++                let labels = piece.labels(&x[bits - 1..]);
+                 let mut time = vec![E::zero(); n];
+                 let end = t.min(n / 2);
+                 time[..end].copy_from_slice(&d[..end]);
+@@ -548,7 +587,8 @@
+     let poles = Poles::draw(io);
+     let mut kernel = E::zero();
+     let mut ends = vec![];
+-    for piece in layout(p.shape.n, io.device) {
++    for slab in layout(p.shape.n, io.device) {
++        let piece = slab[0];
+         let sites = data
+             .as_ref()
+             .map(|v| piece.sites(v, &a, z, p.shape))
+@@ -556,7 +596,7 @@
+         let (partial, end) =
+             crate::gkr::fraction_tree(io, poles, piece.length.ilog2() as usize, &sites)?;
+         kernel += partial;
+-        ends.push((piece, end));
++        ends.push((slab, end));
+     }
+     drop(data);
+     let query = table.finish(io, d, c, z, poles, kernel)?;
+@@ -570,8 +610,13 @@
+         key: new_scores(),
+         value: new_scores(),
+     };
+-    for (piece, end) in ends {
+-        sink.terminal(io, piece, end)
++    for (slab, end) in ends {
++        let g = io.coin();
++        let w = io.coin();
++        sink.f.goal += g * end.key + w * end.weight;
++        for piece in slab {
++            sink.terminal(piece, &end.x, g, w);
++        }
+     }
+     let total = table.total - other[0] - z * other[1] - z * z * z * (other[2] + z * other[3]);
+     let scores = sink.discharge(instance.request, io.coin(), total, io.device);
+@@ -586,6 +631,56 @@
+ mod tests {
+     use super::*;
+     #[test]
++    fn mixed_windows() {
++        for b in 4..=10 {
++            let n = 1usize << b;
++            let mut seen = [0; 3];
++            let mut full = 0;
++            let slabs = layout(n, true);
++            for (j, slab) in slabs.iter().enumerate() {
++                let mut pos = 0;
++                for &p in slab {
++                    let (i, step) = match p.kind {
++                        Kind::Gate => (0, n * K),
++                        Kind::Triangle => (1, n * n / 2),
++                        Kind::Diagonal => (2, n / 2),
++                    };
++                    assert_eq!(seen[i], p.start);
++                    assert_eq!(pos, p.offset * step);
++                    assert!(p.length.is_power_of_two() && p.length <= SLAB);
++                    if i == 2 {
++                        assert!(p.offset.is_multiple_of(512));
++                    }
++                    let x: Vec<_> = (0..(p.length / step).ilog2())
++                        .map(|k| num(17 + 3 * i64::from(k)))
++                        .collect();
++                    let labels = p.labels(&x);
++                    for (r, label) in labels.into_iter().enumerate() {
++                        let mut z = E::one();
++                        let mut at = p.offset + r;
++                        for &v in &x {
++                            z *= if at & 1 == 0 { E::one() - v } else { v };
++                            at >>= 1;
++                        }
++                        assert_eq!(at, 0);
++                        assert_eq!(z, label);
++                    }
++                    seen[i] += p.used;
++                    pos += step * p.used;
++                }
++                assert!(pos <= slab[0].length);
++                if j + 1 < slabs.len() {
++                    assert_eq!(pos, SLAB);
++                } else {
++                    assert_eq!(pos.next_power_of_two(), slab[0].length);
++                }
++                full += pos;
++            }
++            assert_eq!(seen, [84, 448, 448]);
++            assert_eq!(full, 84 * K * n + 224 * n * (n + 1));
++        }
++    }
++    #[test]
+     fn triangle_exactly_once() {
+         for n in [2, 4, 8, 16, 128, 1024] {
+             let mut v = vec![false; tri(n)];
+--- a/src/ranges.rs
++++ b/src/ranges.rs
+@@ -286,6 +286,14 @@
+         .rchunks_exact(4)
+         .fold(E::one(), |a, r| a * a * (r[0] * r[1]) * (r[2] * r[3]));
+     combine(&roots[..32]) * wide
++}
++
++fn padding_factor(pole: E, product: E, delta: E, padding: u64) -> Result<E> {
++    check(
++        !pole.is_zero() && !product.is_zero() && !delta.is_zero(),
++        "range pole",
++    )?;
++    Ok(gkr::pow(pole, padding))
+ }
+
+ // F4271 and F4313. All time rows of a count plane carry data.
+@@ -331,6 +339,7 @@
+         let words = layout(p, io.device);
+         let mut data = Vec::new();
+         check(io.device && !io.author, "device count reader")?;
++        // The authenticated counts keep the original mass. F4359-F4361.
+         let group = (if io.device { 1 << 27 } else { CHUNK }) / p.shape.size();
+         let mut total = 0;
+         for chunk in words.chunks(group) {
+@@ -375,7 +384,12 @@
+         let z = io.draw(4);
+         let poles = [z[0], z[2]];
+         let mut product = [E::one(); 2];
+-        let group = (if io.device { 1 << 27 } else { CHUNK }) / p.shape.size();
++        let group = (if io.device { 1 << 29 } else { CHUNK }) / p.shape.size();
++        let padding = if io.device && p.shape.n == 1024 {
++            64 << 20
++        } else {
++            0
++        };
+         let mut ends = vec![];
+         let mut data = self.data.into_iter();
+         for chunk in self.words.chunks(group) {
+@@ -399,7 +413,7 @@
+         for j in 0..2 {
+             let pole = poles[j];
+             let delta = pole - z[2 * j + 1];
+-            check(!product[j].is_zero() && !delta.is_zero(), "range pole")?;
++            let pad = padding_factor(pole, product[j], delta, padding)?;
+             let offset = if digits == 128 { mark() } else { E::zero() };
+             let high = self
+                 .high
+@@ -413,7 +427,7 @@
+                 combine(lane) * gkr::pow(high, 1u64 << digits)
+             };
+             check(
+-                product[j] * gkr::pow(delta, self.dummy) == table,
++                product[j] * gkr::pow(delta, self.dummy) == table * pad,
+                 "range product",
+             )?;
+         }
+@@ -449,6 +463,24 @@
+ #[cfg(test)]
+ mod count_tests {
+     use super::*;
++    #[test]
++    fn public_padding() {
++        let (a, b, c) = (num(7), num(5), num(3));
++        for n in [0, 64 << 20] {
++            let z = E::zero();
++            assert!(padding_factor(z, b, c, n).is_err());
++            assert!(padding_factor(a, z, c, n).is_err());
++            assert!(padding_factor(a, b, z, n).is_err());
++            let mut expected = E::one();
++            if n != 0 {
++                expected = a;
++                for _ in 0..26 {
++                    expected = expected * expected;
++                }
++            }
++            assert_eq!(padding_factor(a, b, c, n).unwrap(), expected);
++        }
++    }
+     fn bitmap(high: &[usize]) -> Vec<u8> {
+         let mut a = vec![0; 16384];
+         let mut cursor = 0;
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -261,7 +261,7 @@
+     }
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudao2"):tag8("Q3cudao1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudap2"):tag8("Q3cudap1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+     if(!w.m->public_len)return;

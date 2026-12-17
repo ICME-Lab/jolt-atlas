@@ -56,7 +56,7 @@ def transform(ids,packet=None,split=None):
         else:return np.cumsum(plane(k,'<u4',n),dtype='<u4').view(dtype)
     def edits(group,keys=None,tile=0):
         n=count(group)
-        if group=='qkv' and family in (b'f',b'g',b'h',b'i',b'j',b'k',b'l',b'm',b'n',b'o'):
+        if group=='qkv' and family in (b'f',b'g',b'h',b'i',b'j',b'k',b'l',b'm',b'n',b'o',b'p',b'q'):
             direct(group,'<u2',n>>21)
             n&=(1<<21)-1
         if not n:return
@@ -90,14 +90,14 @@ def transform(ids,packet=None,split=None):
     magic=hand('rows',8)
     pair=magic[:6]==b'Q3pair'
     family=magic[6:7]
-    assert family in (b'0',b'a',b'b',b'c',b'd',b'e',b'f',b'g',b'h',b'i',b'j',b'k',b'l',b'm',b'n',b'o')
+    assert family in (b'0',b'a',b'b',b'c',b'd',b'e',b'f',b'g',b'h',b'i',b'j',b'k',b'l',b'm',b'n',b'o',b'p',b'q')
     if pair:hand('rows',16)
     assert hand('rows',1)==b'\x02'
     dt=np.dtype([('d','<u8'),('energy','<u4'),('cross','<i8'),('count','u1')])
     for stage in range(57):
-        if family in (b'i',b'j',b'k',b'l',b'm',b'n',b'o'):
+        if family in (b'i',b'j',b'k',b'l',b'm',b'n',b'o',b'p',b'q'):
             for _ in range(T):
-                if family==b'o':
+                if family in (b'o',b'p',b'q'):
                     code=hand('rows',1)[0]
                     if code>=64:continue
                     hand('rows',2)
@@ -105,7 +105,7 @@ def transform(ids,packet=None,split=None):
                 if code&32:
                     n=hand('jumps',1)[0]
                     hand('jumps',8+3*n)
-                if code&31>16:hand('wide',128*((code&31)-16) if family==b'o' else 1024)
+                if code&31>16:hand('wide',128*((code&31)-16) if family in (b'o',b'p',b'q') else 1024)
             continue
         if enc:dr=np.empty(T,dtype=dt)
         else:
@@ -137,7 +137,7 @@ def transform(ids,packet=None,split=None):
     for layer in range(28):
         for b in range(4):
             edits('qkv')
-            if b<3 and family not in (b'h',b'i',b'j',b'k',b'l',b'm',b'n',b'o'):
+            if b<3 and family not in (b'h',b'i',b'j',b'k',b'l',b'm',b'n',b'o',b'p',b'q'):
                 cell='<u8' if family in (b'0',b'a') else np.dtype([('cell','<u2'),('band','u1')])
                 direct('energies',cell,8*T,8)
         if family!=b'0':continue
@@ -150,7 +150,7 @@ def transform(ids,packet=None,split=None):
         else:
             a['prior']+=4097
             wire.write(a.tobytes())
-    if family in (b'd',b'e',b'f',b'g',b'h',b'i',b'j',b'k',b'l',b'm',b'n',b'o'):
+    if family in (b'd',b'e',b'f',b'g',b'h',b'i',b'j',b'k',b'l',b'm',b'n',b'o',b'p',b'q'):
         direct('final',np.dtype([('N','<u4'),('D','<i8')]),R)
     elif enc:
         a=np.frombuffer(wire.read(2048*R),'<i2')
@@ -159,8 +159,8 @@ def transform(ids,packet=None,split=None):
         a=plane('final','<u2',1024*R,width=1024)
         wire.write(((a>>1)^(-(a&1))).tobytes())
     n=count('tail')
-    if family in (b'l',b'm',b'n',b'o'):n&=(1<<22)-1
-    if family in (b'j',b'k',b'l',b'm',b'n',b'o'):
+    if family in (b'l',b'm',b'n',b'o',b'p',b'q'):n&=(1<<22)-1
+    if family in (b'j',b'k',b'l',b'm',b'n',b'o',b'p',b'q'):
         for _ in range(0,n,32):
             width=hand('tail',1)[0]
             assert width<=31
@@ -172,9 +172,9 @@ def transform(ids,packet=None,split=None):
     leaders=direct('vocabulary',np.dtype([('id','<u4'),('score','<i8')]),R*kept)['id'].reshape(R,kept)
     for tile in range(149):edits('vocabulary',leaders,tile)
     hand('counts',256)
-    if family in (b'k',b'l',b'm',b'n',b'o'):
+    if family in (b'k',b'l',b'm',b'n',b'o',b'p',b'q'):
         if T<=32:hand('counts',16384)
-        if family in (b'n',b'o') and T>128:hand('counts',36)
+        if family in (b'n',b'o',b'p',b'q') and T>128:hand('counts',36)
     else:direct('counts','<u4',65536)
     if enc:
         groups['sealed'].write(wire.read())

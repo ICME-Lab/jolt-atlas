@@ -1,0 +1,8 @@
+block,arm,case,index,wall_ms,packet_B,reserved_B,fault
+joined-fault31,joined,vfresh,0,599.492682,630803,49209671680,31
+joined-fault32,joined,shape129,0,443.146347,839644,23991418880,32
+joined-fault33,joined,shape129,0,443.059957,838728,23991418880,33
+joined-fault34,joined,shape129,0,442.346902,839293,23991418880,34
+joined-fault35,joined,shape129,0,442.881358,839400,23991418880,35
+joined-fault36,joined,shape129,0,445.252471,839184,23991418880,36
+joined-fault37,joined,shape129,0,441.070969,839221,23991418880,37

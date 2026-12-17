@@ -321,3 +321,24 @@ python3 -B "$b/stride_read.py" "$work" "$meta" "$review" "$inputs" "$old" "$raw"
 ```
 
 Use the same challenge, timing, transport, extraction and verification commands with arm=stride and name=stride. See [the format](../../../../specs/qwen3-hidden-stride.md), [the kit](stride.md) and [its manifest](../../results/qwen3-row-cost/run83/stride.sha256). The CUDA interval table uses the 192 affine6 rows of [the checked ladder scan](../../results/qwen3-packet/stride-bands.csv) sorted by label. Each row stores low, (high−low)/2, P−r·low, G−v·low, r and v. The Rust verifier regenerates them by integer arithmetic.
+
+## Mixed product trees
+
+For [run 85](../../../../research/observations/O0346-mixed-slabs.md) use a fresh directory and the same registered history set. Recompute the layout before staging. The command for joined also includes the stride control and the intermediate packed source. Its injected faults are compiled separately.
+
+```sh
+python3 -B "$b/slab_plan.py"
+layers='center interval factored final box four cached projective hidden slack price gaps counts cover wide stride'
+python3 -B "$b/stage.py" "$app" "$work/stride" $layers
+python3 -B "$b/stage.py" "$app" "$work/packed" $layers packed
+python3 -B "$b/stage.py" "$app" "$work/joined" $layers packed joined
+python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job85" joined
+```
+
+Use the same guarded lease, reader builds and collection with number=85. Point meta at the job source and dst at the results for that run. Use the same independent reader arguments as the previous comparison.
+
+```sh
+python3 -B "$b/slab_read.py" "$work" "$meta" "$review" "$inputs" "$old" "$raw" "$work/verified85" "$dst" "$verify"
+```
+
+Repeat the draw, pricing, timing and transport checks above. Use arm=packed and arm=joined separately with the same name as the arm in the kit instructions. See [the design](../../../../specs/qwen3-mixed-slabs.md) and the extracted guide for [packed](packed.md) and [joined](joined.md).

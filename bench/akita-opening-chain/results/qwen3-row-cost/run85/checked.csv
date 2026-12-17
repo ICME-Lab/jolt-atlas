@@ -1,0 +1,281 @@
+arm,case,test,action,accepted,reason
+stride,vfresh,valid,check-vectors,1,
+packed,vfresh,valid,check-vectors,1,
+joined,vfresh,valid,check-vectors,1,
+stride,basefresh,valid,check,1,
+packed,basefresh,valid,check,1,
+joined,basefresh,valid,check,1,
+joined,fresh,valid,check-pair,1,
+packed,fresh,valid,check-pair,1,
+stride,fresh,valid,check-pair,1,
+stride,demo,valid,check-pair,1,
+stride,mini,valid,verify-pair,1,
+stride,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,other,valid,verify-pair,1,
+stride,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,sample,valid,check-pair,1,
+packed,demo,valid,check-pair,1,
+packed,mini,valid,verify-pair,1,
+packed,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+packed,other,valid,verify-pair,1,
+packed,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+packed,sample,valid,check-pair,1,
+joined,demo,valid,check-pair,1,
+joined,mini,valid,verify-pair,1,
+joined,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,other,valid,verify-pair,1,
+joined,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,sample,valid,check-pair,1,
+joined,shape257,valid,verify-pair,1,
+joined,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape513,valid,verify-pair,1,
+joined,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape1024,valid,verify-pair,1,
+joined,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape1024,valid,verify-pair,1,
+stride,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape257,valid,verify-pair,1,
+stride,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape513,valid,verify-pair,1,
+stride,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+packed,shape257,valid,verify-pair,1,
+packed,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+packed,shape513,valid,verify-pair,1,
+packed,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,p1001,valid,verify-pair,1,
+stride,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,constant,valid,check-pair,1,
+stride,last,valid,verify-pair,1,
+stride,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape16,valid,verify-pair,1,
+stride,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape17,valid,verify-pair,1,
+stride,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape33,valid,verify-pair,1,
+stride,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape65,valid,verify-pair,1,
+stride,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape129,valid,verify-pair,1,
+stride,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+packed,p1001,valid,verify-pair,1,
+packed,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+packed,constant,valid,check-pair,1,
+packed,last,valid,verify-pair,1,
+packed,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+packed,shape16,valid,verify-pair,1,
+packed,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+packed,shape17,valid,verify-pair,1,
+packed,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+packed,shape33,valid,verify-pair,1,
+packed,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+packed,shape65,valid,verify-pair,1,
+packed,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+packed,shape129,valid,verify-pair,1,
+packed,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,p1001,valid,verify-pair,1,
+joined,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,constant,valid,check-pair,1,
+joined,last,valid,verify-pair,1,
+joined,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape16,valid,verify-pair,1,
+joined,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape17,valid,verify-pair,1,
+joined,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape33,valid,verify-pair,1,
+joined,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape65,valid,verify-pair,1,
+joined,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape129,valid,verify-pair,1,
+joined,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+packed,shape1024,valid,verify-pair,1,
+packed,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,vfresh,regenerated joined-fault31,check-vectors,0,range product
+joined,shape129,regenerated joined-fault32,verify-pair,0,sumcheck terminal
+joined,shape129,regenerated joined-fault33,verify-pair,0,sumcheck terminal
+joined,shape129,regenerated joined-fault34,verify-pair,0,sumcheck terminal
+joined,shape129,regenerated joined-fault35,verify-pair,0,sumcheck terminal
+joined,shape129,regenerated joined-fault36,verify-pair,0,sumcheck terminal
+joined,shape129,regenerated joined-fault37,verify-pair,0,sumcheck terminal
+stride,demo,trace root,check-pair,0,tree descent
+stride,demo,counts,check-pair,0,upper count population
+stride,demo,first sum,check-pair,0,tree descent
+stride,demo,first opening,check-pair,0,Invalid proof
+stride,demo,second sum,check-pair,0,tree descent
+stride,demo,second opening,check-pair,0,Invalid proof
+stride,demo,short,check-pair,0,truncated proof
+stride,demo,trailing,check-pair,0,trailing proof bytes
+stride,demo,wrong input,check-pair,0,direction label
+stride,mini,same shape substitution,verify-pair,0,tree descent
+stride,demo,duplicated lane,check-pair,0,tree descent
+stride,demo,original downgrade,check,0,device proof format
+packed,demo,format from stride,check-pair,0,pair format
+joined,demo,format from stride,check-pair,0,pair format
+stride,fresh,opening tail,check-pair,0,Invalid proof
+stride,vfresh,opening tail,check-vectors,0,Invalid proof
+stride,basefresh,opening tail,check,0,Invalid proof
+stride,demo,range root lane 1,check-pair,0,tree descent
+stride,demo,range terminal lane 1,check-pair,0,tree descent
+stride,demo,lookup start lane 1,check-pair,0,tree descent
+stride,demo,lookup tail lane 1,check-pair,0,histogram terminal
+stride,demo,range root lane 2,check-pair,0,tree descent
+stride,demo,range terminal lane 2,check-pair,0,tree descent
+stride,demo,lookup start lane 2,check-pair,0,tree descent
+stride,demo,lookup tail lane 2,check-pair,0,histogram terminal
+stride,shape129,range root lane 1,verify-pair,0,tree descent
+stride,shape129,range terminal lane 1,verify-pair,0,tree descent
+stride,shape129,lookup start lane 1,verify-pair,0,tree descent
+stride,shape129,lookup tail lane 1,verify-pair,0,histogram terminal
+stride,shape129,range root lane 2,verify-pair,0,tree descent
+stride,shape129,range terminal lane 2,verify-pair,0,tree descent
+stride,shape129,lookup start lane 2,verify-pair,0,tree descent
+stride,shape129,lookup tail lane 2,verify-pair,0,histogram terminal
+packed,shape129,format from stride,verify-pair,0,pair format
+joined,shape129,format from stride,verify-pair,0,pair format
+stride,shape513,range root lane 1,verify-pair,0,tree descent
+stride,shape513,range terminal lane 1,verify-pair,0,tree descent
+stride,shape513,lookup start lane 1,verify-pair,0,tree descent
+stride,shape513,lookup tail lane 1,verify-pair,0,histogram terminal
+stride,shape513,range root lane 2,verify-pair,0,tree descent
+stride,shape513,range terminal lane 2,verify-pair,0,tree descent
+stride,shape513,lookup start lane 2,verify-pair,0,tree descent
+stride,shape513,lookup tail lane 2,verify-pair,0,histogram terminal
+packed,shape513,format from stride,verify-pair,0,pair format
+joined,shape513,format from stride,verify-pair,0,pair format
+stride,vfresh,range root lane 1,check-vectors,0,tree descent
+stride,vfresh,range terminal lane 1,check-vectors,0,tree descent
+stride,vfresh,lookup start lane 1,check-vectors,0,tree descent
+stride,vfresh,lookup tail lane 1,check-vectors,0,histogram terminal
+packed,vfresh,format from stride,check-vectors,0,device proof format
+joined,vfresh,format from stride,check-vectors,0,device proof format
+stride,fresh,range root lane 1,check-pair,0,tree descent
+stride,fresh,range terminal lane 1,check-pair,0,tree descent
+stride,fresh,lookup start lane 1,check-pair,0,tree descent
+stride,fresh,lookup tail lane 1,check-pair,0,histogram terminal
+stride,fresh,range root lane 2,check-pair,0,tree descent
+stride,fresh,range terminal lane 2,check-pair,0,tree descent
+stride,fresh,lookup start lane 2,check-pair,0,tree descent
+stride,fresh,lookup tail lane 2,check-pair,0,histogram terminal
+packed,fresh,format from stride,check-pair,0,pair format
+joined,fresh,format from stride,check-pair,0,pair format
+packed,demo,trace root,check-pair,0,tree descent
+packed,demo,counts,check-pair,0,upper count population
+packed,demo,first sum,check-pair,0,tree descent
+packed,demo,first opening,check-pair,0,Invalid proof
+packed,demo,second sum,check-pair,0,tree descent
+packed,demo,second opening,check-pair,0,Invalid proof
+packed,demo,short,check-pair,0,truncated proof
+packed,demo,trailing,check-pair,0,trailing proof bytes
+packed,demo,wrong input,check-pair,0,direction label
+packed,mini,same shape substitution,verify-pair,0,tree descent
+packed,demo,duplicated lane,check-pair,0,tree descent
+packed,demo,original downgrade,check,0,device proof format
+stride,demo,format from packed,check-pair,0,pair format
+joined,demo,format from packed,check-pair,0,pair format
+packed,fresh,opening tail,check-pair,0,Invalid proof
+packed,vfresh,opening tail,check-vectors,0,Invalid proof
+packed,basefresh,opening tail,check,0,Invalid proof
+packed,demo,range root lane 1,check-pair,0,tree descent
+packed,demo,range terminal lane 1,check-pair,0,tree descent
+packed,demo,lookup start lane 1,check-pair,0,tree descent
+packed,demo,lookup tail lane 1,check-pair,0,histogram terminal
+packed,demo,range root lane 2,check-pair,0,tree descent
+packed,demo,range terminal lane 2,check-pair,0,tree descent
+packed,demo,lookup start lane 2,check-pair,0,tree descent
+packed,demo,lookup tail lane 2,check-pair,0,histogram terminal
+packed,shape129,range root lane 1,verify-pair,0,tree descent
+packed,shape129,range terminal lane 1,verify-pair,0,tree descent
+packed,shape129,lookup start lane 1,verify-pair,0,tree descent
+packed,shape129,lookup tail lane 1,verify-pair,0,histogram terminal
+packed,shape129,range root lane 2,verify-pair,0,tree descent
+packed,shape129,range terminal lane 2,verify-pair,0,tree descent
+packed,shape129,lookup start lane 2,verify-pair,0,tree descent
+packed,shape129,lookup tail lane 2,verify-pair,0,histogram terminal
+stride,shape129,format from packed,verify-pair,0,pair format
+joined,shape129,format from packed,verify-pair,0,pair format
+packed,shape513,range root lane 1,verify-pair,0,tree descent
+packed,shape513,range terminal lane 1,verify-pair,0,tree descent
+packed,shape513,lookup start lane 1,verify-pair,0,tree descent
+packed,shape513,lookup tail lane 1,verify-pair,0,histogram terminal
+packed,shape513,range root lane 2,verify-pair,0,tree descent
+packed,shape513,range terminal lane 2,verify-pair,0,tree descent
+packed,shape513,lookup start lane 2,verify-pair,0,tree descent
+packed,shape513,lookup tail lane 2,verify-pair,0,histogram terminal
+stride,shape513,format from packed,verify-pair,0,pair format
+joined,shape513,format from packed,verify-pair,0,pair format
+packed,vfresh,range root lane 1,check-vectors,0,tree descent
+packed,vfresh,range terminal lane 1,check-vectors,0,tree descent
+packed,vfresh,lookup start lane 1,check-vectors,0,tree descent
+packed,vfresh,lookup tail lane 1,check-vectors,0,histogram terminal
+stride,vfresh,format from packed,check-vectors,0,device proof format
+joined,vfresh,format from packed,check-vectors,0,device proof format
+packed,fresh,range root lane 1,check-pair,0,tree descent
+packed,fresh,range terminal lane 1,check-pair,0,tree descent
+packed,fresh,lookup start lane 1,check-pair,0,tree descent
+packed,fresh,lookup tail lane 1,check-pair,0,histogram terminal
+packed,fresh,range root lane 2,check-pair,0,tree descent
+packed,fresh,range terminal lane 2,check-pair,0,tree descent
+packed,fresh,lookup start lane 2,check-pair,0,tree descent
+packed,fresh,lookup tail lane 2,check-pair,0,histogram terminal
+stride,fresh,format from packed,check-pair,0,pair format
+joined,fresh,format from packed,check-pair,0,pair format
+joined,demo,trace root,check-pair,0,tree descent
+joined,demo,counts,check-pair,0,upper count population
+joined,demo,first sum,check-pair,0,tree descent
+joined,demo,first opening,check-pair,0,Invalid proof
+joined,demo,second sum,check-pair,0,tree descent
+joined,demo,second opening,check-pair,0,Invalid proof
+joined,demo,short,check-pair,0,truncated proof
+joined,demo,trailing,check-pair,0,trailing proof bytes
+joined,demo,wrong input,check-pair,0,direction label
+joined,mini,same shape substitution,verify-pair,0,tree descent
+joined,demo,duplicated lane,check-pair,0,tree descent
+joined,demo,original downgrade,check,0,device proof format
+stride,demo,format from joined,check-pair,0,pair format
+packed,demo,format from joined,check-pair,0,pair format
+joined,fresh,opening tail,check-pair,0,Invalid proof
+joined,vfresh,opening tail,check-vectors,0,Invalid proof
+joined,basefresh,opening tail,check,0,Invalid proof
+joined,demo,range root lane 1,check-pair,0,tree descent
+joined,demo,range terminal lane 1,check-pair,0,tree descent
+joined,demo,lookup start lane 1,check-pair,0,tree descent
+joined,demo,lookup tail lane 1,check-pair,0,histogram terminal
+joined,demo,range root lane 2,check-pair,0,tree descent
+joined,demo,range terminal lane 2,check-pair,0,tree descent
+joined,demo,lookup start lane 2,check-pair,0,tree descent
+joined,demo,lookup tail lane 2,check-pair,0,histogram terminal
+joined,shape129,range root lane 1,verify-pair,0,tree descent
+joined,shape129,range terminal lane 1,verify-pair,0,tree descent
+joined,shape129,lookup start lane 1,verify-pair,0,tree descent
+joined,shape129,lookup tail lane 1,verify-pair,0,histogram terminal
+joined,shape129,range root lane 2,verify-pair,0,tree descent
+joined,shape129,range terminal lane 2,verify-pair,0,tree descent
+joined,shape129,lookup start lane 2,verify-pair,0,tree descent
+joined,shape129,lookup tail lane 2,verify-pair,0,histogram terminal
+stride,shape129,format from joined,verify-pair,0,pair format
+packed,shape129,format from joined,verify-pair,0,pair format
+joined,shape513,range root lane 1,verify-pair,0,tree descent
+joined,shape513,range terminal lane 1,verify-pair,0,tree descent
+joined,shape513,lookup start lane 1,verify-pair,0,tree descent
+joined,shape513,lookup tail lane 1,verify-pair,0,histogram terminal
+joined,shape513,range root lane 2,verify-pair,0,tree descent
+joined,shape513,range terminal lane 2,verify-pair,0,tree descent
+joined,shape513,lookup start lane 2,verify-pair,0,tree descent
+joined,shape513,lookup tail lane 2,verify-pair,0,histogram terminal
+stride,shape513,format from joined,verify-pair,0,pair format
+packed,shape513,format from joined,verify-pair,0,pair format
+joined,vfresh,range root lane 1,check-vectors,0,tree descent
+joined,vfresh,range terminal lane 1,check-vectors,0,tree descent
+joined,vfresh,lookup start lane 1,check-vectors,0,tree descent
+joined,vfresh,lookup tail lane 1,check-vectors,0,histogram terminal
+stride,vfresh,format from joined,check-vectors,0,device proof format
+packed,vfresh,format from joined,check-vectors,0,device proof format
+joined,fresh,range root lane 1,check-pair,0,tree descent
+joined,fresh,range terminal lane 1,check-pair,0,tree descent
+joined,fresh,lookup start lane 1,check-pair,0,tree descent
+joined,fresh,lookup tail lane 1,check-pair,0,histogram terminal
+joined,fresh,range root lane 2,check-pair,0,tree descent
+joined,fresh,range terminal lane 2,check-pair,0,tree descent
+joined,fresh,lookup start lane 2,check-pair,0,tree descent
+joined,fresh,lookup tail lane 2,check-pair,0,histogram terminal
+stride,fresh,format from joined,check-pair,0,pair format
+packed,fresh,format from joined,check-pair,0,pair format

@@ -132,6 +132,8 @@ if (root/'bench.json').is_file():
         args=[exe,str(folder),str(root/'device.reg'),pin]+[str(x) for x in case['shape']]+[case['method']]
         for i,req in enumerate(case['requests']):
             args.extend([str(root/(req+'.ids')),str(out/f'{label}-{i}.proof')])
+        os.environ.pop('Q3_DIRECT_FORMS',None)
+        if case.get('direct_forms'):os.environ['Q3_DIRECT_FORMS']='1'
         os.environ.pop('Q3_GLOBAL_HIST',None)
         os.environ.pop('Q3_HALF_HIST',None)
         if case.get('global_hist'):os.environ['Q3_GLOBAL_HIST']='1'

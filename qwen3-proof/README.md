@@ -95,17 +95,19 @@ On a prepared H100, the timer in [main.cu](device/main.cu) starts with the ID up
 
 ### Prepared H100 results
 
-[The signed-source trial](../research/observations/O0300-short-roots.md) used CUDA 13.2 on an H100 80 GB. The following [wall times](../bench/akita-opening-chain/results/qwen3-device/run63/replay.csv) are medians on fixed public histories. The response is supplied in full. These times exclude generating the text autoregressively.
+[The row coefficient trial](../research/observations/O0303-trace-forms.md) used CUDA 13.2 on an H100 80 GB. The following [wall times](../bench/akita-opening-chain/results/qwen3-device/run66/replay.csv) are medians on fixed public histories. The response is supplied in full. These times exclude generating the text autoregressively.
 
-| Sources | Targets | Request | Runs | Median ms | Proof bytes | [Check](../bench/akita-opening-chain/results/qwen3-device/run63/strict.csv) |
+| Sources | Targets | Request | Runs | Median ms | Proof bytes | [Check](../bench/akita-opening-chain/results/qwen3-device/run66/strict.csv) |
 |---:|---:|---|---:|---:|---:|---|
-| 1024 | 1001 | Fresh greedy response | 3 | 698.62 | 19,481,979 | Passed |
-| 1024 | 1001 | Archived response | 3 | 698.89 | 18,566,477 | Failed at index 39 |
-| 1024 | 1001 | Last target changed | 2 | 698.37 | 19,481,532 | Failed at index 1000 |
-| 244 | 151 | Public top-20 tape | 4 | 255.10 | 5,045,236 | Passed |
+| 1024 | 1001 | Fresh greedy response | 3 | 657.88 | 19,481,979 | Passed |
+| 1024 | 1001 | Archived response | 3 | 657.24 | 18,566,477 | Failed at index 39 |
+| 1024 | 1001 | Last target changed | 2 | 657.58 | 19,481,532 | Failed at index 1000 |
+| 244 | 151 | Public top-20 tape | 4 | 245.10 | 5,045,236 | Passed |
 
-The large graph used split counters. [Loading and capture](../bench/akita-opening-chain/results/qwen3-device/run63/setup.csv) took 4.182 s and 0.098 s, with the model already on the network volume. The replay reserved 28.70 GiB. The [independent reader](../bench/akita-opening-chain/results/qwen3-device/run63/verified.csv) verified all four evaluations, including the two that failed strict checking. The archived response matches 976 decisions when each prediction is conditioned on its own preceding history. The [fresh response](../research/observations/O0297-strict-response.md) uses the same 24-token prompt with a new once24 rollout.
+The large graph used split counters. [Loading and capture](../bench/akita-opening-chain/results/qwen3-device/run66/setup.csv) took 4.071 s and 0.100 s, with the model already on the network volume. The replay reserved 28.70 GiB. The [independent reader](../bench/akita-opening-chain/results/qwen3-device/run66/verified.csv) verified all four evaluations, including the two that failed strict checking. The archived response matches 976 decisions when each prediction is conditioned on its own preceding history. The [fresh response](../research/observations/O0297-strict-response.md) uses the same 24-token prompt with a new once24 rollout.
 
 The default uses [parallel openings](../research/observations/O0292-parallel-openings.md), [integer trace decoding](../research/observations/O0293-integer-trace.md), [fused folds](../research/observations/O0295-fold-carry.md), [pair regeneration](../research/observations/O0296-pair-curve.md), [cyclic parity](../research/observations/O0298-state-parity.md), [in-place trace and moment reductions](../research/observations/O0299-trace-layout.md) and [signed prefixes](../research/observations/O0300-short-roots.md). Set `Q3_SERIAL=1` for serial openings, `Q3_SEPARATE=1` for separate scans and folds or `Q3_KEEP_PAIRS=1` for a stored pair table in the fused path. Use `Q3_DUPLICATE=1` for both earlier reductions, `Q3_MOMENT_PAIRS=1` for the earlier moment reduction alone or `Q3_CANONICAL=1` for full field storage of the three roots.
+
+[Packed integer counts](../research/observations/O0302-word-histogram.md) use 128 KiB of dynamic shared memory per block. Set `Q3_HALF_HIST=1` for two half-alphabet passes or `Q3_GLOBAL_HIST=1` for the earlier global counters. The latter also removes the large shared memory requirement for this stage. Set `Q3_DIRECT_FORMS=1` to recompute trace factors per channel.
 
 For repeated measurements encode each history once, supply repeated input/output pairs with fresh paths, record `loaded`, `ready`, `replay` and `phase` lines, and verify all complete packets. The [bench worker](../bench/akita-opening-chain/research/qwen3-device/h100.py) compares repeated packets by SHA-256. Run `cargo +1.99.1 test --locked --workspace -- --include-ignored` after the host build for the local tests.

@@ -254,6 +254,105 @@ G void trace_coefficients(Shape h,Trace x,Forms f,const Constants* c,const E* w,
         table[trace_slot(h,i)]=y;
     }
 }
+// F4000-F4007. A direction row has 1024 channels. The three output
+// planes share two tests, each with a single time coefficient.
+struct StateRow { E step,scaled,energy,tail; };
+G void prepare_states(Shape h,Trace x,Forms f,StateRow* rows){
+    for(int i=gid();i<ST*h.t;i+=stride()){
+        int s=i/h.t,t=i%h.t;
+        auto a=f.a;auto m=f.m;
+        E step=*f.o.eta*(a.stage[s]-(s+1<ST?a.stage[s+1]:E{}))*a.p[t];
+        E p=m.tags[2*s],q=m.tags[2*s+1];
+        rows[i]={step,times(step,x.dirs[i].d),
+            m.time[t]*(p+q*m.dirs[2*i]),m.time[t]*q*m.dirs[2*i+1]};
+    }
+}
+G void state_columns(Shape h,Trace x,Forms f,const E* w,const StateRow* rows,E* out){
+    for(int i=gid();i<ST*h.m;i+=stride()){
+        int s=i/h.m,t=i%h.m/K,j=i%K;
+        E value{},high{},low{};
+        if(t<h.t){
+            int b=s*h.t+t;
+            StateRow z=rows[b];
+            E a=f.a.c[j],m=f.m.channels[j],u=z.step*a+z.tail*m;
+            E channel=f.r.channel[4*s/f.r.group*K+j];
+            auto r=f.r.time+4*s*h.n+t;
+            value=r[0]*channel+z.scaled*a+z.energy*m+w[s*h.n+t]*f.q.col[j];
+            if(s==ST-1&&t>=h.t-h.r)addto(value,f.fixed.time[t-h.t+h.r]*f.fixed.col[j]);
+            high=(r[h.n]+r[2*h.n])*channel+times(u,x.dirs[b].c);
+            low=r[3*h.n]*channel+u;
+        }
+        out[trace_slot(h,i)]=value;
+        out[trace_slot(h,i+ST*h.m)]=high;
+        out[trace_slot(h,i+2*ST*h.m)]=low;
+    }
+}
+// Head rows serve 128 channels. The value projection instead stores the
+// two weights of the query heads sharing one value head.
+struct ProjectionRow { E range,test,turn,low,high,extra; };
+G void prepare_projections(Shape h,Trace x,Forms f,ProjectionRow* rows){
+    for(int i=gid();i<4*L*h.t*8;i+=stride()){
+        int b=i/8/h.t,l=b/4,t=i/8%h.t,head=i%8;
+        auto r=f.r.time+t;
+        ProjectionRow a{};
+        a.range=r[(228+2*b)*h.n]-times(r[(229+2*b)*h.n],UNIT);
+        if(b%4==3){
+            int target=2*l+head/4,k=target*8+2*(head%4);
+            auto y=f.o.value+k*h.n+t;
+            E tag=f.q.tags[2*(VALUE+target)];
+            a.test=y[0]*tag;a.turn=y[h.n]*tag;
+        }else{
+            int g=3*l+b%4,w=452+5*g,k=(g*h.t+t)*8+head;
+            auto m=f.m;auto d=x.heads[k];
+            a.test=m.time[t]*(m.tags[2*(ST+g)]+m.tags[2*(ST+g)+1]*m.heads[k]);
+            a.turn=r[(w+3)*h.n]+r[(w+4)*h.n];
+            a.low=r[w*h.n]-times(a.turn,d.d);
+            a.high=r[(w+1)*h.n]+r[(w+2)*h.n]-times(a.turn,d.stride);
+            if(b%4<2)a.extra=m.tags[2*(HEADS+2*l+b%4)]*m.time[t];
+            else{
+                int id=(16*l+2*head)*h.n+t;
+                a.extra=m.keys[id]+m.keys[id+h.n];
+            }
+        }
+        rows[i]=a;
+    }
+}
+G void projection_columns(Shape h,Forms f,const Constants* c,const ProjectionRow* rows,E* out){
+    for(int i=gid();i<4*L*h.m;i+=stride()){
+        int b=i/h.m,pos=i%h.m,t=pos/K,j=i%K,g=3*(b/4)+b%4;
+        E y{},lo{},hi{};
+        if(t<h.t){
+            ProjectionRow a=rows[(b*h.t+t)*8+j/128];
+            auto r=f.r;
+            y=a.range*r.channel[(228+2*b)/r.group*K+j];
+            if(b%4==3){
+                int src=2*(j/128%4)*128+j%128;
+                addto(y,a.test*f.q.row[src]+a.turn*f.q.row[src+128]);
+            }else{
+                int w=452+5*g,k=(w+3)/r.group;
+                auto channel=r.channel+k*K;auto ph=c->phases+128*t+j%64;
+                E z=channel[j];
+                int gain=c->heads[(b/4*2+(b%4==2))*128+j%128];
+                E turn=times(z,ph[0])+times(channel[j^64],j&64?-ph[64]:ph[64]);
+                addto(y,a.test*f.m.channels[j]+times(a.turn*turn,gain));
+                lo=a.low*z+a.extra*(b%4<2?f.m.channels[j]:f.m.local[j%128]);
+                hi=a.high*z;
+                // Only groups 37 and 63 can cross, and the two inner
+                // words always share a channel even at a crossing.
+                if(w/r.group!=k)
+                    addto(lo,r.time[w*h.n+t]*(r.channel[w/r.group*K+j]-z));
+                if((w+1)/r.group!=k)
+                    addto(hi,(r.time[(w+1)*h.n+t]+r.time[(w+2)*h.n+t])*
+                        (r.channel[(w+1)/r.group*K+j]-z));
+            }
+        }
+        out[trace_slot(h,Y*h.m+i)]=y;
+        if(b%4!=3){
+            out[trace_slot(h,(ROT+g)*h.m+pos)]=lo;
+            out[trace_slot(h,(HIGH+g)*h.m+pos)]=hi;
+        }
+    }
+}
 G void jumps(Shape h,Trace x,Prescribed f,E* v){
     int i=blockIdx.x,j=threadIdx.x;
     auto& d=x.dirs[i];
@@ -273,7 +372,17 @@ inline Query finish_trace(Program& p,Forms f,const device::Stack& trace){
         Scope first(p.a);
         auto w=p.a.get<E>(ST*h.n),coef=h.compact?table:p.a.get<E>(size_t(PLANES)*h.m);
         normal_times<<<blocks(ST*h.n),256,0,s>>>(h,f,w);
-        trace_coefficients<<<blocks(PLANES*h.m),256,0,s>>>(h,p.x,f,p.model.c,w,coef);
+        if(std::getenv("Q3_DIRECT_FORMS"))
+            trace_coefficients<<<blocks(PLANES*h.m),256,0,s>>>(h,p.x,f,p.model.c,w,coef);
+        else{
+            need(h.m==h.n*K && h.n<=1024 && f.r.group%128==0,"range grouping");
+            auto d=p.a.get<StateRow>(ST*h.t);
+            auto a=p.a.get<ProjectionRow>(4*L*8*h.t);
+            prepare_states<<<blocks(ST*h.t),256,0,s>>>(h,p.x,f,d);
+            state_columns<<<blocks(ST*h.m),256,0,s>>>(h,p.x,f,w,d,coef);
+            prepare_projections<<<blocks(4*L*8*h.t),256,0,s>>>(h,p.x,f,a);
+            projection_columns<<<blocks(4*L*h.m),256,0,s>>>(h,f,p.model.c,a,coef);
+        }
         jumps<<<ST*h.t,64,0,s>>>(h,p.x,f.fixed,coef);
         if(!h.compact){
             int grid=blocks(PLANES*h.m/2);

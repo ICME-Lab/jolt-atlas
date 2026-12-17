@@ -1772,5 +1772,33 @@
     "retained": true,
     "storage_usd": 3.221,
     "upper_usd": 36.90967917
+  },
+  {
+    "outcome": "Shared row coefficients for the direction, projection and rotated trace planes with direct channel controls and full power-of-two grid",
+    "previous_usd": 33.68867917,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T12:39:32Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 182.007,
+    "end": "2026-12-17T12:42:34Z",
+    "guarded_usd": 33.98313373,
+    "reconciled_usd": 33.98313333,
+    "compute_usd": 33.98313373,
+    "retained": true,
+    "storage_usd": 3.221,
+    "upper_usd": 37.20413373
   }
 ]

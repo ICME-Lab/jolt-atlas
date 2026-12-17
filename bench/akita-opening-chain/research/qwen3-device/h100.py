@@ -105,6 +105,9 @@ if (root/'bench.json').is_file():
         save('machine.json',info)
         for p in [*root.glob('*.layout'),*root.glob('*.setup')]:
             (plan/p.name).symlink_to(p)
+        if (root/'run-author.sh').is_file():
+            assert run('kit',['bash','./run-author.sh',str(folder)])
+            (root/'work/new.proof').replace(out/'kit.proof')
         os.chdir(plan)
     else:
         def author(name,archive):

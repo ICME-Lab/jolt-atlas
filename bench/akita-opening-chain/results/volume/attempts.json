@@ -1800,5 +1800,33 @@
     "retained": true,
     "storage_usd": 3.221,
     "upper_usd": 37.20413373
+  },
+  {
+    "outcome": "Rebuilt the local H100 reproduction kit, rechecked the exact public 1001-target packet and the eight complete histories",
+    "previous_usd": 33.98313373,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T12:47:24Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 165.586,
+    "end": "2026-12-17T12:50:10Z",
+    "guarded_usd": 34.25478035,
+    "reconciled_usd": 34.25478056,
+    "compute_usd": 34.25478056,
+    "retained": true,
+    "storage_usd": 3.221,
+    "upper_usd": 37.47578056
   }
 ]

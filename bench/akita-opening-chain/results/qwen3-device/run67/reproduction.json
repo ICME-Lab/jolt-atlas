@@ -1,0 +1,26 @@
+{
+  "source": "7ea624fee4c80a4797246a959bcdffff06c3d737",
+  "archive_bytes": 94272106,
+  "archive_sha256": "573627db68ffe08c95b43c1f6ec8f401517c110c0e8e06e9107802f57ba8371e",
+  "receipt": "c0031ce30d6ee3498c2052b609989732c2fd0ef74b977fe42750ac6b6d08aa72",
+  "packet_bytes": 19481979,
+  "targets": 1001,
+  "pin": "230f4dcab02aade2c47d3e1c1ee207a33b20beba2b9504293439e0b59998109c",
+  "matches": 1001,
+  "boundary": true,
+  "generated": true,
+  "wall_ms": 657.977151,
+  "phases": {
+    "upload": 0.02128,
+    "lead": 128.462372,
+    "range": 165.727814,
+    "exact": 0.759552,
+    "lookup": 187.631805,
+    "moments": 15.920672,
+    "matrix": 14.03472,
+    "trace": 36.21085,
+    "openings": 108.753151,
+    "pack": 0.046112,
+    "return": 0.394112
+  }
+}

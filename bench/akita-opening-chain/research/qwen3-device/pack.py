@@ -28,6 +28,16 @@ if '--author' in sys.argv:
     if '--release' in sys.argv:
         files['app/build.sh']=dev/'build.sh'
         files['app/stack.cuh']=dev/'stack.cuh'
+        if '--kit' in sys.argv:
+            files['run-author.sh']=app/'run-author.sh'
+            for name,control in [('request.ids','fresh.ids'),('device.reg','device.reg')]:
+                f=app/'demo'/name
+                assert f.read_bytes()==(plan.parent/control).read_bytes()
+                files['demo/'+name]=f
+            for n in sizes:
+                for suffix in ('layout','setup'):
+                    name=f'{n}.{suffix}'
+                    assert (app/'build/plan'/name).read_bytes()==(plan/name).read_bytes()
     for name in ('device.reg','pin','bench.json'):
         files[name]=plan.parent/name
     for case in json.loads(files['bench.json'].read_bytes()):

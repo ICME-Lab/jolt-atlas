@@ -37,3 +37,5 @@ Take the first and last allowed ladder points l and u inside this intersection. 
 For a supplied sequence retain the perturbation vector at all positions after the edited projection. For as long as the required normalized rows are identical, causal attention and FFN inputs are unchanged, so the original updates add to both residuals. This permits testing the first divergence on the old trajectory. A later reconvergence or task-level change needs its own test.
 
 [F3860–F3867](../Akita/OneWeight.lean) and the [axiom audit](../../bench/akita-opening-chain/results/one-weight/axioms.log) establish the per-coordinate change, exact recentering, score and direction tests and propagation under equal direction arrays. They give no distributional guarantee after those arrays differ.
+
+[All fixed requests](../observations/O0278-one-weight.md) showed many changed internal entries alongside a small net change in target matches. [Joint offsets](../observations/O0277-axis-offsets.md) preserve the entire O grid within 12 bits. The corresponding 11-bit obstruction in the affected block survives even the clipping operation.

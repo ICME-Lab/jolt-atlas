@@ -1828,5 +1828,33 @@
     "retained": true,
     "storage_usd": 3.221,
     "upper_usd": 37.47578056
+  },
+  {
+    "outcome": "Original and vector packets plus 15 ordered pairs checked. A wrong test shape for the 513-source top-20 input correctly tripped the device guard on both replays.",
+    "previous_usd": 34.25478056,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T13:43:33Z",
+    "guard_hourly": 5,
+    "resume": false,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 250.926,
+    "end": "2026-12-17T13:47:44Z",
+    "guarded_usd": 34.64495616,
+    "reconciled_usd": 34.64495556,
+    "compute_usd": 34.64495616,
+    "retained": true,
+    "storage_usd": 0.26,
+    "upper_usd": 34.90495616
   }
 ]

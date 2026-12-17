@@ -1,0 +1,5 @@
+'Akita.ModelExtentGrid.slot' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModelExtentGrid.lost' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModelExtentGrid.pieces' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModelExtentGrid.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ModelExtentGrid.shift' depends on axioms: [propext, Classical.choice, Quot.sound]

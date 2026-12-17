@@ -72,3 +72,14 @@ For [the key-window trade](../../../../research/observations/O0331-key-window.md
 ```sh
 VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python3 -B "$base/key_window.py" "$work/key-window"
 ```
+
+## First recurrent layer
+
+For [the trained heads](../../../../research/observations/O0332-trained-heads.md), use the same work directory after shape.py, weights.py and cover.py. Install the Python tokenizers package and set request to demo/request.json from the [compact kit](../qwen3-row-cost/compact.md). The second argument points at the pinned 0.6B snapshot with tokenizer.json. The script checks cached embeddings and fetches only [two additional sources](../../results/qwen35-transfer/trained-sources.csv). Run without Python optimization flags.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
+python3 -B "$base/trained.py" "$work/first-layer" "$local" "$request"
+```
+
+The policy with scale zero fits both the bit count and the window. Other policies fit one window per head at the indicated value precision. The code uses each choice on every token. The summary columns gate, value, clock, clip, expire, integer and read are successive absolute RMS changes measured after the original learned multiplier and SiLU. The tables retain token and normalized-output hashes without redistributing tensor files.

@@ -31,3 +31,5 @@ An edge cover by stars amounts to a vertex cover of the bipartite support graph.
 [F3830–F3835](../Akita/StarOpening.lean) and the [axiom audit](../../bench/akita-opening-chain/results/star-opening/axioms.log) establish the matching certificate, bilinear and off-grid equalities, extra input term and uniqueness of an accidental cancelling tag. Both source authentications, the range of the scores and the full sparse transcript remain separate obligations.
 
 [O0268](../observations/O0268-star-opening.md) finds a certified smaller mixed cover on all 128 output graphs and all 128 graphs with the tied input. At the original 32-row cut the selector support is much larger than this reduced table. Test the actual integration with a matched control, including the cost of forming the stars.
+
+[O0270](../observations/O0270-support-rank.md) also checks the room left for a more general factorization. On the current output graphs independent mixed stars already attain the lower bound after padding. With the extra input, another test saves one round in only one request per scale. Prefer independent tags here until the support or cost of carrying partial tables changes.

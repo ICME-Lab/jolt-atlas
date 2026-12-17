@@ -25,3 +25,5 @@ These correction counts permit disclosure of weight information. As a concrete r
 ## Decision test
 
 Compare the actual [pinned planner](../../bench/akita-opening-chain/research/sink-proof/README.md) with root opening basis 3 and its default source basis search to the admissible single-source-digit choice when available. Validate the exported catalogs under the full standard policy. Measure both the committed digit count and the recursive witnesses. A short source or a lower estimate in bytes need not mean less work. On a device compare the same requests, logical semantics and verification with new model identities where necessary.
+
+[O0279](../observations/O0279-width-catalog.md) gives the 88 catalog results. The common 373-tile source keeps the same automatic schedule dimensions at 12 and 13. A separate O group can gain one Fold digit from a lossless representation change. The [single digit test](I0579-short-source.md) prices this kind of trade on a complete vocabulary application.

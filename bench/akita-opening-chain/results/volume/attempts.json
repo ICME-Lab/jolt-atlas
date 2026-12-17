@@ -992,5 +992,33 @@
     "retained": true,
     "storage_usd": 2.73,
     "upper_usd": 26.80744454
+  },
+  {
+    "outcome": "Resumed one H100. Both native array controls matched. All 98 pairs reproduced the original packets with three rotated settings at two sizes. Stopped with idle guard and retained volume.",
+    "previous_usd": 24.07744454,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T04:03:15Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 287,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 749.895,
+    "end": "2026-12-17T04:15:44Z",
+    "guarded_usd": 25.16063154,
+    "reconciled_usd": 25.16063194,
+    "compute_usd": 25.16063194,
+    "retained": true,
+    "storage_usd": 2.795,
+    "upper_usd": 27.95563194
   }
 ]

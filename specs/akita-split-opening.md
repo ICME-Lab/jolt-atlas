@@ -34,9 +34,9 @@ No change to the proof system or claimed security. No acceleration claim for the
 
 ### Acceptance criteria
 
-- [ ] Check the field identities, support bounds and packed carry, including signed endpoints. Compare both operations directly with the upstream CPU arrays on actual native inputs.
-- [ ] Compare original, shared partials and shared partials with CUDA Fold using one worker. Verify every complete packet and check the external deterministic digest. Keep separate measurements for native operations and all other costs.
-- [ ] Check the model identity and mounted cache, actual device and fees. Stop on collection and retain the idle guard. Report any discrepancy or apparent gain that does not survive matched workloads.
+- [x] Check the field identities, support bounds and packed carry, including signed endpoints. Compare both operations directly with the upstream CPU arrays on actual native inputs.
+- [x] Compare original, shared partials and shared partials with CUDA Fold using one worker. Verify every complete packet and check the external deterministic digest. Keep separate measurements for native operations and all other costs.
+- [x] Check the model identity and mounted cache, actual device and fees. Stop on collection and retain the idle guard. Report any discrepancy or apparent gain that does not survive matched workloads.
 
 ### Testing strategy
 

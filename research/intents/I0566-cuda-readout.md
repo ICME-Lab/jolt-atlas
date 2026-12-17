@@ -26,3 +26,5 @@ If the cost comes from expanding the score array to extension elements, exploit 
 Measure a direct fused kernel first. If synchronization or a CPU path dominates, revisit that component instead of inferring any threshold from the Mac. Keep individual method rankings conditional on the measured schedule and the amount of device coverage.
 
 [O0267](../observations/O0267-cuda-readout.md) located a reversal at 512 positions. The direct proof retains its packet size advantage, and it is still close at short lengths. Both large root operations remain on the CPU. [I0567](I0567-split-opening.md) tests sharing the row halves and packing both response digits before further score-kernel work.
+
+The [second comparison](../observations/O0269-split-opening.md) includes the much faster model callbacks. At 512 targets each direct application interval was still longer than each dyadic one after removing the native opening. The complete timing ranges overlap. Retain the smaller direct proof as a separate candidate and remeasure if the expensive host packing and projection change.

@@ -48,3 +48,9 @@ For [the stride bounds](../../../../research/observations/O0343-hidden-stride.md
 ```sh
 python3 -B "$base/stride.py" "$raw" "$inputs" "$verify"
 ```
+
+For [O0348](../../../../research/observations/O0348-exterior.md) use the original signed lists with the same arguments as the dyadic cover. The script also reads the archived run 86 lengths and the registered public constants.
+
+```sh
+python3 -B "$base/exterior.py" "$raw" "$inputs" "$verify"
+```

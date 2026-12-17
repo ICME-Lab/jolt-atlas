@@ -538,3 +538,5 @@ import Akita.MixedSlabs
 import Akita.WeightedDevice
 import Akita.MatrixTerminal
 import Akita.JoinedColumn
+import Akita.Exterior
+import Akita.HistogramColumn

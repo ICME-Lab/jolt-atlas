@@ -525,3 +525,4 @@ import Akita.GapTails
 import Akita.GateGaps
 import Akita.KeyWindow
 import Akita.ChannelScale
+import Akita.CountPlanes

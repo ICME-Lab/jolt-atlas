@@ -3,7 +3,7 @@ from pathlib import Path
 folder=Path(__file__).resolve().parents[1]
 parent=(folder/'two-faces/screen.py').read_text()
 exec(parent[:parent.index('def read')].replace('range(17)','range(21)'))
-exec(parent[parent.index('def faces'):parent.index('def run(')])
+exec(parent[parent.index('def faces'):parent.index('\ndef run(')])
 import json, gc
 sig=hashlib.sha256(Path(__file__).read_bytes()+parent.encode()+q.encode()+ff.encode()).hexdigest()
 def rows(name):

@@ -107,13 +107,25 @@ if (root/'bench.json').is_file():
             (plan/p.name).symlink_to(p)
         os.chdir(plan)
     else:
-        assert run('compile',[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-constexpr',
-                              '-I.','app/main.cu',lib,'-lcublas','-l:libcrypto.so.3','-o','author'])
+        def author(name,archive):
+            assert run('compile-'+name,[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-constexpr',
+                          '-I.','app/main.cu',archive,'-lcublas','-l:libcrypto.so.3','-o',name])
+            info[name]=digest(Path(name))
+        author('author',lib)
+        if Path('grouped.txt').is_file():
+            Path('build').rename('cyclic')
+            Path('grouped.txt').replace('duplex.cuh')
+            primary=info['library']
+            author('grouped',build())
+            info['grouped_library']=info['library']
+            info['library']=primary
+        save('machine.json',info)
     passed=True
     fingerprints={}
     for case in cases:
         label=case['label']
-        args=['./author',str(folder),str(root/'device.reg'),pin]+[str(x) for x in case['shape']]+[case['method']]
+        exe='./grouped' if case.get('grouped') else './author'
+        args=[exe,str(folder),str(root/'device.reg'),pin]+[str(x) for x in case['shape']]+[case['method']]
         for i,req in enumerate(case['requests']):
             args.extend([str(root/(req+'.ids')),str(out/f'{label}-{i}.proof')])
         os.environ.pop('Q3_SEPARATE',None)

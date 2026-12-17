@@ -1604,5 +1604,33 @@
     "retained": true,
     "storage_usd": 3.209,
     "upper_usd": 35.14722559
+  },
+  {
+    "outcome": "Cyclic Keccak parity in the two GPU transcripts with identical control builds on either side of the strict replay",
+    "previous_usd": 31.93822559,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T11:54:14Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 182.515,
+    "end": "2026-12-17T11:57:17Z",
+    "guarded_usd": 32.2333852,
+    "reconciled_usd": 32.23338472,
+    "compute_usd": 32.2333852,
+    "retained": true,
+    "storage_usd": 3.209,
+    "upper_usd": 35.4423852
   }
 ]

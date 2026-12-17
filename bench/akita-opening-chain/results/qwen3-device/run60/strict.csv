@@ -1,0 +1,19 @@
+case,operation,packet,accepted,reason
+demo,check,demo-0,1,
+mini,verify,small-0,1,
+mini,check,small-0,0,response does not reproduce under this policy and limit
+other,verify,small-1,1,
+other,check,small-1,0,response does not reproduce under this policy and limit
+sample,check,sample-0,1,
+fresh,check,pre-0,1,
+p1001,verify,large-0,1,
+p1001,check,large-0,0,response does not reproduce under this policy and limit
+constant,check,large-2,1,
+last,verify,large-3,1,
+last,check,large-3,0,response does not reproduce under this policy and limit
+fresh,verify,large-3,0,tree descent
+last,verify,pre-0,0,tree descent
+p1001,verify,pre-0,0,tree descent
+fresh,verify,large-0,0,tree descent
+fresh,verify,large-2,0,tree descent
+constant,verify,pre-0,0,tree descent

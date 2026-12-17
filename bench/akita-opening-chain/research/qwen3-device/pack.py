@@ -18,6 +18,9 @@ files['h100.py'] = here/'h100.py'
 files['stack.cuh'] = dev/'stack.cuh'
 files['fixture.cu'] = dev/'fixture.cu'
 fresh={int(x.split('=')[1]) for x in sys.argv[4:] if x.startswith('--fresh=')}
+for arg in sys.argv[4:]:
+    if arg.startswith('--grouped='):
+        files['grouped.txt']=Path(arg.split('=',1)[1])
 if '--author' in sys.argv:
     for path in sorted(dev.glob('*.cuh'))+[dev/'main.cu']:
         if path.name!='stack.cuh':files['app/'+path.name]=path

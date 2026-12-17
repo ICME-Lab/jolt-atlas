@@ -13,7 +13,18 @@
 +    uint64_t* live_preamble{}; // optional persistent device slot with a fresh session binding
 --- a/duplex.cuh
 +++ b/duplex.cuh
-@@ -86,0 +87,26 @@
+@@ -30,2 +30,2 @@
+-    // Five lanes per Keccak column. The unused lanes form a separate group.
+-    const unsigned column = lane < 25 ? 0x00108421u << x : 0xfe000000u;
++    // The 25 live lanes form five cycles of length five (F3974-F3978).
++    const unsigned near = (lane+5)%25, far = (lane+10)%25, last = (lane+20)%25;
+@@ -35,3 +35,2 @@
+-        const uint64_t lo = __reduce_xor_sync(column, uint32_t(v));
+-        const uint64_t hi = __reduce_xor_sync(column, uint32_t(v >> 32));
+-        const uint64_t parity = lo | (hi << 32);
++        const uint64_t pair = v ^ lane_word(v, near);
++        const uint64_t parity = pair ^ lane_word(pair, far) ^ lane_word(v, last);
+@@ -86,0 +86,26 @@
 +    // The signed singleton catalog is validated against the Rust grinding
 +    // plan before export. A message is absorbed before testing its nonces.
 +    template<unsigned Bits>

@@ -964,5 +964,33 @@
     "retained": true,
     "storage_usd": 0.455,
     "upper_usd": 23.40184043
+  },
+  {
+    "outcome": "Compared six public readout proofs on one H100. Verified 78 complete packets, replayed one on the original reader and stopped the worker. Retained the volume, including the Qwen3 signed embedding.",
+    "previous_usd": 22.94684043,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T03:43:01Z",
+    "guard_hourly": 5,
+    "resume": false,
+    "actual_hourly": 4.39,
+    "host GB": 287,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 784.035,
+    "end": "2026-12-17T03:56:05Z",
+    "guarded_usd": 24.07744454,
+    "reconciled_usd": 24.07744444,
+    "compute_usd": 24.07744454,
+    "retained": true,
+    "storage_usd": 2.73,
+    "upper_usd": 26.80744454
   }
 ]

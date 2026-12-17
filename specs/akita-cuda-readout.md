@@ -34,10 +34,10 @@ This is an isolated application study. No new PCS parameter, verification method
 
 ### Acceptance criteria
 
-- [ ] Check the coefficient folds, grid alternatives and physical addressing at the original field and shape. Verify arithmetic and cross-build before obtaining a worker.
-- [ ] Check the mounted volume and confirmed GPU, quote the actual bound, compare full packets and independently check a returned one. Recompute true raw scores, direct exceptions and all verified decisions at the same four complete histories.
-- [ ] Rotate paired CUDA trials on the same worker. Separate actual hardware work, wall time, warm latency, byte counts, memory and setup. Retain regressions and record any missing coverage or unsuccessful run.
-- [ ] Reconcile the controller, provider receipts and remaining guarded balance. Confirm stop or deletion and retained Network Volume.
+- [x] Check the coefficient folds, grid alternatives and physical addressing at the original field and shape. Verify arithmetic and cross-build before obtaining a worker.
+- [x] Check the mounted volume and confirmed GPU, quote the actual bound, compare full packets and independently check a returned one. Recompute true raw scores, direct exceptions and all verified decisions at the same four complete histories.
+- [x] Rotate paired CUDA trials on the same worker. Separate actual hardware work, wall time, warm latency, byte counts, memory and setup. Retain regressions and record any missing coverage or unsuccessful run.
+- [x] Reconcile the controller, provider receipts and remaining guarded balance. Confirm stop or deletion and retained Network Volume.
 
 ### Testing strategy
 

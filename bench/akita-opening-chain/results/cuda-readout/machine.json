@@ -1,0 +1,12 @@
+{
+  "device": "NVIDIA H100 80GB HBM3, 81559 MiB, 595.112.07, 9.0",
+  "numpy": "2.5.4",
+  "python": "3.12.3",
+  "threads": 4,
+  "cpu": "Intel(R) Xeon(R) Platinum 8462Y+",
+  "quota": "1530000 100000",
+  "affinity": 128,
+  "executable": "403976b3554cd279b7bb2f135ce5ef5e10447aba3ca97cd7adff02dc09ff7342",
+  "ptx": "7138d542f19af8740612d067d08519f6df2c49b012656f3c0b66374b5abae902",
+  "bundle_manifest": "030f93ae1a9b68d2d475922c287d9c3784ba434e83ab39c1f77ededbb9a14706"
+}

@@ -88,6 +88,79 @@ inline Coeff lookup(Program& p,Test& a,const device::Stack& late,bool single,Que
     return o;
 }
 constexpr int HEADS=ST+F, MOM=HEADS+2*L;
+// The logical trace carries a bias outside live rows. Moment products
+// are masked independently and use zero for both operands there.
+template<bool Moment> D I integer_at(Shape h,Trace x,int id,int pos){
+    if constexpr(Moment){
+        if(pos>=h.t*K)return 0;
+        if(id<ST)return x.logical(id,pos,h.m);
+        if(id<HEADS){
+            int g=id-ST;
+            return x.y[(4*(g/3)+g%3)*h.m+pos];
+        }
+        int b=id-HEADS;
+        return x.logical(ROT+b/2*3+b%2,pos,h.m);
+    }
+    if(pos<h.t*K)return I(x.logical(id,pos,h.m));
+    return (id>=ST&&id<Y)||id>=HIGH?32768:0;
+}
+D int coefficient_slot(int count,int i){
+    return 2*(i/4)+(i&1)+((i&2)?count/2:0);
+}
+D int trace_slot(Shape h,int i){
+    return h.compact?coefficient_slot(PLANES*h.m,i):i;
+}
+template<bool Moment,bool Fold> G void integer_start(Shape h,Trace x,const E* weight,E* out,const E* r){
+    E sum[2]{};
+    for(int i=gid();i<(Moment?MOM:PLANES)*h.m/2;i+=stride()){
+        int j=2*i,id=j/h.m,pos=j%h.m;
+        I a=integer_at<Moment>(h,x,id,pos),b=integer_at<Moment>(h,x,id,pos+1);
+        int k=Moment?coefficient_slot(MOM*h.m,j):trace_slot(h,j);
+        E l=weight[k],q=weight[k+1];
+        if constexpr(Fold){
+            out[j]=num(a)+times(*r,b-a);out[j+1]=fold(l,q,*r);
+        }else{
+            addto(sum[0],times(l,a));addto(sum[1],times(q-l,b-a));
+        }
+    }
+    if constexpr(!Fold)sums(sum,out+2*blockIdx.x);
+}
+// F3979-F3984. Each thread owns logical quartet i. It replaces both
+// coefficient pairs only after reading them and forms the next message.
+template<bool Moment> G void quartet_fold(Shape h,Trace x,E* table,E* partial,const E* r){
+    int half=(Moment?MOM:PLANES)*h.m/2;
+    E sum[2]{};
+    for(int i=gid();i<half/2;i+=stride()){
+        int j=4*i,id=j/h.m,pos=j%h.m;
+        E v[4];
+        #pragma unroll
+        for(int b=0;b<2;b++){
+            int k=2*i+b*half;
+            I l=integer_at<Moment>(h,x,id,pos+2*b),u=integer_at<Moment>(h,x,id,pos+2*b+1);
+            v[2*b]=num(l)+times(*r,u-l);
+            v[2*b+1]=fold(table[k],table[k+1],*r);
+            table[k]=v[2*b];table[k+1]=v[2*b+1];
+        }
+        addto(sum[0],v[0]*v[1]);
+        addto(sum[1],(v[2]-v[0])*(v[3]-v[1]));
+    }
+    sums(sum,partial+2*blockIdx.x);
+}
+G void compact_half(E* table,int n,const E* r){
+    for(int i=gid();i<n;i+=stride())table[i]=fold(table[i],table[i+n],*r);
+}
+template<bool Moment> inline void compact_product(Program& p,E* table){
+    Scope tmp(p.a);
+    constexpr int cols=Moment?MOM:PLANES;
+    int n=cols*p.h.m/2,grid=blocks(n),g=blocks(n/2);
+    auto part=p.a.get<E>(2*grid);
+    integer_start<Moment,false><<<grid,256,0,p.s>>>(p.h,p.x,table,part,nullptr);
+    p.total<2>(p.emit(2),part,grid);
+    quartet_fold<Moment><<<g,256,0,p.s>>>(p.h,p.x,table,part,p.draw());
+    p.total<2>(p.emit(2),part,g);
+    compact_half<<<grid,256,0,p.s>>>(table,n,p.draw());
+    batch<2>(p,table,cols,p.h.b+8,true,table+n);
+}
 struct Moments {
     E *dirs,*heads,*time,*channels,*tags,*keys,*local;
 };
@@ -110,7 +183,8 @@ G void causal_pairs(Shape h,Trace x,Coeff o,E* v,E* subtotal){
             }else r=o.query[k+t]*acc;
             addto(total,l*r);
         }
-        v[2*(base+u)]=l;v[2*(base+u)+1]=r;
+        if(h.thin)v[coefficient_slot(MOM*h.m,base+u)]=r;
+        else{v[2*(base+u)]=l;v[2*(base+u)+1]=r;}
     }
     total=all(total);
     if(!threadIdx.x)subtotal[blockIdx.x]=total;
@@ -131,7 +205,8 @@ G void energy_pairs(Shape h,Trace x,Moments m,E* v){
                 l=num(z);r=times(m.heads[g*h.t*8+j/128],z);
             }
         }
-        v[2*i]=l;v[2*i+1]=r;
+        if(h.thin)v[coefficient_slot(MOM*h.m,i)]=r;
+        else{v[2*i]=l;v[2*i+1]=r;}
     }
 }
 G void key_tail(Shape h,Moments m,Coeff o,const E* point){
@@ -157,7 +232,7 @@ inline Moments moments(Program& p,Coeff o){
     E* point{};
     {
         Scope tmp(p.a);
-        auto v=p.a.get<E>(2*MOM*h.m);
+        auto v=p.a.get<E>((h.thin?1:2)*MOM*h.m);
         constexpr int nb=A*128/256;
         auto sums=p.a.get<E>(nb);
         causal_pairs<<<nb,256,0,s>>>(h,p.x,o,v,sums);
@@ -165,7 +240,9 @@ inline Moments moments(Program& p,Coeff o){
         m.dirs=p.draw(2*ST*h.t);
         m.heads=p.draw(F*h.t*8);
         energy_pairs<<<blocks(HEADS*h.m),256,0,s>>>(h,p.x,m,v);
-        point=batch<2>(p,v,MOM,h.b+10).point;
+        point=p.coins+p.nc;
+        if(h.thin)compact_product<true>(p,v);
+        else batch<2>(p,v,MOM,h.b+10);
     }
     m.time=p.eq(point+10,h.b,h.t);
     m.channels=p.eq(point,10);

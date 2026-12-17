@@ -55,6 +55,16 @@ Trace allocate(Shape h,Arena& a){
         a.get<Head>(F*h.t*8),a.get<Row>(A*h.t),a.get<int>(1<<21),a.get<int>(1),
         a.get<int>(h.r*K),a.get<int>(h.r*K),a.get<int>(h.r),a.get<Edge>(EDGE),a.get<int>(1)};
 }
+size_t arena_bytes(Shape h){
+    if(!h.thin||!h.rebuild)
+        return std::max(size_t(12)<<30,2*size_t(PLANES)*h.m*sizeof(E)+size_t(7)*h.m*1024+(size_t(4)<<30));
+    // Live integer planes, attention gaps, control buffers and margin
+    // for CUB. Reserve only the largest of the disjoint workspaces.
+    size_t live=(size_t(1)<<30)+size_t(3712)*h.m+sizeof(int)*A*h.n*h.n;
+    size_t fields=std::max(PLANES*h.m,std::min(1024*h.m,1<<27));
+    for(auto piece:pieces(h))fields=std::max(fields,size_t(6)*piece.n);
+    return live+fields*sizeof(E);
+}
 struct Graphs {
     device::Capture lead,range,scores,lookup,moments,mat,trace,pack,send;
 };
@@ -70,6 +80,7 @@ int run(int argc,char** argv){
     h.compact=!std::getenv("Q3_DUPLICATE");
     h.fuse=!std::getenv("Q3_SEPARATE");
     h.rebuild=h.fuse&&!std::getenv("Q3_KEEP_PAIRS");
+    h.thin=h.compact&&!std::getenv("Q3_MOMENT_PAIRS");
     bool single=std::string(argv[7])=="single";
     need(single||std::string(argv[7])=="split","unknown bins");
     printf("shape %d %d %d %d %s\n",h.t,h.n,h.r,h.k,argv[7]);
@@ -84,8 +95,7 @@ int run(int argc,char** argv){
     for(auto g:groups)need(g->image.public_coefficients==32,"commitment width");
     GPU(cudaStreamSynchronize(s));
     auto persistent=device::device_used()-base;
-    // 451 coefficient arrays and the first folded pairs of values and coefficients.
-    Arena a(std::max(size_t(12)<<30,(size_t(2)*PLANES*h.m*sizeof(E))+size_t(7)*h.m*1024+size_t(4)*(1<<30)));
+    Arena a(arena_bytes(h));
     auto ids=a.get<unsigned>(h.bytes()/4);
     auto mailbox=a.get<Mail>(1);
     Program p{h,m,allocate(h,a),s,a,ids,mailbox,a.get<B>(MAX_PUBLIC),a.get<E>(MAX_FIELDS),
@@ -111,9 +121,12 @@ int run(int argc,char** argv){
     g.range.build(s,[&]{f.fixed=prescribed(p);f.r=ranges(p);});
     g.scores.build(s,[&]{f.e=exact(p,single);});
     g.lookup.build(s,[&]{f.a=make_test(p);f.o=lookup(p,f.a,late,single,q[0]);});
+    auto lookup_peak=a.peak;
     g.moments.build(s,[&]{f.m=moments(p,f.o);});
+    auto moment_peak=a.peak;
     g.mat.build(s,[&]{f.q=matrix(p,f.r,f.e,f.a,f.o,single,q[2]);});
     g.trace.build(s,[&]{q[1]=finish_trace(p,f,trace);bind_all(p,groups,q);});
+    printf("watermarks %zu %zu %zu\n",lookup_peak,moment_peak,a.peak);
     g.pack.build(s,[&]{
         Output out{packet,mailbox,p.head,p.fields,p.nf,{}};
         for(int i=0;i<3;i++){

@@ -26,6 +26,7 @@ for item in cases:
             info.update(t=int(v[0]),n=int(v[1]),r=int(v[2]),k=int(v[3]))
         if k=='weights':info.update(weight_bytes=v[0],read_s=v[1],GB_s=v[2])
         if k=='loaded':info.update(load_s=v[0],registered_B=v[1],arena_B=v[2])
+        if k=='watermarks':info.update(through_lookup_B=v[0],through_moments_B=v[1],through_trace_B=v[2])
         if k=='ready':
             info.update(capture_s=v[0],prepared_B=v[1],arena_peak_B=v[2],fields=v[3],field_slots=v[4])
             setup.append(info)

@@ -473,3 +473,4 @@ import Akita.ComplementRows
 import Akita.QKVGuard
 import Akita.ModelExtentGrid
 import Akita.DeviceAuthor
+import Akita.DeviceBins

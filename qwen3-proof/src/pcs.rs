@@ -9,7 +9,9 @@ use rayon::prelude::*;
 use std::{fs, path::Path};
 
 const MAGIC: &[u8] = b"Q3once24-reg-1\0";
+pub const DEVICE_REG: &[u8] = b"Q3once24-reg-G\0";
 pub struct Registration {
+    pub device: bool,
     pub c: Constants,
     pub group: Group,
     pub root: Vec<u8>,
@@ -18,10 +20,26 @@ pub struct Registration {
 }
 impl Registration {
     pub fn create(dir: &Path, out: &Path) -> Result<String> {
+        Self::create_for(dir, out, false)
+    }
+    pub fn create_for(dir: &Path, out: &Path, device: bool) -> Result<String> {
         let model = Model::load(dir)?;
-        let group = Group::new(20, M)?;
-        let secret = group.commit_shared(model.w.clone())?;
-        let mut bytes = MAGIC.to_vec();
+        let group = if device {
+            Group::new(30, 1)?
+        } else {
+            Group::new(20, M)?
+        };
+        let secret = if device {
+            let mut data = Vec::with_capacity(1 << 30);
+            for w in &model.w {
+                data.extend_from_slice(w)
+            }
+            data.resize(1 << 30, 0);
+            group.commit(vec![data])?
+        } else {
+            group.commit_shared(model.w.clone())?
+        };
+        let mut bytes = if device { DEVICE_REG } else { MAGIC }.to_vec();
         bytes.extend_from_slice(model::WEIGHTS_HASH.as_bytes());
         let info = read_file(&dir.join("constants.bin"), INFO_LEN as u64)?;
         Constants::decode(&info)?;
@@ -51,11 +69,16 @@ impl Registration {
     pub fn load(path: &Path, pin: &str) -> Result<Self> {
         let bytes = read_file(path, 1 << 23)?;
         check(model::sha(&bytes) == pin, "untrusted registration")?;
+        let device = bytes.starts_with(DEVICE_REG);
         let rest = bytes
-            .strip_prefix(MAGIC)
+            .strip_prefix(if device { DEVICE_REG } else { MAGIC })
             .and_then(|s| s.strip_prefix(model::WEIGHTS_HASH.as_bytes()))
             .ok_or("model version")?;
-        let group = Group::new(20, M)?;
+        let group = if device {
+            Group::new(30, 1)?
+        } else {
+            Group::new(20, M)?
+        };
         let n = 2 * EMB * K;
         check(
             rest.len() == INFO_LEN + n + group.bytes()?,
@@ -74,6 +97,7 @@ impl Registration {
         )?;
         let root = rest[INFO_LEN + n..].to_vec();
         Ok(Self {
+            device,
             c,
             group,
             root,
@@ -82,6 +106,10 @@ impl Registration {
         })
     }
     pub fn author(&self, model: &Model) -> Result<Secret> {
+        check(
+            !self.device,
+            "use the CUDA graph author for this registration",
+        )?;
         let key = self.group.commit_shared(model.w.clone())?;
         check(key.bytes() == self.root, "registration commitment mismatch")?;
         Ok(key)

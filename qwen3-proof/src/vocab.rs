@@ -227,7 +227,11 @@ impl Top {
         // after every score is bound. The sumcheck variable is now the target.
         let rows = self.leaders.len();
         let n = rows.next_power_of_two();
-        let tags = io.draw(self.edges.len());
+        let tags = io.draw(if io.device {
+            EDGE_LIMIT
+        } else {
+            self.edges.len()
+        });
         let mut goal = self
             .edges
             .iter()
@@ -274,7 +278,7 @@ impl Top {
         }
         let y = transpose_sum(&self.raw, &weights[..rows]);
         for (tile, v) in a.as_chunks::<K>().0.iter().enumerate() {
-            if v.iter().any(|x| !x.is_zero()) {
+            if io.device || v.iter().any(|x| !x.is_zero()) {
                 terms.push(plain(tile, y.clone(), scaled(v, merge)))
             }
         }

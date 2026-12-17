@@ -60,7 +60,11 @@ impl Alphabet {
                     .all(|&v| v.unsigned_abs() <= 1 << 30 && !(-core..core).contains(&v)),
             "Gate dictionary",
         )?;
-        let blocks = (GAP + 2 * core as usize + n).div_ceil(SIZE);
+        let blocks = if io.device {
+            25
+        } else {
+            (GAP + 2 * core as usize + n).div_ceil(SIZE)
+        };
         Ok(Self {
             core,
             tails,
@@ -140,7 +144,11 @@ impl Table {
         z: E,
         histogram: Vec<E>,
     ) -> Result<Self> {
-        let group = Group::new(BITS, d.blocks * LIMBS)?;
+        let group = if io.device {
+            Group::new(26, 1)?
+        } else {
+            Group::new(BITS, d.blocks * LIMBS)?
+        };
         let mut secret = None;
         let mut root = vec![];
         let mut total = E::zero();

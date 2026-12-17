@@ -1,0 +1,256 @@
+#pragma once
+#include "stack.cuh"
+#include "duplex.cuh"
+#include <cublas_v2.h>
+#include <cub/block/block_scan.cuh>
+#include <cub/device/device_scan.cuh>
+#include <cub/device/device_radix_sort.cuh>
+#include <cub/device/device_select.cuh>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+
+namespace q3 {
+using namespace akita_cuda;
+using device::need;
+using E = Ext;
+using U = uint64_t;
+using I = int64_t;
+using B = uint8_t;
+using W = uint16_t;
+using S = int16_t;
+using U32 = uint32_t;
+using Z = __int128;
+constexpr int K=1024, L=28, ST=57, F=84, A=448, V=151936, EMB=149, M=737, TILE=K*K;
+constexpr int Y=171, ROT=283, HIGH=367, PLANES=451, OUT=872, WORDS=1021;
+constexpr int BITS=18, DICT=1<<BITS, DB=25, GAP=131072, EDGE=1<<18;
+constexpr int MAX_BYTES=192<<20, MAX_PUBLIC=160<<20, MAX_FIELDS=1<<19;
+constexpr E ONE{1,0}, MARK{0,1};
+constexpr unsigned FULL=0xffffffff;
+#define D __device__ __forceinline__
+#define G __global__
+D int gid(){return blockIdx.x*blockDim.x+threadIdx.x;}
+D int stride(){return gridDim.x*blockDim.x;}
+D int lane(){return threadIdx.x&31;}
+inline int blocks(size_t n,int t=256){return int(std::min<size_t>(32768,(n+t-1)/t));}
+inline int bits(int n){return 31-__builtin_clz(n);}
+inline int ceil2(int n){return n<=1?1:2<<bits(n-1);}
+D U mod(I x){return x<0?modulus+U(x):U(x);}
+D E num(I x){return {mod(x),0};}
+D E neg(E x){return E{}-x;}
+D E times(E a,I k){U t=mod(k);return {reduce(wide(a.c0,t)),reduce(wide(a.c1,t))};}
+D bool zero(E a){return !(a.c0|a.c1);}
+D void addto(E& a,E b){a=a+b;}
+D void bad(unsigned* err,unsigned why){atomicCAS(err,0u,why);}
+D E reciprocal(E v,unsigned* err) {
+    U d=sub(reduce(wide(v.c0,v.c0)),reduce(wide(add(v.c1,v.c1),v.c1)));
+    if (!d) bad(err,13);
+    U a=1;
+    #pragma unroll 1
+    for(U e=modulus-2;e;e>>=1){
+        if(e&1) a=reduce(wide(a,d));
+        d=reduce(wide(d,d));
+    }
+    return {reduce(wide(v.c0,a)),sub(0,reduce(wide(v.c1,a)))};
+}
+D E down(E x,unsigned d){return {__shfl_down_sync(FULL,x.c0,d),__shfl_down_sync(FULL,x.c1,d)};}
+D I down(I x,unsigned d){return __shfl_down_sync(FULL,x,d);}
+D Z down(Z x,unsigned d){
+    U a=__shfl_down_sync(FULL,U(x),d), b=__shfl_down_sync(FULL,U(x>>64),d);
+    return Z(I(b))*(Z(1)<<64)+Z(a);
+}
+template<class T> D T warp(T x){
+    #pragma unroll
+    for(int k=16;k;k>>=1) x=x+down(x,k);
+    return x;
+}
+template<class T> D T all(T x){
+    __shared__ T w[32];
+    x=warp(x);
+    __syncthreads();
+    if(!lane()) w[threadIdx.x/32]=x;
+    __syncthreads();
+    if(threadIdx.x<32){
+        T z=warp(threadIdx.x<blockDim.x/32?w[lane()]:T{});
+        if(!threadIdx.x)w[0]=z;
+    }
+    __syncthreads();
+    return w[0];
+}
+template<int C> D void sums(E (&v)[C],E* out){
+    __shared__ E w[C][8];
+    #pragma unroll
+    for(int i=0;i<C;i++){
+        E z=warp(v[i]);
+        if(!lane())w[i][threadIdx.x/32]=z;
+    }
+    __syncthreads();
+    if(threadIdx.x<32){
+        #pragma unroll
+        for(int i=0;i<C;i++){
+            E z=warp(threadIdx.x<blockDim.x/32?w[i][threadIdx.x]:E{});
+            if(!threadIdx.x)out[i]=z;
+        }
+    }
+}
+template<int C> G void sum_columns(E* out,const E* src,int n){
+    E a[C]{};
+    for(int i=threadIdx.x;i<n;i+=blockDim.x){
+        #pragma unroll
+        for(int j=0;j<C;j++)addto(a[j],src[C*i+j]);
+    }
+    sums(a,out);
+}
+D E chi(const E* p,int n,int i) {
+    E v=ONE;
+    for(int j=0;j<n;j++)v=v*((i>>j)&1 ? p[j]:ONE-p[j]);
+    return v;
+}
+G void expand_eq(E* out,const E* p,int nb,int active){
+    for(int i=gid();i<(1<<nb);i+=stride())out[i]=i<active?chi(p,nb,i):E{};
+}
+D void store32(B* a,unsigned v){
+    #pragma unroll
+    for(int j=0;j<4;j++)a[j]=B(v>>(j*8));
+}
+D void store64(B* a,U v){store32(a,unsigned(v));store32(a+4,unsigned(v>>32));}
+D void store16(B* a,unsigned v){a[0]=B(v);a[1]=B(v>>8);}
+
+// Only used while compiling the graph. Transient storage can be reused as
+// soon as the final consumer is enqueued on the same stream.
+struct Arena {
+    B* base{};
+    size_t pos{},peak{},capacity{};
+    explicit Arena(size_t bytes):base(device::alloc<B>(bytes)),capacity(bytes){}
+    template<class T> T* get(size_t n){
+        T* p=reinterpret_cast<T*>(base+pos);
+        pos+=(n*sizeof(T)+255)&~size_t(255);
+        peak=std::max(pos,peak);
+        if(pos>capacity)throw std::runtime_error("arena requested "+std::to_string(pos));
+        return p;
+    }
+    ~Arena(){cudaFree(base);}
+};
+struct Scope {
+    Arena& a; size_t old;
+    explicit Scope(Arena& m):a(m),old(m.pos){}
+    ~Scope(){a.pos=old;}
+};
+
+struct Shape{
+    int t,r,k,n,b,m,core;
+    Shape(int live,int targets,int keep):t(live),r(targets),k(keep){
+        need(t>=r&&r>=1&&t<=1024&&(k==1||k==20),"public shape");
+        n=ceil2(std::max(t,16)); b=bits(n); m=n*K;
+        core=1<<std::min(21,b+13);
+    }
+    int bytes()const{return ((t+8)/2)*8;}
+};
+struct Run { int x,v,w; };
+struct Constants{
+    S gain[K];
+    B shifts[4*L*K];
+    S heads[L*2*128],phases[K*128],mass[GAP];
+    struct Edit {unsigned index;int delta;} edits[3];
+    unsigned count;
+    Run table[4769];
+    D int shift(int tile,int j) const{
+        if(tile<EMB)return 0;
+        int op=(tile-EMB)%21;
+        int which=op<2?0:op==2?1:op==3?2:op>=6&&op<=8?3:-1;
+        return which<0?0:int(shifts[((tile-EMB)/21*4+which)*K+j]);
+    }
+    D int2 label(int x) const{
+        if(x<-(16<<18))return {0,0};
+        if(x>(16<<18))return {(x+4096)>>13,(x+512)>>10};
+        int lo=0,hi=4769;
+        while(lo+1<hi){int m=(lo+hi)/2;if(table[m].x<=x)lo=m;else hi=m;}
+        const Run v=table[lo];return {v.v,v.w};
+    }
+};
+static_assert(sizeof(Constants)==712616);
+struct Model{
+    const S* w;
+    const Constants* c;
+    const W* radius;
+    const double* mat;
+    const U* pin;
+};
+struct Dir{
+    I d,a,norm,cross,imp;
+    int c,k,nj;
+    W j[64]; int8_t v[64];
+    D int limit() const{return 1<<min(16,k);}
+};
+struct Head{
+    I sq;
+    I d; int stride,upper;
+};
+struct Row{int shift,total,prev;};
+struct Top{I score;int id,rounded;};
+struct Edge{int t,id;};
+struct Trace{
+    W* word;
+    B* upper;
+    int* y;
+    int* gate;
+    int* u0;
+    int* u1;
+    int* gap;
+    Dir* dirs;
+    Head* heads;
+    Row* rows;
+    int* tails;
+    int* ntail;
+    int* raw;
+    int* coarse;
+    Edge* edges;
+    int* nedge;
+    D int logical(int plane,int i,int m)const{
+        if(plane<ST)return int(word[(4*plane)*m+i])-32768;
+        if(plane<2*ST)return int(word[(4*(plane-ST)+1)*m+i])+(int(upper[(plane-ST)*m+i])<<16);
+        if(plane<Y)return int(word[(4*(plane-2*ST)+3)*m+i]);
+        if(plane<ROT)return y[(plane-Y)*m+i];
+        if(plane<HIGH)return int(word[(452+5*(plane-ROT))*m+i])-32768;
+        return int(word[(453+5*(plane-HIGH))*m+i]);
+    }
+    D int signed_plane(int plane,int i,int m)const{
+        int q=plane<Y ? (plane/ST==0?0:plane/ST==1?1:3)+4*(plane%ST):
+              plane<ROT?228+2*(plane-Y):plane<HIGH?452+5*(plane-ROT):453+5*(plane-HIGH);
+        return int(word[q*m+i])-32768;
+    }
+};
+struct Mail{
+    unsigned err,bytes,public_len;
+    U seed[4];
+};
+struct Program{
+    Shape h;
+    Model model;
+    Trace x;
+    cudaStream_t s;
+    Arena& a;
+    const unsigned* request;
+    Mail* mail;
+    B* head;
+    E* fields;
+    E* coins;
+    int nf{},nc{},absorbed{};
+    bool started{};
+    E* emit(int n=1){
+        E* v=fields+nf;nf+=n;need(nf<=MAX_FIELDS,"too many fields");return v;
+    }
+    E* grab(int n=1){
+        E* v=coins+nc;nc+=n;need(nc<6*1024*1024,"too many coins");return v;
+    }
+    E* draw(int n=1);
+    E* eq(const E* p,int nb,int active=INT_MAX){
+        E* q=a.get<E>(1<<nb);
+        expand_eq<<<blocks(1<<nb),256,0,s>>>(q,p,nb,active);
+        return q;
+    }
+    template<int C> void total(E* out,const E* src,int n){
+        sum_columns<C><<<1,256,0,s>>>(out,src,n);
+    }
+};
+} // namespace q3

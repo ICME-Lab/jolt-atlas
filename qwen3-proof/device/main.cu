@@ -1,0 +1,171 @@
+// Prepared once per shape. The online host only transports a fixed-size
+// request, enqueues the prepared graphs, waits once and consumes the result.
+#include <climits>
+#include "linear.cuh"
+extern "C" unsigned char* SHA256(const unsigned char*,size_t,unsigned char*);
+
+namespace q3 {
+using Clock=std::chrono::steady_clock;
+double seconds(Clock::time_point t){return std::chrono::duration<double>(Clock::now()-t).count();}
+std::string digest(const std::vector<B>& data){
+    B md[32];char hex[65];
+    need(SHA256(data.data(),data.size(),md)!=nullptr,"SHA256");
+    for(int i=0;i<32;i++)std::snprintf(hex+2*i,3,"%02x",md[i]);
+    return std::string(hex,64);
+}
+std::vector<B> file(const std::string& path,size_t n){
+    std::ifstream f(path,std::ios::binary);
+    auto b=device::read<B>(f,n);
+    need(f.peek()==EOF,"unexpected file size");return b;
+}
+Model prepare(const std::string& folder,const std::string& reg,const std::string& pin,
+              device::Stack& model,cudaStream_t s){
+    constexpr int tag=15+64;
+    constexpr int rad=tag+sizeof(Constants),commit=rad+EMB*K*2;
+    auto record=file(reg,commit+256);
+    need(digest(record)==pin && !memcmp(record.data(),"Q3once24-reg-G",15),"registration");
+    auto t=Clock::now();
+    auto bytes=file(folder+"/tiles.bin",size_t(M)*TILE*2);
+    double elapsed=seconds(t);
+    printf("weights %zu %.6f %.3f\n",bytes.size(),elapsed,bytes.size()/1e9/elapsed);
+    need(!memcmp(record.data()+15,digest(bytes).data(),64),"weights hash");
+    auto w=device::alloc<S>(size_t(M)*TILE);
+    auto c=device::alloc<Constants>(1);
+    auto radii=device::alloc<W>(EMB*K);
+    auto id=device::alloc<U>(8);
+    GPU(cudaMemcpy(w,bytes.data(),bytes.size(),cudaMemcpyHostToDevice));
+    GPU(cudaMemcpy(c,record.data()+tag,sizeof(Constants),cudaMemcpyHostToDevice));
+    GPU(cudaMemcpy(radii,record.data()+rad,EMB*K*2,cudaMemcpyHostToDevice));
+    GPU(cudaMemcpy(id,pin.data(),64,cudaMemcpyHostToDevice));
+    auto mat=device::alloc<double>(size_t(M)*TILE);
+    Model m{w,c,radii,mat,id};
+    auto source=device::alloc<U>(1<<30);
+    model.build(30,source,s);
+    widen<<<32768,256,0,s>>>(m,mat,source);
+    model.commit(s);
+    GPU(cudaStreamSynchronize(s));
+    need(model.image.public_coefficients==32 &&
+         !memcmp(record.data()+commit,device::download(model.image.public_payload,32).data(),256),
+         "model root mismatch");
+    return m;
+}
+Trace allocate(Shape h,Arena& a){
+    return {a.get<W>(1024*h.m),a.get<B>(ST*h.m),a.get<int>(4*L*h.m),a.get<int>(F*h.m),
+        a.get<int>(F*h.m),a.get<int>(F*h.m),a.get<int>(A*h.n*h.n),a.get<Dir>(ST*h.t),
+        a.get<Head>(F*h.t*8),a.get<Row>(A*h.t),a.get<int>(1<<21),a.get<int>(1),
+        a.get<int>(h.r*K),a.get<int>(h.r*K),a.get<Edge>(EDGE),a.get<int>(1)};
+}
+struct Graphs {
+    device::Capture lead,range,scores,lookup,moments,mat,trace,pack;
+};
+constexpr int PHASES=12;
+const char* names[PHASES]={"upload","lead","range","exact","lookup","moments","matrix",
+                          "trace","late_open","trace_open","model_open","return"};
+int run(int argc,char** argv){
+    need(argc>=10&&argc%2==0,
+        "author MODEL_DIR REG PIN LIVE RESP KEEP single|split INPUT OUTPUT [INPUT OUTPUT ...]");
+    auto t0=Clock::now();
+    Shape h(std::stoi(argv[4]),std::stoi(argv[5]),std::stoi(argv[6]));
+    bool single=std::string(argv[7])=="single";
+    need(single||std::string(argv[7])=="split","unknown bins");
+    printf("shape %d %d %d %d %s\n",h.t,h.n,h.r,h.k,argv[7]);
+    cudaStream_t s;
+    GPU(cudaStreamCreateWithFlags(&s,cudaStreamNonBlocking));
+    auto base=device::device_used();
+    device::Stack model,trace,late;
+    auto m=prepare(argv[1],argv[2],argv[3],model,s);
+    trace.build(h.b+19,device::alloc<U>(size_t(512)*h.m),s);
+    late.build(26,device::alloc<U>(1<<26),s);
+    device::Stack* groups[]={&late,&trace,&model};
+    for(auto g:groups)need(g->image.public_coefficients==32,"commitment width");
+    GPU(cudaStreamSynchronize(s));
+    auto persistent=device::device_used()-base;
+    // 451 live claims times two fields plus the first binary fold.
+    Arena a(std::max(size_t(12)<<30,(size_t(3)*PLANES*h.m*sizeof(E))+size_t(7)*h.m*1024+size_t(4)*(1<<30)));
+    auto ids=a.get<unsigned>(h.bytes()/4);
+    auto mailbox=a.get<Mail>(1);
+    Program p{h,m,allocate(h,a),s,a,ids,mailbox,a.get<B>(MAX_PUBLIC),a.get<E>(MAX_FIELDS),
+              a.get<E>(6*1024*1024)};
+    Blas blas(s,a.get<B>(32<<20));
+    auto packet=a.get<B>(MAX_BYTES);
+    B *host{},*mapped{},*request{};
+    GPU(cudaHostAlloc(&host,MAX_BYTES+8,cudaHostAllocMapped));
+    GPU(cudaHostGetDevicePointer(&mapped,host,0));
+    GPU(cudaHostAlloc(&request,h.bytes(),cudaHostAllocDefault));
+    auto status=reinterpret_cast<unsigned*>(host+MAX_BYTES);
+    blas.product(1,16,16,16,false,m.mat,m.mat,reinterpret_cast<double*>(packet));
+    GPU(cudaStreamSynchronize(s));
+    printf("loaded %.6f %zu %zu\n",seconds(t0),persistent,a.capacity);
+    auto t1=Clock::now();
+    Graphs g;
+    Query q[3]{};
+    Forms f{};
+    g.lead.build(s,[&]{
+        GPU(cudaMemsetAsync(mailbox,0,sizeof(Mail),s));
+        advice(p,blas,trace);
+    });
+    g.range.build(s,[&]{f.fixed=prescribed(p);f.r=ranges(p);});
+    g.scores.build(s,[&]{f.e=exact(p,single);});
+    g.lookup.build(s,[&]{f.a=make_test(p);f.o=lookup(p,f.a,late,single,q[0]);});
+    g.moments.build(s,[&]{f.m=moments(p,f.o);});
+    g.mat.build(s,[&]{f.q=matrix(p,f.r,f.e,f.a,f.o,single,q[2]);});
+    g.trace.build(s,[&]{q[1]=finish_trace(p,f,trace);bind_all(p,groups,q);});
+    g.pack.build(s,[&]{
+        Output out{packet,mailbox,p.head,p.fields,p.nf,{}};
+        for(int i=0;i<3;i++){
+            auto graph=groups[i]->graph;
+            out.native[i]={opening_records(graph),opening_bytes(graph),opening_capacity(graph)};
+        }
+        pack_result<<<4096,256,0,s>>>(out);
+        return_packet<<<4096,256,0,s>>>(packet,mailbox,mapped,reinterpret_cast<unsigned*>(mapped+MAX_BYTES));
+    });
+    GPU(cudaGetLastError());
+    cudaEvent_t event[PHASES+1];
+    for(auto& v:event)GPU(cudaEventCreate(&v));
+    printf("ready %.6f %zu %zu %d %d\n",seconds(t1),device::device_used()-base,a.peak,p.nf,p.nc);
+    int failed=0;
+    for(int step=8;step<argc;step+=2){
+        auto input=file(argv[step],h.bytes());
+        memcpy(request,input.data(),input.size());
+        status[0]=0;status[1]=~0u;
+        // No host decision, transfer of intermediate state or transcript
+        // work until the GPU has returned all bytes and the final status.
+        auto start=Clock::now();
+        int idx=0;
+        auto mark=[&](){GPU(cudaEventRecord(event[idx++],s));};
+        mark();
+        GPU(cudaMemcpyAsync(ids,request,h.bytes(),cudaMemcpyHostToDevice,s));
+        mark();g.lead.run(s);mark();g.range.run(s);mark();g.scores.run(s);mark();
+        g.lookup.run(s);mark();g.moments.run(s);mark();g.mat.run(s);mark();g.trace.run(s);mark();
+        for(auto group:groups){group->open(s);mark();}
+        g.pack.run(s);mark();
+        GPU(cudaStreamSynchronize(s));
+        auto ms=seconds(start)*1000;
+        need(idx==PHASES+1,"event count");
+        printf("replay %d %.6f %u %u %zu\n",(step-8)/2,ms,status[0],status[1],device::device_used()-base);
+        for(int i=0;i<PHASES;i++){
+            float delta{};
+            GPU(cudaEventElapsedTime(&delta,event[i],event[i+1]));
+            printf("phase %s %.6f\n",names[i],delta);
+        }
+        if(status[1]||!status[0]||status[0]>MAX_BYTES){
+            if(status[1]>=32&&status[1]<=34)groups[status[1]-32]->diagnose();
+            failed=1;continue;
+        }
+        std::ofstream f_out(argv[step+1],std::ios::binary);
+        need(bool(f_out.write(reinterpret_cast<char*>(host),status[0])),"output write");
+    }
+    for(auto v:event)GPU(cudaEventDestroy(v));
+    GPU(cudaFreeHost(host)); GPU(cudaFreeHost(request));
+    GPU(cudaStreamDestroy(s));
+    return failed;
+}
+} // namespace q3
+
+int main(int argc,char** argv) try {
+    setbuf(stdout,nullptr);
+    return q3::run(argc,argv);
+} catch(const std::exception& e){
+    fprintf(stderr,"author: %s\n",e.what());
+    return 1;
+}

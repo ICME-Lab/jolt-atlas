@@ -14,6 +14,8 @@ use std::{env, fs::File, io::Write, path::Path, time::Instant};
 
 const HELP:&str="qwen3-proof 0.1
   register MODEL-DIR REG
+  register-device MODEL-DIR REG
+  encode REQUEST BINARY
   infer MODEL-DIR REQUEST...
   prove MODEL-DIR REG PIN REQUEST PACKET [REQUEST PACKET ...]
   verify REG PIN REQUEST PACKET [REQUEST PACKET ...]
@@ -37,6 +39,14 @@ fn command() -> Result<()> {
             "{}",
             Registration::create(Path::new(&args[2]), Path::new(&args[3]))?
         ),
+        "register-device" if args.len() == 4 => println!(
+            "{}",
+            Registration::create_for(Path::new(&args[2]), Path::new(&args[3]), true)?
+        ),
+        "encode" if args.len() == 4 => {
+            let r = Request::read(Path::new(&args[2]))?;
+            File::create_new(&args[3])?.write_all(&qwen3_proof::device::input(&r))?;
+        }
         "infer" if args.len() >= 4 => {
             let e = author_engine(Model::load(Path::new(&args[2]))?);
             for path in &args[3..] {

@@ -97,7 +97,11 @@ pub fn prove(r: &Registration, req: &Request, prover: &Author<'_>) -> Result<Out
 }
 pub fn verify(r: &Registration, req: &Request, proof: Vec<u8>) -> Result<Output> {
     req.validate()?;
-    let io = Wire::new(&r.pin, &req.bytes(), Some(proof))?;
+    let io = if r.device {
+        Wire::device(&r.pin, req, proof)?
+    } else {
+        Wire::new(&r.pin, &req.bytes(), Some(proof))?
+    };
     run(r, req, io, None, Meter::new())
 }
 
@@ -120,7 +124,10 @@ fn run(
             0
         },
     )?;
-    check(route <= 1, "unknown residual route")?;
+    check(
+        route <= 1 && (!io.device || route == 0),
+        "unknown residual route",
+    )?;
     let implicit = route == 1;
     let advice = Advice::exchange(&mut io, req, t)?;
     let alphabet = Alphabet::exchange(&mut io, advice.shape, t)?;
@@ -131,7 +138,11 @@ fn run(
     let ids: Vec<_> = (0..PLANES)
         .filter(|i| !implicit || !(trace::LO..trace::Y).contains(i))
         .collect();
-    let early = Group::new(advice.shape.vars(), ids.len())?;
+    let early = if io.device {
+        Group::new(advice.shape.vars() + 9, 1)?
+    } else {
+        Group::new(advice.shape.vars(), ids.len())?
+    };
     let mut planes = None;
     let mut trace_key = None;
     let mut trace_root = vec![];
@@ -190,6 +201,22 @@ fn run(
     drop(planes);
     drop(f);
     let table = lookup.table;
+    if io.device {
+        crate::device::stacked(
+            &mut io,
+            [
+                (&table.group, &table.root, lookup.query),
+                (&early, &trace_root, tq),
+                (&r.group, &r.root, mq),
+            ],
+        )?;
+        timer.tick("stacked_openings", &io);
+        return Ok(Output {
+            report,
+            bytes: io.finish()?,
+            profile: timer.rows,
+        });
+    }
     opening(
         &mut io,
         &table.group,

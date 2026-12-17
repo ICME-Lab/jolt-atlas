@@ -25,7 +25,7 @@ enum Word {
     High(usize),
     Out(usize),
 }
-fn layout(p: &Advice) -> Vec<Word> {
+fn layout(p: &Advice, device: bool) -> Vec<Word> {
     let mut v = vec![];
     for s in 0..STAGES {
         v.extend([
@@ -46,7 +46,7 @@ fn layout(p: &Advice) -> Vec<Word> {
             Word::Rotation(b, false),
         ]);
         let n = p.shape.live * 8;
-        if p.roots[b * n..][..n].iter().any(|u| u.d < B) {
+        if device || p.roots[b * n..][..n].iter().any(|u| u.d < B) {
             v.push(Word::Rotation(b, true))
         }
     }
@@ -210,10 +210,10 @@ impl Range {
         source: Option<(&dyn Engine, &Trace, &[Tile])>,
         output: Vec<Vec<u16>>,
     ) -> Result<Self> {
-        let words = layout(p);
+        let words = layout(p, io.device);
         let mut data = Vec::new();
         let mut counts = vec![0u32; 65536];
-        let group = CHUNK / p.shape.size();
+        let group = (if io.device { 1 << 27 } else { CHUNK }) / p.shape.size();
         let mut total = 0;
         for chunk in words.chunks(group) {
             total += chunk.len().next_power_of_two() * p.shape.size()
@@ -285,7 +285,7 @@ impl Range {
                 .reduce(E::one, |a, b| a * b);
             check(!expected[j].is_zero(), "range pole")?;
         }
-        let group = CHUNK / p.shape.size();
+        let group = (if io.device { 1 << 27 } else { CHUNK }) / p.shape.size();
         let mut ends = vec![];
         let mut data = self.data.into_iter();
         for chunk in self.words.chunks(group) {
@@ -325,5 +325,5 @@ impl Range {
     }
 }
 pub fn layout_size(p: &Advice) -> usize {
-    layout(p).len()
+    layout(p, false).len()
 }

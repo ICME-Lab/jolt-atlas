@@ -1,6 +1,7 @@
 """Create the device source bundle for one bounded H100 lease."""
 import hashlib
 import io
+import json
 import tarfile
 from pathlib import Path
 import sys
@@ -10,12 +11,22 @@ app, plan, dest = map(Path,sys.argv[1:4])
 cuda = app/'build/akita-cuda'
 dev = app/'device'
 dest.mkdir(exist_ok=True)
-sizes = [int(x) for x in sys.argv[4:] if x!='--cache']
+sizes = [int(x) for x in sys.argv[4:] if not x.startswith('--')]
 files = {p.name:p for p in sorted(cuda.glob('*.cu*')) if p.suffix in ('.cu','.cuh') and '-check' not in p.name}
 files['Makefile'] = cuda/'Makefile'
 files['h100.py'] = here/'h100.py'
 files['stack.cuh'] = dev/'stack.cuh'
 files['fixture.cu'] = dev/'fixture.cu'
+fresh={int(x.split('=')[1]) for x in sys.argv[4:] if x.startswith('--fresh=')}
+if '--author' in sys.argv:
+    for path in sorted(dev.glob('*.cuh'))+[dev/'main.cu']:
+        if path.name!='stack.cuh':files['app/'+path.name]=path
+    for name in ('device.reg','pin','bench.json'):
+        files[name]=plan.parent/name
+    for case in json.loads(files['bench.json'].read_bytes()):
+        for request in case['requests']:
+            assert request.isalnum()
+            files[request+'.ids']=plan.parent/(request+'.ids')
 for n in sizes:
     for ext in ('layout','setup'):
         name=f'{n}.{ext}'
@@ -32,7 +43,7 @@ with tarfile.open(dest/'bundle.tar','w:xz',preset=0) as f:
         b=p.read_bytes()
         if name.endswith('.py'):compile(b,name,'exec')
         assert b
-        if name.endswith('.setup') and '--cache' in sys.argv:
+        if name.endswith('.setup') and '--cache' in sys.argv and int(p.stem) not in fresh:
             name+='.sha'
             b=hashlib.sha256(b).hexdigest().encode()
         checks+=hashlib.sha256(b).hexdigest()+'  '+name+'\n'

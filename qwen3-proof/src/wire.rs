@@ -67,6 +67,7 @@ pub struct Wire {
     absorbed: usize,
     chain: [u8; 32],
     pub author: bool,
+    pub device: bool,
 }
 impl Wire {
     pub fn new(pin: &str, request: &[u8], input: Option<Vec<u8>>) -> Result<Self> {
@@ -82,6 +83,18 @@ impl Wire {
             absorbed: 0,
             chain: hash(&[MAGIC, pin.as_bytes(), request]),
             author,
+            device: false,
+        })
+    }
+    pub fn device(pin: &str, r: &crate::policy::Request, data: Vec<u8>) -> Result<Self> {
+        let chain = crate::device::start(pin, r, &data)?;
+        Ok(Self {
+            data,
+            cursor: crate::device::MAGIC.len(),
+            absorbed: 0,
+            chain,
+            author: false,
+            device: true,
         })
     }
     pub fn position(&self) -> usize {
@@ -136,6 +149,16 @@ impl Wire {
         self.chain
     }
     pub fn draw(&mut self, n: usize) -> Vec<E> {
+        if self.device {
+            let out = crate::device::draw(
+                &mut self.chain,
+                &self.data[self.absorbed..self.cursor],
+                self.absorbed == 0,
+                n,
+            );
+            self.absorbed = self.cursor;
+            return out;
+        }
         let seed = self.bind(&(n as u64).to_le_bytes());
         let mut h = Shake256::default();
         sha3::digest::Update::update(&mut h, &seed);

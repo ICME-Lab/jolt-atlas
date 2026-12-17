@@ -258,14 +258,14 @@ struct Piece {
     used: usize,
     length: usize,
 }
-fn layout(n: usize) -> Vec<Piece> {
+fn layout(n: usize, device: bool) -> Vec<Piece> {
     let mut v = vec![];
     for (kind, count, size) in [
         (Kind::Gate, FF, n * K),
         (Kind::Triangle, HEADS, n / 2 * n),
         (Kind::Diagonal, HEADS, n / 2),
     ] {
-        let step = BLOCK / size;
+        let step = (if device { 1 << 26 } else { BLOCK }) / size;
         for start in (0..count).step_by(step) {
             let used = (count - start).min(step);
             v.push(Piece {
@@ -409,7 +409,7 @@ impl Sink<'_> {
             }
         }
     }
-    fn discharge(mut self, req: &Request, eta: E, total: E) -> Vec<Causal> {
+    fn discharge(mut self, req: &Request, eta: E, total: E, device: bool) -> Vec<Causal> {
         let n = self.p.shape.n;
         let t = self.p.shape.live;
         let a = self.a;
@@ -431,7 +431,7 @@ impl Sink<'_> {
             input[id as usize] -= scale(eta * a.stage[0] * a.p[i], 1 << 24)
         }
         for (tile, b) in input.as_chunks::<K>().0.iter().enumerate() {
-            if b.iter().any(|x| !x.is_zero()) {
+            if device || b.iter().any(|x| !x.is_zero()) {
                 self.terms
                     .push(matrix::plain(tile, a.c.clone(), b.to_vec()))
             }
@@ -496,7 +496,7 @@ pub fn run(
     let poles = Poles::draw(io);
     let mut kernel = E::zero();
     let mut ends = vec![];
-    for piece in layout(p.shape.n) {
+    for piece in layout(p.shape.n, io.device) {
         let sites = data
             .as_ref()
             .map(|v| piece.sites(v, &a, z, p.shape))
@@ -522,7 +522,7 @@ pub fn run(
         sink.terminal(io, piece, end)
     }
     let total = table.total - other[0] - z * other[1] - z * z * z * (other[2] + z * other[3]);
-    let scores = sink.discharge(instance.request, io.coin(), total);
+    let scores = sink.discharge(instance.request, io.coin(), total, io.device);
     Ok(Lookup {
         table,
         query,

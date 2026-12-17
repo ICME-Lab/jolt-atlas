@@ -63,7 +63,7 @@ impl Group {
         preamble.extend_from_slice(&akita_transcript::PROTOCOL_TAG);
         preamble.extend_from_slice(BytesMsg(descriptor).encode().as_ref());
         check(
-            preamble.len() % 8 == 0 && binding % 8 == 0,
+            preamble.len().is_multiple_of(8) && binding.is_multiple_of(8),
             "unaligned frame",
         )?;
         let blank = vec![0u8; self.bytes()?];

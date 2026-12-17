@@ -1,0 +1,86 @@
+[
+  {
+    "name": "bf16-f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b.safetensors",
+    "bytes": 1503300328,
+    "sha256": "f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b",
+    "old_s": 2.747415,
+    "new_s": 1.083533
+  },
+  {
+    "name": "once24-1abed92325f49c66acfde605328f5688033afe4f70b7a2b3bf543a16d41c93ca/bounds.csv",
+    "bytes": 2972,
+    "sha256": "5c5ba01ea9433ef14795e1896ed9a41373f23966e66863df27a659b285375b61",
+    "old_s": 0.006094,
+    "new_s": 0.003454
+  },
+  {
+    "name": "once24-1abed92325f49c66acfde605328f5688033afe4f70b7a2b3bf543a16d41c93ca/constants.bin",
+    "bytes": 712616,
+    "sha256": "dac4a386ac50a606e3bdb29f15ffa4f24faa26759645df708d3ff42e1d083ee0",
+    "old_s": 0.008298,
+    "new_s": 0.003276
+  },
+  {
+    "name": "once24-1abed92325f49c66acfde605328f5688033afe4f70b7a2b3bf543a16d41c93ca/tiles.bin",
+    "bytes": 1545601024,
+    "sha256": "1abed92325f49c66acfde605328f5688033afe4f70b7a2b3bf543a16d41c93ca",
+    "old_s": 1.168181,
+    "new_s": 1.120506
+  },
+  {
+    "name": "q10-embedding-36a44b981c84644dbccab6df160cff3046f201a17830677a6b63d3bc22765fcb.i16",
+    "bytes": 311164928,
+    "sha256": "36a44b981c84644dbccab6df160cff3046f201a17830677a6b63d3bc22765fcb",
+    "old_s": 0.657688,
+    "new_s": 0.230242
+  },
+  {
+    "name": "signed-lib-9106331a06bbaea33a7abcc5ae833d14cc302151d31dc9e6d7eebb00e48e5efc/libakita_cuda.a",
+    "bytes": 18838092,
+    "sha256": "4b88dc6ca454881adfa194bb7749466d8c789fd7be9643b1e15aef6afc9b7642",
+    "old_s": 0.028078,
+    "new_s": 0.018165
+  },
+  {
+    "name": "signed-lib-9106331a06bbaea33a7abcc5ae833d14cc302151d31dc9e6d7eebb00e48e5efc/ready",
+    "bytes": 64,
+    "sha256": "becdcd621584b32bf5c65c9c823d0759e45c6f12d3811aca6b1405a233f38d64",
+    "old_s": 0.003689,
+    "new_s": 0.002777
+  },
+  {
+    "name": "stack-word-v1/0fd0517abd6423b76f8c59f7ea75b62ff32553c78ce959b463437dae426a6c03",
+    "bytes": 23069407,
+    "sha256": "0fd0517abd6423b76f8c59f7ea75b62ff32553c78ce959b463437dae426a6c03",
+    "old_s": 0.028283,
+    "new_s": 0.020686
+  },
+  {
+    "name": "stack-word-v1/3505c1a1e48f8afc8cdb16576bd417d029a71e6e1b12f71e06490a69540aa547",
+    "bytes": 16777951,
+    "sha256": "3505c1a1e48f8afc8cdb16576bd417d029a71e6e1b12f71e06490a69540aa547",
+    "old_s": 0.023884,
+    "new_s": 0.015125
+  },
+  {
+    "name": "stack-word-v1/3dda2c8d0a38670ad1843bc29a3ed7128ac7914c63ee74436786270f292edaac",
+    "bytes": 8389343,
+    "sha256": "3dda2c8d0a38670ad1843bc29a3ed7128ac7914c63ee74436786270f292edaac",
+    "old_s": 0.014954,
+    "new_s": 0.038774
+  },
+  {
+    "name": "stack-word-v1/c3d5dfddeccb234fafa62ad946ddef6c3ccfb3eda876e9940d328c6702146a83",
+    "bytes": 6292191,
+    "sha256": "c3d5dfddeccb234fafa62ad946ddef6c3ccfb3eda876e9940d328c6702146a83",
+    "old_s": 0.013146,
+    "new_s": 0.007156
+  },
+  {
+    "name": "stack-word-v1/cd6c4d344bc12f55ede405f1885969b2c84695d7373c66d2622dcbab745d1922",
+    "bytes": 2622175,
+    "sha256": "cd6c4d344bc12f55ede405f1885969b2c84695d7373c66d2622dcbab745d1922",
+    "old_s": 0.007856,
+    "new_s": 0.005311
+  }
+]

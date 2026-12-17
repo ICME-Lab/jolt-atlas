@@ -79,6 +79,40 @@ def build():
     save('machine.json',info)
     return str(lib)
 lib=build()
+if (root/'bench.json').is_file():
+    cases=json.loads((root/'bench.json').read_bytes())
+    reg=(root/'device.reg').read_bytes()
+    pin=(root/'pin').read_text().strip()
+    assert hashlib.sha256(reg).hexdigest()==pin
+    folder=mount/('once24-'+reg[15:79].decode())
+    assert folder.is_dir() and not folder.is_symlink()
+    assert run('compile',[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-constexpr',
+                           '-I.','app/main.cu',lib,'-lcublas','-l:libcrypto.so.3','-o','author'])
+    passed=True
+    fingerprints={}
+    for case in cases:
+        label=case['label']
+        args=['./author',str(folder),'device.reg',pin]+[str(x) for x in case['shape']]+[case['method']]
+        for i,req in enumerate(case['requests']):
+            args.extend([req+'.ids',str(out/f'{label}-{i}.proof')])
+        ok=run(label,args)
+        for s in (out/f'{label}.log').read_text().splitlines():
+            if not s.startswith('phase '):log(label,s[:220])
+        passed &= ok
+        for i,req in enumerate(case['requests']):
+            f=out/f'{label}-{i}.proof'
+            if not f.exists():continue
+            sha=digest(f)
+            if req in fingerprints:
+                log(label,i,'same packet',sha==fingerprints[req])
+                if sha==fingerprints[req]:f.unlink()
+                else:passed=False
+            else:fingerprints[req]=sha
+        if not ok and not fingerprints:break
+    save('digests.json',fingerprints)
+    assert passed
+    log('complete')
+    sys.exit(0)
 assert run('fixture',[nvcc,'-arch=sm_90','-std=c++17','-O3','fixture.cu',lib,'-o','fixture'])
 passed=True
 for path in sorted(root.glob('*.layout')):

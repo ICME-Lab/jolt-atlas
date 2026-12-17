@@ -2,6 +2,7 @@
 pub mod arithmetic;
 #[cfg(feature = "cuda")]
 pub mod cuda;
+pub mod device;
 pub fn device_counters() -> serde_json::Value {
     #[cfg(feature = "cuda")]
     {

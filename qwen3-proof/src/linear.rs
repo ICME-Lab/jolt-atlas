@@ -76,11 +76,12 @@ impl Linear {
     pub fn prescribed(&mut self, io: &mut Wire, p: &Advice) {
         // At a failed predecessor test the public sparse vector provides a
         // witness with a strictly positive score. Its exact advantage is linear.
+        let tags = io.device.then(|| io.draw(p.dirs.len()));
         for (i, row) in p.dirs.iter().enumerate() {
             if row.jumps.is_empty() {
                 continue;
             }
-            let tag = io.coin();
+            let tag = tags.as_ref().map_or_else(|| io.coin(), |tags| tags[i]);
             let (s, t) = (i / p.shape.live, i % p.shape.live);
             self.goal += scale(tag, row.improvement);
             for &(j, v) in &row.jumps {

@@ -1,0 +1,57 @@
+item,mode,kind,rejection
+525,dyadic,changed_commitment,registered model
+525,dyadic,changed_prefix,product terminal
+525,dyadic,changed_mask,product terminal
+525,dyadic,changed_exact_tail,exact ceiling
+525,dyadic,changed_histogram,histogram count
+525,dyadic,changed_reduction,product terminal
+525,dyadic,changed_opening,InvalidProof
+525,dyadic,trailing,trailing proof
+525,dyadic,short,"Error { kind: UnexpectedEof, message: ""failed to fill whole buffer"" }"
+525,dyadic,registration,registered model
+525,dyadic,other_source,"Error { kind: UnexpectedEof, message: ""failed to fill whole buffer"" }"
+525,dyadic,bad_word,moment evaluation
+525,dyadic,bad_score,joint model
+525,dyadic,bad_extra,joint model
+525,direct,changed_commitment,registered model
+525,direct,changed_prefix,product terminal
+525,direct,changed_mask,exact ceiling
+525,direct,changed_exact_tail,product terminal
+525,direct,changed_histogram,histogram count
+525,direct,changed_reduction,product terminal
+525,direct,changed_opening,InvalidProof
+525,direct,trailing,trailing proof
+525,direct,short,"Error { kind: UnexpectedEof, message: ""failed to fill whole buffer"" }"
+525,direct,registration,registered model
+525,direct,other_source,"Error { kind: UnexpectedEof, message: ""failed to fill whole buffer"" }"
+525,direct,bad_word,joint model
+525,direct,bad_score,joint model
+525,direct,bad_extra,joint model
+525,affine32,changed_commitment,registered model
+525,affine32,changed_prefix,product terminal
+525,affine32,changed_mask,product terminal
+525,affine32,changed_exact_tail,exact ceiling
+525,affine32,changed_histogram,histogram count
+525,affine32,changed_reduction,product terminal
+525,affine32,changed_opening,InvalidProof
+525,affine32,trailing,trailing proof
+525,affine32,short,"Error { kind: UnexpectedEof, message: ""failed to fill whole buffer"" }"
+525,affine32,registration,registered model
+525,affine32,other_source,"Error { kind: UnexpectedEof, message: ""failed to fill whole buffer"" }"
+525,affine32,bad_word,moment evaluation
+525,affine32,bad_score,joint model
+525,affine32,bad_extra,joint model
+525,exact32,changed_commitment,registered model
+525,exact32,changed_prefix,product terminal
+525,exact32,changed_mask,product terminal
+525,exact32,changed_exact_tail,exact ceiling
+525,exact32,changed_histogram,histogram count
+525,exact32,changed_reduction,product terminal
+525,exact32,changed_opening,InvalidProof
+525,exact32,trailing,trailing proof
+525,exact32,short,"Error { kind: UnexpectedEof, message: ""failed to fill whole buffer"" }"
+525,exact32,registration,registered model
+525,exact32,other_source,"Error { kind: UnexpectedEof, message: ""failed to fill whole buffer"" }"
+525,exact32,bad_word,moment evaluation
+525,exact32,bad_score,joint model
+525,exact32,bad_extra,joint model

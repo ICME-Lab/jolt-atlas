@@ -35,10 +35,10 @@ The supplied H is public. The complete inference proof must still bind it to the
 
 ### Acceptance criteria
 
-- [ ] Verify the integer and terminal identities. Match the signed model and source hashes and reproduce the exact prefix, cap and full decision vector for every measured request.
-- [ ] Prove and independently read at least one exact response and one with mismatches, a non-power-of-two target count and the longest request. Compare direct checks at a scale favorable to them, dyadic checks and the fixed repairs. Keep original arithmetic, inputs and policy.
-- [ ] Check strict public parsing, ties and signed extremes, unaligned tails, coefficient folds, malformed choices and fresh inconsistent witnesses. Change statement, registration, side, reduction and opening independently and reject each. Reject appended bytes.
-- [ ] Rotate sequential paired runs. Save every measured attempt, clocks for registration and preparation, comparison, joint reduction, opening, reader, peak bytes and on-wire sizes. Report regressions, disclosure and failures.
+- [x] Verify the integer and terminal identities. Match the signed model and source hashes and reproduce the exact prefix, cap and full decision vector for every measured request.
+- [x] Prove and independently read at least one exact response and one with mismatches, a non-power-of-two target count and the longest request. Compare direct checks at a scale favorable to them, dyadic checks and the fixed repairs. Keep original arithmetic, inputs and policy.
+- [x] Check strict public parsing, ties and signed extremes, unaligned tails, coefficient folds, malformed choices and fresh inconsistent witnesses. Change statement, registration, side, reduction and opening independently and reject each. Reject appended bytes.
+- [x] Rotate sequential paired runs. Save every measured attempt, clocks for registration and preparation, comparison, joint reduction, opening, reader, peak bytes and on-wire sizes. Report regressions, disclosure and failures.
 
 ### Testing strategy
 

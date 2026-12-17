@@ -50,3 +50,5 @@ Treat a path as a complete candidate only after every edge above has its numeric
 [The policy replay](../observations/O0261-connected-claim.md) checked the full readout at every target. A public ceiling greatly shortened the list needed to determine the decision. The residual cost of checking every outsider must be compared before selecting the disclosure.
 
 The [vocabulary screen](../observations/O0264-vocabulary-blocks.md) supplies an integer comparison candidate under the same policy. The residual lift and the exact-read fallback are explicit. The square reduction, dense model query and sparse exceptions still need a common opening and price.
+
+The [public readout](I0565-vocabulary-proof.md) now reduces every leader and outsider test from supplied H to one registered model opening. [O0266](../observations/O0266-vocabulary-proof.md) covers all 64 histories including the 61 with discrepancies. A common trace still requires the preceding final normalization to furnish the same H and the input embedding to use that registered W. Keep the cost of disclosing or proving H explicit.

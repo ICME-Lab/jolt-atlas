@@ -439,3 +439,4 @@ import Akita.ShortPrefix
 import Akita.DirectionKey
 import Akita.DirectionCover
 import Akita.DirectionGrid
+import Akita.CausalKnots

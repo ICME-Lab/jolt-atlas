@@ -1,0 +1,7 @@
+'Akita.CausalKnots.pull' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CausalKnots.knots' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CausalKnots.message' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CausalKnots.repeatOnly' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CausalKnots.difference' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CausalKnots.tangent' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CausalKnots.oracle' depends on axioms: [propext, Classical.choice, Quot.sound]

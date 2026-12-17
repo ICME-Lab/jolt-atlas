@@ -30,3 +30,5 @@ With terminal direction η on groups, the linear term uses time weights αₜη_
 ## Integer alternatives
 
 Choosing the coarse linear Gate of [I0546](I0546-direction-grid.md) as an alternative knot retains every occurrence and may reduce the alphabet. If G−g also has a digit polynomial Δ(z), use [the two-variable column](../events.md) from E03827 to include the slope in a total precision budget. Full evaluation requires the value and slope columns on identical support and an integer lift for every trajectory. The initial real comparisons isolate approximation error without establishing these conditions.
+
+[F3680–F3686](../Akita/CausalKnots.lean) and the [axiom audit](../../bench/akita-opening-chain/results/causal-knots/axioms.log) establish the grouping, correction, coefficient and diagnostic identities. A scalar hindsight fit minimizes its channel residual before Down. It need not minimize a projected update.

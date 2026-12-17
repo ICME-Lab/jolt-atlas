@@ -89,15 +89,27 @@ pub fn value_term(b: usize, time: Vec<E>, col: Vec<E>) -> Term {
 fn signed(x: i128) -> F {
     F::from_u64(x.rem_euclid(i128::from(P)) as u64)
 }
-fn lift(x: [i128; 2]) -> E {
+pub(crate) fn lift(x: [i128; 2]) -> E {
     E::new(signed(x[0]), signed(x[1]))
 }
-fn words(x: E) -> [i128; 2] {
+pub(crate) fn words(x: E) -> [i128; 2] {
     x.coeffs.map(|a| i128::from(a.to_canonical_u64()))
 }
-fn accumulate(a: &mut [i128; 2], x: [i128; 2], w: i64) {
+pub(crate) fn accumulate(a: &mut [i128; 2], x: [i128; 2], w: i64) {
     a[0] += x[0] * i128::from(w);
     a[1] += x[1] * i128::from(w);
+}
+/// At most 2^18 exact edges times a 64-bit coordinate times a signed
+/// 16-bit weight is below 2^97. Reduce once per output coordinate.
+pub fn embedding_sum(model: &Model, ids: &[(usize, E)]) -> Vec<E> {
+    let mut v = vec![[0; 2]; K];
+    for &(id, tag) in ids {
+        let z = words(tag);
+        for (a, &w) in v.iter_mut().zip(model.embed(id as u32)) {
+            accumulate(a, z, i64::from(w))
+        }
+    }
+    v.into_iter().map(lift).collect()
 }
 /// The inputs are signed integer witnesses, with at most 1024 terms per sum.
 pub fn transpose_sum(a: &[i32], r: &[E]) -> Vec<E> {

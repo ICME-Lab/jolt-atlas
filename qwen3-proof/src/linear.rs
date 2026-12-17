@@ -105,27 +105,21 @@ impl Linear {
         io: &mut Wire,
         c: &Constants,
         p: &Advice,
-        w: Option<&[Vec<i16>]>,
+        w: Option<&[Tile]>,
     ) -> Result<Query> {
-        let mut pairs = vec![];
-        if let Some(w) = w {
-            pairs = (0..PLANES)
-                .into_par_iter()
-                .map(|id| {
-                    let cov = self.planes[id].dense(c, p.shape, id);
-                    let mut row: Vec<_> = w[id]
-                        .iter()
-                        .zip(cov)
-                        .map(|(&v, b)| [crate::wire::num(i64::from(v) + center(id)), b])
-                        .collect();
-                    for &(i, d) in &p.extra[id] {
-                        row[i][0] += crate::wire::num(d)
-                    }
-                    row
-                })
+        let last = batch::streamed(io, PLANES, p.shape.vars(), self.goal, |id| {
+            let w = w.unwrap();
+            let cov = self.planes[id].dense(c, p.shape, id);
+            let mut row: Vec<_> = w[id]
+                .iter()
+                .zip(cov)
+                .map(|(&v, b)| [crate::wire::num(i64::from(v) + center(id)), b])
                 .collect();
-        }
-        let last = batch::reduce::<2>(io, PLANES, p.shape.vars(), self.goal, pairs)?;
+            for &(i, d) in &p.extra[id] {
+                row[i][0] += crate::wire::num(d)
+            }
+            row
+        })?;
         let b = eq(&last.point[..10]);
         let a = eq(&last.point[10..]);
         let values = (0..PLANES)

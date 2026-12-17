@@ -109,31 +109,51 @@ impl Constants {
     }
 }
 
+pub type Tile = std::sync::Arc<Vec<i16>>;
 pub struct Model {
     pub c: Constants,
-    pub w: Vec<i16>,
+    pub w: Vec<Tile>,
 }
 impl Model {
     pub fn load(dir: &Path) -> Result<Self> {
         let c = Constants::load(dir)?;
-        let bytes = read_file(&dir.join("tiles.bin"), (M * TILE * 2) as u64)?;
+        use std::io::Read;
+        let mut file = std::fs::File::open(dir.join("tiles.bin"))?;
         check(
-            bytes.len() == M * TILE * 2 && sha(&bytes) == WEIGHTS_HASH,
+            file.metadata()?.len() == (M * TILE * 2) as u64,
+            "tile count",
+        )?;
+        let mut sha = Sha256::new();
+        let mut w = Vec::with_capacity(M);
+        let mut buffer = vec![0u8; 2 * TILE];
+        for _ in 0..M {
+            file.read_exact(&mut buffer)?;
+            sha.update(&buffer);
+            w.push(Tile::new(
+                buffer
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(i16::from_le_bytes)
+                    .collect(),
+            ));
+        }
+        check(
+            sha.finalize()
+                .iter()
+                .map(|x| format!("{x:02x}"))
+                .collect::<String>()
+                == WEIGHTS_HASH,
             "wrong model tiles",
         )?;
-        let w = bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&x| i16::from_le_bytes(x))
-            .collect();
         Ok(Self { c, w })
     }
     pub fn embed(&self, id: u32) -> &[i16] {
         let i = id as usize * K;
-        &self.w[i..i + K]
+        &self.w[i / TILE][i % TILE..][..K]
     }
     pub fn tile(&self, t: usize) -> &[i16] {
-        &self.w[t * TILE..(t + 1) * TILE]
+        &self.w[t]
     }
 }

@@ -154,10 +154,13 @@ impl Group {
         )?)
     }
     pub fn commit(&self, tiles: Vec<Vec<i16>>) -> Result<Secret> {
+        self.commit_shared(tiles.into_iter().map(std::sync::Arc::new).collect())
+    }
+    pub fn commit_shared(&self, tiles: Vec<std::sync::Arc<Vec<i16>>>) -> Result<Secret> {
         let n = self.params.group.num_vars();
         let polys = tiles
             .into_iter()
-            .map(|a| SignedBlockPoly::i16(a, n))
+            .map(|a| SignedBlockPoly::shared_i16(a, n))
             .collect::<std::result::Result<Vec<_>, _>>()?;
         check(
             polys.len() == self.params.group.num_polynomials(),

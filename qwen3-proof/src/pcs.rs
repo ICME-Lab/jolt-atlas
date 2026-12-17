@@ -1,7 +1,7 @@
 //! Pinned model registration and the exact encoding shared by the CPU reader.
 use crate::{
     check,
-    model::{self, Constants, Model, EMB, INFO_LEN, K, M, TILE, V},
+    model::{self, Constants, Model, EMB, INFO_LEN, K, M, V},
     read_file, Result,
 };
 pub use qwen3_akita::{Group, Query, Secret, E, F, P};
@@ -20,14 +20,15 @@ impl Registration {
     pub fn create(dir: &Path, out: &Path) -> Result<String> {
         let model = Model::load(dir)?;
         let group = Group::new(20, M)?;
-        let secret = group.commit(model.w.chunks_exact(TILE).map(|x| x.to_vec()).collect())?;
+        let secret = group.commit_shared(model.w.clone())?;
         let mut bytes = MAGIC.to_vec();
         bytes.extend_from_slice(model::WEIGHTS_HASH.as_bytes());
         let info = read_file(&dir.join("constants.bin"), INFO_LEN as u64)?;
         Constants::decode(&info)?;
         bytes.extend(info);
-        let radii: Vec<u16> = model.w[..EMB * TILE]
-            .par_chunks_exact(K)
+        let radii: Vec<u16> = model.w[..EMB]
+            .par_iter()
+            .flat_map_iter(|v| v.chunks_exact(K))
             .map(|row| {
                 let s = row.iter().map(|&x| i64::from(x).pow(2)).sum::<i64>();
                 if s == 0 {
@@ -81,9 +82,7 @@ impl Registration {
         })
     }
     pub fn author(&self, model: &Model) -> Result<Secret> {
-        let key = self
-            .group
-            .commit(model.w.chunks_exact(TILE).map(|x| x.to_vec()).collect())?;
+        let key = self.group.commit_shared(model.w.clone())?;
         check(key.bytes() == self.root, "registration commitment mismatch")?;
         Ok(key)
     }

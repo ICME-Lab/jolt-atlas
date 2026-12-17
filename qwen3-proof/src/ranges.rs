@@ -63,13 +63,13 @@ fn materialize(
     p: &Advice,
     e: &dyn Engine,
     tr: &Trace,
-    planes: &[Vec<i16>],
+    planes: &[Tile],
 ) -> Result<Vec<u16>> {
     let n = p.shape.live;
     let mut out = vec![0; p.shape.size()];
     match w {
         Word::State(id) => {
-            for (dst, &v) in out[..n * K].iter_mut().zip(&planes[id]) {
+            for (dst, &v) in out[..n * K].iter_mut().zip(planes[id].iter()) {
                 *dst = (i64::from(v) + B / 2) as u16
             }
         }
@@ -200,7 +200,7 @@ impl Range {
     pub fn exchange(
         io: &mut Wire,
         p: &Advice,
-        source: Option<(&dyn Engine, &Trace, &[Vec<i16>])>,
+        source: Option<(&dyn Engine, &Trace, &[Tile])>,
         output: Vec<Vec<u16>>,
     ) -> Result<Self> {
         let words = layout(p);

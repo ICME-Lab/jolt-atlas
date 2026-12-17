@@ -223,7 +223,10 @@ impl Top {
         f: &mut Linear,
         terms: &mut Vec<Term>,
     ) -> Result<()> {
-        let n = self.edges.len().next_power_of_two();
+        // One weighted embedding row per target. Independent tags are drawn
+        // after every score is bound. The sumcheck variable is now the target.
+        let rows = self.leaders.len();
+        let n = rows.next_power_of_two();
         let tags = io.draw(self.edges.len());
         let mut goal = self
             .edges
@@ -232,20 +235,25 @@ impl Top {
             .fold(E::zero(), |s, (&(_, _, a), &u)| s + scale(u, a));
         let mut table = vec![];
         if let Some(m) = m {
+            let mut lists = vec![vec![]; rows];
+            for (&(t, id, _), &tag) in self.edges.iter().zip(&tags) {
+                lists[t].push((id, tag));
+            }
+            let by_time: Vec<_> = lists
+                .par_iter()
+                .map(|ids| crate::matrix::embedding_sum(m, ids))
+                .collect();
             table = (0..K)
                 .into_par_iter()
                 .map(|j| {
                     let mut v = Vec::with_capacity(n);
-                    for (&(t, id, _), &tag) in self.edges.iter().zip(&tags) {
-                        v.push([
-                            num(i64::from(m.w[id * K + j])),
-                            scale(tag, i64::from(self.raw[t * K + j])),
-                        ]);
+                    for (t, row) in by_time.iter().enumerate() {
+                        v.push([row[j], num(i64::from(self.raw[t * K + j]))]);
                     }
                     v.resize(n, [E::zero(); 2]);
                     v
                 })
-                .collect::<Vec<Vec<_>>>();
+                .collect::<Vec<_>>();
         }
         let mut point = vec![];
         for _ in 0..n.ilog2() {
@@ -261,12 +269,10 @@ impl Top {
         let merge = io.coin();
         f.goal += merge * goal;
         let mut a = vec![E::zero(); K * EMB];
-        let mut t = vec![E::zero(); self.leaders.len()];
-        for ((&(k, id, _), &z), &v) in self.edges.iter().zip(&tags).zip(&weights) {
-            a[id] += v;
-            t[k] += v * z
+        for (&(t, id, _), &tag) in self.edges.iter().zip(&tags) {
+            a[id] += weights[t] * tag;
         }
-        let y = transpose_sum(&self.raw, &t);
+        let y = transpose_sum(&self.raw, &weights[..rows]);
         for (tile, v) in a.chunks_exact(K).enumerate() {
             if v.iter().any(|x| !x.is_zero()) {
                 terms.push(plain(tile, y.clone(), scaled(v, merge)))

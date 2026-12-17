@@ -18,4 +18,27 @@ if [ ! -d build/akita ]; then
     tar -xzf build/akita.tar.gz -C build
     mv "build/akita-$version" build/akita
 fi
+# Share the signed tiles with the integer engine. Limit this change to storage.
+python3 - <<'PY'
+from pathlib import Path
+from hashlib import sha256
+import tarfile
+name="crates/akita-cpu-backend/src/sources/signed_blocks/owned.rs"
+dst=Path('build/akita')/name
+with tarfile.open("build/akita.tar.gz") as f:
+    src=f.extractfile(next(p for p in f.getmembers() if p.name.endswith("/"+name))).read()
+if sha256(src).hexdigest()!='0bc28bf8d85bef25c0dfd54af40761b0f3701562ae34ff78987efb7f215724e4':
+    raise SystemExit("unexpected signed source")
+text=src.decode().replace("I16(Vec<i16>),","I16(Arc<Vec<i16>>),")
+before="        let blocks = SignedBlocks::i16(&values, num_vars)?;"
+text=text.replace(before,"""        Self::shared_i16(Arc::new(values), num_vars)
+    }
+
+    /// Share an immutable signed tile with the application.
+    pub fn shared_i16(values: Arc<Vec<i16>>, num_vars: usize) -> Result<Self, AkitaError> {
+"""+before)
+if dst.read_bytes()!=text.encode():
+    if dst.read_bytes()!=src: raise SystemExit("unexpected local Akita edits")
+    dst.write_text(text)
+PY
 cargo +1.99.1 build --locked --release "$@"

@@ -146,15 +146,19 @@ pub fn run(
         heads: vec![],
         scores,
     };
-    let pairs: Vec<Vec<[E; 2]>> = tr
-        .map(|tr| {
-            (INPUTS..COUNT)
-                .into_par_iter()
-                .map(|i| causal.data(i, tr))
-                .collect()
-        })
-        .unwrap_or_default();
-    let q = io.field(batch::total(&pairs))?;
+    let q = io.field(if let Some(tr) = tr {
+        (INPUTS..COUNT)
+            .into_par_iter()
+            .map(|i| {
+                causal
+                    .data(i, tr)
+                    .into_iter()
+                    .fold(E::zero(), |s, [a, b]| s + a * b)
+            })
+            .reduce(E::zero, |a, b| a + b)
+    } else {
+        E::zero()
+    })?;
     f.goal -= q;
     let u = io.draw(2 * STAGES * n);
     let heads = io.draw(3 * L * 8 * n);
@@ -164,15 +168,6 @@ pub fn run(
         heads,
         scores,
     };
-    let mut tables: Vec<Vec<[E; 2]>> = tr
-        .map(|tr| {
-            (0..INPUTS)
-                .into_par_iter()
-                .map(|i| products.data(i, tr))
-                .collect()
-        })
-        .unwrap_or_default();
-    tables.extend(pairs);
     let mut target = q;
     for (i, d) in p.dirs.iter().enumerate() {
         target += scale(products.dirs[2 * i], d.norm) + scale(products.dirs[2 * i + 1], d.cross);
@@ -180,7 +175,9 @@ pub fn run(
     for (r, &tag) in p.roots.iter().zip(&products.heads) {
         target += scale(tag, r.norm)
     }
-    let last = batch::reduce(io, COUNT, p.shape.vars(), target, tables)?;
+    let last = batch::streamed(io, COUNT, p.shape.vars(), target, |id| {
+        products.data(id, tr.unwrap())
+    })?;
     let a = masked(&last.point[10..], n);
     let b = eq(&last.point[..10]);
     products.terminal(f, &last, &a, &b, &io.draw(COUNT * 2));

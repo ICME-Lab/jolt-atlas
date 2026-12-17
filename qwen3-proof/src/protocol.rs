@@ -89,7 +89,7 @@ pub fn prove(r: &Registration, req: &Request, prover: &Author<'_>) -> Result<Out
     let io = Wire::new(&r.pin, &req.bytes(), None)?;
     let trace = forward::run(prover.engine, req)?;
     meter.tick("inference", &io);
-    run(r, req, io, Some((prover, &trace)), meter)
+    run(r, req, io, Some((prover, trace)), meter)
 }
 pub fn verify(r: &Registration, req: &Request, proof: Vec<u8>) -> Result<Output> {
     req.validate()?;
@@ -101,9 +101,10 @@ fn run(
     r: &Registration,
     req: &Request,
     mut io: Wire,
-    source: Option<(&Author<'_>, &Trace)>,
+    owned: Option<(&Author<'_>, Trace)>,
     mut timer: Meter,
 ) -> Result<Output> {
+    let source = owned.as_ref().map(|(a, t)| (*a, t));
     let t = source.map(|(_, tr)| tr);
     let w = source.map(|(u, tr)| (u.engine, tr));
     let matrix_source = source.map(|(u, tr)| (u.engine.model(), tr));
@@ -118,8 +119,11 @@ fn run(
     let mut trace_key = None;
     let mut trace_root = vec![];
     if let Some(tr) = t {
-        let z = trace::planes(&r.c, &advice, tr)?;
-        let key = early.commit(z.clone())?;
+        let z: Vec<Tile> = trace::planes(&r.c, &advice, tr)?
+            .into_iter()
+            .map(Tile::new)
+            .collect();
+        let key = early.commit_shared(z.clone())?;
         trace_root = key.bytes();
         trace_key = Some(key);
         planes = Some(z);
@@ -149,6 +153,8 @@ fn run(
     let mq = matrix::finish(&mut io, &mut f, &r.c, &terms, matrix_source)?;
     timer.tick("weight_reduction", &io);
     drop(terms);
+    let author = source.map(|(u, _)| u);
+    drop(owned);
     let tq = f.finish(&mut io, &r.c, &advice, planes.as_deref())?;
     timer.tick("trace_reduction", &io);
     drop(planes);
@@ -178,7 +184,7 @@ fn run(
     opening(
         &mut io,
         &r.group,
-        source.map(|(u, _)| u.key),
+        author.map(|u| u.key),
         &r.root,
         mq,
         b"model/once24",

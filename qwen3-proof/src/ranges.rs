@@ -195,7 +195,7 @@ impl Terminal<'_> {
     }
 }
 
-const CHUNK: usize = 1 << 22;
+const CHUNK: usize = 1 << 25;
 impl Range {
     pub fn exchange(
         io: &mut Wire,

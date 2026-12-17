@@ -1,6 +1,6 @@
 use qwen3_proof::{
     check,
-    forward::{decide, run, Host},
+    forward::{decide, run, Engine, Host},
     model::Model,
     pcs::Registration,
     policy::Request,
@@ -20,6 +20,13 @@ const HELP:&str="qwen3-proof 0.1
   check REG PIN REQUEST PACKET [REQUEST PACKET ...]
 verify reports every decision. check additionally requires exact reproduction and a valid boundary.";
 
+fn author_engine(m: Model) -> Box<dyn Engine> {
+    #[cfg(feature = "cuda")]
+    if env::var_os("Q3_CPU").is_none() {
+        return Box::new(qwen3_proof::cuda::Device::new(m));
+    }
+    Box::new(Host(m))
+}
 fn command() -> Result<()> {
     let args: Vec<_> = env::args().collect();
     let start = Instant::now();
@@ -31,10 +38,10 @@ fn command() -> Result<()> {
             Registration::create(Path::new(&args[2]), Path::new(&args[3]))?
         ),
         "infer" if args.len() >= 4 => {
-            let e = Host(Model::load(Path::new(&args[2]))?);
+            let e = author_engine(Model::load(Path::new(&args[2]))?);
             for path in &args[3..] {
                 let req = Request::read(Path::new(path))?;
-                let t = run(&e, &req)?;
+                let t = run(&*e, &req)?;
                 let a = decide(&req, &t.leaders)?;
                 println!(
                     "{}",
@@ -61,11 +68,12 @@ fn command() -> Result<()> {
                     eprintln!("model loaded and committed")
                 }
                 let commit = start.elapsed().as_secs_f64();
-                engine = Some(Host(m));
+                engine = Some(author_engine(m));
+                let device = qwen3_proof::device_counters();
                 secret = Some(key);
                 eprintln!(
                     "{}",
-                    json!({"load_s":read-reader_setup,"commit_s":commit-read})
+                    json!({"load_s":read-reader_setup,"commit_s":commit-read,"device":device,"device_s":start.elapsed().as_secs_f64()-commit})
                 );
             }
             let prep = start.elapsed().as_secs_f64();
@@ -75,7 +83,7 @@ fn command() -> Result<()> {
                 let path = Path::new(&pair[1]);
                 let result = if let (Some(e), Some(key)) = (&engine, &secret) {
                     check(!path.exists(), "packet output already exists")?;
-                    let out = protocol::prove(&reg, &req, &Author { engine: e, key })?;
+                    let out = protocol::prove(&reg, &req, &Author { engine: &**e, key })?;
                     let mut f = File::create_new(path)?;
                     f.write_all(&out.bytes)?;
                     f.flush()?;

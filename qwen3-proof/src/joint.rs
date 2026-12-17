@@ -21,7 +21,7 @@ use rayon::prelude::*;
 
 const FF: usize = 3 * L;
 const HEADS: usize = 16 * L;
-const BLOCK: usize = 1 << 21;
+const BLOCK: usize = 1 << 24;
 struct Test {
     p: Vec<E>,
     c: Vec<E>,

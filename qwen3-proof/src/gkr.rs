@@ -29,7 +29,7 @@ fn merge<const D: usize>(a: [E; D], b: [E; D]) -> [E; D] {
     }
     v
 }
-fn mix<const D: usize>(x: [E; D], tag: E) -> E {
+pub(crate) fn mix<const D: usize>(x: [E; D], tag: E) -> E {
     if D == 1 {
         x[0]
     } else {
@@ -80,12 +80,21 @@ pub fn message<const D: usize>(v: &[[E; D]]) -> [E; 3] {
 fn layer<const D: usize>(
     io: &mut Wire,
     point: &[E],
+    claim: E,
+    tag: E,
+    values: Vec<[[E; D]; 2]>,
+) -> Result<(Vec<E>, [[E; D]; 2])> {
+    suffix(io, point, claim, tag, values, E::one())
+}
+pub(crate) fn suffix<const D: usize>(
+    io: &mut Wire,
+    point: &[E],
     mut claim: E,
     tag: E,
     mut values: Vec<[[E; D]; 2]>,
+    mut prefix: E,
 ) -> Result<(Vec<E>, [[E; D]; 2])> {
     let mut r = vec![];
-    let mut prefix = E::one();
     for (j, &u) in point.iter().enumerate() {
         let mut msg = [E::zero(); 3];
         if io.author {
@@ -180,6 +189,10 @@ pub struct End {
 /// Products at two independent poles share all address checks.
 pub fn range_tree(io: &mut Wire, z: [E; 2], bits: usize, words: &[u16]) -> Result<([E; 2], End)> {
     let mut levels = vec![];
+    #[cfg(feature = "cuda")]
+    if io.author && crate::cuda::enabled() {
+        return crate::cuda::range(io, z, bits, words);
+    }
     let mut roots = [E::zero(); 2];
     if io.author {
         check(words.len() == 1 << bits, "word layout")?;
@@ -243,6 +256,10 @@ pub fn fraction_tree(
     sites: &[[E; 2]],
 ) -> Result<(E, MixedEnd)> {
     let mut levels = vec![];
+    #[cfg(feature = "cuda")]
+    if io.author && crate::cuda::enabled() {
+        return crate::cuda::fraction(io, p, bits, sites);
+    }
     let mut root = [E::zero(); 2];
     if io.author {
         check(sites.len() == 1 << bits, "fraction layout")?;

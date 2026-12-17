@@ -1,5 +1,17 @@
 //! Integer Qwen3-0.6B once24, with a separate author and public reader.
 pub mod arithmetic;
+#[cfg(feature = "cuda")]
+pub mod cuda;
+pub fn device_counters() -> serde_json::Value {
+    #[cfg(feature = "cuda")]
+    {
+        cuda::report()
+    }
+    #[cfg(not(feature = "cuda"))]
+    {
+        serde_json::Value::Null
+    }
+}
 pub mod forward;
 pub mod model;
 pub mod policy;

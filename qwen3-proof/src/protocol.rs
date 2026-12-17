@@ -25,6 +25,8 @@ pub struct Profile {
     pub phase: &'static str,
     pub seconds: f64,
     pub bytes: usize,
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub device: serde_json::Value,
 }
 struct Meter {
     last: Instant,
@@ -42,12 +44,14 @@ impl Meter {
         }
     }
     fn tick(&mut self, phase: &'static str, io: &Wire) {
+        let device = crate::device_counters();
         let seconds = self.last.elapsed().as_secs_f64();
         let bytes = io.position() - self.pos;
         if self.verbose {
             eprintln!("{phase} {seconds:.4}s {bytes} B")
         }
         self.rows.push(Profile {
+            device,
             phase,
             seconds,
             bytes,

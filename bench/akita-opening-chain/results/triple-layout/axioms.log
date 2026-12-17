@@ -1,0 +1,6 @@
+'Akita.TripleLayout.pair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TripleLayout.transpose' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TripleLayout.project' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TripleLayout.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TripleLayout.impersonate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TripleLayout.obstruction' depends on axioms: [propext, Classical.choice, Quot.sound]

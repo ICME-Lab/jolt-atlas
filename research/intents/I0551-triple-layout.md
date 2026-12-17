@@ -46,3 +46,5 @@ When the two weight rows U,V are linearly independent, restrict X and Y to the s
     t(tb+(t−1)d)−(t−1)(ta+(t−1)c).
 
 When this polynomial is nonzero, outside at most two roots there is a solution. When it is identically zero its coefficients give c=b=0 and a=d. Take z=1 and w=−1 for every t. Thus a false input can be consistent with honest messages at all but at most two points. This leaves nonlinear auxiliary data, additional transcript constraints, different points, restrictions on the possible endpoints and dependent weights open. The actual application might have such information.
+
+[F3712–F3717](../Akita/TripleLayout.lean) and the [axiom audit](../../bench/akita-opening-chain/results/triple-layout/axioms.log) establish the permutation and the scalar identities, including the obstruction on the two-coordinate restriction. They assume true evaluations at the specified point. They do not prove that a committed tuple has such evaluations, or that the two linear weights of an application are independent.

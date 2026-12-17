@@ -1,6 +1,6 @@
 ---
 id: I0562
-from: [I0001, I0419, I0425, I0457, I0474, I0523, I0537, I0543, I0545, I0558, I0559, I0561, F2810, F2811, F2880, F3122, F3250, F3251, O0189, O0235, O0258, O0260, E02898, E03944, E03945, E03946, E03947, E03948, E03949]
+from: [I0001, I0419, I0425, I0457, I0474, I0523, I0537, I0543, I0545, I0558, I0559, I0561, F2810, F2811, F2880, F3122, F3250, F3251, O0189, O0235, O0258, O0260, E02898, E03944, E03945]
 keywords: [Qwen3-0.6B, shaped divisor, head projection, directory, Gram matrix, integer lift, floor square root, rotation]
 ---
 
@@ -27,3 +27,5 @@ For the interior l≥512. Here r≤2²⁴ and r−l≤512, so D=μ−λ≤2²⁹
 The shift-seven control in I0419 uses six 16-bit checks on the two unscaled square distances. The transferred interval needs two per head row. A directory row must bind the case, divisor data, λ and the complementary limit or C,T. Reading more columns and multiplying by witness values changes the reduction. Include the direct branch's different output residuals, all 128 signed numerator and division checks, shared labels, lookup weights, openings and type selection. This only addresses the energy and the upper cutoff. The maximum-address bound in attention is a different question.
 
 [F3785–F3794](../Akita/HeadDirectory.lean) and the [axiom audit](../../bench/akita-opening-chain/results/head-directory/axioms.log) compose the registered Gram-square bound with the Q10 round and directory, give the residue reduction and prove both integer and field implications for the two bin sizes.
+
+[O0262](../observations/O0262-head-directory.md) clears the high branch on all three registrations and checks the complete 180,416-row directory, including the true direct branch. The old coordinate bounds exceeded the directory on 111 heads per grid.

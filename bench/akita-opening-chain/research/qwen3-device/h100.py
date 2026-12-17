@@ -95,6 +95,8 @@ if (root/'bench.json').is_file():
         args=['./author',str(folder),'device.reg',pin]+[str(x) for x in case['shape']]+[case['method']]
         for i,req in enumerate(case['requests']):
             args.extend([req+'.ids',str(out/f'{label}-{i}.proof')])
+        os.environ.pop('Q3_SERIAL',None)
+        if not case.get('overlap',True):os.environ['Q3_SERIAL']='1'
         ok=run(label,args)
         for s in (out/f'{label}.log').read_text().splitlines():
             if not s.startswith('phase '):log(label,s[:220])

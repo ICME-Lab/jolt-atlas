@@ -56,11 +56,11 @@ Trace allocate(Shape h,Arena& a){
         a.get<int>(h.r*K),a.get<int>(h.r*K),a.get<Edge>(EDGE),a.get<int>(1)};
 }
 struct Graphs {
-    device::Capture lead,range,scores,lookup,moments,mat,trace,pack;
+    device::Capture lead,range,scores,lookup,moments,mat,trace,pack,send;
 };
-constexpr int PHASES=12;
+constexpr int PHASES=11;
 const char* names[PHASES]={"upload","lead","range","exact","lookup","moments","matrix",
-                          "trace","late_open","trace_open","model_open","return"};
+                          "trace","openings","pack","return"};
 int run(int argc,char** argv){
     need(argc>=10&&argc%2==0,
         "author MODEL_DIR REG PIN LIVE RESP KEEP single|split INPUT OUTPUT [INPUT OUTPUT ...]");
@@ -117,12 +117,21 @@ int run(int argc,char** argv){
             out.native[i]={opening_records(graph),opening_bytes(graph),opening_capacity(graph)};
         }
         pack_result<<<4096,256,0,s>>>(out);
+    });
+    g.send.build(s,[&]{
         return_packet<<<4096,256,0,s>>>(packet,mailbox,mapped,reinterpret_cast<unsigned*>(mapped+MAX_BYTES));
     });
     GPU(cudaGetLastError());
     cudaEvent_t event[PHASES+1];
     for(auto& v:event)GPU(cudaEventCreate(&v));
     printf("ready %.6f %zu %zu %d %d\n",seconds(t1),device::device_used()-base,a.peak,p.nf,p.nc);
+    bool overlap=std::getenv("Q3_SERIAL")==nullptr;
+    cudaStream_t side[2]{};
+    cudaEvent_t done[2]{};
+    if(overlap)for(int i=0;i<2;i++){
+        GPU(cudaStreamCreateWithFlags(&side[i],cudaStreamNonBlocking));
+        GPU(cudaEventCreateWithFlags(&done[i],cudaEventDisableTiming));
+    }
     int failed=0;
     for(int step=8;step<argc;step+=2){
         auto input=file(argv[step],h.bytes());
@@ -137,8 +146,18 @@ int run(int argc,char** argv){
         GPU(cudaMemcpyAsync(ids,request,h.bytes(),cudaMemcpyHostToDevice,s));
         mark();g.lead.run(s);mark();g.range.run(s);mark();g.scores.run(s);mark();
         g.lookup.run(s);mark();g.moments.run(s);mark();g.mat.run(s);mark();g.trace.run(s);mark();
-        for(auto group:groups){group->open(s);mark();}
-        g.pack.run(s);mark();
+        if(overlap){
+            // Each plan has its own source, challenges, scratch and output.
+            // The trace graph binds all three queries before any of them run.
+            for(int i=0;i<2;i++){
+                GPU(cudaStreamWaitEvent(side[i],event[idx-1],0));
+                groups[i]->open(side[i]);
+                GPU(cudaEventRecord(done[i],side[i]));
+            }
+            groups[2]->open(s);
+            for(auto v:done)GPU(cudaStreamWaitEvent(s,v,0));
+        }else for(auto group:groups)group->open(s);
+        mark();g.pack.run(s);mark();g.send.run(s);mark();
         GPU(cudaStreamSynchronize(s));
         auto ms=seconds(start)*1000;
         need(idx==PHASES+1,"event count");
@@ -156,6 +175,10 @@ int run(int argc,char** argv){
         need(f_out!=nullptr,"cannot create new proof file");
         auto bytes=std::fwrite(host,1,status[0],f_out);
         need(std::fclose(f_out)==0 && bytes==status[0],"output write");
+    }
+    if(overlap)for(int i=0;i<2;i++){
+        GPU(cudaStreamDestroy(side[i]));
+        GPU(cudaEventDestroy(done[i]));
     }
     for(auto v:event)GPU(cudaEventDestroy(v));
     GPU(cudaFreeHost(host)); GPU(cudaFreeHost(request));

@@ -1,0 +1,140 @@
+[
+  {
+    "label": "small",
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "method": "single",
+    "requests": [
+      "mini",
+      "other",
+      "mini",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "mini"
+    ],
+    "overlap": false
+  },
+  {
+    "label": "sample",
+    "shape": [
+      244,
+      151,
+      20
+    ],
+    "method": "single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "overlap": false
+  },
+  {
+    "label": "large",
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "method": "single",
+    "requests": [
+      "p1001",
+      "p1001"
+    ],
+    "overlap": false
+  },
+  {
+    "label": "two",
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "method": "split",
+    "requests": [
+      "p1001",
+      "p1001"
+    ],
+    "overlap": false
+  },
+  {
+    "label": "demo",
+    "method": "single",
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "overlap": false
+  },
+  {
+    "label": "demojoined",
+    "method": "single",
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "requests": [
+      "demo",
+      "demo",
+      "demo"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "samplejoined",
+    "shape": [
+      244,
+      151,
+      20
+    ],
+    "method": "single",
+    "requests": [
+      "sample",
+      "sample",
+      "sample"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "largejoined",
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "method": "single",
+    "requests": [
+      "p1001",
+      "p1001",
+      "p1001"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "twojoined",
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "method": "split",
+    "requests": [
+      "p1001",
+      "p1001",
+      "p1001"
+    ],
+    "overlap": true
+  }
+]

@@ -457,3 +457,4 @@ import Akita.HeadDirectory
 import Akita.MassIsolation
 import Akita.VocabularyBlocks
 import Akita.VocabularyRepair
+import Akita.VocabularyProof

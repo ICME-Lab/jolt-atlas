@@ -1,0 +1,7 @@
+'Akita.VocabularyProof.original' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VocabularyProof.direct' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VocabularyProof.slack' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VocabularyProof.edges' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VocabularyProof.slab' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VocabularyProof.joined' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VocabularyProof.address' depends on axioms: [propext, Classical.choice, Quot.sound]

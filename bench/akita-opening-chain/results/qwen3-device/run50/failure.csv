@@ -1,0 +1,5 @@
+name,depth,expected_B,first_diff_B,reason
+small-0,24,2862535,2862535,qwen3-proof: tree descent
+small-1,24,2869847,2869847,qwen3-proof: tree descent
+sample-0,27,6162960,6162960,qwen3-proof: tree descent
+large-0,27,17190880,17190880,qwen3-proof: tree descent

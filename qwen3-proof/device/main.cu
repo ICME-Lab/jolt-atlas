@@ -152,8 +152,10 @@ int run(int argc,char** argv){
             if(status[1]>=32&&status[1]<=34)groups[status[1]-32]->diagnose();
             failed=1;continue;
         }
-        std::ofstream f_out(argv[step+1],std::ios::binary);
-        need(bool(f_out.write(reinterpret_cast<char*>(host),status[0])),"output write");
+        auto f_out=std::fopen(argv[step+1],"wbx");
+        need(f_out!=nullptr,"cannot create new proof file");
+        auto bytes=std::fwrite(host,1,status[0],f_out);
+        need(std::fclose(f_out)==0 && bytes==status[0],"output write");
     }
     for(auto v:event)GPU(cudaEventDestroy(v));
     GPU(cudaFreeHost(host)); GPU(cudaFreeHost(request));

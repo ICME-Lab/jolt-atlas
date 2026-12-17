@@ -98,10 +98,18 @@ if (root/'bench.json').is_file():
         ok=run(label,args)
         for s in (out/f'{label}.log').read_text().splitlines():
             if not s.startswith('phase '):log(label,s[:220])
-        passed &= ok
+        expected={i for i,req in enumerate(case['requests']) if req.startswith('bad')}
+        rows=[s.split() for s in (out/f'{label}.log').read_text().splitlines() if s.startswith('replay ')]
+        assert [int(r[1]) for r in rows]==list(range(len(case['requests'])))
+        assert {int(r[1]) for r in rows if int(r[4])}==expected
+        assert all(int(rows[i][3])==0 and int(rows[i][4])==1 for i in expected)
+        passed &= ok==(not expected)
         for i,req in enumerate(case['requests']):
             f=out/f'{label}-{i}.proof'
-            if not f.exists():continue
+            if i in expected:
+                assert not f.exists()
+                continue
+            assert f.is_file()
             sha=digest(f)
             if req in fingerprints:
                 log(label,i,'same packet',sha==fingerprints[req])

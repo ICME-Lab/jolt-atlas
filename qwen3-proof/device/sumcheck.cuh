@@ -103,20 +103,31 @@ template<int C> G void layer_message(E* out,const E* v,int n,const E* mix,Suffix
     }
     sums(y,out+3*blockIdx.x);
 }
-G void gkr_round(E* out,const E* in,int n,const E* original,const E* point,int k){
-    E vals[3]{};
+struct WordPoles {E v,variance,second;};
+G void interpolate(WordPoles* g,const E* z,const E* t,const E* u){
+    E v=fold(*z,*t,*u),s=fold((*z)*(*z),(*t)*(*t),*u);
+    *g={v,s-v*v,s};
+}
+template<int C> G void gkr_round(E* out,const E* in,int n,const E* original,const E* point,int k,
+                                 const WordPoles* g){
+    E vals[C]{};
     for(int i=threadIdx.x;i<n;i+=blockDim.x){
         #pragma unroll
-        for(int j=0;j<3;j++)addto(vals[j],in[3*i+j]);
+        for(int j=0;j<C;j++)addto(vals[j],in[C*i+j]);
     }
-    __shared__ E v[3];
+    __shared__ E v[C];
     sums(vals,v);
     __syncthreads();
     if(!threadIdx.x){
         E pref=ONE;
         for(int j=0;j<k;j++)pref=pref*fold(ONE-original[j],original[j],point[j]);
         E a=(ONE-original[k])*pref,b=original[k]*pref-a;
-        out[0]=a*v[0];out[1]=a*v[2]+b*(v[1]-v[0]-v[2]);out[2]=b*v[2];
+        E l=v[0],r=v[1],d=v[2],extra{};
+        if constexpr(C==5){
+            l=v[0]-g->v*v[1];r=v[2]-g->v*v[3];d=v[4];extra=g->second;
+        }else if(g)extra=g->variance;
+        // F3930. A common endpoint correction enters only the constant slot.
+        out[0]=a*(l+extra);out[1]=a*d+b*(r-l-d);out[2]=b*d;
     }
 }
 G void prepend(E* dst,const E* src,int n){
@@ -138,7 +149,7 @@ template<int C> E* descend_layer(Program& p,E* heap,const E* point,int n,const E
         Suffix suffix=j+1<lo?Suffix{eq+(1<<(lo-j-1)),upper+(1<<hi),lo-j-1}:
                             Suffix{upper+m,nullptr,0};
         layer_message<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
-        gkr_round<<<1,grid<32?32:256,0,p.s>>>(p.emit(3),part,grid,point,r,j);
+        gkr_round<3><<<1,grid<32?32:256,0,p.s>>>(p.emit(3),part,grid,point,r,j,nullptr);
         auto coin=p.draw();
         auto dst=v-size_t(2*C)*m;
         pairs<2*C><<<grid,256,0,p.s>>>(dst,v,m,coin);
@@ -165,11 +176,82 @@ template<int C> E* descend(Program& p,E* heap,int depth){
     }
     return point;
 }
-G void word_leaves(E* out,const W* word,int n,const E* a,const E* b){
+// The copy bit is still present all the way to the last round. Never
+// write the two 16-byte fields per word at the bottom of the tree.
+G void word_parents(E* out,const W* word,int n,const E* z,const E* t){
+    E a=*z,b=*t,aa=a*a,bb=b*b;
     for(int i=gid();i<n;i+=stride()){
-        auto x=num(word[i]);
-        out[i]=*a-x;out[i+n]=*b-x;
+        I x=word[2*i],y=word[2*i+1];
+        E c=num(x*y);
+        out[i]=aa-times(a,x+y)+c;out[i+n]=bb-times(b,x+y)+c;
     }
+}
+// F3932 and F3934. Widen before multiplying the signed differences.
+G void word_statistics(E* out,const W* word,int n,Suffix eq){
+    E s[5]{};
+    for(int i=gid();i<n;i+=stride()){
+        const W* q=word+4*i;
+        I a=q[0],b=q[1],c=q[2],d=q[3];
+        E w=eq.at(i);
+        addto(s[0],times(w,a*b));addto(s[1],times(w,a+b));
+        addto(s[2],times(w,c*d));addto(s[3],times(w,c+d));
+        addto(s[4],times(w,(c-a)*(d-b)));
+    }
+    sums(s,out+5*blockIdx.x);
+}
+G void word_fold(E* out,const W* word,int n,const WordPoles* g,const E* r){
+    for(int i=gid();i<n;i+=stride()){
+        // The child bit is retained. The challenge folds the next bit.
+        int j=4*(i/2)+(i&1);
+        I a=word[j],b=word[j+2];
+        out[i]=g->v-num(a)-times(*r,b-a);
+    }
+}
+G void restore(E* two,E* part,const E* x,const WordPoles* g,const E* z,const E* t){
+    E l=*z-g->v,r=*t-g->v;
+    two[0]=x[0]+l;two[1]=x[1]+l;
+    two[2]=x[0]+r;two[3]=x[1]+r;
+    part[0]=two[0]*two[1];part[1]=two[2]*two[3];part[2]=(r-l)*(r-l);
+}
+inline E* word_layer(Program& p,const W* word,int depth,const E* z,const E* t){
+    Scope tmp(p.a);
+    int n=1<<depth,d=depth-1;
+    auto heap=p.a.get<E>(2*n);
+    word_parents<<<blocks(n/2),256,0,p.s>>>(heap+n,word,n/2,z,t);
+    auto point=descend<1>(p,heap,d);
+    auto g=p.a.get<WordPoles>(1);
+    interpolate<<<1,1,0,p.s>>>(g,z,t,point+d);
+    auto r=p.coins+p.nc;
+    int lo=d/2,hi=d-lo;
+    E *eq=p.a.get<E>((2<<lo)+(2<<hi)),*upper=eq+(2<<lo);
+    suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
+    auto part=p.a.get<E>(5*32768);
+    auto v=heap+2*n;
+    for(int j=0;j<d;j++){
+        int m=1<<(d-j-1),grid=blocks(m);
+        Suffix suffix=j+1<lo?Suffix{eq+(1<<(lo-j-1)),upper+(1<<hi),lo-j-1}:
+                            Suffix{upper+m,nullptr,0};
+        auto dst=v-2*m;
+        if(!j){
+            word_statistics<<<grid,256,0,p.s>>>(part,word,m,suffix);
+            gkr_round<5><<<1,256,0,p.s>>>(p.emit(3),part,grid,point,r,j,g);
+            word_fold<<<blocks(2*m),256,0,p.s>>>(dst,word,2*m,g,p.draw());
+        }else{
+            layer_message<1><<<grid,256,0,p.s>>>(part,v,m,nullptr,suffix);
+            gkr_round<3><<<1,grid<32?32:256,0,p.s>>>(p.emit(3),part,grid,point,r,j,g);
+            pairs<2><<<grid,256,0,p.s>>>(dst,v,m,p.draw());
+        }
+        v=dst;
+    }
+    // F3933. Recover both actual endpoints for the pole round and its terminal.
+    restore<<<1,1,0,p.s>>>(heap,part,v,g,z,t);
+    gkr_round<3><<<1,32,0,p.s>>>(p.emit(3),part,1,point,r,d,nullptr);
+    auto coin=p.draw();
+    pairs<2><<<1,32,0,p.s>>>(p.emit(2),heap,1,coin);
+    p.draw();
+    auto next=p.grab(depth+1);
+    prepend<<<1,32,0,p.s>>>(next,r,depth);
+    return next;
 }
 struct Ranges {
     E* time;
@@ -191,12 +273,8 @@ inline Ranges ranges(Program& p){
     auto a=p.draw();
     auto b=p.draw();
     E* end[8];
-    for(int i=0;i<1024/group;i++){
-        Scope tmp(p.a);
-        auto heap=p.a.get<E>(4*n);
-        word_leaves<<<blocks(n),256,0,p.s>>>(heap+2*n,p.x.word+i*n,n,a,b);
-        end[i]=descend<1>(p,heap,depth);
-    }
+    for(int i=0;i<1024/group;i++)
+        end[i]=word_layer(p,p.x.word+i*n,depth,a,b);
     for(int i=0;i<1024/group;i++){
         auto tag=p.draw();
         word_times<<<blocks(h.n*group),256,0,p.s>>>(ret.time+i*h.n*group,end[i],tag,h,group,depth);

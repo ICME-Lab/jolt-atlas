@@ -1,0 +1,102 @@
+arm,case,test,action,accepted,reason
+final,vfresh,valid,check-vectors,1,
+box,vfresh,valid,check-vectors,1,
+four,vfresh,valid,check-vectors,1,
+eight,vfresh,valid,check-vectors,1,
+final,basefresh,valid,check,1,
+box,basefresh,valid,check,1,
+four,basefresh,valid,check,1,
+eight,basefresh,valid,check,1,
+eight,fresh,valid,check-pair,1,
+four,fresh,valid,check-pair,1,
+box,fresh,valid,check-pair,1,
+final,fresh,valid,check-pair,1,
+box,demo,valid,check-pair,1,
+box,mini,valid,verify-pair,1,
+box,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+box,other,valid,verify-pair,1,
+box,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+box,sample,valid,check-pair,1,
+four,demo,valid,check-pair,1,
+four,mini,valid,verify-pair,1,
+four,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+four,other,valid,verify-pair,1,
+four,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+four,sample,valid,check-pair,1,
+eight,demo,valid,check-pair,1,
+eight,mini,valid,verify-pair,1,
+eight,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+eight,other,valid,verify-pair,1,
+eight,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+eight,sample,valid,check-pair,1,
+eight,shape257,valid,verify-pair,1,
+eight,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+eight,shape513,valid,verify-pair,1,
+eight,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+eight,shape1024,valid,verify-pair,1,
+eight,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+four,shape1024,valid,verify-pair,1,
+four,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+eight,demo,regenerated eight-fault1,check-pair,0,sumcheck terminal
+eight,demo,regenerated eight-fault2,check-pair,0,sumcheck terminal
+eight,demo,regenerated eight-fault3,check-pair,0,sumcheck terminal
+eight,demo,regenerated eight-fault4,check-pair,0,sumcheck terminal
+eight,demo,regenerated eight-fault5,check-pair,0,Invalid proof
+box,demo,head code,check-pair,0,head code
+box,demo,trace root,check-pair,0,tree descent
+box,demo,histogram,check-pair,0,range histogram
+box,demo,first sum,check-pair,0,tree descent
+box,demo,first opening,check-pair,0,Invalid proof
+box,demo,second sum,check-pair,0,tree descent
+box,demo,second opening,check-pair,0,Invalid proof
+box,demo,short,check-pair,0,truncated proof
+box,demo,trailing,check-pair,0,trailing proof bytes
+box,demo,wrong input,check-pair,0,predecessor direction score
+box,mini,same shape substitution,verify-pair,0,tree descent
+box,demo,duplicated lane,check-pair,0,tree descent
+box,demo,original downgrade,check,0,device proof format
+final,demo,format from box,check-pair,0,pair format
+four,demo,format from box,check-pair,0,pair format
+eight,demo,format from box,check-pair,0,pair format
+four,demo,head code,check-pair,0,head code
+four,demo,trace root,check-pair,0,tree descent
+four,demo,histogram,check-pair,0,range histogram
+four,demo,first sum,check-pair,0,tree descent
+four,demo,first opening,check-pair,0,Invalid proof
+four,demo,second sum,check-pair,0,tree descent
+four,demo,second opening,check-pair,0,Invalid proof
+four,demo,short,check-pair,0,truncated proof
+four,demo,trailing,check-pair,0,trailing proof bytes
+four,demo,wrong input,check-pair,0,predecessor direction score
+four,mini,same shape substitution,verify-pair,0,tree descent
+four,demo,duplicated lane,check-pair,0,tree descent
+four,demo,original downgrade,check,0,device proof format
+final,demo,format from four,check-pair,0,pair format
+box,demo,format from four,check-pair,0,pair format
+eight,demo,format from four,check-pair,0,pair format
+eight,demo,head code,check-pair,0,head code
+eight,demo,trace root,check-pair,0,tree descent
+eight,demo,histogram,check-pair,0,range histogram
+eight,demo,first sum,check-pair,0,tree descent
+eight,demo,first opening,check-pair,0,Invalid proof
+eight,demo,second sum,check-pair,0,tree descent
+eight,demo,second opening,check-pair,0,Invalid proof
+eight,demo,short,check-pair,0,truncated proof
+eight,demo,trailing,check-pair,0,trailing proof bytes
+eight,demo,wrong input,check-pair,0,predecessor direction score
+eight,mini,same shape substitution,verify-pair,0,tree descent
+eight,demo,duplicated lane,check-pair,0,tree descent
+eight,demo,original downgrade,check,0,device proof format
+final,demo,format from eight,check-pair,0,pair format
+box,demo,format from eight,check-pair,0,pair format
+four,demo,format from eight,check-pair,0,pair format
+four,vfresh,local count,check-vectors,0,QKV columns
+four,vfresh,duplicate column,check-vectors,0,QKV column order
+four,vfresh,column past K,check-vectors,0,QKV column order
+four,vfresh,column capacity,check-vectors,0,QKV columns
+four,vfresh,column and sparse,check-vectors,0,QKV corrections
+eight,vfresh,local count,check-vectors,0,QKV columns
+eight,vfresh,duplicate column,check-vectors,0,QKV column order
+eight,vfresh,column past K,check-vectors,0,QKV column order
+eight,vfresh,column capacity,check-vectors,0,QKV columns
+eight,vfresh,column and sparse,check-vectors,0,QKV corrections

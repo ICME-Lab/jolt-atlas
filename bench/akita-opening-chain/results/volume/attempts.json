@@ -1965,5 +1965,33 @@
     "retained": true,
     "storage_usd": 3.269,
     "upper_usd": 39.54106133
+  },
+  {
+    "outcome": "Four matched row controls on the pinned H100. All 158 ordinary replays, 19 invalid requests and five regenerated disagreements returned. Selected QKV columns and an explicit comparison input bound.",
+    "previous_usd": 36.27206133,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T17:39:39Z",
+    "guard_hourly": 5,
+    "resume": false,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 489.156,
+    "end": "2026-12-17T17:47:48Z",
+    "guarded_usd": 36.993111,
+    "reconciled_usd": 36.99311111,
+    "compute_usd": 36.99311111,
+    "retained": true,
+    "storage_usd": 3.281,
+    "upper_usd": 40.27411111
   }
 ]

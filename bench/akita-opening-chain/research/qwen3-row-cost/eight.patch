@@ -1,0 +1,112 @@
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -190,5 +190,5 @@
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudaf2"):tag8("Q3cudaf1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudag2"):tag8("Q3cudag1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+--- a/device/core.cuh
++++ b/device/core.cuh
+@@ -23,5 +23,5 @@
+ using Z = __int128;
+ constexpr int K=1024, L=28, ST=57, F=84, A=448, V=151936, EMB=149, M=737, TILE=K*K;
+-constexpr int Y=171, ROT=283, HIGH=367, ROWS=451, BINS=ROWS+2, AUX=BINS+2, CARRY=AUX+1, EXTRA=4, PLANES=CARRY+EXTRA, OUT=788, ROW_WORD=OUT+EMB, BIN_WORD=ROW_WORD+2, COARSE_WORD=BIN_WORD+4, CARRY_WORD=COARSE_WORD+1, WORDS=CARRY_WORD+EXTRA;
++constexpr int Y=171, ROT=283, HIGH=367, ROWS=451, BINS=ROWS+2, AUX=BINS+2, CARRY=AUX+1, EXTRA=8, PLANES=CARRY+EXTRA, OUT=788, ROW_WORD=OUT+EMB, BIN_WORD=ROW_WORD+2, COARSE_WORD=BIN_WORD+4, CARRY_WORD=COARSE_WORD+1, WORDS=CARRY_WORD+EXTRA;
+ constexpr int BITS=18, DICT=1<<BITS, DB=25, GAP=131072, EDGE=1<<18;
+ constexpr int MAX_BYTES=192<<20, MAX_PUBLIC=160<<20, MAX_FIELDS=1<<19;
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -48,5 +48,5 @@
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudaf1"):m->first?tag8("Q3twinf2"):tag8("Q3cudaf2");
++    U magic=!vectors?tag8("Q3cudag1"):m->first?tag8("Q3twing2"):tag8("Q3cudag2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+@@ -58,10 +58,10 @@
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leaff2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafg2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leadf2"):tag8("Q3leadf1");
++    U domain=m->vectors?tag8("Q3leadg2"):tag8("Q3leadg1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+@@ -70,5 +70,5 @@
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepf2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepg2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+@@ -81,5 +81,5 @@
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulkf2"):tag8("Q3bulkf1");
++    U domain=m->vectors?tag8("Q3bulkg2"):tag8("Q3bulkg1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+@@ -172,5 +172,5 @@
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pairf2"));
++    store64(packet,tag8("Q3pairg2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -12,8 +12,8 @@
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudaf1";
+-const VECTOR: &[u8; 8] = b"Q3cudaf2";
+-const SECOND: &[u8; 8] = b"Q3twinf2";
+-const PAIR: &[u8; 8] = b"Q3pairf2";
++pub const MAGIC: &[u8; 8] = b"Q3cudag1";
++const VECTOR: &[u8; 8] = b"Q3cudag2";
++const SECOND: &[u8; 8] = b"Q3twing2";
++const PAIR: &[u8; 8] = b"Q3pairg2";
+
+ #[derive(Clone, Copy, PartialEq)]
+@@ -95,5 +95,5 @@
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leaff2");
++                h.update(b"Q3leafg2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+@@ -102,5 +102,5 @@
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leadf2" } else { b"Q3leadf1" });
++    h.update(if vectors { b"Q3leadg2" } else { b"Q3leadg1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+@@ -149,5 +149,5 @@
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepf2" } else { b"" },
++        if vectors { b"Q3stepg2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+@@ -161,5 +161,5 @@
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulkf2" } else { b"Q3bulkf1" };
++            let domain = if vectors { b"Q3bulkg2" } else { b"Q3bulkg1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+--- a/src/trace.rs
++++ b/src/trace.rs
+@@ -14,4 +14,4 @@
+ pub const AUX: usize = BINS + 2;
+ pub const CARRY: usize = AUX + 1;
+-pub const EXTRA: usize = 4;
++pub const EXTRA: usize = 8;
+ pub const PLANES: usize = CARRY + EXTRA;

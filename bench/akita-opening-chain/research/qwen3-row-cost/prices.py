@@ -16,11 +16,12 @@ def save(stem,rows):
         w.writerows(rows)
 # Preserve the previous ledger labels as event keys even if the lines moved.
 def build(arm):
-    extra=arm=='final'
+    extra=arm in ('final','box','four','eight')
+    count=dict(four=4,eight=8).get(arm,0)
     f=arm=='factored' or extra
-    reduced=arm in ('interval','factored','final')
-    planes=456 if extra else 455 if reduced else 453 if arm=='center' else 451
-    words=943 if reduced else 1023 if arm=='center' else 1021
+    reduced=arm in ('interval','factored') or extra
+    planes=456+count if extra else 455 if reduced else 453 if arm=='center' else 451
+    words=944+count if extra and arm!='final' else 943 if reduced else 1023 if arm=='center' else 1021
     s=cost[cost.index('p = 2**64'):cost.index('calls = defaultdict')]
     s+=owner[owner.index('def prices'):owner.index('profiles = []')]
     def change(a,b):

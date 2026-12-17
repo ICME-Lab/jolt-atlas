@@ -24,7 +24,9 @@ digests=load(raw/'digests.json')
 domain=dict(control='0',center='a',interval='b',factored='c')
 extended=any(c['arm']=='final' for c in load(meta/'bench.json'))
 if extended:domain['final']='d'
-energies=[]
+cover=any(c['arm']=='eight' for c in load(meta/'bench.json'))
+if cover:domain=dict(final='d',box='e',four='f',eight='g')
+energies=[];mapped=[];maps={}
 gain=np.frombuffer((inputs/'device.reg').read_bytes(),'<i2',1024,len(b'Q3once24-reg-G\0')+64).astype('<i8')
 assert np.max(abs(gain))==15680
 def request(key):return requests['fresh' if key in ('basefresh','vfresh') else key]
@@ -55,11 +57,34 @@ def parse(arm,key,n,b,row,vocab):
     assert b[8:s]==source[8:s]
     t=s
     first=None
-    for _ in range(28):
+    cap=dict(four=4096,eight=8192).get(arm,0)
+    saving=0;parts=[];positions=[]
+    pair=np.dtype([('pos','<u4'),('v','i1')])
+    for layer in range(28):
         for j in range(4):
-            size=4+5*struct.unpack_from('<I',source,s)[0]
-            assert b[t:t+size]==source[s:s+size]
-            s+=size;t+=size
+            nr=struct.unpack_from('<I',source,s)[0]
+            size=4+5*nr
+            if cap:
+                ref=np.frombuffer(source,pair,nr,s+4)
+                header=struct.unpack_from('<I',b,t)[0]
+                take=header>>21
+                left=header&((1<<21)-1)
+                cols=np.frombuffer(b,'<u2',take,t+4).astype(int)
+                assert take<=1024 and np.all(cols<1024) and np.all(cols[1:]>cols[:-1])
+                positions.append((t,t+4+2*take+5*left,cols))
+                off=np.frombuffer(b,pair,left,t+4+2*take)
+                channels=ref['pos']%1024
+                lives=np.bincount(channels.astype(int),minlength=1024)
+                selected=np.zeros(1024,dtype=bool)
+                selected[cols]=True
+                assert np.array_equal(ref[~selected[channels]],off)
+                parts.append((lives,selected))
+                saving+=5*(nr-left)-2*take
+                t+=4+2*take+5*left
+            else:
+                assert b[t:t+size]==source[s:s+size]
+                t+=size
+            s+=size
             if j==3:break
             if first is None:first=t
             if arm in ('control','center'):
@@ -77,8 +102,22 @@ def parse(arm,key,n,b,row,vocab):
             assert b[t:t+160*n]==source[s:s+160*n]
             t+=160*n
         s+=160*n
-    assert s-t==n*dict(control=0,center=4480,interval=7840,factored=7840,final=7840)[arm]
-    if arm=='final':
+    if cap:
+        assert len(positions)==112
+        maps[arm,key]=positions
+        counts,taken=map(np.concatenate,zip(*parts))
+        threshold=1
+        while np.sum(counts>=threshold)>cap:threshold+=1
+        assert np.array_equal(counts>=threshold,taken)
+        old_count=int(counts.sum())
+        fallback=int(counts[~taken].sum())
+        chosen=int(taken.sum())
+        assert chosen<=cap and saving==5*(old_count-fallback)-2*chosen
+        mapped.append(dict(arm=arm,case=key,slots=cap,threshold=threshold,selected=chosen,
+            prior=old_count,sparse=fallback,list_B=448+2*chosen+5*fallback,saving_B=saving,
+            indices_sha256=sha(np.flatnonzero(taken).astype('<u4').tobytes())))
+    assert s-t==n*dict(control=0,center=4480).get(arm,7840)+saving
+    if arm in ('final','box','four','eight'):
         nr=struct.unpack_from('<I',(inputs/(key+'.ids')).read_bytes(),4)[0]
         hidden=np.frombuffer(source,'<i2',nr*1024,s).reshape(nr,1024)
         joint=hidden*gain
@@ -89,12 +128,12 @@ def parse(arm,key,n,b,row,vocab):
         d2=np.sum((joint-step*c)**2,axis=1)
         assert np.array_equal(claim['N'],n2) and np.array_equal(claim['D'],d2)
         assert np.all(n2<=1024**2) and np.all(d2<=(16*step[:,0])**2)
-        energies.append(dict(case=key,rows=nr,max_abs=int(np.max(abs(c))),max_N=int(n2.max()),
+        energies.append(dict(**(dict(arm=arm) if cover else {}),case=key,rows=nr,max_abs=int(np.max(abs(c))),max_N=int(n2.max()),
                          max_D=int(d2.max()),coarse_sha256=sha(c.astype('<i2').tobytes()),
                          energy_sha256=sha(claim.tobytes())))
         s+=2048*nr
         t+=12*nr
-        assert s-t==n*7840+nr*2036
+        assert s-t==n*7840+nr*2036+saving
     end=row+vocab
     assert end>t and b[t:end]==source[s:s+(end-t)]
     return first
@@ -166,7 +205,7 @@ for c in load(meta/'bench.json'):
     f=raw/(c['label']+'-0.proof')
     assert sha(f.read_bytes())==digests[c['label']]
     check(c['arm'],'demo',f,'regenerated '+c['label'],False)
-for arm in (('final',) if extended else ('center','interval','factored')):
+for arm in (('box','four','eight') if cover else ('final',) if extended else ('center','interval','factored')):
     d=paths[arm,'demo'].read_bytes()
     u=next(r for r in verified if r['arm']==arm and r['case']=='demo')
     _,a,b=struct.unpack_from('<8sII',d)
@@ -189,6 +228,33 @@ if extended:
         if r['arm']=='factored':
             assert r['sha256']==next(z['sha256'] for z in csv.DictReader((out.parent/'run70/verified.csv').open())
                                     if z['arm']=='factored' and z['case']==r['case'])
-assert len(digests)==len(paths)+(3 if extended else 6)
+if cover:
+    write('columns',mapped)
+    for row in verified:
+        if row['arm']=='final':
+            assert row['sha256']==next(z['sha256'] for z in csv.DictReader((out.parent/'run72/verified.csv').open())
+               if z['arm']=='final' and z['case']==row['case'])
+    for arm,budget in [('four',4),('eight',8)]:
+        # Use a single lane so malformed lengths reach the column parser.
+        key='vfresh'
+        raw_packet=paths[arm,key].read_bytes()
+        entries=maps[arm,key]
+        i,j,cols=next(q for q in entries if len(q[2])>=2)
+        def reject(label,x,reason):
+            check(arm,key,x,label,False)
+            assert checks[-1]['reason']==reason,checks[-1]
+        reject('local count',raw_packet[:i]+struct.pack('<I',1025<<21)+raw_packet[i+4:],'QKV columns')
+        reject('duplicate column',raw_packet[:i+6]+raw_packet[i+4:i+6]+raw_packet[i+8:],'QKV column order')
+        reject('column past K',raw_packet[:i+4]+struct.pack('<H',1024)+raw_packet[i+6:],'QKV column order')
+        full=struct.pack('<I',1024<<21)+np.arange(1024,dtype='<u2').tobytes()
+        data=raw_packet
+        for lo,hi,_ in reversed(entries[:budget+1]):data=data[:lo]+full+data[hi:]
+        reject('column capacity',data,'QKV columns')
+        i,j,cols=next(q for q in entries if 0<len(q[2])<1024)
+        k=i+4+2*len(cols)
+        data=raw_packet[:i]+struct.pack('<I',(len(cols)<<21)+1)+raw_packet[i+4:k]+struct.pack('<Ib',cols[0],1)+raw_packet[j:]
+        reject('column and sparse',data,'QKV corrections')
+    assert any(q['sparse'] for q in mapped if q['arm']=='four')
+assert len(digests)==len(paths)+(5 if cover else 3 if extended else 6)
 write('checked',checks)
 print('distinct',len(paths),'checks',len(checks),flush=True)

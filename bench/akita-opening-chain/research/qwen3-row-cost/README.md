@@ -5,7 +5,7 @@ See [the experiment](../../../../specs/qwen3-row-cost.md), [the equations](../..
 ```sh
 base=bench/akita-opening-chain
 b=$base/research/qwen3-row-cost
-for run in run70 run72
+for run in run70 run72 run73
 do
   python3 -B "$b/summary.py" "$base/results/qwen3-row-cost/$run"
 done
@@ -80,3 +80,28 @@ cmp "$dst/terminal-core.csv" "$work/core.csv"
 ```
 
 The C++ operation counter renames the original main function in the [older benchmark](../dual-evaluation/verify.cpp) without calling it. Cutoff controls the switch to a quadratic product in the transposed routine. Check the synthetic regular and pole cases against the [17-block count and full reader results](../../../../research/observations/O0322-rational-runs.md). The reader uses the projective algorithm over the entire table.
+
+## Run 73
+
+Use another absolute work directory and the same environment and inputs. Apply the earlier patches in order and put both reader optimizations last on every arm. Rebuild after touching the source since the scratch copies can have identical package names and timestamps.
+
+```sh
+set -- center interval factored
+for arm in final box four eight
+do
+  set -- "$@" "$arm"
+  python3 -B "$b/stage.py" "$app" "$work/$arm" "$@" cached projective
+  (
+    cd "$work/$arm"
+    touch src/lib.rs
+    cargo +1.99.1 fmt --all --check
+    RUSTFLAGS="-D warnings" cargo +1.99.1 clippy --locked --workspace --all-targets
+    cargo +1.99.1 nextest run --locked --workspace --test-threads 2
+    cargo +1.99.1 build --release --locked --bin qwen3-proof
+    cp "$CARGO_TARGET_DIR/release/qwen3-proof" "$work/$arm.reader"
+  )
+done
+python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job73" columns
+```
+
+Follow the guarded device and collection procedure above with number=73. The control matches the three common final digests from run 72. The five regenerated disagreements in the eight-plane test use [the test-only author hook](job.py). Cases 1–3 alter the coarse value, a selected high and its low word before the stack source is populated. Cases 4–5 alter only the histogram input after populating the stack source. Compare [the measured outcomes](../../../../research/observations/O0325-selected-channels.md), including strict rejection and sparse fallback. The direct one-position example exercises the short opening path. None of the 18 baseline tapes uses a direct small Q/K divisor.

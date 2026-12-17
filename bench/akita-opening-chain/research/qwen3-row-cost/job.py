@@ -7,8 +7,10 @@ here=Path(__file__).resolve().parent
 bench=here.parent/'qwen3-device'
 refs=here.parents[1]/'results/qwen3-soundness/paired/verified.csv'
 dest.mkdir(parents=True)
-extended=sys.argv[5:]==['final']
+cover=sys.argv[5:]==['columns']
+extended=cover or sys.argv[5:]==['final']
 arms=['factored','final'] if extended else ['control','center','interval','factored']
+if cover:arms=['final','box','four','eight']
 cases=[]
 def case(arm,name,method,reqs,shape=(1024,1001,1),**control):
     cases.append(dict(label=arm+'-'+name,arm=arm,method=method,requests=reqs,shape=shape,**control))
@@ -29,7 +31,11 @@ case(last,'forms','pair-single',['mini','other'],[13,3,1],direct_forms=True,half
 case(last,'short','pair-split',['shape257']*2,[257,8,1])
 case(last,'cross','pair-split',['shape513']*2,[513,17,20])
 case(last,'changed','pair-split',['fresh','badlast','fresh'])
-for fault in range(1,4 if extended else 7):
+if cover:
+    case(last,'dupe','pair-single',['mini','other'],[13,3,1],duplicate=True,global_hist=True)
+    case(last,'edge','pair-split',['shape1024']*2,[1024,1024,20])
+    case('four','edge','pair-split',['shape1024']*2,[1024,1024,20])
+for fault in range(1,6 if cover else 4 if extended else 7):
     case(last,'fault'+str(fault),'pair-single',['demo'],[1,1,1],fault=fault)
 assert len({x['label'] for x in cases})==len(cases)
 meta=dest/'source'
@@ -55,6 +61,17 @@ def edit(path,start,end,body):
 edit(last+'/advice.cuh','inline void advice(','inline void advice(',r'''
 G void inconsistent(Shape h,Trace x,int fault){
     if(gid())return;
+    int first=x.origin[0];
+    int low=(228+2*(first/K))*h.m+first%K;
+    if(fault==1)x.coarse[(h.t-h.r)*K]^=1;
+    if(fault==2)x.word[CARRY_WORD*h.m]^=1;
+    if(fault==3&&first>=0)x.word[low]^=1;
+    if(fault==4)x.word[COARSE_WORD*h.m]^=1;
+    if(fault==5)x.word[(CARRY_WORD+EXTRA-1)*h.m+K-1]^=1;
+}
+''' if cover else r'''
+G void inconsistent(Shape h,Trace x,int fault){
+    if(gid())return;
     if(fault==1)x.coarse[(h.t-h.r)*K]^=1;
     if(fault==2)x.normq[0]^=1;
     if(fault==3)x.error2[0]^=1;
@@ -73,7 +90,15 @@ edit(last+'/advice.cuh','    source_words<<<','    source_words<<<',r'''    if(c
         inconsistent<<<1,32,0,s>>>(h,x,f);
     }
 ''')
-if extended:
+if cover:
+    # Change the auxiliary range entry only after the root input has been written.
+    marker=last+'/advice.cuh'
+    files[marker]=files[marker].replace(b'f<=6,"negative control"',b'f<=5,"negative control"').replace(
+        b'inconsistent<<<1,32,0,s>>>(h,x,f);',b'if(f!=4&&f!=5)inconsistent<<<1,32,0,s>>>(h,x,f);')
+    edit(marker,'    trace.commit(s);','    trace.commit(s);',r'''    if(const char* fault=std::getenv("Q3_FAULT"))
+        if(std::atoi(fault)>=4)inconsistent<<<1,32,0,s>>>(h,x,std::atoi(fault));
+''')
+elif extended:
     files['final/advice.cuh']=files['final/advice.cuh'].replace(b'f<=6,"negative control"',b'f<=3,"negative control"')
 files['baseline.json']=json.dumps({r['case']:r['digest'] for r in csv.DictReader(refs.open())},
                                     sort_keys=True).encode()

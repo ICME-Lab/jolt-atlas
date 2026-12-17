@@ -1,0 +1,447 @@
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -18,4 +18,52 @@
+ }
+
++// The selector is auxiliary. A whole tie band may use the original sparse list.
++G void carry_counts(Shape h,Trace x,int* hist){
++    for(int i=gid();i<4*L*K;i+=stride()){
++        int n=0;
++        const int* y=x.y+(i/K)*h.m+i%K;
++        #pragma unroll 8
++        for(int t=0;t<h.t;t++)n+=((y[t*K]+32768)>>16)!=0;
++        x.slot[i]=n;
++        if(n)atomicAdd(hist+n,1);
++    }
++}
++G void carry_band(int t,int* hist){
++    int used=0;
++    for(int k=t;k;k--){
++        used+=hist[k];
++        if(used>EXTRA*K){hist[0]=k+1;return;}
++    }
++    hist[0]=1;
++}
++G void carry_mark(Trace x,const int* hist){
++    for(int i=gid();i<4*L*K;i+=stride())x.slot[i]=int(x.slot[i]>=hist[0]);
++    if(!gid())x.slot[4*L*K]=0;
++}
++G void carry_origins(Trace x){
++    for(int i=gid();i<4*L*K;i+=stride())if(x.selected(i))x.origin[x.slot[i]]=i;
++}
++G void carry_values(Shape h,Trace x){
++    for(int i=gid();i<EXTRA*h.m;i+=stride()){
++        int pos=i%h.m,t=pos/K;
++        if(t>=h.t)continue;
++        int q=x.origin[i/h.m*K+pos%K];
++        int high=q<0?0:((x.y[(q/K)*h.m+t*K+q%K]+32768)>>16);
++        x.word[CARRY_WORD*h.m+i]=W(high+32768);
++    }
++}
++inline void select_channels(Program& p){
++    Scope tmp(p.a);
++    auto h=p.h;auto x=p.x;auto s=p.s;
++    int* hist=p.a.get<int>(h.t+1);
++    GPU(cudaMemsetAsync(hist,0,sizeof(int)*(h.t+1),s));
++    GPU(cudaMemsetAsync(x.origin,0xff,sizeof(int)*EXTRA*K,s));
++    carry_counts<<<blocks(4*L*K),256,0,s>>>(h,x,hist);
++    carry_band<<<1,1,0,s>>>(h.t,hist);
++    carry_mark<<<blocks(4*L*K),256,0,s>>>(x,hist);
++    scan(p,x.slot,4*L*K+1);
++    carry_origins<<<blocks(4*L*K),256,0,s>>>(x);
++    carry_values<<<blocks(EXTRA*h.m),256,0,s>>>(h,x);
++}
+ G void source_words(void* a,Shape h,Trace x){
+     for(int i=gid();i<(h.narrow?PLANES:512)*h.m;i+=stride()){
+@@ -69,8 +117,8 @@
+     Mail* m;
+     D unsigned dirs(Shape h)const{return 9+sizes[ST*h.t];}
+-    D unsigned fix(Shape h,int b)const{
+-        return dirs(h)+4*b+5*unsigned(changes[b*h.t])+24*h.t*(b-b/4);
+-    }
+-    D unsigned leaders(Shape h,Trace x)const{return fix(h,4*L)+h.r*12+4+4*(*x.ntail);}
++    D unsigned fix(Shape h,Trace x,int b)const{
++        return dirs(h)+2*x.slot[b*K]+4*b+5*unsigned(changes[b*h.t])+24*h.t*(b-b/4);
++    }
++    D unsigned leaders(Shape h,Trace x)const{return fix(h,x,4*L)+h.r*12+4+4*(*x.ntail);}
+     D unsigned vocab(Shape h,Trace x,int b)const{
+         U v=changes[4*L*h.t+b*h.r]-changes[4*L*h.t];
+@@ -91,5 +139,5 @@
+     for(int j=0;j<4;j++){
+         int k=4*threadIdx.x+j,pos=b*h.m+t*K+k;
+-        d[j]=readout?int(w.edit[pos]):((x.y[pos]+32768)>>16);
++        d[j]=readout?int(w.edit[pos]):(x.selected(b*K+k)?0:((x.y[pos]+32768)>>16));
+         bool extra=readout&&d[j]<0;
+         if(extra){
+@@ -108,7 +156,13 @@
+     }
+     int i=row-t;
+-    B* a=w.data+(readout?w.vocab(h,x,b):w.fix(h,b));
+-    if(!threadIdx.x&&!t)store32(a,unsigned(w.changes[i+(readout?h.r:h.t)]-w.changes[i]));
++    B* a=w.data+(readout?w.vocab(h,x,b):w.fix(h,x,b));
++    unsigned mapped=readout?0:unsigned(x.slot[(b+1)*K]-x.slot[b*K]);
++    if(!threadIdx.x&&!t)store32(a,unsigned(w.changes[i+(readout?h.r:h.t)]-w.changes[i])+(mapped<<21));
+     a+=4;
++    if(mapped&&!t){
++        for(unsigned j=threadIdx.x;j<mapped;j+=blockDim.x)
++            store16(a+2*j,unsigned(x.origin[x.slot[b*K]+j]%K));
++    }
++    a+=2*mapped;
+     #pragma unroll
+     for(int j=0;j<4;j++)if(d[j]){
+@@ -136,5 +190,5 @@
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudae2"):tag8("Q3cudae1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudaf2"):tag8("Q3cudaf1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+@@ -158,5 +212,5 @@
+     for(int i=gid();i<4*L*h.t*16;i+=stride()){
+         int b=i/(h.t*16),k=i%(h.t*16);
+-        B* u=w.data+w.fix(h,b+1);
++        B* u=w.data+w.fix(h,x,b+1);
+         if(b%4!=3){
+             if(k<8*h.t){
+@@ -168,5 +222,5 @@
+         }
+     }
+-    B* f=w.data+w.fix(h,4*L);
++    B* f=w.data+w.fix(h,x,4*L);
+     for(int i=gid();i<h.r;i+=stride()){
+         store32(f+12*i,unsigned(x.normq[i]));
+@@ -200,4 +254,5 @@
+     const double* logits{};
+     infer(p,blas,top,edits,logits);
++    select_channels(p);
+     source_words<<<32768,256,0,s>>>(trace.source,h,x);
+     trace.commit(s);
+--- a/device/core.cuh
++++ b/device/core.cuh
+@@ -23,5 +23,5 @@
+ using Z = __int128;
+ constexpr int K=1024, L=28, ST=57, F=84, A=448, V=151936, EMB=149, M=737, TILE=K*K;
+-constexpr int Y=171, ROT=283, HIGH=367, ROWS=451, BINS=ROWS+2, AUX=BINS+2, PLANES=AUX+1, OUT=788, ROW_WORD=OUT+EMB, BIN_WORD=ROW_WORD+2, COARSE_WORD=BIN_WORD+4, WORDS=COARSE_WORD+1;
++constexpr int Y=171, ROT=283, HIGH=367, ROWS=451, BINS=ROWS+2, AUX=BINS+2, CARRY=AUX+1, EXTRA=4, PLANES=CARRY+EXTRA, OUT=788, ROW_WORD=OUT+EMB, BIN_WORD=ROW_WORD+2, COARSE_WORD=BIN_WORD+4, CARRY_WORD=COARSE_WORD+1, WORDS=CARRY_WORD+EXTRA;
+ constexpr int BITS=18, DICT=1<<BITS, DB=25, GAP=131072, EDGE=1<<18;
+ constexpr int MAX_BYTES=192<<20, MAX_PUBLIC=160<<20, MAX_FIELDS=1<<19;
+@@ -214,5 +214,8 @@
+     Edge* edges;
+     int* nedge;
++    int *slot,*origin;
++    D bool selected(int column)const{return slot[column]!=slot[column+1];}
+     D int logical(int plane,int i,int m)const{
++        if(plane>=CARRY)return int(word[(CARRY_WORD+plane-CARRY)*m+i])-32768;
+         if(plane==AUX)return coarse[i];
+         if(plane<ST)return int(word[(4*plane)*m+i])-32768;
+@@ -225,4 +228,5 @@
+     }
+     D int signed_plane(int plane,int i,int m)const{
++        if(plane>=CARRY)return int(word[(CARRY_WORD+plane-CARRY)*m+i])-32768;
+         if(plane==AUX)return coarse[i];
+         if(plane>=ROWS)return logical(plane,i,m)-32768;
+--- a/device/linear.cuh
++++ b/device/linear.cuh
+@@ -417,4 +417,17 @@
+     }
+ }
++// F4197, F4200 and F4201. The low digit's own membership never reads a carry.
++G void carry_columns(Shape h,Trace x,Ranges r,E* table){
++    for(int i=gid();i<EXTRA*h.m;i+=stride()){
++        int slot=i/h.m,pos=i%h.m,chan=x.origin[slot*K+pos%K];
++        E weight=r.coeff(CARRY_WORD+slot,pos,h);
++        if(chan>=0&&pos<h.t*K){
++            int source=chan/K,j=pos/K*K+chan%K;
++            E g=table[trace_slot(h,(Y+source)*h.m+j)];
++            addto(weight,times(g-r.coeff(228+2*source,j,h),UNIT));
++        }
++        table[trace_slot(h,CARRY*h.m+i)]=weight;
++    }
++}
+ inline Query finish_trace(Program& p,Forms f,const device::Stack& trace){
+     Scope tmp(p.a);
+@@ -442,4 +455,5 @@
+         final_columns<<<blocks(h.m),256,0,s>>>(h,p.x,p.model.c,f,w,coef);
+         jumps<<<ST*h.t,64,0,s>>>(h,p.x,f.fixed,coef);
++        carry_columns<<<blocks(EXTRA*h.m),256,0,s>>>(h,p.x,f.r,coef);
+         if(!h.compact){
+             int grid=blocks(PLANES*h.m/2);
+--- a/device/main.cu
++++ b/device/main.cu
+@@ -56,5 +56,5 @@
+         a.get<Head>(F*h.t*8),a.get<Row>(A*h.t),a.get<int>(1<<21),a.get<int>(1),
+         a.get<int>(h.r*K),a.get<int>(h.m),a.get<int>(h.r),a.get<I>(h.r),a.get<I>(h.r),
+-        a.get<Edge>(EDGE),a.get<int>(1)};
++        a.get<Edge>(EDGE),a.get<int>(1),a.get<int>(4*L*K+1),a.get<int>(EXTRA*K)};
+ }
+ size_t arena_bytes(Shape h){
+--- a/device/moments.cuh
++++ b/device/moments.cuh
+@@ -114,5 +114,10 @@
+         return x.logical(ROT+b/2*3+b%2,pos,h.m);
+     }
+-    if(pos<h.t*K)return I(x.logical(id,pos,h.m));
++    // Only the last trace product uses X, split from the logical Y in F4197.
++    if(pos<h.t*K){
++        if(id>=Y&&id<ROT&&x.selected((id-Y)*K+pos%K))
++            return I(x.signed_plane(id,pos,h.m));
++        return I(x.logical(id,pos,h.m));
++    }
+     return (id>=ST&&id<Y)||(id>=HIGH&&id<AUX)?32768:0;
+ }
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -48,5 +48,5 @@
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudae1"):m->first?tag8("Q3twine2"):tag8("Q3cudae2");
++    U magic=!vectors?tag8("Q3cudaf1"):m->first?tag8("Q3twinf2"):tag8("Q3cudaf2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+@@ -58,10 +58,10 @@
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leafe2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leaff2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leade2"):tag8("Q3leade1");
++    U domain=m->vectors?tag8("Q3leadf2"):tag8("Q3leadf1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+@@ -70,5 +70,5 @@
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepe2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepf2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+@@ -81,5 +81,5 @@
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulke2"):tag8("Q3bulke1");
++    U domain=m->vectors?tag8("Q3bulkf2"):tag8("Q3bulkf1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+@@ -172,5 +172,5 @@
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3paire2"));
++    store64(packet,tag8("Q3pairf2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -12,8 +12,8 @@
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudae1";
+-const VECTOR: &[u8; 8] = b"Q3cudae2";
+-const SECOND: &[u8; 8] = b"Q3twine2";
+-const PAIR: &[u8; 8] = b"Q3paire2";
++pub const MAGIC: &[u8; 8] = b"Q3cudaf1";
++const VECTOR: &[u8; 8] = b"Q3cudaf2";
++const SECOND: &[u8; 8] = b"Q3twinf2";
++const PAIR: &[u8; 8] = b"Q3pairf2";
+
+ #[derive(Clone, Copy, PartialEq)]
+@@ -95,5 +95,5 @@
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leafe2");
++                h.update(b"Q3leaff2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+@@ -102,5 +102,5 @@
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leade2" } else { b"Q3leade1" });
++    h.update(if vectors { b"Q3leadf2" } else { b"Q3leadf1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+@@ -149,5 +149,5 @@
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepe2" } else { b"" },
++        if vectors { b"Q3stepf2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+@@ -161,5 +161,5 @@
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulke2" } else { b"Q3bulke1" };
++            let domain = if vectors { b"Q3bulkf2" } else { b"Q3bulkf1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+--- a/src/linear.rs
++++ b/src/linear.rs
+@@ -21,4 +21,5 @@
+     pub goal: E,
+     planes: Vec<Coeff>,
++    pub low_only: Vec<(usize, Vec<E>, Vec<E>)>,
+ }
+
+@@ -39,4 +40,5 @@
+         Self {
+             goal: E::zero(),
++            low_only: vec![],
+             planes: (0..PLANES).map(|_| Coeff::default()).collect(),
+         }
+@@ -119,4 +121,22 @@
+         let b = eq(&last.point[..10]);
+         let a = eq(&last.point[10..]);
++        // F4197–F4201. Project the logical reads on time at their source.
++        // Reinsert physical low membership only after routing high digits.
++        let mut cols: Vec<_> = self
++            .planes
++            .par_iter()
++            .enumerate()
++            .map(|(id, coeff)| coeff.time_projection(c, id, &a))
++            .collect();
++        for (slot, &(source, j)) in p.columns.iter().enumerate() {
++            let v = scale(cols[source][j], 65536);
++            cols[CARRY + slot / K][slot % K] += v;
++        }
++        for (id, u, w) in &self.low_only {
++            let weight = dot(u, &a);
++            for (v, &k) in cols[*id].iter_mut().zip(w) {
++                *v += weight * k
++            }
++        }
+         let values = ids
+             .par_iter()
+@@ -124,8 +144,5 @@
+             .map(|(i, &id)| {
+                 let [v, g] = last.values[i];
+-                check(
+-                    self.planes[id].eval(c, id, &a, &b) == g,
+-                    "trace coefficient",
+-                )?;
++                check(dot(&cols[id], &b) == g, "trace coefficient")?;
+                 let mut z = v - crate::wire::num(center(id));
+                 for &(i, d) in &p.extra[id] {
+@@ -184,8 +201,14 @@
+     }
+     fn eval(&self, c: &Constants, id: usize, r: &[E], q: &[E]) -> E {
+-        let mut ans = E::zero();
++        dot(&self.time_projection(c, id, r), q)
++    }
++    fn time_projection(&self, c: &Constants, id: usize, r: &[E]) -> Vec<E> {
++        let mut ans = vec![E::zero(); K];
+         for (a, b) in &self.rank {
+             if a.len() == r.len() {
+-                ans += dot(a, r) * dot(b, q)
++                let u = dot(a, r);
++                for (v, &k) in ans.iter_mut().zip(b) {
++                    *v += u * k;
++                }
+             } else {
+                 for j in 0..8 {
+@@ -196,5 +219,7 @@
+                         .zip(r)
+                         .fold(E::zero(), |s, (v, &z)| s + v[j] * z);
+-                    ans += u * dot(&b[128 * j..][..128], &q[128 * j..][..128]);
++                    for (v, &k) in ans[128 * j..][..128].iter_mut().zip(&b[128 * j..]) {
++                        *v += u * k;
++                    }
+                 }
+             }
+@@ -215,13 +240,12 @@
+                 let u = b[j] * phase[j % 64];
+                 let x = b[j ^ 64] * phase[j % 64 + 64];
+-                ans += q[j]
+-                    * scale(
+-                        if j & 64 == 0 { u + x } else { u - x },
+-                        i64::from(g[j % 128]),
+-                    );
++                ans[j] += scale(
++                    if j & 64 == 0 { u + x } else { u - x },
++                    i64::from(g[j % 128]),
++                );
+             }
+         }
+         for &(i, x) in &self.sparse {
+-            ans += r[i / K] * q[i % K] * x
++            ans[i % K] += r[i / K] * x
+         }
+         ans
+--- a/src/ranges.rs
++++ b/src/ranges.rs
+@@ -63,4 +63,5 @@
+             Word::State(AUX),
+         ]);
++        v.extend((CARRY..PLANES).map(Word::State));
+     }
+     v
+@@ -171,5 +172,9 @@
+                     f.goal += scale(a[i / K] * b[i % K], d);
+                 }
+-                f.rank(id, a, b.to_vec());
++                if (Y..ROT).contains(&id) {
++                    f.low_only.push((id, a, b.to_vec()));
++                } else {
++                    f.rank(id, a, b.to_vec());
++                }
+             }
+             Word::Upper(s) => {
+--- a/src/trace.rs
++++ b/src/trace.rs
+@@ -13,5 +13,7 @@
+ pub const BINS: usize = ROWS + 2;
+ pub const AUX: usize = BINS + 2;
+-pub const PLANES: usize = AUX + 1;
++pub const CARRY: usize = AUX + 1;
++pub const EXTRA: usize = 4;
++pub const PLANES: usize = CARRY + EXTRA;
+
+ #[derive(Clone, Copy, Debug)]
+@@ -198,4 +200,6 @@
+     pub roots: Vec<Root>,
+     pub readout: Vec<(i64, i64)>,
++    /// Source plane and channel per signed high slot, in canonical order.
++    pub columns: Vec<(usize, usize)>,
+     /// Public high multiples of 2^16, in increasing order within each plane.
+     pub extra: Vec<Vec<(usize, i64)>>,
+@@ -213,4 +217,5 @@
+         let mut dirs = Vec::with_capacity(t * STAGES);
+         let mut extra = vec![vec![]; PLANES];
++        let mut columns = Vec::new();
+         let mut roots = Vec::with_capacity(t * L * 24);
+         for s in 0..STAGES {
+@@ -277,6 +282,20 @@
+                     }
+                 }
+-                let count = io.u32(fixes.len().try_into()?)? as usize;
+-                check(count <= K * t, "QKV corrections")?;
++                let head = io.u32(fixes.len().try_into()?)? as usize;
++                let count = head & ((1 << 21) - 1);
++                let mapped = head >> 21;
++                check(
++                    mapped <= K && columns.len() + mapped <= K * EXTRA && count <= (K - mapped) * t,
++                    "QKV columns",
++                )?;
++                let mut selected = [false; K];
++                let mut cursor = 0;
++                for _ in 0..mapped {
++                    let j = usize::from(short(io, 0)?);
++                    check(j >= cursor && j < K, "QKV column order")?;
++                    cursor = j + 1;
++                    selected[j] = true;
++                    columns.push((Y + 4 * l + b, j));
++                }
+                 let dst = &mut extra[Y + 4 * l + b];
+                 for j in 0..count {
+@@ -286,4 +305,5 @@
+                     check(
+                         pos < K * t
++                            && !selected[pos % K]
+                             && value != 0
+                             && value.abs() <= 32
+@@ -318,4 +338,5 @@
+             roots,
+             readout,
++            columns,
+         })
+     }

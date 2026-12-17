@@ -1,0 +1,8 @@
+block,arm,case,index,wall_ms,packet_B,reserved_B,error
+slack-small,slack,badid,2,262.408060,0,15560867840,1
+slack-small,slack,badtarget,3,263.175650,0,15560867840,1
+slack-small,slack,badseed,4,264.292638,0,15560867840,1
+slack-small,slack,badlimit,5,264.628214,0,15560867840,1
+slack-small,slack,badsplit,6,263.504714,0,15560867840,1
+slack-small,slack,badpolicy,7,262.817371,0,15560867840,1
+slack-changed,slack,badlast,1,1183.685397,0,31178358784,1

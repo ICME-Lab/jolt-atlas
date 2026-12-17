@@ -55,3 +55,14 @@ See [the results and limits](../../../../research/observations/O0321-tied-scale.
 ## Lower comparison ceiling
 
 Run [ceiling.py](ceiling.py) after the full embedding scan, with the same three arguments as cover.py. It rechecks the chunk hashes, first and last dot products and previous list sizes. It includes the earlier five steps, integer steps rounded down at ten evenly spaced points from minimum to 256 and the histogram step times i/16 for i from 4 to 20 with half ties rounded down. Clamp below the minimum and omit steps above 256. Evaluate each distinct step once per direction. Within each threshold search, ties have full multiplicity. A candidate requiring more than the entire current byte cost in negative rows alone cannot improve it. The endpoint 0 is tried separately for positive floors. See [the results](../../../../research/observations/O0324-lower-ceiling.md).
+
+## Two-tail step selection
+
+Run [tails.py](tails.py) after cover.py, with the same cache, local model and fresh packet. Keep all 18 original proofs next to fresh. Their digests are verified before decoding. The first three arguments are the same as for cover.py. The scratch run used two CPU math threads. The Python process needs the three previously populated tied tables and makes no network request.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=2 OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2
+python3 -B "$base/tails.py" "$work/ffn" "$local" "$fresh"
+```
+
+The [comparison](../../../../research/observations/O0328-gap-tails.md) uses one projection per chosen index and a prior exact score product. Each policy chooses its index from the latter alone. No measured auxiliary product influences its own step. Repeated inputs are identified by the exact final direction, steps, leader records and both count arrays.

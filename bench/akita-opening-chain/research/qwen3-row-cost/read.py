@@ -28,6 +28,9 @@ if extended:domain['final']='d'
 cover=hidden or any(c['arm']=='eight' for c in load(meta/'bench.json'))
 if cover:domain=dict(final='d',box='e',four='f',eight='g')
 if hidden:domain=dict(four='f',hidden='h')
+slack=any(c['arm']=='slack' for c in load(meta/'bench.json'))
+if slack:domain=dict(hidden='h',slack='i')
+directions=[];jump_offsets=[]
 energies=[];mapped=[];maps={}
 gain=np.frombuffer((inputs/'device.reg').read_bytes(),'<i2',1024,len(b'Q3once24-reg-G\0')+64).astype('<i8')
 assert np.max(abs(gain))==15680
@@ -51,15 +54,37 @@ def parse(arm,key,n,b,row,vocab):
     source=lead(key)
     if kind(key)=='-pair':b=b[16:]
     assert b[:8]==('Q3cuda'+c+('2' if kind(key) else '1')).encode() and b[8]==2
-    s=9
-    for _ in range(57*n):
+    s=t=9
+    jumps=wide=0
+    for i in range(57*n):
         d=struct.unpack_from('<Q',source,s)[0]
         m=source[s+20]
-        s+=21+(8+3*m if m else 0)+1024*int(d>2**32)
-    assert b[8:s]==source[8:s]
-    t=s
+        k=((d-1)//65536).bit_length()
+        tail=(8+3*m if m else 0)+1024*int(k>16)
+        if arm=='slack':
+            code=int.from_bytes(b[t:t+3],'little')
+            assert code>>21==int(bool(m)) and (code>>16)&31==k
+            assert d==65536+((code&65535)+1)*((1<<k)-1)
+            if not k:assert code==0
+            t+=3
+            if m:
+                assert b[t]==m
+                if key=='vfresh':jump_offsets.append((t,m))
+                jumps+=1;t+=1
+            wide+=int(k>16)
+            assert b[t:t+tail]==source[s+21:s+21+tail]
+            t+=tail
+        s+=21+tail
+    if arm=='slack':
+        assert s-t==18*57*n-jumps
+        directions.append(dict(case=key,live=n,rows=57*n,jumps=jumps,wide=wide,old_B=s-9,proposed_B=t-9,
+             saving_B=s-t,rows_sha256=sha(b[9:t])))
+    else:
+        assert b[8:s]==source[8:s]
+        t=s
+    direction_diff=s-t
     first=None
-    cap=dict(four=4096,eight=8192,hidden=4096).get(arm,0)
+    cap=dict(four=4096,eight=8192,hidden=4096,slack=4096).get(arm,0)
     saving=0;parts=[];positions=[]
     pair=np.dtype([('pos','<u4'),('v','i1')])
     for layer in range(28):
@@ -89,7 +114,7 @@ def parse(arm,key,n,b,row,vocab):
             s+=size
             if j==3:break
             if first is None:first=t
-            if arm=='hidden':
+            if arm in ('hidden','slack'):
                 pass
             elif arm in ('control','center'):
                 assert b[t:t+64*n]==source[s:s+64*n]
@@ -120,8 +145,8 @@ def parse(arm,key,n,b,row,vocab):
         mapped.append(dict(arm=arm,case=key,slots=cap,threshold=threshold,selected=chosen,
             prior=old_count,sparse=fallback,list_B=448+2*chosen+5*fallback,saving_B=saving,
             indices_sha256=sha(np.flatnonzero(taken).astype('<u4').tobytes())))
-    assert s-t==n*dict(control=0,center=4480,hidden=9856).get(arm,7840)+saving
-    if arm in ('final','box','four','eight','hidden'):
+    assert s-t-direction_diff==n*dict(control=0,center=4480,hidden=9856,slack=9856).get(arm,7840)+saving
+    if arm in ('final','box','four','eight','hidden','slack'):
         nr=struct.unpack_from('<I',(inputs/(key+'.ids')).read_bytes(),4)[0]
         hidden=np.frombuffer(source,'<i2',nr*1024,s).reshape(nr,1024)
         joint=hidden*gain
@@ -137,10 +162,10 @@ def parse(arm,key,n,b,row,vocab):
                          energy_sha256=sha(claim.tobytes())))
         s+=2048*nr
         t+=12*nr
-        assert s-t==n*(9856 if arm=='hidden' else 7840)+nr*2036+saving
+        assert s-t-direction_diff==n*(9856 if arm in ('hidden','slack') else 7840)+nr*2036+saving
     end=row+vocab
     assert end>t and b[t:end]==source[s:s+(end-t)]
-    return 0 if arm=='hidden' else first
+    return 0 if arm in ('hidden','slack') else first
 checks=[]
 def check(arm,key,path,why='valid',want=True,cmd=None,req=None):
     if isinstance(path,bytes):
@@ -208,15 +233,15 @@ for c in load(meta/'bench.json'):
     if not c.get('fault'):continue
     f=raw/(c['label']+'-0.proof')
     assert sha(f.read_bytes())==digests[c['label']]
-    check(c['arm'],'demo',f,'regenerated '+c['label'],False)
-for arm in (('hidden',) if hidden else ('box','four','eight') if cover else ('final',) if extended else ('center','interval','factored')):
+    check(c['arm'],c['requests'][0],f,'regenerated '+c['label'],False)
+for arm in (('slack',) if slack else ('hidden',) if hidden else ('box','four','eight') if cover else ('final',) if extended else ('center','interval','factored')):
     d=paths[arm,'demo'].read_bytes()
     u=next(r for r in verified if r['arm']==arm and r['case']=='demo')
     _,a,b=struct.unpack_from('<8sII',d)
     for label,pos in [('head code',16+u['head_pos']+2),('trace root',16+a-256-4*65536),
                       ('histogram',16+a-1),('first sum',16+a+1),('first opening',16+b-1),
                       ('second sum',16+b+1),('second opening',len(d)-1)]:
-        if arm=='hidden' and label=='head code':continue
+        if arm in ('hidden','slack') and label=='head code':continue
         mask=255 if label=='head code' else 1
         check(arm,'demo',d[:pos]+bytes([d[pos]^mask])+d[pos+1:],label,False)
     check(arm,'demo',d[:-1],'short',False)
@@ -239,7 +264,23 @@ if cover:
         if row['arm']=='final':
             assert row['sha256']==next(z['sha256'] for z in csv.DictReader((out.parent/'run72/verified.csv').open())
                if z['arm']=='final' and z['case']==row['case'])
-    if hidden:
+    if slack:
+        write('directions',directions)
+        oldh={r['case']:r for r in csv.DictReader((out.parent/'run74/verified.csv').open()) if r['arm']=='hidden'}
+        lookup={r['case']:r for r in csv.DictReader((out.parents[1]/'qwen3-packet/direction-slack.csv').open())}
+        sizes={r['case']:r for r in directions}
+        for row in verified:
+            key=row['case']
+            ref=oldh[key]
+            if row['arm']=='hidden':
+                assert row['sha256']==ref['sha256']
+                if key=='vfresh':check('slack',key,paths['hidden',key],'old domain',False)
+            else:
+                diff=sizes[key]
+                assert all(int(lookup[key][k])==diff[k] for k in ('old_B','proposed_B','jumps','wide','saving_B'))
+                assert int(ref['prefix'])-row['prefix']==diff['saving_B']
+                assert row['first_app']==int(ref['first_app']) and row['predictions']==ref['predictions']
+    elif hidden:
         old4={r['case']:r for r in csv.DictReader((out.parent/'run73/verified.csv').open()) if r['arm']=='four'}
         for row in verified:
             key=row['case']
@@ -251,7 +292,7 @@ if cover:
                 assert int(prior4['prefix'])-row['prefix']==2016*row['sources']
                 assert row['first_app']-int(prior4['first_app'])==544
                 assert row['predictions']==prior4['predictions']
-    for arm,budget in ([('four',4),('hidden',4)] if hidden else [('four',4),('eight',8)]):
+    for arm,budget in ([('hidden',4),('slack',4)] if slack else [('four',4),('hidden',4)] if hidden else [('four',4),('eight',8)]):
         # Use a single lane so malformed lengths reach the column parser.
         key='vfresh'
         raw_packet=paths[arm,key].read_bytes()
@@ -271,7 +312,20 @@ if cover:
         k=i+4+2*len(cols)
         data=raw_packet[:i]+struct.pack('<I',(len(cols)<<21)+1)+raw_packet[i+4:k]+struct.pack('<Ib',cols[0],1)+raw_packet[j:]
         reject('column and sparse',data,'QKV corrections')
-    assert any(q['sparse'] for q in mapped if q['arm']=='four')
+        if arm=='slack':
+            def edit(i,v):return raw_packet[:i]+v+raw_packet[i+len(v):]
+            for code,name in [(1<<22,'reserved'),(25<<16,'oversized band'),(17,'base stride'),(1<<21,'base jumps')]:
+                reject(name,edit(9,code.to_bytes(3,'little')),'direction label')
+            reject('excluded endpoint',edit(9,bytes([255,255,24])),'direction denominator')
+            reject('trimmed stride',edit(9,bytes([0,0,3])),'between ladder points')
+            assert len(jump_offsets)==1
+            k,m=jump_offsets[0]
+            for count in (0,65):reject('jump count '+str(count),edit(k,bytes([count])),'predecessor correction count')
+            for z in (-1,0,1<<60):reject('gain '+str(z),edit(k+1,struct.pack('<q',z)),'predecessor support')
+            reject('jump column',edit(k+9,struct.pack('<H',1024)),'predecessor support')
+            reject('jump value',edit(k+11,bytes([3])),'predecessor support')
+            if m>1:reject('jump duplicate',edit(k+12,raw_packet[k+9:k+11]),'predecessor support')
+    assert any(q['sparse'] for q in mapped if q['arm']==('hidden' if slack else 'four'))
 assert len(digests)==len(paths)+(11 if hidden else 5 if cover else 3 if extended else 6)
 write('checked',checks)
 print('distinct',len(paths),'checks',len(checks),flush=True)

@@ -5,7 +5,7 @@ See [the experiment](../../../../specs/qwen3-row-cost.md), [the equations](../..
 ```sh
 base=bench/akita-opening-chain
 b=$base/research/qwen3-row-cost
-for run in run70 run72 run73 run74
+for run in run70 run72 run73 run74 run76
 do
   python3 -B "$b/summary.py" "$base/results/qwen3-row-cost/$run"
 done
@@ -132,3 +132,30 @@ python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job74" hidden
 ```
 
 Follow the collection procedure with number=74. Include the [endpoint check](endpoints.py) since the 18 reference histories do not use small direct head divisors. The host program compiles the integer routines from the staged device source under Clang with undefined behavior checks. The two observations are separate. One exercises the complete interval table. The [other](../../../../research/observations/O0326-hidden-heads.md) tests the device proofs with fresh independent readers. Eleven regenerated proofs with inconsistent values use the short history and the test-only hook in job.py.
+
+## Run 76
+
+Use a fresh work directory and the same environment. A restart attempt for run 75 stopped before any experiment. The unchanged bundle ran on a replacement worker.
+
+```sh
+set -- center interval factored final box four cached projective hidden
+for arm in hidden slack
+do
+  if [ "$arm" = slack ]; then set -- "$@" slack; fi
+  python3 -B "$b/stage.py" "$app" "$work/$arm" "$@"
+  (
+    cd "$work/$arm"
+    touch src/lib.rs
+    cargo +1.99.1 fmt --all --check
+    RUSTFLAGS="-D warnings" cargo +1.99.1 clippy --locked --workspace --all-targets
+    cargo +1.99.1 nextest run --locked --workspace --test-threads 2
+    cargo +1.99.1 build --release --locked --bin qwen3-proof
+    cp "$CARGO_TARGET_DIR/release/qwen3-proof" "$work/$arm.reader"
+  )
+done
+python3 -B "$b/bands.py" "$work/slack" "$work"
+cmp "$work/bands.csv" "$base/results/qwen3-row-cost/run76/bands.csv"
+python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job76" slack
+```
+
+Follow the guarded device and collection procedure with number=76. Run the earlier [slack control](../qwen3-packet/README.md) first or keep its saved CSV and the [run 74 reader results](../../results/qwen3-row-cost/run74/verified.csv). The host band check exercises both score inequalities and the two encoding strips independently of actual state reachability. The two tests changing the shifted J use vfresh because it has a nonempty predecessor correction. Compare [the full results](../../../../research/observations/O0327-direction-slack.md).

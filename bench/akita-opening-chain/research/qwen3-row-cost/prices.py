@@ -16,7 +16,7 @@ def save(stem,rows):
         w.writerows(rows)
 # Preserve the previous ledger labels as event keys even if the lines moved.
 def build(arm):
-    hide=arm=='hidden'
+    hide=arm in ('hidden','slack')
     extra=hide or arm in ('final','box','four','eight')
     count=dict(four=4,eight=8).get(arm,0)
     f=arm=='factored' or extra
@@ -50,7 +50,7 @@ def build(arm):
         change("'moments.rs:186',394,394","'moments.rs:186',396,396")
         change('- 17 - (9+b+8 if vectors else 0)','- 17 - (9+b+8 if vectors else 0) - (2 if vectors else 11)')
     if hide:
-        change("'moments.rs:166',116+t","'moments.rs:166',4820+t")
+        change("'moments.rs:166',116+t",f"'moments.rs:166',{4934 if arm=='slack' else 4820}+t")
         change("'moments.rs:186',396,396","'moments.rs:186',410,410")
     env=dict(math=math,F=F,defaultdict=defaultdict)
     exec(s,env)

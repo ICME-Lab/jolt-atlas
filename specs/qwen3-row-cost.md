@@ -107,9 +107,11 @@ Store Q, V, W in physical head words 0–9 at 672+s and J in 0–3 at 736+s for 
 
 Encode an ordinary row in three little-endian bytes, with the low word equal to stride minus one and bits 16–20 holding the band. Require a zero low word at band zero. Use bit 21 for the extra count byte on a nonempty jump. Reject reserved bits, unregistered points, nonpositive or oversized improvement, base jumps, bad indices and duplicate support. Keep the original jump values and sparse improvement check. The third byte must be completely separate from the following data.
 
-- [ ] Prove the integer lift and its honest converse, independent row identities, storage layout and terminal transpose. Check all old direction records and synthetic base, wide and band-boundary cases using exact integers. Include the nonempty correction branch and the maximum representable divisor.
-- [ ] Reproduce all common hidden digests. Verify ordinary and paired strict reports, mismatches, ordered sampling, ragged and short histories, upper digits, every schedule, inconsistent words, malformed codes, crossed domains and invalid input. Check every retained public row and earlier readout and selected-channel value. Preserve failures.
-- [ ] Account for 18 bytes saved per direction minus one count byte per nonempty jump. Expect unchanged application length, 114 extra elements, the same 205 product pairs, 470 trace and 959 range planes, and variable native sizes. Measure both orders on an H100 and with the independent reader, separating setup, memory, communication, offline transport and conditional depth accounting.
+- [x] Prove the integer lift and its honest converse, independent row identities, storage layout and terminal transpose. Check all old direction records and synthetic base, wide and band-boundary cases using exact integers. Include the nonempty correction branch and the maximum representable divisor.
+- [x] Reproduce all common hidden digests. Verify ordinary and paired strict reports, mismatches, ordered sampling, ragged and short histories, upper digits, every schedule, inconsistent words, malformed codes, crossed domains and invalid input. Check every retained public row and earlier readout and selected-channel value. Preserve failures.
+- [x] Account for 18 bytes saved per direction minus one count byte per nonempty jump. Expect unchanged application length, 114 extra elements, the same 205 product pairs, 470 trace and 959 range planes, and variable native sizes. Measure both orders on an H100 and with the independent reader, separating setup, memory, communication, offline transport and conditional depth accounting.
+
+The [direction measurements](../research/observations/O0327-direction-slack.md) include the two nonempty jump controls on the full-length vector. This comparison keeps the same padded sizes.
 
 ## Documentation
 

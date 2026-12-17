@@ -1,0 +1,70 @@
+arm,case,test,action,accepted,reason
+hidden,vfresh,valid,check-vectors,1,
+slack,vfresh,valid,check-vectors,1,
+hidden,basefresh,valid,check,1,
+slack,basefresh,valid,check,1,
+slack,fresh,valid,check-pair,1,
+hidden,fresh,valid,check-pair,1,
+slack,demo,valid,check-pair,1,
+slack,mini,valid,verify-pair,1,
+slack,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,other,valid,verify-pair,1,
+slack,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,sample,valid,check-pair,1,
+slack,shape257,valid,verify-pair,1,
+slack,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,shape513,valid,verify-pair,1,
+slack,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,shape1024,valid,verify-pair,1,
+slack,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+hidden,shape1024,valid,verify-pair,1,
+hidden,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+slack,demo,regenerated slack-fault1,check-pair,0,sumcheck terminal
+slack,demo,regenerated slack-fault2,check-pair,0,sumcheck terminal
+slack,demo,regenerated slack-fault3,check-pair,0,sumcheck terminal
+slack,demo,regenerated slack-fault4,check-pair,0,sumcheck terminal
+slack,demo,regenerated slack-fault5,check-pair,0,sumcheck terminal
+slack,demo,regenerated slack-fault6,check-pair,0,sumcheck terminal
+slack,demo,regenerated slack-fault7,check-pair,0,sumcheck terminal
+slack,vfresh,regenerated slack-fault8,check-vectors,0,sumcheck terminal
+slack,vfresh,regenerated slack-fault9,check-vectors,0,sumcheck terminal
+slack,demo,regenerated slack-fault10,check-pair,0,sumcheck terminal
+slack,demo,regenerated slack-fault11,check-pair,0,sumcheck terminal
+slack,demo,trace root,check-pair,0,tree descent
+slack,demo,histogram,check-pair,0,range histogram
+slack,demo,first sum,check-pair,0,tree descent
+slack,demo,first opening,check-pair,0,Invalid proof
+slack,demo,second sum,check-pair,0,tree descent
+slack,demo,second opening,check-pair,0,Invalid proof
+slack,demo,short,check-pair,0,truncated proof
+slack,demo,trailing,check-pair,0,trailing proof bytes
+slack,demo,wrong input,check-pair,0,direction label
+slack,mini,same shape substitution,verify-pair,0,tree descent
+slack,demo,duplicated lane,check-pair,0,tree descent
+slack,demo,original downgrade,check,0,device proof format
+hidden,demo,format from slack,check-pair,0,pair format
+slack,vfresh,old domain,check-vectors,0,device proof format
+hidden,vfresh,local count,check-vectors,0,QKV columns
+hidden,vfresh,duplicate column,check-vectors,0,QKV column order
+hidden,vfresh,column past K,check-vectors,0,QKV column order
+hidden,vfresh,column capacity,check-vectors,0,QKV columns
+hidden,vfresh,column and sparse,check-vectors,0,QKV corrections
+slack,vfresh,local count,check-vectors,0,QKV columns
+slack,vfresh,duplicate column,check-vectors,0,QKV column order
+slack,vfresh,column past K,check-vectors,0,QKV column order
+slack,vfresh,column capacity,check-vectors,0,QKV columns
+slack,vfresh,column and sparse,check-vectors,0,QKV corrections
+slack,vfresh,reserved,check-vectors,0,direction label
+slack,vfresh,oversized band,check-vectors,0,direction label
+slack,vfresh,base stride,check-vectors,0,direction label
+slack,vfresh,base jumps,check-vectors,0,direction label
+slack,vfresh,excluded endpoint,check-vectors,0,direction denominator
+slack,vfresh,trimmed stride,check-vectors,0,between ladder points
+slack,vfresh,jump count 0,check-vectors,0,predecessor correction count
+slack,vfresh,jump count 65,check-vectors,0,predecessor correction count
+slack,vfresh,gain -1,check-vectors,0,predecessor support
+slack,vfresh,gain 0,check-vectors,0,predecessor support
+slack,vfresh,gain 1152921504606846976,check-vectors,0,predecessor support
+slack,vfresh,jump column,check-vectors,0,predecessor support
+slack,vfresh,jump value,check-vectors,0,predecessor support
+slack,vfresh,jump duplicate,check-vectors,0,predecessor support

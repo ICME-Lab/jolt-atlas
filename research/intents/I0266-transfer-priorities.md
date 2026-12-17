@@ -8,6 +8,8 @@ keywords: [Akita, integer inference, model families, quantization, proof cost, l
 
 The purpose of [I0001](I0001-goal.md) is the efficiency frontier for Akita inference proofs. Maverick supplies a matched FlashProve workload. Qwen3-0.6B supplies a different integer specification and a smaller setting for exact checks. Study [Qwen3.5-9B and Qwen4-35B-A3B](I0392-qwen-targets.md) without assuming their activation, head, expert or quantization rules from the model name. Keep agreement with the specified integer function and independent acceptance of each request. Do not infer a bound for a larger network from one smaller execution.
 
+The [first connected chain](I0559-connected-claim.md) records the shared causal invariant, the attention, FFN and output contracts, and where a different architecture must change the proof. The Qwen3 numbers are specific to its arithmetic and workload.
+
 Start new arithmetic designs from the [original checkpoint and matched evaluation](I0406-bf16-quality.md). Investigate which rounding rules and weight alphabets fit the actual Akita reductions at useful quality. Include failed and unfinished generations when comparing workloads.
 
 ## What the benchmark changed

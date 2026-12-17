@@ -463,3 +463,4 @@ import Akita.StarOpening
 import Akita.SupportRank
 import Akita.TiedTerminal
 import Akita.ProductSlabs
+import Akita.DeferredUpdates

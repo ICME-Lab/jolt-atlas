@@ -1,0 +1,8 @@
+'Akita.DeferredUpdates.pair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeferredUpdates.carry' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeferredUpdates.risk' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeferredUpdates.residual' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeferredUpdates.rows' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeferredUpdates.sources' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeferredUpdates.whole' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DeferredUpdates.margin' depends on axioms: [propext, Classical.choice, Quot.sound]

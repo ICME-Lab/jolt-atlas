@@ -1,0 +1,273 @@
+[
+  {
+    "label": "small",
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "method": "single",
+    "requests": [
+      "mini",
+      "other",
+      "mini",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "mini"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "smallbase",
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "method": "single",
+    "requests": [
+      "mini",
+      "mini",
+      "mini"
+    ],
+    "overlap": true,
+    "separate": true
+  },
+  {
+    "label": "sample",
+    "shape": [
+      244,
+      151,
+      20
+    ],
+    "method": "single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "samplebase",
+    "shape": [
+      244,
+      151,
+      20
+    ],
+    "method": "single",
+    "requests": [
+      "sample",
+      "sample",
+      "sample"
+    ],
+    "overlap": true,
+    "separate": true
+  },
+  {
+    "label": "large",
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "method": "single",
+    "requests": [
+      "p1001",
+      "p1001"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "pre",
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "method": "split",
+    "requests": [
+      "p1001",
+      "p1001",
+      "p1001"
+    ],
+    "overlap": true,
+    "separate": true
+  },
+  {
+    "label": "two",
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "method": "split",
+    "requests": [
+      "p1001",
+      "p1001",
+      "p1001",
+      "p1001"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "post",
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "method": "split",
+    "requests": [
+      "p1001",
+      "p1001",
+      "p1001"
+    ],
+    "overlap": true,
+    "separate": true
+  },
+  {
+    "label": "demo",
+    "method": "single",
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "shape16",
+    "shape": [
+      16,
+      3,
+      20
+    ],
+    "method": "split",
+    "requests": [
+      "shape16",
+      "shape16"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "shape17",
+    "shape": [
+      17,
+      1,
+      1
+    ],
+    "method": "split",
+    "requests": [
+      "shape17",
+      "shape17"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "shape33",
+    "shape": [
+      33,
+      33,
+      20
+    ],
+    "method": "split",
+    "requests": [
+      "shape33",
+      "shape33"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "shape65",
+    "shape": [
+      65,
+      13,
+      1
+    ],
+    "method": "split",
+    "requests": [
+      "shape65",
+      "shape65"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "shape129",
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "method": "split",
+    "requests": [
+      "shape129",
+      "shape129"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "shape257",
+    "shape": [
+      257,
+      8,
+      1
+    ],
+    "method": "split",
+    "requests": [
+      "shape257",
+      "shape257"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "shape513",
+    "shape": [
+      513,
+      17,
+      20
+    ],
+    "method": "split",
+    "requests": [
+      "shape513",
+      "shape513"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "shape1024",
+    "shape": [
+      1024,
+      1024,
+      20
+    ],
+    "method": "split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "allbase",
+    "shape": [
+      1024,
+      1024,
+      20
+    ],
+    "method": "split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "overlap": true,
+    "separate": true
+  }
+]

@@ -97,4 +97,6 @@ On a prepared H100, the timer in [main.cu](device/main.cu) starts with the ID up
 
 With [integer trace decoding](../research/observations/O0293-integer-trace.md) and adaptive comparisons the same large greedy evaluation took a median 942.4 ms over four split replays and reserved 51.91 GiB. Its packet grew to 18,566,477 bytes. The 151-target sample took 362.5 ms and shrank to 5,045,236 bytes. The two independent [reports](../bench/akita-opening-chain/results/qwen3-device/run56/verified.csv) retained the same predictions and strict results.
 
+[Folding directly into the next GKR message](../research/observations/O0295-fold-carry.md) lowered the large greedy median to 861.3 ms between same-device controls of 942.7 and 941.5 ms. All thirteen packets stayed byte-identical. Set `Q3_SEPARATE=1` to keep the scan and fold separate.
+
 For repeated measurements encode each history once, supply repeated input/output pairs with fresh paths, record `loaded`, `ready`, `replay` and `phase` lines, and verify all complete packets. The [bench worker](../bench/akita-opening-chain/research/qwen3-device/h100.py) compares repeated packets by SHA-256. Run `cargo +1.99.1 test --locked --workspace -- --include-ignored` after the host build for the local tests.

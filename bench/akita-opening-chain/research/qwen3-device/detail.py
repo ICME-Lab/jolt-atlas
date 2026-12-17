@@ -63,7 +63,7 @@ static Mark marks{};
 with (dev/'core.cuh').open('a') as f:f.write(events)
 replace('main.cu',[
     ('    Graphs g;', '    marks.prepare();\n    Graphs g;'),
-    ('        advice(p,blas,trace);', '        marks.at(s,"start");\n        advice(p,blas,trace);'),
+    ('        advice(p,blas,trace,method);', '        marks.at(s,"start");\n        advice(p,blas,trace,method);'),
     ('        if(status[1]||', '        marks.report((step-8)/2);\n        if(status[1]||'),
     ('f.r=ranges(p);','f.r=ranges(p);marks.at(s,"range-weights");'),
     ('f.e=exact(p,single);','f.e=exact(p,single);marks.at(s,"exact");'),
@@ -97,7 +97,7 @@ boundaries('inference.cuh',[
     ('project_readout<<<','project'),('gemm.product(EMB,K,h.n,K,true,model.mat,hv+','coarse-gemm'),
     ('compare_vocab<<<','compare')])
 boundaries('advice.cuh',[('source_words<<<','trace-words'),('trace.commit','trace-commit'),
-    ('dictionary(p);','dictionary'),('write_rows<<<','serialize'),('range_hist<<<','range-hist'),
+    ('dictionary(p);','dictionary'),('write_rows<<<','serialize'),('count_range(h','range-hist'),
     ('write_root<<<','range-root')])
 boundaries('lookup.cuh',[('ff_hist<<<','gate-hist'),('att_hist<<<','att-hist'),
     ('late.commit','hist-commit'),('occurrences<<<','sites'),('fractions<<<','leaves'),

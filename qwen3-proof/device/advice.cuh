@@ -1,5 +1,6 @@
 #pragma once
 #include "inference.cuh"
+#include "counts.cuh"
 #include "transcript.cuh"
 
 namespace q3 {
@@ -20,13 +21,6 @@ G void source_words(void* a,Shape h,Trace x){
     for(int i=gid();i<(h.narrow?PLANES:512)*h.m;i+=stride()){
         int id=i/h.m,j=i%h.m;
         write_root_word(a,h.narrow,i,id<PLANES && j<h.t*K?x.signed_plane(id,j,h.m):0);
-    }
-}
-G void range_hist(Shape h,const W* word,unsigned* hist){
-    unsigned* dst=hist+65536*(blockIdx.x%256);
-    for(int i=gid();i<1024*h.m;i+=stride()){
-        unsigned k=word[i],votes=__match_any_sync(FULL,k);
-        if(lane()+1==__ffs(votes))atomicAdd(dst+k,__popc(votes));
     }
 }
 G void select_tail(Shape h,const int* in,int* work){
@@ -192,7 +186,7 @@ G void write_root(Lead w,const U* root,const unsigned* hist){
     for(int i=gid();i<65536*256;i+=65536)v+=hist[i];
     store32(base+4*gid(),v);
 }
-inline void advice(Program& p,const Blas& blas,const device::Stack& trace){
+inline void advice(Program& p,const Blas& blas,const device::Stack& trace,int method){
     Scope tmp(p.a);
     auto h=p.h; auto s=p.s; auto x=p.x;
     auto top=p.a.get<Top>(h.r*h.k);
@@ -213,8 +207,7 @@ inline void advice(Program& p,const Blas& blas,const device::Stack& trace){
     write_dir<<<a,64,0,s>>>(h,x,w);
     write_rows<<<4096,256,0,s>>>(h,x,w);
     auto hist=p.a.get<unsigned>(256*65536);
-    GPU(cudaMemsetAsync(hist,0,256*65536*4,s));
-    range_hist<<<8192,256,0,s>>>(h,x.word,hist);
+    count_range(h,x.word,hist,s,method);
     write_root<<<256,256,0,s>>>(w,trace.image.public_payload,hist);
     GPU(cudaGetLastError());
 }

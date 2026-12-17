@@ -1744,5 +1744,33 @@
     "retained": true,
     "storage_usd": 3.221,
     "upper_usd": 36.57755278
+  },
+  {
+    "outcome": "Compared packed shared counters, two independent alphabet halves and global atomics with six extreme arrays and sixteen complete histories",
+    "previous_usd": 33.35655278,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T12:31:37Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 209.131,
+    "end": "2026-12-17T12:35:06Z",
+    "guarded_usd": 33.68867906,
+    "reconciled_usd": 33.68867917,
+    "compute_usd": 33.68867917,
+    "retained": true,
+    "storage_usd": 3.221,
+    "upper_usd": 36.90967917
   }
 ]

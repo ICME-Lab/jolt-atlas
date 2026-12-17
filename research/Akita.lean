@@ -483,3 +483,4 @@ import Akita.PairCurve
 import Akita.StateParity
 import Akita.TraceLayout
 import Akita.ShortRoots
+import Akita.WordHistogram

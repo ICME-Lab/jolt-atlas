@@ -21,6 +21,7 @@ fresh={int(x.split('=')[1]) for x in sys.argv[4:] if x.startswith('--fresh=')}
 for arg in sys.argv[4:]:
     if arg.startswith('--grouped='):
         files['grouped.txt']=Path(arg.split('=',1)[1])
+if '--counts' in sys.argv:files['app/check-counts.cu']=here/'check-counts.cu'
 if '--author' in sys.argv:
     for path in sorted(dev.glob('*.cuh'))+[dev/'main.cu']:
         if path.name!='stack.cuh':files['app/'+path.name]=path

@@ -111,6 +111,10 @@ if (root/'bench.json').is_file():
             assert run('compile-'+name,[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-constexpr',
                           '-I.','app/main.cu',archive,'-lcublas','-l:libcrypto.so.3','-o',name])
             info[name]=digest(Path(name))
+        if Path('app/check-counts.cu').is_file():
+            assert run('compile-counts',[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-constexpr',
+                '-I.','app/check-counts.cu',lib,'-lcublas','-l:libcrypto.so.3','-o','counts'])
+            assert run('counts',['./counts'])
         author('author',lib)
         if Path('grouped.txt').is_file():
             Path('build').rename('cyclic')
@@ -128,6 +132,10 @@ if (root/'bench.json').is_file():
         args=[exe,str(folder),str(root/'device.reg'),pin]+[str(x) for x in case['shape']]+[case['method']]
         for i,req in enumerate(case['requests']):
             args.extend([str(root/(req+'.ids')),str(out/f'{label}-{i}.proof')])
+        os.environ.pop('Q3_GLOBAL_HIST',None)
+        os.environ.pop('Q3_HALF_HIST',None)
+        if case.get('global_hist'):os.environ['Q3_GLOBAL_HIST']='1'
+        if case.get('half_hist'):os.environ['Q3_HALF_HIST']='1'
         os.environ.pop('Q3_DETAIL',None)
         if case.get('detail'):os.environ['Q3_DETAIL']='1'
         os.environ.pop('Q3_CANONICAL',None)

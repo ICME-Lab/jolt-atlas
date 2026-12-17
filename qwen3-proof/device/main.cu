@@ -118,12 +118,13 @@ int run(int argc,char** argv){
     GPU(cudaStreamSynchronize(s));
     printf("loaded %.6f %zu %zu\n",seconds(t0),persistent,a.capacity);
     auto t1=Clock::now();
+    int method=prepare_counts();
     Graphs g;
     Query q[3]{};
     Forms f{};
     g.lead.build(s,[&]{
         GPU(cudaMemsetAsync(mailbox,0,sizeof(Mail),s));
-        advice(p,blas,trace);
+        advice(p,blas,trace,method);
     });
     g.range.build(s,[&]{f.fixed=prescribed(p);f.r=ranges(p);});
     g.scores.build(s,[&]{f.e=exact(p,single);});

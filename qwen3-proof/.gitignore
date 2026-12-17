@@ -1,0 +1,6 @@
+/build/
+/target/
+/__pycache__/
+/work/
+/*.bin
+/*.proof

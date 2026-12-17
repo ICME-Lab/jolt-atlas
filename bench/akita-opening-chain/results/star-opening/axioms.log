@@ -1,0 +1,6 @@
+'Akita.StarOpening.certificate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StarOpening.rows' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StarOpening.push' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StarOpening.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StarOpening.input' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.StarOpening.single' depends on axioms: [propext, Classical.choice, Quot.sound]

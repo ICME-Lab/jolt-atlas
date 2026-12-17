@@ -459,3 +459,4 @@ import Akita.VocabularyBlocks
 import Akita.VocabularyRepair
 import Akita.VocabularyProof
 import Akita.SplitOpening
+import Akita.StarOpening

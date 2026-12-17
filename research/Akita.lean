@@ -523,3 +523,4 @@ import Akita.DirectionSlack
 import Akita.SlackFold
 import Akita.GapTails
 import Akita.GateGaps
+import Akita.KeyWindow

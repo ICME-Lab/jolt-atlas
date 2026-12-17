@@ -2074,5 +2074,30 @@
     "retained": true,
     "storage_usd": 3.293,
     "upper_usd": 41.23060718
+  },
+  {
+    "outcome": "Restart declined on a full host. Stopped without executing the three-arm Gate trial.",
+    "previous_usd": 37.93760718,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T19:01:45Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 7.981,
+    "end": "2026-12-17T19:01:53Z",
+    "guarded_usd": 37.990359,
+    "reconciled_usd": 37.99035833,
+    "compute_usd": 37.990359,
+    "retained": true,
+    "storage_usd": 3.305,
+    "upper_usd": 41.295359
   }
 ]

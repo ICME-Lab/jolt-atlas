@@ -535,3 +535,4 @@ import Akita.MergedWords
 import Akita.HiddenStride
 import Akita.ScaleCovariance
 import Akita.MixedSlabs
+import Akita.WeightedDevice

@@ -184,3 +184,20 @@ python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job78" gaps
 ```
 
 Follow the same collection procedure with number=78 and a 512 MiB local fetch limit. The two family i readers have identical source and the run reused the same binary. The third reader checks the family j encoding. In addition to verification, read.py checks every list against run 69, all common control digests against run 76 and both signed counts at each prediction. The top-twenty evaluation controls include mismatches. Verification and strict matching are distinct tests.
+
+## Local compact kit
+
+Use [kit.py](kit.py) to create a portable CUDA and reader source archive with the public 1,001-prediction example from run 78. The build requires the prepared original Qwen3 application and the separately staged gaps reader from the previous section. Use the public request with digest `2cb5ffd04633066525d4d11931adcc1bd304054a32ebfcbc660fbbd7cbd662f1`. The script checks that request and the registration, verifies all three proofs and uses only the tracked application sources, the family j patches and specifically listed public build assets. It excludes private histories, model weights, test hooks and local build products. The [manifest](../../results/qwen3-row-cost/run78/compact.sha256) covers the extracted kit before compiling.
+
+```sh
+kit=$app/build/qwen3-compact
+python3 -B "$b/kit.py" "$request" "$inputs/device.reg" "$raw" "$work/gaps.reader" "$kit.tar.gz"
+tar -xzf "$kit.tar.gz" -C "$app/build"
+(
+    cd "$kit"
+    shasum -a 256 -c SHA256SUMS
+    ./demo.sh check
+)
+```
+
+See the [kit instructions](compact.md) for H100 use. The 78 test binary additionally had a controlled fault hook. The three included packets have no such mutation. The old standalone application continues to use its own formats.

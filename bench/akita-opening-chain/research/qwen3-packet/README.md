@@ -1,0 +1,18 @@
+# Qwen3 communication controls
+
+See [the prefix accounting](../../../../research/observations/O0316-public-prefix.md) and [hidden row shapes](../../../../research/observations/O0317-row-return.md). Use Python 3 with NumPy, the Zstandard CLI and the matching CPU reader. This is a trusted replay tool. Never decompress an untrusted stream with it.
+
+```sh
+base=bench/akita-opening-chain/research/qwen3-packet
+python3 -B "$base/boundaries.py" "$inputs/device.reg"
+python3 -B "$base/disclosure.py" "$raw" "$inputs" "$verify"
+python3 -B "$base/transport.py" "$raw" "$inputs" "$verify" "$review" "$reader" "$scratch"
+```
+
+[boundaries.py](boundaries.py) needs only the pinned 1,018,103-byte registration in the strict example. It recomputes the mass increments, enumerates both endpoints of all direct and interior cells, compares the [existing coverage](../../results/head-directory/directory.csv), and accounts for the reader's range and early trace shapes.
+
+The other two commands take the same local run 69 files used for the [paired reader](../qwen3-soundness/paired_reader.py). Set raw to the flat results with label-index.proof files, inputs to the stage containing bench.json, device.reg, pin and each .ids, verify to the per-packet JSON profiles from the paired reader, review to the earlier four-field request plan, reader to the executable and scratch to a new temporary directory. The plan has control, name, file and input fields and the last field is a path to the original JSON request. Existing [accepted digests](../../results/qwen3-soundness/paired/verified.csv) must match before analysis. Private working copies of large packets are outside Git.
+
+[disclosure.py](disclosure.py) parses only the bytes before the first challenge. It reconciles the application and native frames from the reader counters. In [first-lane.csv](../../results/qwen3-packet/first-lane.csv) the elapsed time for each phase includes work since the previous tick. For a pair only the first replay is counted. The [cell table](../../results/qwen3-packet/cells.csv) records measured values. Wide counts widths greater than 65536. Subcell counts actual distances of 65536 or more. Extra bits sums the fixed length subindex required by each width.
+
+[transport.py](transport.py) emits ten separate compressed channels with original row order recoverable from the request, copies the common suffix unchanged and uses the same inverse for the three front ends. Only the offline example is kept in scratch. All 18 reconstructed packets must compare equal and pass the same command with the same report. Zstandard level 7, version 1.6.0 and one worker were used. The proof transcript is always the decoded packet.

@@ -503,3 +503,9 @@ import Akita.DirectionExists
 import Akita.DirectQuery
 import Akita.JointRemainder
 import Akita.DirectionDistance
+import Akita.ShortGrid
+import Akita.RotationGuard
+import Akita.CenteredMass
+import Akita.RootBySlacks
+import Akita.BandCode
+import Akita.HeadWitness

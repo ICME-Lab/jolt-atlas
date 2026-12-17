@@ -16,3 +16,14 @@ VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python3 -B "$base/query.py" "$wo
 In [query.csv](../../results/qwen35-transfer/query.csv), rounding is relative to each arm's own continuous normalization, read is relative to normalized raw L and recurrence compares normalized L to the floating replay. Total includes all discrepancies to that replay. Isolated compares the two unrounded normalized vectors for the reconstructed arm. Separation compares the delivered Q11 codes divided by 2048. Zeros counts zero input rows before normalization. Second counts rows that advanced one step. The [summary](../../results/qwen35-transfer/query-summary.csv) pools RMS over the four equal length clocks. The two codes affect no feedback in this fixed-drive experiment. Digest equality can depend on the numerical environment used to construct the synthetic directions.
 
 See [storage and normalization](../../../../research/observations/O0313-cross-width.md) and [readout control](../../../../research/observations/O0314-post-write.md).
+
+## Single-pair control
+
+For [O0315](../../../../research/observations/O0315-short-grid.md) set local to the 0.6B snapshot directory containing the pinned model.safetensors file. Use a temporary directory outside the checkout. The two additional models require only [specific public byte ranges](../../results/qwen35-transfer/ranges.csv). The script requires a partial-content response and caches those ranges for local reuse. All offsets are half-open. No model code is executed. This step used 173,888,512 remote payload bytes excluding indices and HTTP overhead.
+
+```sh
+python3 -B "$base/weights.py" "$work/ffn" "$local"
+python3 -B "$base/short_grid.py" "$work/ffn"
+```
+
+The [source reader](weights.py) extracts just 64 corresponding Up and Down channels in each selected layer. The Down panel is strided, so the source range spans its full matrix. [The exact optimizer](short_grid.py) consumes the resulting nine temporary arrays. Its output has the squared operator discrepancies relative to the target, along with squared reference norm, breakpoint counts and a hash of the two signed code arrays. The [summary](../../results/qwen35-transfer/short-summary.csv) takes a square root after norm-weighted aggregation. No local wall times or full-model predictions enter the fit.

@@ -7,7 +7,8 @@ here=Path(__file__).resolve().parent
 bench=here.parent/'qwen3-device'
 refs=here.parents[1]/'results/qwen3-soundness/paired/verified.csv'
 dest.mkdir(parents=True)
-mixed=sys.argv[5:]==['joined']
+terminal=sys.argv[5:]==['contracted']
+mixed=terminal or sys.argv[5:]==['joined']
 striding=mixed or sys.argv[5:]==['stride']
 widening=striding or sys.argv[5:]==['wide']
 comparison=sys.argv[5:]==['tree']
@@ -25,6 +26,7 @@ if comparison:arms=['counts','cover','tree']
 if widening:arms=['cover','wide']
 if striding:arms=['wide','stride']
 if mixed:arms=['stride','packed','joined']
+if terminal:arms=['joined','weighted','contracted']
 cases=[]
 def case(arm,name,method,reqs,shape=(1024,1001,1),**control):
     cases.append(dict(label=arm+'-'+name,arm=arm,method=method,requests=reqs,shape=shape,**control))
@@ -79,9 +81,13 @@ if striding:
         case(last,'fault'+str(fault),'pair-single',['shape129'],[129,7,20],fault=fault)
 if mixed:
     cases[:]=[c for c in cases if 'fault' not in c]
-    case('packed','edge','pair-split',['shape1024']*2,[1024,1024,20])
+    case(arms[1],'edge','pair-split',['shape1024']*2,[1024,1024,20])
     case(last,'fault31','vectors-split',['vfresh'],fault=31)
     for fault in range(32,38):
+        case(last,'fault'+str(fault),'pair-single',['shape129'],[129,7,20],fault=fault)
+if terminal:
+    cases[:]=[c for c in cases if 'fault' not in c]
+    for fault in range(38,52):
         case(last,'fault'+str(fault),'pair-single',['shape129'],[129,7,20],fault=fault)
 assert len({x['label'] for x in cases})==len(cases)
 meta=dest/'source'
@@ -259,6 +265,28 @@ inline void fraction(''')
     fractions<<<blocks(n)''')
     inject('moments.cuh',b'        int d=bits(t.n/t.step);',b'''        if((p.x.test==36&&t.kind==Triangle)||(p.x.test==37&&t.kind==Diagonal))t.offset+=t.step;
         int d=bits(t.n/t.step);''')
+if terminal:
+    inject('advice.cuh',b'f<=37,"negative control"',b'f<=51,"negative control"')
+    inject('sumcheck.cuh',b'inline void first(',b'''G void nudge(E* a){if(!gid())*a=*a+ONE;}
+inline void first(''')
+    def change(name,match,num,pointer,before=False):
+        line=f'if(p.x.test=={num})nudge<<<1,32,0,p.s>>>({pointer});'.encode()
+        inject(name,match,line+b'\n    '+match if before else match+b'\n    '+line)
+    change('sumcheck.cuh',b'p.total<1>(p.emit(),part,grid);',38,'p.fields+p.nf-1')
+    change('sumcheck.cuh',b'p.emit(2),part,grid,g);',39,'p.fields+p.nf-2')
+    inject('sumcheck.cuh',b'p.emit(2),part,grid,g);',b'p.emit(2),part,grid,p.x.test==40?nullptr:g);')
+    change('sumcheck.cuh',b'copy(p,p.emit(2),v,2);\n    p.draw();\n    auto next=p.grab(depth);',41,'v',True)
+    inject('sumcheck.cuh',b'    if(!child)return r;',b'''    if(!child&&p.x.test==42)nudge<<<1,32,0,p.s>>>(p.fields+p.nf-1);
+    if(!child)return r;''')
+    inject('sumcheck.cuh',b'if(p.x.test==16)alter_roots',b'if(p.x.test==16||p.x.test==43)alter_roots')
+    change('linear.cuh',b'copy(p,d,active+1,1);',44,'d')
+    change('linear.cuh',b'(mask,term.point,8,256);',45,'mask+255')
+    change('linear.cuh',b'active_terms<<<1,256,0,s>>>(active,table);',46,'active+511')
+    change('linear.cuh',b'(q.tags,table,mask,d,lambda);',47,'q.tags+2*(GATES+1)+1')
+    change('linear.cuh',b'terminal_tags<<<blocks(READS),256,0,s>>>(q,table,gamma);',48,'q.tags+2*VALUE')
+    change('linear.cuh',b'if(p.x.test==48)nudge<<<1,32,0,p.s>>>(q.tags+2*VALUE);',49,'q.mix')
+    change('linear.cuh',b'matrix_eval<<<M,256,0,s>>>(y,w,col);',50,'y+726')
+    change('linear.cuh',b'(p.model,a,coords,w,q,table);',51,'table+2')
 files['baseline.json']=json.dumps({r['case']:r['digest'] for r in csv.DictReader(refs.open())},
                                     sort_keys=True).encode()
 edit('h100.py','        def author(name,archive):','        save(\'machine.json\',info)',r'''        from concurrent.futures import ThreadPoolExecutor

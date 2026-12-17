@@ -34,3 +34,19 @@ with (base/'weighted-plan.csv').open('w') as f:
     w=csv.DictWriter(f,forecast[0].keys(),lineterminator='\n')
     w.writeheader()
     w.writerows(forecast)
+
+plans={r['n']:r for r in forecast if r['arm']=='joined'}
+files=[]
+for v in read('run85/slab-layout.csv'):
+    if v['arm']!='joined':continue
+    n=int(v['padded']);lane=int(v['lanes']);orig=int(v['new'])
+    w=plans[n]
+    for arm in ('weighted','contracted'):
+        matrix=-78928 if arm=='contracted' else 0
+        files.append(dict(case=v['case'],arm=arm,n=n,lanes=lane,original=orig,range_B=-w['words_B']-w['count_B'],
+                        lookup_B=-w['sites_B'],matrix_B=matrix,predicted=orig+(matrix-w['saved_B'])*lane))
+assert len(files)==36
+with (base/'weighted-forecast.csv').open('w') as f:
+    w=csv.DictWriter(f,files[0].keys(),lineterminator='\n')
+    w.writeheader()
+    w.writerows(files)

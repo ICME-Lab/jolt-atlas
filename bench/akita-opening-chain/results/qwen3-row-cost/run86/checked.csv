@@ -1,0 +1,323 @@
+arm,case,test,action,accepted,reason
+joined,vfresh,valid,check-vectors,1,
+weighted,vfresh,valid,check-vectors,1,
+contracted,vfresh,valid,check-vectors,1,
+joined,basefresh,valid,check,1,
+weighted,basefresh,valid,check,1,
+contracted,basefresh,valid,check,1,
+contracted,fresh,valid,check-pair,1,
+weighted,fresh,valid,check-pair,1,
+joined,fresh,valid,check-pair,1,
+joined,demo,valid,check-pair,1,
+joined,mini,valid,verify-pair,1,
+joined,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,other,valid,verify-pair,1,
+joined,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,sample,valid,check-pair,1,
+weighted,demo,valid,check-pair,1,
+weighted,mini,valid,verify-pair,1,
+weighted,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+weighted,other,valid,verify-pair,1,
+weighted,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+weighted,sample,valid,check-pair,1,
+contracted,demo,valid,check-pair,1,
+contracted,mini,valid,verify-pair,1,
+contracted,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+contracted,other,valid,verify-pair,1,
+contracted,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+contracted,sample,valid,check-pair,1,
+contracted,shape257,valid,verify-pair,1,
+contracted,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+contracted,shape513,valid,verify-pair,1,
+contracted,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+contracted,shape1024,valid,verify-pair,1,
+contracted,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape1024,valid,verify-pair,1,
+joined,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape257,valid,verify-pair,1,
+joined,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape513,valid,verify-pair,1,
+joined,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+weighted,shape257,valid,verify-pair,1,
+weighted,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+weighted,shape513,valid,verify-pair,1,
+weighted,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,p1001,valid,verify-pair,1,
+joined,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,constant,valid,check-pair,1,
+joined,last,valid,verify-pair,1,
+joined,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape16,valid,verify-pair,1,
+joined,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape17,valid,verify-pair,1,
+joined,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape33,valid,verify-pair,1,
+joined,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape65,valid,verify-pair,1,
+joined,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joined,shape129,valid,verify-pair,1,
+joined,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+weighted,p1001,valid,verify-pair,1,
+weighted,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+weighted,constant,valid,check-pair,1,
+weighted,last,valid,verify-pair,1,
+weighted,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+weighted,shape16,valid,verify-pair,1,
+weighted,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+weighted,shape17,valid,verify-pair,1,
+weighted,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+weighted,shape33,valid,verify-pair,1,
+weighted,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+weighted,shape65,valid,verify-pair,1,
+weighted,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+weighted,shape129,valid,verify-pair,1,
+weighted,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+contracted,p1001,valid,verify-pair,1,
+contracted,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+contracted,constant,valid,check-pair,1,
+contracted,last,valid,verify-pair,1,
+contracted,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+contracted,shape16,valid,verify-pair,1,
+contracted,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+contracted,shape17,valid,verify-pair,1,
+contracted,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+contracted,shape33,valid,verify-pair,1,
+contracted,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+contracted,shape65,valid,verify-pair,1,
+contracted,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+contracted,shape129,valid,verify-pair,1,
+contracted,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+weighted,shape1024,valid,verify-pair,1,
+weighted,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+contracted,shape129,regenerated contracted-fault38,verify-pair,0,weighted terminal
+contracted,shape129,regenerated contracted-fault39,verify-pair,0,weighted terminal
+contracted,shape129,regenerated contracted-fault40,verify-pair,0,weighted terminal
+contracted,shape129,regenerated contracted-fault41,verify-pair,0,weighted terminal
+contracted,shape129,regenerated contracted-fault42,verify-pair,0,weighted terminal
+contracted,shape129,regenerated contracted-fault43,verify-pair,0,weighted terminal
+contracted,shape129,regenerated contracted-fault44,verify-pair,0,sumcheck terminal
+contracted,shape129,regenerated contracted-fault45,verify-pair,0,sumcheck terminal
+contracted,shape129,regenerated contracted-fault46,verify-pair,0,sumcheck terminal
+contracted,shape129,regenerated contracted-fault47,verify-pair,0,sumcheck terminal
+contracted,shape129,regenerated contracted-fault48,verify-pair,0,sumcheck terminal
+contracted,shape129,regenerated contracted-fault49,verify-pair,0,sumcheck terminal
+contracted,shape129,regenerated contracted-fault51,verify-pair,0,sumcheck terminal
+joined,demo,trace root,check-pair,0,tree descent
+joined,demo,counts,check-pair,0,upper count population
+joined,demo,first sum,check-pair,0,tree descent
+joined,demo,first opening,check-pair,0,Invalid proof
+joined,demo,second sum,check-pair,0,tree descent
+joined,demo,second opening,check-pair,0,Invalid proof
+joined,demo,short,check-pair,0,truncated proof
+joined,demo,trailing,check-pair,0,trailing proof bytes
+joined,demo,wrong input,check-pair,0,direction label
+joined,mini,same shape substitution,verify-pair,0,tree descent
+joined,demo,duplicated lane,check-pair,0,tree descent
+joined,demo,original downgrade,check,0,device proof format
+weighted,demo,format from joined,check-pair,0,pair format
+contracted,demo,format from joined,check-pair,0,pair format
+joined,fresh,opening tail,check-pair,0,Invalid proof
+joined,vfresh,opening tail,check-vectors,0,Invalid proof
+joined,basefresh,opening tail,check,0,Invalid proof
+joined,demo,range root lane 1,check-pair,0,tree descent
+joined,demo,range terminal lane 1,check-pair,0,tree descent
+joined,demo,lookup start lane 1,check-pair,0,tree descent
+joined,demo,lookup tail lane 1,check-pair,0,histogram terminal
+joined,demo,range root lane 2,check-pair,0,tree descent
+joined,demo,range terminal lane 2,check-pair,0,tree descent
+joined,demo,lookup start lane 2,check-pair,0,tree descent
+joined,demo,lookup tail lane 2,check-pair,0,histogram terminal
+joined,shape129,range root lane 1,verify-pair,0,tree descent
+joined,shape129,range terminal lane 1,verify-pair,0,tree descent
+joined,shape129,lookup start lane 1,verify-pair,0,tree descent
+joined,shape129,lookup tail lane 1,verify-pair,0,histogram terminal
+joined,shape129,range root lane 2,verify-pair,0,tree descent
+joined,shape129,range terminal lane 2,verify-pair,0,tree descent
+joined,shape129,lookup start lane 2,verify-pair,0,tree descent
+joined,shape129,lookup tail lane 2,verify-pair,0,histogram terminal
+weighted,shape129,format from joined,verify-pair,0,pair format
+contracted,shape129,format from joined,verify-pair,0,pair format
+joined,shape513,range root lane 1,verify-pair,0,tree descent
+joined,shape513,range terminal lane 1,verify-pair,0,tree descent
+joined,shape513,lookup start lane 1,verify-pair,0,tree descent
+joined,shape513,lookup tail lane 1,verify-pair,0,histogram terminal
+joined,shape513,range root lane 2,verify-pair,0,tree descent
+joined,shape513,range terminal lane 2,verify-pair,0,tree descent
+joined,shape513,lookup start lane 2,verify-pair,0,tree descent
+joined,shape513,lookup tail lane 2,verify-pair,0,histogram terminal
+weighted,shape513,format from joined,verify-pair,0,pair format
+contracted,shape513,format from joined,verify-pair,0,pair format
+joined,vfresh,range root lane 1,check-vectors,0,tree descent
+joined,vfresh,range terminal lane 1,check-vectors,0,tree descent
+joined,vfresh,lookup start lane 1,check-vectors,0,tree descent
+joined,vfresh,lookup tail lane 1,check-vectors,0,histogram terminal
+weighted,vfresh,format from joined,check-vectors,0,device proof format
+contracted,vfresh,format from joined,check-vectors,0,device proof format
+joined,fresh,range root lane 1,check-pair,0,tree descent
+joined,fresh,range terminal lane 1,check-pair,0,tree descent
+joined,fresh,lookup start lane 1,check-pair,0,tree descent
+joined,fresh,lookup tail lane 1,check-pair,0,histogram terminal
+joined,fresh,range root lane 2,check-pair,0,tree descent
+joined,fresh,range terminal lane 2,check-pair,0,tree descent
+joined,fresh,lookup start lane 2,check-pair,0,tree descent
+joined,fresh,lookup tail lane 2,check-pair,0,histogram terminal
+weighted,fresh,format from joined,check-pair,0,pair format
+contracted,fresh,format from joined,check-pair,0,pair format
+weighted,demo,trace root,check-pair,0,weighted terminal
+weighted,demo,counts,check-pair,0,upper count population
+weighted,demo,first sum,check-pair,0,weighted terminal
+weighted,demo,first opening,check-pair,0,Invalid proof
+weighted,demo,second sum,check-pair,0,weighted terminal
+weighted,demo,second opening,check-pair,0,Invalid proof
+weighted,demo,short,check-pair,0,truncated proof
+weighted,demo,trailing,check-pair,0,trailing proof bytes
+weighted,demo,wrong input,check-pair,0,direction label
+weighted,mini,same shape substitution,verify-pair,0,weighted terminal
+weighted,demo,duplicated lane,check-pair,0,weighted terminal
+weighted,demo,original downgrade,check,0,device proof format
+joined,demo,format from weighted,check-pair,0,pair format
+contracted,demo,format from weighted,check-pair,0,pair format
+weighted,fresh,opening tail,check-pair,0,Invalid proof
+weighted,vfresh,opening tail,check-vectors,0,Invalid proof
+weighted,basefresh,opening tail,check,0,Invalid proof
+weighted,demo,range root lane 1,check-pair,0,weighted terminal
+weighted,demo,range terminal lane 1,check-pair,0,weighted terminal
+weighted,demo,lookup start lane 1,check-pair,0,weighted terminal
+weighted,demo,lookup tail lane 1,check-pair,0,histogram terminal
+weighted,demo,range root lane 2,check-pair,0,weighted terminal
+weighted,demo,range terminal lane 2,check-pair,0,weighted terminal
+weighted,demo,lookup start lane 2,check-pair,0,weighted terminal
+weighted,demo,lookup tail lane 2,check-pair,0,histogram terminal
+weighted,shape129,range root lane 1,verify-pair,0,weighted terminal
+weighted,shape129,range terminal lane 1,verify-pair,0,weighted terminal
+weighted,shape129,lookup start lane 1,verify-pair,0,weighted terminal
+weighted,shape129,lookup tail lane 1,verify-pair,0,histogram terminal
+weighted,shape129,range root lane 2,verify-pair,0,weighted terminal
+weighted,shape129,range terminal lane 2,verify-pair,0,weighted terminal
+weighted,shape129,lookup start lane 2,verify-pair,0,weighted terminal
+weighted,shape129,lookup tail lane 2,verify-pair,0,histogram terminal
+joined,shape129,format from weighted,verify-pair,0,pair format
+contracted,shape129,format from weighted,verify-pair,0,pair format
+weighted,shape513,range root lane 1,verify-pair,0,weighted terminal
+weighted,shape513,range terminal lane 1,verify-pair,0,weighted terminal
+weighted,shape513,lookup start lane 1,verify-pair,0,weighted terminal
+weighted,shape513,lookup tail lane 1,verify-pair,0,histogram terminal
+weighted,shape513,range root lane 2,verify-pair,0,weighted terminal
+weighted,shape513,range terminal lane 2,verify-pair,0,weighted terminal
+weighted,shape513,lookup start lane 2,verify-pair,0,weighted terminal
+weighted,shape513,lookup tail lane 2,verify-pair,0,histogram terminal
+joined,shape513,format from weighted,verify-pair,0,pair format
+contracted,shape513,format from weighted,verify-pair,0,pair format
+weighted,vfresh,range root lane 1,check-vectors,0,weighted terminal
+weighted,vfresh,range terminal lane 1,check-vectors,0,weighted terminal
+weighted,vfresh,lookup start lane 1,check-vectors,0,weighted terminal
+weighted,vfresh,lookup tail lane 1,check-vectors,0,histogram terminal
+joined,vfresh,format from weighted,check-vectors,0,device proof format
+contracted,vfresh,format from weighted,check-vectors,0,device proof format
+weighted,fresh,range root lane 1,check-pair,0,weighted terminal
+weighted,fresh,range terminal lane 1,check-pair,0,weighted terminal
+weighted,fresh,lookup start lane 1,check-pair,0,weighted terminal
+weighted,fresh,lookup tail lane 1,check-pair,0,histogram terminal
+weighted,fresh,range root lane 2,check-pair,0,weighted terminal
+weighted,fresh,range terminal lane 2,check-pair,0,weighted terminal
+weighted,fresh,lookup start lane 2,check-pair,0,weighted terminal
+weighted,fresh,lookup tail lane 2,check-pair,0,histogram terminal
+joined,fresh,format from weighted,check-pair,0,pair format
+contracted,fresh,format from weighted,check-pair,0,pair format
+contracted,demo,trace root,check-pair,0,weighted terminal
+contracted,demo,counts,check-pair,0,upper count population
+contracted,demo,first sum,check-pair,0,weighted terminal
+contracted,demo,first opening,check-pair,0,Invalid proof
+contracted,demo,second sum,check-pair,0,weighted terminal
+contracted,demo,second opening,check-pair,0,Invalid proof
+contracted,demo,short,check-pair,0,truncated proof
+contracted,demo,trailing,check-pair,0,trailing proof bytes
+contracted,demo,wrong input,check-pair,0,direction label
+contracted,mini,same shape substitution,verify-pair,0,weighted terminal
+contracted,demo,duplicated lane,check-pair,0,weighted terminal
+contracted,demo,original downgrade,check,0,device proof format
+joined,demo,format from contracted,check-pair,0,pair format
+weighted,demo,format from contracted,check-pair,0,pair format
+contracted,fresh,opening tail,check-pair,0,Invalid proof
+contracted,vfresh,opening tail,check-vectors,0,Invalid proof
+contracted,basefresh,opening tail,check,0,Invalid proof
+contracted,demo,range root lane 1,check-pair,0,weighted terminal
+contracted,demo,range terminal lane 1,check-pair,0,weighted terminal
+contracted,demo,lookup start lane 1,check-pair,0,weighted terminal
+contracted,demo,lookup tail lane 1,check-pair,0,histogram terminal
+contracted,demo,term curvature lane 1,check-pair,0,sumcheck terminal
+contracted,demo,right factor lane 1,check-pair,0,sumcheck terminal
+contracted,demo,column curvature lane 1,check-pair,0,sumcheck terminal
+contracted,demo,physical tile lane 1,check-pair,0,sumcheck terminal
+contracted,demo,range root lane 2,check-pair,0,weighted terminal
+contracted,demo,range terminal lane 2,check-pair,0,weighted terminal
+contracted,demo,lookup start lane 2,check-pair,0,weighted terminal
+contracted,demo,lookup tail lane 2,check-pair,0,histogram terminal
+contracted,demo,term curvature lane 2,check-pair,0,sumcheck terminal
+contracted,demo,right factor lane 2,check-pair,0,sumcheck terminal
+contracted,demo,column curvature lane 2,check-pair,0,sumcheck terminal
+contracted,demo,physical tile lane 2,check-pair,0,sumcheck terminal
+contracted,shape129,range root lane 1,verify-pair,0,weighted terminal
+contracted,shape129,range terminal lane 1,verify-pair,0,weighted terminal
+contracted,shape129,lookup start lane 1,verify-pair,0,weighted terminal
+contracted,shape129,lookup tail lane 1,verify-pair,0,histogram terminal
+contracted,shape129,term curvature lane 1,verify-pair,0,sumcheck terminal
+contracted,shape129,right factor lane 1,verify-pair,0,sumcheck terminal
+contracted,shape129,column curvature lane 1,verify-pair,0,sumcheck terminal
+contracted,shape129,physical tile lane 1,verify-pair,0,sumcheck terminal
+contracted,shape129,range root lane 2,verify-pair,0,weighted terminal
+contracted,shape129,range terminal lane 2,verify-pair,0,weighted terminal
+contracted,shape129,lookup start lane 2,verify-pair,0,weighted terminal
+contracted,shape129,lookup tail lane 2,verify-pair,0,histogram terminal
+contracted,shape129,term curvature lane 2,verify-pair,0,sumcheck terminal
+contracted,shape129,right factor lane 2,verify-pair,0,sumcheck terminal
+contracted,shape129,column curvature lane 2,verify-pair,0,sumcheck terminal
+contracted,shape129,physical tile lane 2,verify-pair,0,sumcheck terminal
+joined,shape129,format from contracted,verify-pair,0,pair format
+weighted,shape129,format from contracted,verify-pair,0,pair format
+contracted,shape513,range root lane 1,verify-pair,0,weighted terminal
+contracted,shape513,range terminal lane 1,verify-pair,0,weighted terminal
+contracted,shape513,lookup start lane 1,verify-pair,0,weighted terminal
+contracted,shape513,lookup tail lane 1,verify-pair,0,histogram terminal
+contracted,shape513,term curvature lane 1,verify-pair,0,sumcheck terminal
+contracted,shape513,right factor lane 1,verify-pair,0,sumcheck terminal
+contracted,shape513,column curvature lane 1,verify-pair,0,sumcheck terminal
+contracted,shape513,physical tile lane 1,verify-pair,0,sumcheck terminal
+contracted,shape513,range root lane 2,verify-pair,0,weighted terminal
+contracted,shape513,range terminal lane 2,verify-pair,0,weighted terminal
+contracted,shape513,lookup start lane 2,verify-pair,0,weighted terminal
+contracted,shape513,lookup tail lane 2,verify-pair,0,histogram terminal
+contracted,shape513,term curvature lane 2,verify-pair,0,sumcheck terminal
+contracted,shape513,right factor lane 2,verify-pair,0,sumcheck terminal
+contracted,shape513,column curvature lane 2,verify-pair,0,sumcheck terminal
+contracted,shape513,physical tile lane 2,verify-pair,0,sumcheck terminal
+joined,shape513,format from contracted,verify-pair,0,pair format
+weighted,shape513,format from contracted,verify-pair,0,pair format
+contracted,vfresh,range root lane 1,check-vectors,0,weighted terminal
+contracted,vfresh,range terminal lane 1,check-vectors,0,weighted terminal
+contracted,vfresh,lookup start lane 1,check-vectors,0,weighted terminal
+contracted,vfresh,lookup tail lane 1,check-vectors,0,histogram terminal
+contracted,vfresh,term curvature lane 1,check-vectors,0,sumcheck terminal
+contracted,vfresh,right factor lane 1,check-vectors,0,sumcheck terminal
+contracted,vfresh,column curvature lane 1,check-vectors,0,sumcheck terminal
+contracted,vfresh,physical tile lane 1,check-vectors,0,sumcheck terminal
+joined,vfresh,format from contracted,check-vectors,0,device proof format
+weighted,vfresh,format from contracted,check-vectors,0,device proof format
+contracted,fresh,range root lane 1,check-pair,0,weighted terminal
+contracted,fresh,range terminal lane 1,check-pair,0,weighted terminal
+contracted,fresh,lookup start lane 1,check-pair,0,weighted terminal
+contracted,fresh,lookup tail lane 1,check-pair,0,histogram terminal
+contracted,fresh,term curvature lane 1,check-pair,0,sumcheck terminal
+contracted,fresh,right factor lane 1,check-pair,0,sumcheck terminal
+contracted,fresh,column curvature lane 1,check-pair,0,sumcheck terminal
+contracted,fresh,physical tile lane 1,check-pair,0,sumcheck terminal
+contracted,fresh,range root lane 2,check-pair,0,weighted terminal
+contracted,fresh,range terminal lane 2,check-pair,0,weighted terminal
+contracted,fresh,lookup start lane 2,check-pair,0,weighted terminal
+contracted,fresh,lookup tail lane 2,check-pair,0,histogram terminal
+contracted,fresh,term curvature lane 2,check-pair,0,sumcheck terminal
+contracted,fresh,right factor lane 2,check-pair,0,sumcheck terminal
+contracted,fresh,column curvature lane 2,check-pair,0,sumcheck terminal
+contracted,fresh,physical tile lane 2,check-pair,0,sumcheck terminal
+joined,fresh,format from contracted,check-pair,0,pair format
+weighted,fresh,format from contracted,check-pair,0,pair format

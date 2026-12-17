@@ -1,0 +1,1055 @@
+[
+  {
+    "label": "joined-vector0",
+    "arm": "joined",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "weighted-vector0",
+    "arm": "weighted",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "contracted-vector0",
+    "arm": "contracted",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "contracted-vector1",
+    "arm": "contracted",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "weighted-vector1",
+    "arm": "weighted",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "joined-vector1",
+    "arm": "joined",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "joined-original",
+    "arm": "joined",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "weighted-original",
+    "arm": "weighted",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "contracted-original",
+    "arm": "contracted",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "contracted-pair",
+    "arm": "contracted",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "weighted-pair",
+    "arm": "weighted",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "joined-pair",
+    "arm": "joined",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "joined-tiny",
+    "arm": "joined",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "joined-small",
+    "arm": "joined",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "joined-sample",
+    "arm": "joined",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "weighted-tiny",
+    "arm": "weighted",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "weighted-small",
+    "arm": "weighted",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "weighted-sample",
+    "arm": "weighted",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "contracted-tiny",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "contracted-small",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "contracted-sample",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "contracted-forms",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "direct_forms": true,
+    "half_hist": true
+  },
+  {
+    "label": "contracted-short",
+    "arm": "contracted",
+    "method": "pair-split",
+    "requests": [
+      "shape257",
+      "shape257"
+    ],
+    "shape": [
+      257,
+      8,
+      1
+    ]
+  },
+  {
+    "label": "contracted-cross",
+    "arm": "contracted",
+    "method": "pair-split",
+    "requests": [
+      "shape513",
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ]
+  },
+  {
+    "label": "contracted-changed",
+    "arm": "contracted",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "badlast",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "contracted-dupe",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "duplicate": true,
+    "global_hist": true
+  },
+  {
+    "label": "contracted-edge",
+    "arm": "contracted",
+    "method": "pair-split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "shape": [
+      1024,
+      1024,
+      20
+    ]
+  },
+  {
+    "label": "joined-edge",
+    "arm": "joined",
+    "method": "pair-split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "shape": [
+      1024,
+      1024,
+      20
+    ]
+  },
+  {
+    "label": "joined-short",
+    "arm": "joined",
+    "method": "pair-split",
+    "requests": [
+      "shape257",
+      "shape257"
+    ],
+    "shape": [
+      257,
+      8,
+      1
+    ]
+  },
+  {
+    "label": "joined-cross",
+    "arm": "joined",
+    "method": "pair-split",
+    "requests": [
+      "shape513",
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ]
+  },
+  {
+    "label": "weighted-short",
+    "arm": "weighted",
+    "method": "pair-split",
+    "requests": [
+      "shape257",
+      "shape257"
+    ],
+    "shape": [
+      257,
+      8,
+      1
+    ]
+  },
+  {
+    "label": "weighted-cross",
+    "arm": "weighted",
+    "method": "pair-split",
+    "requests": [
+      "shape513",
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ]
+  },
+  {
+    "label": "joined-more",
+    "arm": "joined",
+    "method": "pair-split",
+    "requests": [
+      "p1001",
+      "constant",
+      "last"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "joined-pad16",
+    "arm": "joined",
+    "method": "pair-single",
+    "requests": [
+      "shape16"
+    ],
+    "shape": [
+      16,
+      3,
+      20
+    ]
+  },
+  {
+    "label": "joined-pad17",
+    "arm": "joined",
+    "method": "pair-single",
+    "requests": [
+      "shape17"
+    ],
+    "shape": [
+      17,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "joined-pad33",
+    "arm": "joined",
+    "method": "pair-single",
+    "requests": [
+      "shape33"
+    ],
+    "shape": [
+      33,
+      33,
+      20
+    ]
+  },
+  {
+    "label": "joined-pad65",
+    "arm": "joined",
+    "method": "pair-single",
+    "requests": [
+      "shape65"
+    ],
+    "shape": [
+      65,
+      13,
+      1
+    ]
+  },
+  {
+    "label": "joined-pad129",
+    "arm": "joined",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ]
+  },
+  {
+    "label": "weighted-more",
+    "arm": "weighted",
+    "method": "pair-split",
+    "requests": [
+      "p1001",
+      "constant",
+      "last"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "weighted-pad16",
+    "arm": "weighted",
+    "method": "pair-single",
+    "requests": [
+      "shape16"
+    ],
+    "shape": [
+      16,
+      3,
+      20
+    ]
+  },
+  {
+    "label": "weighted-pad17",
+    "arm": "weighted",
+    "method": "pair-single",
+    "requests": [
+      "shape17"
+    ],
+    "shape": [
+      17,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "weighted-pad33",
+    "arm": "weighted",
+    "method": "pair-single",
+    "requests": [
+      "shape33"
+    ],
+    "shape": [
+      33,
+      33,
+      20
+    ]
+  },
+  {
+    "label": "weighted-pad65",
+    "arm": "weighted",
+    "method": "pair-single",
+    "requests": [
+      "shape65"
+    ],
+    "shape": [
+      65,
+      13,
+      1
+    ]
+  },
+  {
+    "label": "weighted-pad129",
+    "arm": "weighted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ]
+  },
+  {
+    "label": "contracted-more",
+    "arm": "contracted",
+    "method": "pair-split",
+    "requests": [
+      "p1001",
+      "constant",
+      "last"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "contracted-pad16",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape16"
+    ],
+    "shape": [
+      16,
+      3,
+      20
+    ]
+  },
+  {
+    "label": "contracted-pad17",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape17"
+    ],
+    "shape": [
+      17,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "contracted-pad33",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape33"
+    ],
+    "shape": [
+      33,
+      33,
+      20
+    ]
+  },
+  {
+    "label": "contracted-pad65",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape65"
+    ],
+    "shape": [
+      65,
+      13,
+      1
+    ]
+  },
+  {
+    "label": "contracted-pad129",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ]
+  },
+  {
+    "label": "contracted-dense",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "dense": true,
+    "canonical": true
+  },
+  {
+    "label": "contracted-ragged",
+    "arm": "contracted",
+    "method": "pair-split",
+    "requests": [
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ],
+    "direct_forms": true
+  },
+  {
+    "label": "contracted-retained",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "retain": true,
+    "half_hist": true
+  },
+  {
+    "label": "contracted-separate",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "separate": true,
+    "global_hist": true
+  },
+  {
+    "label": "weighted-edge",
+    "arm": "weighted",
+    "method": "pair-split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "shape": [
+      1024,
+      1024,
+      20
+    ]
+  },
+  {
+    "label": "contracted-fault38",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 38
+  },
+  {
+    "label": "contracted-fault39",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 39
+  },
+  {
+    "label": "contracted-fault40",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 40
+  },
+  {
+    "label": "contracted-fault41",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 41
+  },
+  {
+    "label": "contracted-fault42",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 42
+  },
+  {
+    "label": "contracted-fault43",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 43
+  },
+  {
+    "label": "contracted-fault44",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 44
+  },
+  {
+    "label": "contracted-fault45",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 45
+  },
+  {
+    "label": "contracted-fault46",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 46
+  },
+  {
+    "label": "contracted-fault47",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 47
+  },
+  {
+    "label": "contracted-fault48",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 48
+  },
+  {
+    "label": "contracted-fault49",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 49
+  },
+  {
+    "label": "contracted-fault50",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 50
+  },
+  {
+    "label": "contracted-fault51",
+    "arm": "contracted",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 51
+  }
+]

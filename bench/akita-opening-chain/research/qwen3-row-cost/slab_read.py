@@ -19,7 +19,11 @@ requests={r['name']:Path(r['input']) for r in load(plans) if r['control']=='run6
 pin=(inputs/'pin').read_text().strip()
 assert sha((inputs/'device.reg').read_bytes())==pin
 digests=load(raw/'digests.json')
-domain=dict(stride='o',packed='p',joined='q')
+contract=any(c['arm']=='contracted' for c in load(meta/'bench.json'))
+domain=dict(joined='q',weighted='r',contracted='s') if contract else dict(stride='o',packed='p',joined='q')
+base=next(iter(domain))
+trial='weighted' if contract else 'slab'
+fault_count=13 if contract else 7
 def request(key):return requests['fresh' if key in ('basefresh','vfresh') else key]
 def kind(key):return {'basefresh':'','vfresh':'-vectors'}.get(key,'-pair')
 checks=[]
@@ -87,16 +91,21 @@ write('reader-phases',phases)
 for c in load(meta/'bench.json'):
     if not c.get('fault'):continue
     f=raw/(c['label']+'-0.proof')
+    if c['label']=='contracted-fault50':
+        assert contract and c['fault']==50 and not f.exists() and c['label'] not in digests
+        rec=[x.split() for x in (raw/(c['label']+'.log')).read_text().splitlines() if x.startswith('replay ')]
+        assert len(rec)==1 and rec[0][3:5]==['0','34']
+        continue
     assert sha(f.read_bytes())==digests[c['label']]
     check(c['arm'],c['requests'][0],f,'regenerated '+c['label'],False)
-assert len(paths)==54 and len(digests)==len(paths)+7
+assert len(paths)==54 and len(digests)==len(paths)+fault_count
 bad=[t for t in checks if t['test'].startswith('regenerated')]
-assert len(bad)==7
+assert len(bad)==fault_count
 units={(r['arm'],r['case']):r for r in verified}
 refs=here.parents[1]/'results'
 def rows(path):return list(csv.DictReader((refs/path).open()))
-ctl={r['case']:r for r in rows('qwen3-row-cost/run83/verified.csv') if r['arm']=='stride'}
-forecast={(r['case'],r['arm']):r for r in rows('qwen3-row-cost/slab-forecast.csv')}
+ctl={r['case']:r for r in rows('qwen3-row-cost/run85/verified.csv' if contract else 'qwen3-row-cost/run83/verified.csv') if r['arm']==base}
+forecast={(r['case'],r['arm']):r for r in rows('qwen3-row-cost/'+trial+'-forecast.csv')}
 assert len(ctl)==18 and len(forecast)==36
 layout=[]
 def prefix(arm,key):
@@ -110,28 +119,30 @@ def layer(arm,key,lane,phase):
     assert len(a)==1
     return a[0]
 for (key,arm),q in forecast.items():
-    a=units['stride',key];v=units[arm,key]
+    a=units[base,key];v=units[arm,key]
     assert a['sha256']==ctl[key]['sha256'] and a['predictions']==v['predictions'] and a['matches']==v['matches']
     n=a['sources'];r=a['targets'];padded=1<<max(4,(n-1).bit_length());lanes=int(q['lanes'])
     assert padded==int(q['n']) and lanes==1+(kind(key)=='-pair')
-    prior=prefix('stride',key);now=prefix(arm,key)
+    prior=prefix(base,key);now=prefix(arm,key)
     assert prior[8:]==now[8:] and len(prior)==a['prefix']==v['prefix']
     delta_r=int(q['range_B']);delta_l=int(q['lookup_B'])
-    assert delta_r+delta_l==v['first_app']-a['first_app']
+    delta_m=int(q.get('matrix_B',0))
+    assert delta_r+delta_l+delta_m==v['first_app']-a['first_app']
     native=0
     for lane in range(1,lanes+1):
         for row in (z for z in phases if z['case']==key and z['arm']==arm and z['lane']==lane):
             name=row['phase']
-            delta=row['bytes']-layer('stride',key,lane,name)
+            delta=row['bytes']-layer(base,key,lane,name)
             if name=='stacked_openings':native+=delta
-            else:assert delta==dict(range_products=delta_r,weighted_lookup=delta_l).get(name,0),(key,lane,name,delta)
-    predicted=a['bytes']+(delta_r+delta_l)*lanes
+            else:assert delta==dict(range_products=delta_r,weighted_lookup=delta_l,weight_reduction=delta_m).get(name,0),(key,lane,name,delta)
+    predicted=a['bytes']+(delta_r+delta_l+delta_m)*lanes
     assert a['bytes']==int(q['original']) and predicted==int(q['predicted']) and predicted+native==v['bytes']
     layout.append(dict(arm=arm,case=key,sources=n,padded=padded,targets=r,lanes=lanes,
         prefix=len(prior),range_B=delta_r,lookup_B=delta_l,native_delta=native,saved=a['bytes']-v['bytes'],
         original=a['bytes'],predicted=predicted,new=v['bytes'],body_sha256=sha(now[8:])))
+    if contract:layout[-1]['matrix_B']=delta_m
 assert {u['padded'] for u in layout}=={1<<i for i in range(4,11)}
-write('slab-layout',layout)
+write(trial+'-layout',layout)
 for arm in domain:
     d=paths[arm,'demo'].read_bytes()
     _,a,b=struct.unpack_from('<8sII',d)
@@ -158,7 +169,13 @@ for arm in domain:
             r=start+layer(arm,key,lane,'range_products')
             f=r+layer(arm,key,lane,'exact_scores')
             end=f+layer(arm,key,lane,'weighted_lookup')
-            for label,pos in [('range root',start),('range terminal',r-1),('lookup start',f),('lookup tail',end-1)]:
+            changes=[('range root',start),('range terminal',r-1),('lookup start',f),('lookup tail',end-1)]
+            if contract and arm=='contracted':
+                m=end+layer(arm,key,lane,'moments')
+                assert layer(arm,key,lane,'weight_reduction')==13040
+                changes.extend([('term curvature',m+16*32),('right factor',m+16*47),
+                                ('column curvature',m+16*50),('physical tile',m+16*(78+726))])
+            for label,pos in changes:
                 check(arm,key,blob[:pos]+bytes([blob[pos]^1])+blob[pos+1:],f'{label} lane {lane}',False)
             start+=sum(z['bytes'] for z in phases if z['case']==key and z['arm']==arm and z['lane']==lane)-units[arm,key]['prefix']
         assert start==len(blob)

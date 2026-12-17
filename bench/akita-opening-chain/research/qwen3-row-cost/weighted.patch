@@ -1,0 +1,611 @@
+--- a/device/sumcheck.cuh
++++ b/device/sumcheck.cuh
+@@ -76,14 +76,11 @@
+         return high?low[i&((1<<bits)-1)]*high[i>>bits]:low[i];
+     }
+ };
+-// F3957-F3964. The next equality functional uses the value before
+-// multiplication by the prefix. Its only exceptional coordinate is zero.
+-struct Carry {E left,right,curve,prefix,inv[32];};
++// F4365-F4368. The reader reconstructs the claim from the selected
++// endpoint. No device prefix, inverse or running claim is required.
+ // All suffixes of one half fit in fewer than twice its full table.
+ // Index from the end of the half, with entry 1 for the empty suffix.
+-G void suffixes(E* buf,const E* point,int lo,int hi,Carry* st,Mail* mail){
+-    int k=gid();
+-    if(st&&k>0&&k<lo+hi)st->inv[k]=zero(point[k])?E{}:reciprocal(point[k],&mail->err);
++G void suffixes(E* buf,const E* point,int lo,int hi){
+     int n=2<<lo;
+     for(int i=gid();i<n+(2<<hi);i+=stride()){
+         bool upper=i>=n;
+@@ -108,8 +105,7 @@
+     }
+     sums(y,out+3*blockIdx.x);
+ }
+-// F0721/F0722. The preceding pair has exactly this suffix. Read
+-// the two unmixed records, since a new projection uses a fresh tag.
++// The first curvature is independent of the old two endpoints.
+ struct Poles {
+     const E *a,*b,*u;
+     D E c()const{return fold(*a,*b,*u);}
+@@ -148,40 +144,16 @@
+         out[2*i+1]=w+*tag*(shift-key);
+     }
+ }
+-D void cubic(E* out,E a,E b,E l,E r,E d,E extra){
+-    out[0]=a*(l+extra);out[1]=a*d+b*(r-l-d);out[2]=b*d;
+-}
+-template<int C> G void first_round(E* out,const E* in,int n,const E* point,const E* ends,
+-                                     const E* tag,Poles z,Carry* st){
+-    E sum{};
+-    for(int i=threadIdx.x;i<n;i+=blockDim.x)addto(sum,in[i]);
+-    E d=all(sum);
+-    if(threadIdx.x)return;
+-    E l=ends[0],r=ends[C],extra{};
+-    if constexpr(C==2){
+-        l=l+*tag*ends[1];r=r+*tag*ends[3];
+-        if(z.a){
+-            // F3940/F3941. Factorization subtracts a common public constant.
+-            E c=z.c();
+-            extra=neg(*tag*(*z.a-c)*(*z.b-c));
+-        }
+-    }
+-    E a=ONE-*point;
+-    cubic(out,a,*point-a,l,r,d,extra);
+-    if(st){st->left=l+extra;st->right=r+extra;st->curve=d;st->prefix=ONE;}
+-}
+-template<int C> inline void first(Program& p,E* part,int grid,const E* point,
+-                                  const E* tag=nullptr,Poles z={},Carry* st=nullptr){
+-    auto ends=p.fields+p.nf-2*C;
+-    first_round<C><<<1,grid<32?32:256,0,p.s>>>(p.emit(3),part,grid,point,ends,tag,z,st);
++// F4369 and F4371. The two ends are known even at the first count layer.
++inline void first(Program& p,E* part,int grid){
++    p.total<1>(p.emit(),part,grid);
+ }
+ struct WordPoles {E v,variance;};
+ G void interpolate(WordPoles* g,const E* z,const E* t,const E* u){
+     E v=fold(*z,*t,*u),s=fold((*z)*(*z),(*t)*(*t),*u);
+     *g={v,s-v*v};
+ }
+-G void gkr_round(E* out,const E* in,int n,const E* original,const E* point,int k,
+-                                 const WordPoles* g){
++G void separate_round(E* out,const E* in,int n,const E* x,const WordPoles* g){
+     E vals[3]{};
+     for(int i=threadIdx.x;i<n;i+=blockDim.x){
+         #pragma unroll
+@@ -191,10 +163,8 @@
+     sums(vals,v);
+     __syncthreads();
+     if(!threadIdx.x){
+-        E pref=ONE;
+-        for(int j=0;j<k;j++)pref=pref*fold(ONE-original[j],original[j],point[j]);
+-        E a=(ONE-original[k])*pref,b=original[k]*pref-a;
+-        cubic(out,a,b,v[0],v[1],v[2],g?g->variance:E{});
++        out[0]=v[zero(*x)?1:0]+(g?g->variance:E{});
++        out[1]=v[2];
+     }
+ }
+ // Absolute position relative to the first vocabulary slot. All source
+@@ -263,8 +233,7 @@
+     }
+     sums(sum,part+2*blockIdx.x);
+ }
+-G void carry_round(E* out,const E* part,int n,const E* original,const E* coin,int j,
+-                   const WordPoles* g,Carry* st){
++G void selected_round(E* out,const E* part,int n,const WordPoles* g){
+     E sum[2]{};
+     for(int i=threadIdx.x;i<n;i+=blockDim.x){
+         addto(sum[0],part[2*i]);addto(sum[1],part[2*i+1]);
+@@ -273,14 +242,8 @@
+     sums(sum,v);
+     __syncthreads();
+     if(threadIdx.x)return;
+-    E t=*coin,y=original[j-1],x=original[j];
+-    E s=fold(st->left,st->right,t)+t*(t-ONE)*st->curve;
+-    E pref=st->prefix*fold(ONE-y,y,t);
+-    E u=v[0]+(g?g->variance:E{});
+-    E l=zero(x)?s:u,r=zero(x)?u:u+(s-u)*st->inv[j];
+-    E a=pref*(ONE-x);
+-    cubic(out,a,pref*x-a,l,r,v[1],E{});
+-    st->left=l;st->right=r;st->curve=v[1];st->prefix=pref;
++    out[0]=v[0]+(g?g->variance:E{});
++    out[1]=v[1];
+ }
+ template<int C> G void close_layer(E* out,const E* v,const E* coin,const E* tag){
+     E u[2*C];
+@@ -291,7 +254,7 @@
+     for(int i=0;i<2*C;i++)out[i]=u[i];
+ }
+ // Round zero is bound before entry. The last draw has no next message.
+-template<int C> inline E* continue_layer(Program& p,Carry* st,E* v,E* part,int n,
++template<int C> inline E* continue_layer(Program& p,E* v,E* part,int n,
+         const E* point,E* eq,const E* tag,const E* sites,Poles z,
+         WordSlice word={},const WordPoles* g=nullptr){
+     int lo=n/2,hi=n-lo;
+@@ -311,7 +274,7 @@
+         }else{
+             next_pairs<C,Fields><<<grid,256,0,p.s>>>(dst,part,v,{},m,coin,point+j,suffix,j==1?tag:nullptr,z,nullptr);
+         }
+-        carry_round<<<1,grid<32?32:256,0,p.s>>>(p.emit(3),part,grid,point,coin,j,g,st);
++        selected_round<<<1,grid<32?32:256,0,p.s>>>(p.emit(2),part,grid,g);
+         v=dst;
+     }
+     auto dst=v-2*C;
+@@ -325,36 +288,30 @@
+ // Store a complete tree at its standard heap indices. After a level's
+ // claim is checked its ancestors are dead and can hold this level's folds.
+ template<int C> E* descend_layer(Program& p,E* heap,const E* point,int n,const E* tag,bool child,
+-                                const E* sites=nullptr,Poles z={},bool vector_start=false){
++                                const E* sites=nullptr,Poles z={}){
+     Scope tmp(p.a);
+     auto v=heap+size_t(2*C)*(1<<n);
+     auto r=p.coins+p.nc;
+     int lo=n/2,hi=n-lo;
+     E *eq=p.a.get<E>((2<<lo)+(2<<hi)),*upper=eq+(2<<lo);
+-    auto st=!vector_start&&p.h.fuse&&n>=2?p.a.get<Carry>(1):nullptr;
+-    if(n)suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi,st,p.mail);
++    bool fuse=p.h.fuse&&n>=2;
++    if(n)suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
+     auto part=p.a.get<E>(3*32768);
+     for(int j=0;j<n;j++){
+         int m=1<<(n-j-1),grid=blocks(m);
+         Suffix suffix=j+1<lo?Suffix{eq+(1<<(lo-j-1)),upper+(1<<hi),lo-j-1}:
+                             Suffix{upper+m,nullptr,0};
+         auto dst=v-size_t(2*C)*m;
+-        if(!j && sites){
+-            factor_difference<<<grid,256,0,p.s>>>(part,sites,m,tag,suffix);
+-            first<2>(p,part,grid,point,tag,z,st);
+-            if(st){v=continue_layer<C>(p,st,v,part,n,point,eq,tag,sites,z);break;}
+-            factor_fold<<<grid,256,0,p.s>>>(dst,sites,m,tag,p.draw(),z);
++        if(!j){
++            if(sites)factor_difference<<<grid,256,0,p.s>>>(part,sites,m,tag,suffix);
++            else first_difference<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
++            first(p,part,grid);
++            if(fuse){v=continue_layer<C>(p,v,part,n,point,eq,tag,sites,z);break;}
++            if(sites)factor_fold<<<grid,256,0,p.s>>>(dst,sites,m,tag,p.draw(),z);
++            else pairs<2*C><<<grid,256,0,p.s>>>(dst,v,m,p.draw());
+         }else{
+-            // The first table level has an entire vector of roots.
+-            // The previous pair alone cannot give either of its endpoints.
+-            if(!j&&!vector_start){
+-                first_difference<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
+-                first<C>(p,part,grid,point,tag,{},st);
+-                if(st){v=continue_layer<C>(p,st,v,part,n,point,eq,tag,nullptr,{});break;}
+-            }else{
+-                layer_message<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
+-                gkr_round<<<1,grid<32?32:256,0,p.s>>>(p.emit(3),part,grid,point,r,j,nullptr);
+-            }
++            layer_message<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
++            separate_round<<<1,grid<32?32:256,0,p.s>>>(p.emit(2),part,grid,point+j,nullptr);
+             pairs<2*C><<<grid,256,0,p.s>>>(dst,v,m,p.draw());
+         }
+         v=dst;
+@@ -408,12 +365,6 @@
+         I a=word[j],b=word[j+2];
+         out[i]=word.pole(g->v,j)-num(a)-times(*r,b-a);
+     }
+-}
+-G void restore(E* two,E* part,const E* x,const WordPoles* g,const E* z,const E* t){
+-    E l=*z-g->v,r=*t-g->v,a=x[0],b=x[1];
+-    two[0]=a+l;two[1]=b+l;
+-    two[2]=a+r;two[3]=b+r;
+-    part[0]=two[0]*two[1];part[1]=two[2]*two[3];part[2]=(r-l)*(r-l);
+ }
+ // Fold the pole coordinate out of the first message only (F3966-F3972).
+ // The next fold regenerates both actual slices from the packed words.
+@@ -463,14 +414,13 @@
+     auto r=p.coins+p.nc;
+     int lo=n/2,hi=n-lo,m=1<<(n-2),grid=blocks(m);
+     auto eq=p.a.get<E>((2<<lo)+(2<<hi));
+-    auto st=p.a.get<Carry>(1);
+-    suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi,st,p.mail);
++    suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
+     auto part=p.a.get<E>(2*32768);
+     // Omit point[0] (current round) and point[n-1] (pole).
+     Suffix short_eq{p.eq(point+1,lo-1),p.eq(point+lo,hi-1),lo-1};
+     pair_curve<<<grid,256,0,p.s>>>(part,word,m,short_eq,poles);
+-    first<1>(p,part,grid,point,nullptr,{},st);
+-    auto v=continue_layer<1>(p,st,heap+(2<<n),part,n,point,eq,nullptr,nullptr,poles,word);
++    first(p,part,grid);
++    auto v=continue_layer<1>(p,heap+(2<<n),part,n,point,eq,nullptr,nullptr,poles,word);
+     copy(p,p.emit(2),v,2);
+     p.draw();
+     auto next=p.grab(n+1);
+@@ -496,8 +446,7 @@
+     auto r=p.coins+p.nc;
+     int lo=d/2,hi=d-lo;
+     E *eq=p.a.get<E>((2<<lo)+(2<<hi)),*upper=eq+(2<<lo);
+-    auto st=p.h.fuse?p.a.get<Carry>(1):nullptr;
+-    suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi,st,p.mail);
++    suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
+     auto part=p.a.get<E>(3*32768);
+     auto v=heap+count;
+     for(int j=0;j<d;j++){
+@@ -507,24 +456,21 @@
+         auto dst=v-2*m;
+         if(!j){
+             word_difference<<<grid,256,0,p.s>>>(part,word,m,suffix);
+-            first<1>(p,part,grid,point,nullptr,{},st);
+-            if(st){v=continue_layer<1>(p,st,v,part,d,point,eq,nullptr,nullptr,{},word,g);break;}
++            first(p,part,grid);
++            if(p.h.fuse){v=continue_layer<1>(p,v,part,d,point,eq,nullptr,nullptr,{},word,g);break;}
+             word_fold<<<blocks(2*m),256,0,p.s>>>(dst,word,2*m,g,p.draw());
+         }else{
+             layer_message<1><<<grid,256,0,p.s>>>(part,v,m,nullptr,suffix);
+-            gkr_round<<<1,grid<32?32:256,0,p.s>>>(p.emit(3),part,grid,point,r,j,g);
++            separate_round<<<1,grid<32?32:256,0,p.s>>>(p.emit(2),part,grid,point+j,g);
+             pairs<2><<<grid,256,0,p.s>>>(dst,v,m,p.draw());
+         }
+         v=dst;
+     }
+-    // F3933. Recover both actual endpoints for the pole round and its terminal.
+-    restore<<<1,1,0,p.s>>>(heap,part,v,g,z,t);
+-    gkr_round<<<1,32,0,p.s>>>(p.emit(3),part,1,point,r,d,nullptr);
+-    auto coin=p.draw();
+-    pairs<2><<<1,32,0,p.s>>>(p.emit(2),heap,1,coin);
++    // F4373 and F4374. Send the centered operands before sampling the child.
++    copy(p,p.emit(2),v,2);
+     p.draw();
+-    auto next=p.grab(depth+1);
+-    prepend<<<1,32,0,p.s>>>(next,r,depth);
++    auto next=p.grab(depth);
++    prepend<<<1,32,0,p.s>>>(next,r,d);
+     return next;
+ }
+ // F4272-F4274. Lay out key, digit, then trial. Each affine
+@@ -547,7 +493,7 @@
+     copy(p,p.emit(1<<r),heap+(1<<r),1<<r);
+     auto point=p.draw(r);
+     for(int i=0;i<16;i++)
+-        point=descend_layer<1>(p,heap,point,r+i,nullptr,true,nullptr,Poles{},!i);
++        point=descend_layer<1>(p,heap,point,r+i,nullptr,true);
+     return point;
+ }
+ struct Ranges {
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudaq1"):m->first?tag8("Q3twinq2"):tag8("Q3cudaq2");
++    U magic=!vectors?tag8("Q3cudar1"):m->first?tag8("Q3twinr2"):tag8("Q3cudar2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+     U h=sponge<9>(head,ids,bytes,6);
+@@ -57,19 +57,19 @@
+     int i=gid()/32,l=lane(),len=int(m->public_len);
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leafq2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafr2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leadq2"):tag8("Q3leadq1");
++    U domain=m->vectors?tag8("Q3leadr2"):tag8("Q3leadr1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+ }
+ D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepq2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepr2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+     if(n<=6)samples(v,4,reinterpret_cast<U*>(coins),2*n);
+@@ -80,7 +80,7 @@
+ G void bulk(Mail* m,E* coins,int n){
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulkq2"):tag8("Q3bulkq1");
++    U domain=m->vectors?tag8("Q3bulkr2"):tag8("Q3bulkr1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
+@@ -171,7 +171,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pairq2"));
++    store64(packet,tag8("Q3pairr2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -11,10 +11,10 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudaq1";
+-const VECTOR: &[u8; 8] = b"Q3cudaq2";
+-const SECOND: &[u8; 8] = b"Q3twinq2";
+-const PAIR: &[u8; 8] = b"Q3pairq2";
++pub const MAGIC: &[u8; 8] = b"Q3cudar1";
++const VECTOR: &[u8; 8] = b"Q3cudar2";
++const SECOND: &[u8; 8] = b"Q3twinr2";
++const PAIR: &[u8; 8] = b"Q3pairr2";
+
+ #[derive(Clone, Copy, PartialEq)]
+ pub(crate) enum Lane {
+@@ -94,14 +94,14 @@
+             let j = (i * stride).min(bytes.len());
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leafq2");
++                h.update(b"Q3leafr2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+             h.finalize()
+         })
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leadq2" } else { b"Q3leadq1" });
++    h.update(if vectors { b"Q3leadr2" } else { b"Q3leadr1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+         h.update(v)
+@@ -148,7 +148,7 @@
+         data
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepq2" } else { b"" },
++        if vectors { b"Q3stepr2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+         &(msg.len() as u64).to_le_bytes(),
+@@ -160,7 +160,7 @@
+         sample(s, &mut out)
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulkq2" } else { b"Q3bulkq1" };
++            let domain = if vectors { b"Q3bulkr2" } else { b"Q3bulkr1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+         });
+--- a/src/gkr.rs
++++ b/src/gkr.rs
+@@ -161,6 +161,129 @@
+     v
+ }
+
++// I0639. Only the standalone device wire uses these partial messages.
++// F4365-F4370. Keep the incoming claim as a/b without dividing.
++fn advance(x: E, r: E, u: E, z: E, a: E, b: E) -> (E, E) {
++    let (h, t) = if x.is_zero() {
++        (E::one(), E::one() - r)
++    } else {
++        (x, r)
++    };
++    let scale = b * h;
++    (
++        t * a + (h - t) * b * u + scale * r * (r - E::one()) * z,
++        scale,
++    )
++}
++
++fn siblings<const D: usize>(io: &mut Wire) -> Result<[[E; D]; 2]> {
++    let mut pair = [[E::zero(); D]; 2];
++    io.fields(pair.as_flattened_mut())?;
++    Ok(pair)
++}
++
++// Both endpoints are already fixed before the first draw. All
++// coordinates after the first use the one endpoint selected on device.
++fn weighted<const D: usize>(
++    io: &mut Wire,
++    point: &[E],
++    inherited: [E; 2],
++    tag: E,
++    offset: E,
++) -> Result<(Vec<E>, [[E; D]; 2])> {
++    check(!io.author && !point.is_empty(), "weighted depth")?;
++    let z = io.field(E::zero())?;
++    let t = io.coin();
++    let mut a = line(inherited[0], inherited[1], t) + t * (t - E::one()) * z;
++    let mut b = E::one();
++    let mut next = Vec::with_capacity(point.len() + 1);
++    next.push(t);
++    for &x in &point[1..] {
++        let u = io.field(E::zero())?;
++        let z = io.field(E::zero())?;
++        let r = io.coin();
++        (a, b) = advance(x, r, u, z, a, b);
++        next.push(r);
++    }
++    let [l, r] = siblings(io)?;
++    check(
++        !b.is_zero() && a == b * (mix(merge(l, r), tag) + offset),
++        "weighted terminal",
++    )?;
++    Ok((next, [l, r]))
++}
++
++// F4371. The roots are already certified in both trials.
++fn split_roots(roots: &[E], x: &[E]) -> [E; 2] {
++    let mut pair = [E::zero(); 2];
++    for (p, w) in roots.as_chunks::<2>().0.iter().zip(eq(&x[1..])) {
++        pair[0] += w * p[0];
++        pair[1] += w * p[1];
++    }
++    pair
++}
++
++fn walk(
++    io: &mut Wire,
++    layers: usize,
++    mut point: Vec<E>,
++    mut endpoints: [E; 2],
++) -> Result<(Vec<E>, [E; 2])> {
++    for _ in 0..layers {
++        let (mut r, [[l], [h]]) = weighted(io, &point, endpoints, E::zero(), E::zero())?;
++        r.insert(0, io.coin());
++        point = r;
++        endpoints = [l, h];
++    }
++    Ok((point, endpoints))
++}
++
++fn words_end(io: &mut Wire, z: [E; 2], bits: usize, roots: [E; 2], selector: E) -> Result<End> {
++    check(bits >= 2, "range depth")?;
++    let (mut point, ends) = walk(io, bits - 1, vec![selector], roots)?;
++    // F4373-F4374. Stop just before the pole coordinate. The child
++    // selector is still drawn after receiving both centered operands.
++    let u = point.pop().unwrap();
++    let v = line(z[0], z[1], u);
++    let variance = line(z[0] * z[0], z[1] * z[1], u) - v * v;
++    let (mut x, [[l], [h]]) = weighted(io, &point, ends, E::zero(), variance)?;
++    let child = io.coin();
++    x.insert(0, child);
++    Ok(End {
++        x,
++        v: v - line(l, h, child),
++    })
++}
++
++fn fraction_end(io: &mut Wire, p: Poles, bits: usize, root: [E; 2]) -> Result<MixedEnd> {
++    check(!io.author && bits != 0, "fraction depth")?;
++    // Depth zero still consumes both complete unprojected children.
++    let first = io.coin();
++    let mut pair = siblings::<2>(io)?;
++    check(
++        mix(root, first) == mix(merge(pair[0], pair[1]), first),
++        "weighted root",
++    )?;
++    let mut point = vec![io.coin()];
++    for _ in 1..bits {
++        let tag = io.coin();
++        let inherited = pair.map(|t| mix(t, tag));
++        (point, pair) = weighted(io, &point, inherited, tag, E::zero())?;
++        point.insert(0, io.coin());
++    }
++    // F4372. Correct each inherited endpoint exactly once.
++    let tag = io.coin();
++    let delta = tag * (p.a - p.c) * (p.b - p.c);
++    let ends = pair.map(|t| mix(t, tag) - delta);
++    let (x, [[a], [b]]) = weighted(io, &point, ends, E::zero(), E::zero())?;
++    let key = p.c - a;
++    Ok(MixedEnd {
++        x,
++        key,
++        weight: b - tag * (p.a + p.b - p.c - key),
++    })
++}
++
+ fn descend<const D: usize>(
+     io: &mut Wire,
+     levels: &mut Vec<Vec<[E; D]>>,
+@@ -209,6 +332,9 @@
+     }
+     io.fields(&mut roots)?;
+     let tag = io.coin();
++    if io.device {
++        return Ok((roots, words_end(io, z, bits, roots, tag)?));
++    }
+     let (mut x, v) = descend(
+         io,
+         &mut levels,
+@@ -271,6 +397,9 @@
+     }
+     io.fields(&mut root)?;
+     let total = root[0] * root[1].inverse().ok_or("pole on occurrence")?;
++    if io.device {
++        return Ok((total, fraction_end(io, p, bits, root)?));
++    }
+     let (point, v) = descend(io, &mut levels, bits, vec![], root)?;
+     let tag = io.coin();
+     // N+tag*D is one product plus a constant. Recover both address
+@@ -291,6 +420,17 @@
+     let mut roots = vec![E::zero(); 2 * bits];
+     io.fields(&mut roots)?;
+     let point = io.draw(roots.len().ilog2() as usize);
++    if io.device {
++        let ends = split_roots(&roots, &point);
++        let (x, [a, b]) = walk(io, 16, point, ends)?;
++        return Ok((
++            roots,
++            End {
++                v: line(a, b, x[0]),
++                x,
++            },
++        ));
++    }
+     let initial = crate::wire::dot(&roots, &eq(&point));
+     let (x, value) = descend(io, &mut vec![], 16, point, [initial])?;
+     Ok((roots, End { x, v: value[0] }))
+@@ -311,6 +451,61 @@
+ mod tests {
+     use super::*;
+     use crate::wire::dot;
++    #[test]
++    fn weighted_coordinates() {
++        let a = num(7);
++        let b = num(29);
++        let c = num(-9);
++        let h = num(47);
++        let q = num(5);
++        for (x, r) in [
++            (0, num(0)),
++            (0, num(9)),
++            (1, num(1)),
++            (1, num(13)),
++            (2, num(3).inverse().unwrap()),
++            (-3, num(-11)),
++        ] {
++            let x = num(x);
++            let u = if x.is_zero() { b } else { a };
++            let (top, den) = advance(x, r, u + h, c, q * (line(a, b, x) + h), q);
++            assert!(!den.is_zero());
++            assert_eq!(top, den * (line(a, b, r) + h + r * (r - E::one()) * c));
++        }
++    }
++    #[test]
++    fn full_count_roots() {
++        for b in 4..=8 {
++            let roots: Vec<_> = (0..1 << b).map(|i| num(i * i - 41)).collect();
++            for bit in [0, 1, -2, 3] {
++                let mut point: Vec<_> = (0..b).map(|i| num(i + 5)).collect();
++                point[0] = num(bit);
++                let [l, h] = split_roots(&roots, &point);
++                assert_eq!(line(l, h, point[0]), dot(&roots, &eq(&point)));
++            }
++        }
++    }
++    #[test]
++    fn weighted_fraction_edge() {
++        let zero = E::zero();
++        let pair = [[num(5), num(2)], [num(3), num(11)]];
++        let root = merge(pair[0], pair[1]);
++        let mut author = Wire::new("pin", b"one", None).unwrap();
++        author.coin();
++        let mut payload = pair;
++        author.fields(payload.as_flattened_mut()).unwrap();
++        let bytes = author.finish().unwrap();
++        let mut reader = Wire::new("pin", b"one", Some(bytes)).unwrap();
++        let p = Poles {
++            a: num(1),
++            b: num(2),
++            c: zero,
++        };
++        let bad = [root[0] + num(1), root[1]];
++        assert!(
++            matches!(fraction_end(&mut reader,p,1,bad),Err(e) if e.to_string().contains("weighted root"))
++        );
++    }
+     #[test]
+     fn two_poles() {
+         let words: Vec<u16> = (0..128)
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -261,7 +261,7 @@
+     }
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudaq2"):tag8("Q3cudaq1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudar2"):tag8("Q3cudar1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+     if(!w.m->public_len)return;

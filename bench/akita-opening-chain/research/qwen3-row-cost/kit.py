@@ -6,11 +6,11 @@ here=Path(__file__).resolve().parent
 root=here.parents[3]
 app=root/'qwen3-proof'
 arm=sys.argv[6] if len(sys.argv)==7 else 'gaps'
-assert len(sys.argv) in (6,7) and arm in ('counts','gaps','cover','tree','wide','stride','packed','joined')
+assert len(sys.argv) in (6,7) and arm in ('counts','gaps','cover','tree','wide','stride','packed','joined','weighted','contracted')
 counts=arm!='gaps'
-wide=arm in ('cover','tree','wide','stride','packed','joined')
-kit={'counts':'counts','gaps':'compact','cover':'gate','tree':'tree','wide':'wide','stride':'stride','packed':'packed','joined':'joined'}[arm]
-receipts=here.parents[1]/'results/qwen3-row-cost'/('run85' if arm in ('packed','joined') else 'run83' if arm=='stride' else 'run81' if arm=='wide' else 'run80' if wide else 'run79' if counts else 'run78')
+wide=arm in ('cover','tree','wide','stride','packed','joined','weighted','contracted')
+kit={'counts':'counts','gaps':'compact','cover':'gate','tree':'tree','wide':'wide','stride':'stride','packed':'packed','joined':'joined','weighted':'weighted','contracted':'contracted'}[arm]
+receipts=here.parents[1]/'results/qwen3-row-cost'/('run86' if arm in ('weighted','contracted') else 'run85' if arm in ('packed','joined') else 'run83' if arm=='stride' else 'run81' if arm=='wide' else 'run80' if wide else 'run79' if counts else 'run78')
 history,reg,raw,reader,dest=map(lambda x:Path(x).resolve(),sys.argv[1:6])
 def sha(data):return hashlib.sha256(data).hexdigest()
 pin='230f4dcab02aade2c47d3e1c1ee207a33b20beba2b9504293439e0b59998109c'
@@ -33,10 +33,12 @@ tree=git('rev-parse','HEAD:qwen3-proof').decode().strip()
 layers='center interval factored final box four cached projective hidden slack price gaps'.split()
 if counts:layers.append('counts')
 if wide:layers.append('cover')
-if arm in ('stride','packed','joined'):layers.append('wide')
-if arm in ('packed','joined'):layers.append('stride')
-if arm=='joined':layers.append('packed')
-if arm in ('tree','wide','stride','packed','joined'):layers.append(arm)
+if arm in ('stride','packed','joined','weighted','contracted'):layers.append('wide')
+if arm in ('packed','joined','weighted','contracted'):layers.append('stride')
+if arm in ('joined','weighted','contracted'):layers.append('packed')
+if arm in ('weighted','contracted'):layers.append('joined')
+if arm=='contracted':layers.append('weighted')
+if arm in ('tree','wide','stride','packed','joined','weighted','contracted'):layers.append(arm)
 with tempfile.TemporaryDirectory() as tmp:
     src=Path(tmp)/'source'
     stage=Path(tmp)/'stage'

@@ -342,3 +342,26 @@ python3 -B "$b/slab_read.py" "$work" "$meta" "$review" "$inputs" "$old" "$raw" "
 ```
 
 Repeat the draw, pricing, timing and transport checks above. Use arm=packed and arm=joined separately with the same name as the arm in the kit instructions. See [the design](../../../../specs/qwen3-mixed-slabs.md) and the extracted guide for [packed](packed.md) and [joined](joined.md).
+
+## Weighted rounds and matrix contraction
+
+For [run 86](../../../../research/observations/O0347-weighted-terminal.md) repeat the matched preparation with fresh paths. The job for contracted includes joined, weighted and the separate injected build. The registration is the same public file as in the example.
+
+```sh
+python3 -B "$b/matrix_plan.py" "$inputs/device.reg"
+python3 -B "$b/weighted_plan.py"
+layers='center interval factored final box four cached projective hidden slack price gaps counts cover wide stride packed joined'
+python3 -B "$b/stage.py" "$app" "$work/joined" $layers
+python3 -B "$b/stage.py" "$app" "$work/weighted" $layers weighted
+python3 -B "$b/stage.py" "$app" "$work/contracted" $layers weighted contracted
+python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job86" contracted
+```
+
+Use the same guarded lease and reader builds. Preserve all outputs on a driver failure. The historical driver expected every injected case to generate a packet. For this run it exited at the final assertion after saving the digests. Only injected case 50 changed the physical weight read before native proving. Its original [log](../../results/qwen3-row-cost/run86/contracted-fault50.log) reports zero bytes and status 34 in the model group. The collector checks this case separately. No other application of that allowance is supported. For number=86 set the job source, results and output paths as above.
+
+```sh
+python3 -B "$b/collect.py" "$work/job86" "$raw" "$dst"
+python3 -B "$b/slab_read.py" "$work" "$meta" "$review" "$inputs" "$old" "$raw" "$work/verified86" "$dst" "$verify"
+```
+
+Repeat the instrumentation, cost, timing and transport checks. Use the [weighted](weighted.md) and [contracted](contracted.md) kit directions with the arm name as the kit label. The two designs are [weighted device](../../../../specs/qwen3-weighted-device.md) and [matrix terminal](../../../../specs/qwen3-matrix-terminal.md).

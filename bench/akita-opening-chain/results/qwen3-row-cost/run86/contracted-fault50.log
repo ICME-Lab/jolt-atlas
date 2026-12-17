@@ -1,0 +1,32 @@
+shape 129 256 7 20 pair-single
+weights 1545601024 0.997714 1.549
+loaded 4.469655 14841544704 8645771264
+watermarks 8179147776 8179147776 8179147776
+ready 0.026533 23989321728 8179147776 5038 411978
+replay 0 356.556816 0 34 23991418880
+phase upload 0.015264
+phase lead 33.910816
+phase range 39.958336
+phase exact 0.088128
+phase lookup 39.114880
+phase moments 4.938464
+phase matrix 10.098240
+phase trace 10.260480
+phase openings 56.854942
+phase pack 0.010816
+phase second_range 39.991360
+phase second_exact 0.088256
+phase second_lookup 39.133408
+phase second_moments 4.946496
+phase second_matrix 10.088800
+phase second_trace 10.268320
+phase second_openings 56.747776
+phase second_pack 0.008672
+phase return 0.008320
+level 0 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 1 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 2 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 3 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 4 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 5 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 6 payload 0 search 0 binding 0 stages 0 0 0 trials 0

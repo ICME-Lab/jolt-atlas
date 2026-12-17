@@ -2317,5 +2317,33 @@
     "retained": true,
     "storage_usd": 3.353,
     "upper_usd": 46.19525139
+  },
+  {
+    "outcome": "I0639 and I0640. All 69 blocks collected. Driver assertion after injected fault 50 returned no proof at model group guard 34. Thirteen other inconsistencies delivered.",
+    "previous_usd": 42.84225139,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T23:29:56Z",
+    "guard_hourly": 5,
+    "resume": false,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 619.067,
+    "end": "2026-12-17T23:40:15Z",
+    "guarded_usd": 43.74373383,
+    "reconciled_usd": 43.74373333,
+    "compute_usd": 43.74373383,
+    "retained": true,
+    "storage_usd": 3.353,
+    "upper_usd": 47.09673383
   }
 ]

@@ -537,3 +537,4 @@ import Akita.ScaleCovariance
 import Akita.MixedSlabs
 import Akita.WeightedDevice
 import Akita.MatrixTerminal
+import Akita.JoinedColumn

@@ -1,0 +1,351 @@
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudar1"):m->first?tag8("Q3twinr2"):tag8("Q3cudar2");
++    U magic=!vectors?tag8("Q3cudas1"):m->first?tag8("Q3twins2"):tag8("Q3cudas2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+     U h=sponge<9>(head,ids,bytes,6);
+@@ -57,19 +57,19 @@
+     int i=gid()/32,l=lane(),len=int(m->public_len);
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leafr2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafs2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leadr2"):tag8("Q3leadr1");
++    U domain=m->vectors?tag8("Q3leads2"):tag8("Q3leads1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+ }
+ D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepr2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3steps2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+     if(n<=6)samples(v,4,reinterpret_cast<U*>(coins),2*n);
+@@ -80,7 +80,7 @@
+ G void bulk(Mail* m,E* coins,int n){
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulkr2"):tag8("Q3bulkr1");
++    U domain=m->vectors?tag8("Q3bulks2"):tag8("Q3bulks1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
+@@ -171,7 +171,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pairr2"));
++    store64(packet,tag8("Q3pairs2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -11,10 +11,10 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudar1";
+-const VECTOR: &[u8; 8] = b"Q3cudar2";
+-const SECOND: &[u8; 8] = b"Q3twinr2";
+-const PAIR: &[u8; 8] = b"Q3pairr2";
++pub const MAGIC: &[u8; 8] = b"Q3cudas1";
++const VECTOR: &[u8; 8] = b"Q3cudas2";
++const SECOND: &[u8; 8] = b"Q3twins2";
++const PAIR: &[u8; 8] = b"Q3pairs2";
+
+ #[derive(Clone, Copy, PartialEq)]
+ pub(crate) enum Lane {
+@@ -94,14 +94,14 @@
+             let j = (i * stride).min(bytes.len());
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leafr2");
++                h.update(b"Q3leafs2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+             h.finalize()
+         })
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leadr2" } else { b"Q3leadr1" });
++    h.update(if vectors { b"Q3leads2" } else { b"Q3leads1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+         h.update(v)
+@@ -148,7 +148,7 @@
+         data
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepr2" } else { b"" },
++        if vectors { b"Q3steps2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+         &(msg.len() as u64).to_le_bytes(),
+@@ -160,7 +160,7 @@
+         sample(s, &mut out)
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulkr2" } else { b"Q3bulkr1" };
++            let domain = if vectors { b"Q3bulks2" } else { b"Q3bulks1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+         });
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -261,7 +261,7 @@
+     }
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudar2"):tag8("Q3cudar1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudas2"):tag8("Q3cudas1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+     if(!w.m->public_len)return;
+--- a/device/linear.cuh
++++ b/device/linear.cuh
+@@ -132,11 +132,43 @@
+     int i=threadIdx.x;
+     if(i<20)point[i]=i<10?col[i]:row[i-10];
+ }
++// F4378-F4381. The 643 linear rows survive as a delayed summand.
++// Both arrays have zero padding. Their right fold is the sole new field.
++constexpr int ACTIVE=F+2*L;
++static_assert(TERMS==783&&READS==867&&ACTIVE==140);
++G void active_terms(E* active,const E* triples){
++    int i=threadIdx.x;
++    E a{},b{};
++    if(i<ACTIVE){
++        int t=i<F?GATES+2*i+1:VALUE+i-F;
++        a=triples[3*t]*triples[3*t+2];
++        b=triples[3*t+1];
++    }
++    active[2*i]=a;active[2*i+1]=b;
++}
++G void term_tags(E* tags,const E* triples,const E* mask,const E* d,const E* lambda){
++    int t=gid();
++    if(t>=TERMS)return;
++    int i=t>=VALUE?F+t-VALUE:t>=GATES&&t<INPUT&&t%2?(t-GATES)/2:-1;
++    E beta=triples[3*t+2];
++    tags[2*t]=beta*(i<0?mask[255]:*d*mask[i]);
++    tags[2*t+1]=i<0?E{}:*lambda*mask[i];
++}
++// F4385-F4389. These two factors are the evaluated logical tile
++// and the shifted weight. The physical query remains unchanged.
++G void terminal_tags(Projection q,const E* triples,const E* gamma){
++    int i=gid();
++    if(i<READS)q.mix[i]=*gamma*triples[3*i]*triples[3*i+2];
++    if(i<2*L){
++        int t=2*(VALUE+i);
++        q.tags[t]=*gamma*q.col[K-1]*q.tags[t];
++    }
++}
+ inline Projection matrix(Program& p,Ranges r,Exact e,Test a,Coeff o,bool single,Query& query){
+     auto h=p.h;auto s=p.s;
+     auto row=p.a.get<E>(K),col=p.a.get<E>(K),point=p.grab(20);
++    Projection q{p.a.get<E>(2*TERMS),p.a.get<E>(READS),row,col};
+     Scope tmp(p.a);
+-    Projection q{nullptr,nullptr,row,col};
+     auto ids=empty(p,EMB*K,single);
+     inputs<<<blocks(h.t),256,0,s>>>(h,a,o,p.request+6,ids);
+     auto coords=p.a.get<E>(READS*K),value=p.a.get<E>(2*L*K);
+@@ -144,19 +176,29 @@
+     read_vectors<<<blocks(TERMS*K),256,0,s>>>(h,p.x,r,e,a,o,coords,value);
+     read_rows<<<8192,256,0,s>>>(p.model,r,e,a,o,ids,coords,value,table,sums);
+     p.total<1>(p.emit(),sums,8192);
+-    auto rows=batch<3>(p,table,TERMS,10);
++    // All three folds have even length, so their terminal values
++    // return to the first input buffer before the scratch scope ends.
++    auto rows=batch<3>(p,table,TERMS,10,false);
+     expand_eq<<<4,256,0,s>>>(row,rows.point,10,K);
+-    q.tags=p.draw(TERMS*2);
++    auto active=p.a.get<E>(512),mask=p.a.get<E>(256);
++    active_terms<<<1,256,0,s>>>(active,table);
++    auto term=batch<2>(p,active,1,8,false);
++    auto d=p.emit();
++    copy(p,d,active+1,1);
++    auto lambda=p.draw();
++    expand_eq<<<1,256,0,s>>>(mask,term.point,8,256);
++    term_tags<<<blocks(TERMS),256,0,s>>>(q.tags,table,mask,d,lambda);
+     auto w=p.a.get<E>(M*K);
+     physical<<<blocks(M*K),256,0,s>>>(p.model,row,w);
+     read_columns<<<blocks(READS*K),256,0,s>>>(p.model,a,coords,w,q,table);
+-    auto cols=batch<3>(p,table,READS,10);
++    auto cols=batch<3>(p,table,READS,10,false);
+     expand_eq<<<4,256,0,s>>>(col,cols.point,10,K);
+     auto y=p.emit(M);
+     matrix_eval<<<M,256,0,s>>>(y,w,col);
+     concatenate<<<1,32,0,s>>>(point,cols.point,rows.point);
+     query={point,y};
+-    q.mix=p.draw(READS);
++    auto gamma=p.draw();
++    terminal_tags<<<blocks(READS),256,0,s>>>(q,table,gamma);
+     GPU(cudaGetLastError());
+     return q;
+ }
+--- a/src/matrix.rs
++++ b/src/matrix.rs
+@@ -233,6 +233,98 @@
+     v
+ }
+
++fn rounds(io: &mut Wire, goal: &mut E, n: usize, degree: usize) -> Result<Vec<E>> {
++    (0..n)
++        .map(|_| io.round(goal, [E::zero(); 3], degree))
++        .collect()
++}
++
++// F4380,F4381,F4385. Use the two all-ones weights directly, including
++// when a previous coordinate is zero. The right read never gains d.
++fn contracted(
++    io: &mut Wire,
++    f: &mut Linear,
++    c: &Constants,
++    terms: &[Term],
++    mut goal: E,
++) -> Result<Query> {
++    check(!io.author && terms.len() == 783, "matrix terms")?;
++    let rows = rounds(io, &mut goal, 10, 3)?;
++    let r = eq(&rows);
++    let mask = eq(&rounds(io, &mut goal, 8, 2)?);
++    let d = io.field(E::zero())?;
++    let lambda = io.coin();
++    goal += lambda * d;
++    let mut point = rounds(io, &mut goal, 10, 3)?;
++    let q = eq(&point);
++    let mut values = vec![E::zero(); M];
++    io.fields(&mut values)?;
++    let gamma = io.coin();
++    f.goal += gamma * goal;
++    let mut logical = values.clone();
++    for &(i, delta) in &c.corrections {
++        logical[i / TILE] += scale(r[i / K % K] * q[i % K], i64::from(delta));
++    }
++    let mut reads = Vec::with_capacity(867);
++    let mut next = 0;
++    for term in terms {
++        let beta = dot(&term.beta, &r);
++        if let Some(right) = &term.rhs {
++            let w = mask[next];
++            next += 1;
++            let tag = w * d * beta;
++            if matches!(term.lhs.input, Input::Values(..)) {
++                row_endpoint(f, &term.lhs, &r, gamma * q[K - 1] * tag, E::zero());
++            } else {
++                reads.push((&term.lhs, tag));
++            }
++            reads.push((right, lambda * w));
++        } else {
++            reads.push((&term.lhs, mask[255] * beta));
++        }
++    }
++    check(next == 140 && reads.len() == 867, "matrix products")?;
++    let mut coarse = vec![];
++    let mut hidden = vec![];
++    for (read, tag) in reads {
++        let mut w = logical[read.tile];
++        if let Some(z) = read.mix {
++            w += z * logical[read.tile + 3];
++        }
++        let axis = c.shift(read.tile).map_or(E::one(), |s| {
++            q.iter()
++                .zip(s)
++                .fold(E::zero(), |a, (&b, &k)| a + scale(b, 1 << k))
++        });
++        let v = gamma * tag * w * axis;
++        match &read.input {
++            Input::Known(y) => f.goal -= v * dot(y, &q),
++            Input::Direction(i, time) => f.rank(*i, scaled(time, v), q.clone()),
++            Input::Readout { plane, time } => {
++                let acc = if *plane == AUX {
++                    &mut coarse
++                } else {
++                    &mut hidden
++                };
++                acc.resize(time.len(), E::zero());
++                for (x, &y) in acc.iter_mut().zip(time) {
++                    *x += v * y;
++                }
++            }
++            Input::Values(..) => unreachable!(),
++        }
++    }
++    let gained = q
++        .iter()
++        .zip(&c.gain)
++        .map(|(&a, &g)| scale(a, i64::from(g)))
++        .collect();
++    f.rank(AUX, coarse, q);
++    f.rank(STAGES - 1, hidden, gained);
++    point.extend(rows);
++    Ok(Query { point, values })
++}
++
+ pub fn finish(
+     io: &mut Wire,
+     f: &mut Linear,
+@@ -245,6 +337,9 @@
+         .unwrap_or_default();
+     let share = io.field(batch::total(&pairs))?;
+     f.goal -= share;
++    if io.device {
++        return contracted(io, f, c, terms, share);
++    }
+     let rows = batch::reduce(io, terms.len(), 10, share, pairs)?;
+     let r = eq(&rows.point);
+     let tags = io.draw(terms.len() * 2);
+@@ -359,6 +454,43 @@
+ mod tests {
+     use super::*;
+     #[test]
++    fn held_sums() {
++        use crate::wire::{evaluate, num};
++        for n in [8, 10] {
++            for z in [0, 1, 7] {
++                let x: Vec<_> = (0..n)
++                    .map(|i| num(if i == 1 { z } else { i + 2 }))
++                    .collect();
++                let (mut a, mut b) = (num(8), num(27));
++                for &r in &x {
++                    let msg = [num(-3), num(5), num(23)];
++                    a = evaluate(a, msg, r, if n == 8 { 2 } else { 3 });
++                    b = evaluate(b, msg, r, if n == 8 { 2 } else { 3 });
++                }
++                assert_eq!(b - a, num(19) * eq(&x)[(1 << n) - 1]);
++            }
++        }
++    }
++    #[test]
++    fn active_coordinates() {
++        use crate::wire::num;
++        let mut indices = Vec::new();
++        for b in 0..84 {
++            indices.push(411 + 2 * b);
++        }
++        indices.extend(727..783);
++        for k in [0, 83, 84, 139, 140, 255] {
++            let v: Vec<_> = (0..8).map(|j| num((k >> j) & 1)).collect();
++            let w = eq(&v);
++            assert_eq!(w[k as usize], E::one());
++            let sum: E = indices
++                .iter()
++                .zip(&w)
++                .fold(E::zero(), |t, (&i, &b)| t + num(i) * b);
++            assert_eq!(sum, num(indices.get(k as usize).copied().unwrap_or(0)));
++        }
++    }
++    #[test]
+     fn wide_integer_projection() {
+         let x: Vec<_> = (0..7 * K).map(|i| (i as i32 - 687) * 200).collect();
+         let r: Vec<_> = (0..7)

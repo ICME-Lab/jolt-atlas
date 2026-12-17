@@ -41,8 +41,13 @@ for case in cases:
                 errors.append({**replay,'error':v[3]})
                 replay=None
             elif 'fault' in case:
-                assert int(v[3])==0 and int(v[2])>0
-                faults.append({**replay,'fault':case['fault']})
+                if label=='contracted-fault50':
+                    assert case['fault']==50 and int(v[3])==34 and int(v[2])==0
+                    assert not (raw/(label+'-0.proof')).exists()
+                    shutil.copyfile(raw/(label+'.log'),out/(label+'.log'))
+                else:
+                    assert int(v[3])==0 and int(v[2])>0
+                faults.append({**replay,'fault':case['fault'],**({'error':v[3]} if arm=='contracted' else {})})
                 replay=None
             else:
                 assert int(v[3])==0 and int(v[2])>0
@@ -57,7 +62,9 @@ pricing=any(c['arm']=='price' for c in cases)
 hidden=pricing or any(c['arm']=='hidden' for c in cases)
 cover=any(c['arm']=='eight' for c in cases)
 extended=any(c['arm']=='final' for c in cases)
-if any(c['arm']=='joined' for c in cases):
+if any(c['arm']=='contracted' for c in cases):
+    assert len(setup)==len(cases) and len(faults)==14 and len(errors)==19
+elif any(c['arm']=='joined' for c in cases):
     assert len(setup)==len(cases) and len(faults)==7 and len(errors)==19
 elif any(c['arm']=='stride' for c in cases):
     assert len(setup)==len(cases) and len(faults)==30 and len(errors)==13
@@ -70,7 +77,7 @@ elif any(c['arm']=='counts' for c in cases):
 else:
     assert len(setup)==len(cases) and len(faults)==(11 if hidden else 5 if cover else 3 if extended else 6) and len(errors)==(19 if pricing else 7 if hidden or (extended and not cover) else 19)
 assert all('return' in r and ('second_range' in r)==(r['case'] not in ('basefresh','vfresh')) for r in timings)
-assert len(json.loads((raw/'digests.json').read_bytes()))==len(seen)+len(faults)
+assert len(json.loads((raw/'digests.json').read_bytes()))==len(seen)+sum(int(x["packet_B"])>0 for x in faults)
 for stem,rows in [('setup',setup),('replays',timings),('bad-requests',errors),('inconsistent',faults)]:
     save(stem,rows)
 print(len(setup),len(timings),len(errors),len(faults))

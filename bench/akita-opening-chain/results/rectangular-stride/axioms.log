@@ -1,0 +1,8 @@
+'Akita.RectangularStride.bank' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RectangularStride.width' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RectangularStride.strides' depends on axioms: [propext, Quot.sound]
+'Akita.RectangularStride.rectangle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RectangularStride.tiny' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RectangularStride.refinePair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RectangularStride.virtual' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.RectangularStride.room' depends on axioms: [propext, Classical.choice, Quot.sound]

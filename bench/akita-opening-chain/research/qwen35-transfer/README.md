@@ -114,3 +114,22 @@ python3 -B "$base/next_token.py" "$work"
 ```
 
 The controls check layer-zero head digests, matched input tokens, residual errors, strict layer loading, an independent prefix, and sampled projection dot products. Probability reductions cover all tied rows. The eight histories contain six WikiText-2 windows beginning at 16000 + 30000i and two GSM8K windows beginning at 0 and 40000. A label is the token following the current position within the same window.
+
+## Tied precision at both ends
+
+For [O0337](../../../../research/observations/O0337-tied-quality.md), reuse the above decoder cache and the earlier full tied tables. The first command below fetches the missing public 4B bytes with range checks, including the original tokenizer. It also checks full reconstructed shard hashes against the pinned metadata. Subsequent steps use local data. Each history uses that checkpoint's tokenizer on the same source text. Preserve the inputs in the work directory for the price study.
+
+```sh
+cp "$work/metadata/Qwen3-4B-Instruct-2507.json" "$work/"
+python3 -B "$base/four_data.py" "$work"
+export TOKENIZERS_PARALLELISM=false HF_HUB_OFFLINE=1
+export VECLIB_MAXIMUM_THREADS=2 OPENBLAS_NUM_THREADS=2 OMP_NUM_THREADS=2
+for tag in 08 4
+do
+    python3 -B "$base/tied_decoder.py" "$work" "$tag" "$TEST" "$GSM"
+    python3 -B "$base/tie_quality.py" "$work" "$tag"
+done
+python3 -B "$base/tie_control.py" "$work"
+```
+
+The inputs files record per-depth hidden norms, errors, prefix controls and versions. For each arm the metrics include the reference-to-candidate KL and recorded-token NLL. An input-only arm rounds the selected embedding but retains continuous scoring. An output-only arm uses the original input, Q10 direction and gain, b fractional bits in the tied weights and a final Q10 score. Each paired difference uses 20,000 resamples of the eight full histories at seed 346611. The control script recomputes a different sampled position per history with direct int64 projections and one stable log normalization over all rows.

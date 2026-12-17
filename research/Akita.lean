@@ -527,3 +527,4 @@ import Akita.KeyWindow
 import Akita.ChannelScale
 import Akita.CountPlanes
 import Akita.ShortQuotient
+import Akita.GateCover

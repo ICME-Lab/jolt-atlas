@@ -1,0 +1,10 @@
+package,version,source,sha256
+mlx-lm,0.32.2,qwen3.py,7e29b7055d8e526a0ede6e2740a3038ad24d0cef6a1abb446c411d3fbd0efa2d
+mlx-lm,0.32.2,qwen3_5.py,851449fd9989d6bf4b3c4fed92ddc3be5f1e781eb2246f89c54d7eff2518d9c6
+mlx-lm,0.32.2,qwen3_next.py,67ca08a4d08cb7be124965e95399735e556f1eaeb21a16bc23cb88d1ac035e11
+mlx-lm,0.32.2,gated_delta.py,f69e837ea68641dbb06fdb5dcc024a9a7e1d9353f08ae58c05275253a0c39428
+mlx-lm,0.32.2,base.py,63d8e58a4b6f8c0902719499c693647fbf486bbd5d22b09868a07d37e08c83d6
+mlx-lm,0.32.2,rope_utils.py,06466d57dfe1ccc1e61ba595c0a8f2dd3a14bcb5c6a1d06c67591dc03128606b
+mlx,0.32.5,,
+tokenizers,0.23.3,,
+numpy,2.5.5,,

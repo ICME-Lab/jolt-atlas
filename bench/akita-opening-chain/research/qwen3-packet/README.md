@@ -36,3 +36,9 @@ For the [Gate tail counts](../../../../research/observations/O0329-gate-gaps.md)
 ```sh
 python3 -B "$base/gaps.py" "$raw" "$inputs" "$verify"
 ```
+
+For [the interval cover](../../../../research/observations/O0338-gate-cover.md) run the following after gaps.py. The scan uses the same run 69 receipts. The upper five bits of the four-byte field give the exponent, the next five the core in units of 131072, and the low 22 bits the number of announced blocks. The digest covers this field followed by the canonical gap bytes.
+
+```sh
+python3 -B "$base/cover_blocks.py" "$raw" "$inputs" "$verify"
+```

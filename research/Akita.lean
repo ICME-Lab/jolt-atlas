@@ -448,3 +448,4 @@ import Akita.FactorDirection
 import Akita.CoordinateRadius
 import Akita.PrimeClock
 import Akita.LiveMoment
+import Akita.WeightedBand

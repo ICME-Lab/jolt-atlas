@@ -1,0 +1,5 @@
+'Akita.WeightedBand.transform' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeightedBand.prefixBound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeightedBand.raw' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeightedBand.discount' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.WeightedBand.parameters' depends on axioms: [propext, Classical.choice, Quot.sound]

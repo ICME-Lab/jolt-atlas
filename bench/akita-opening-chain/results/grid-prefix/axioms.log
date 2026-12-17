@@ -1,0 +1,6 @@
+'Akita.GridPrefix.nested' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GridPrefix.collected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GridPrefix.combine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GridPrefix.nearestBound' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GridPrefix.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.GridPrefix.again' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -1,0 +1,6 @@
+'Akita.ComplementRows.bit' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ComplementRows.tensor' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ComplementRows.reweight' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ComplementRows.across' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ComplementRows.full' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ComplementRows.danger' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -1,0 +1,349 @@
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -133,7 +133,7 @@
+     }
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudab2"):tag8("Q3cudab1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudac2"):tag8("Q3cudac1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+     if(!w.m->public_len)return;
+--- a/device/lookup.cuh
++++ b/device/lookup.cuh
+@@ -67,12 +67,25 @@
+     v=warp(v);
+     if(!lane())col[j]=v;
+ }
++// Independent row-lane and column vectors. No product is reused across tests.
++G void factors(E* y,const E* x,int rows,int cols,int lanes){
++    for(int i=gid();i<rows*cols*lanes;i+=stride()){
++        int k=i/lanes;
++        y[i]=x[k/cols*lanes+i%lanes]*x[rows*lanes+k%cols];
++    }
++}
++inline E* factored(Program& p,int rows,int cols,int lanes=1){
++    auto v=p.draw(rows*lanes+cols);
++    auto out=p.grab(rows*cols*lanes);
++    factors<<<blocks(rows*cols*lanes),256,0,p.s>>>(out,v,rows,cols,lanes);
++    return out;
++}
+ struct Exact { E *beta,*col; };
+ inline Exact exact(Program& p,bool single){
+     Exact e{p.a.get<E>(EMB*K),p.a.get<E>(K)};
+     Scope tmp(p.a);
+     auto h=p.h;int n=ceil2(h.r);
+-    auto tags=p.draw(EDGE);
++    auto tags=factored(p,512,512);
+     auto table=p.a.get<E>(2*n*K);
+     {
+         Scope local(p.a);
+@@ -91,7 +104,7 @@
+
+ struct Prescribed { E *tags,*col,*time; };
+ inline Prescribed prescribed(Program& p){
+-    return {p.draw(ST*p.h.t),p.h.vectors?p.draw(K):p.eq(p.draw(10),10),p.draw(p.h.r)};
++    return {factored(p,ST,p.h.t),p.h.vectors?p.draw(K):p.eq(p.draw(10),10),p.draw(p.h.r)};
+ }
+ D int ff_tile(int b){return EMB+21*(b/3)+b%3;}
+ D int out_tile(int b){return EMB+21*(b/2)+4+b%2;}
+@@ -120,7 +133,7 @@
+     auto h=p.h;
+     E* time=h.vectors?p.draw(h.n):p.eq(p.draw(h.b),h.b,h.t);
+     if(h.vectors&&h.t<h.n)GPU(cudaMemsetAsync(time+h.t,0,(h.n-h.t)*sizeof(E),p.s));
+-    return {time,h.vectors?p.draw(K):p.eq(p.draw(10),10),p.draw(ST),p.draw(A*h.t*2),
++    return {time,h.vectors?p.draw(K):p.eq(p.draw(10),10),p.draw(ST),factored(p,h.t,A*2),
+             p.a.get<E>((2*F+2*L)*K),p.a.get<E>(A*h.n),nullptr};
+ }
+ G void down_rows(Model m,Test a){
+--- a/device/moments.cuh
++++ b/device/moments.cuh
+@@ -262,7 +262,7 @@
+         causal_pairs<<<nb,256,0,s>>>(h,p.x,o,v,sums);
+         head_share<<<groups,256,0,s>>>(h,p.x,r,m.heads,sums+nb);
+         p.total<1>(p.emit(),sums,nb+groups);
+-        m.dirs=p.draw(2*ST*h.t);
++        m.dirs=factored(p,ST,h.t,2);
+         energy_pairs<<<blocks(HEADS*h.m),256,0,s>>>(h,p.x,m,v);
+         point=p.coins+p.nc;
+         if(h.thin)compact_product<true>(p,v);
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudab1"):m->first?tag8("Q3twinb2"):tag8("Q3cudab2");
++    U magic=!vectors?tag8("Q3cudac1"):m->first?tag8("Q3twinc2"):tag8("Q3cudac2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+     U h=sponge<9>(head,ids,bytes,6);
+@@ -57,19 +57,19 @@
+     int i=gid()/32,l=lane(),len=int(m->public_len);
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leafb2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafc2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leadb2"):tag8("Q3leadb1");
++    U domain=m->vectors?tag8("Q3leadc2"):tag8("Q3leadc1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+ }
+ D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepb2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepc2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+     if(n<=6)samples(v,4,reinterpret_cast<U*>(coins),2*n);
+@@ -80,7 +80,7 @@
+ G void bulk(Mail* m,E* coins,int n){
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulkb2"):tag8("Q3bulkb1");
++    U domain=m->vectors?tag8("Q3bulkc2"):tag8("Q3bulkc1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
+@@ -171,7 +171,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pairb2"));
++    store64(packet,tag8("Q3pairc2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -11,10 +11,10 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudab1";
+-const VECTOR: &[u8; 8] = b"Q3cudab2";
+-const SECOND: &[u8; 8] = b"Q3twinb2";
+-const PAIR: &[u8; 8] = b"Q3pairb2";
++pub const MAGIC: &[u8; 8] = b"Q3cudac1";
++const VECTOR: &[u8; 8] = b"Q3cudac2";
++const SECOND: &[u8; 8] = b"Q3twinc2";
++const PAIR: &[u8; 8] = b"Q3pairc2";
+
+ #[derive(Clone, Copy, PartialEq)]
+ pub(crate) enum Lane {
+@@ -94,14 +94,14 @@
+             let j = (i * stride).min(bytes.len());
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leafb2");
++                h.update(b"Q3leafc2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+             h.finalize()
+         })
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leadb2" } else { b"Q3leadb1" });
++    h.update(if vectors { b"Q3leadc2" } else { b"Q3leadc1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+         h.update(v)
+@@ -148,7 +148,7 @@
+         data
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepb2" } else { b"" },
++        if vectors { b"Q3stepc2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+         &(msg.len() as u64).to_le_bytes(),
+@@ -160,7 +160,7 @@
+         sample(s, &mut out)
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulkb2" } else { b"Q3bulkb1" };
++            let domain = if vectors { b"Q3bulkc2" } else { b"Q3bulkc1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+         });
+--- a/src/joint.rs
++++ b/src/joint.rs
+@@ -56,12 +56,15 @@
+             ),
+             lo: prefix.map(|q| q.lo.clone()).unwrap_or_default(),
+             stage: io.draw(STAGES),
+-            masses: io.draw(HEADS * p.shape.live * 2),
++            masses: io.draw(p.shape.live + 2 * HEADS),
+         }
+     }
+     fn tags(&self, h: usize, t: usize) -> [E; 2] {
+-        let i = 2 * (t * HEADS + h);
+-        [self.masses[i], self.masses[i + 1]]
++        let i = self.masses.len() - 2 * HEADS + 2 * h;
++        [
++            self.masses[t] * self.masses[i],
++            self.masses[t] * self.masses[i + 1],
++        ]
+     }
+     fn ff(&self, l: usize, t: usize) -> E {
+         self.p[t] * self.stage[l * 2 + 2]
+@@ -353,6 +356,17 @@
+     value: Vec<Causal>,
+ }
+ impl Sink<'_> {
++    // F4168. Both shift limbs have the same folded time vector.
++    fn shift(&mut self, piece: Piece, time: Vec<E>, labels: &[E], g: E) {
++        let mut col = vec![E::zero(); K];
++        for (i, &s) in labels.iter().take(piece.used).enumerate() {
++            let h = piece.start + i;
++            col[h] = g * s;
++            col[HEADS + h] = scale(col[h], 65536);
++        }
++        self.f.goal -= sum(&time) * sum(&col[..HEADS]) * (mark() - num(1 << 31));
++        self.f.rank(ROWS, time, col);
++    }
+     fn terminal(&mut self, io: &mut Wire, piece: Piece, end: MixedEnd) {
+         let n = self.p.shape.n;
+         let t = self.p.shape.live;
+@@ -393,11 +407,20 @@
+             Kind::Triangle => {
+                 let k = eq(&x[..bits]);
+                 let q = eq(&x[bits..2 * bits - 1]);
+-                for (i, s) in eq(&x[2 * bits - 1..])
+-                    .into_iter()
+-                    .take(piece.used)
+-                    .enumerate()
+-                {
++                let labels = eq(&x[2 * bits - 1..]);
++                let mut time = vec![E::zero(); n];
++                let (mut left, mut right) = (E::zero(), E::zero());
++                for j in 0..t {
++                    left += k[j];
++                    time[j] = if j < n / 2 {
++                        q[n / 2 - 1 - j] * right
++                    } else {
++                        q[j - n / 2] * left
++                    };
++                    right += k[n - 1 - j];
++                }
++                self.shift(piece, time, &labels, g);
++                for (i, s) in labels.into_iter().take(piece.used).enumerate() {
+                     let h = piece.start + i;
+                     let a = &mut self.key[h];
+                     let b = &mut self.value[h];
+@@ -416,7 +439,12 @@
+             }
+             Kind::Diagonal => {
+                 let d = eq(&x[..bits - 1]);
+-                for (i, s) in eq(&x[bits - 1..]).into_iter().take(piece.used).enumerate() {
++                let labels = eq(&x[bits - 1..]);
++                let mut time = vec![E::zero(); n];
++                let end = t.min(n / 2);
++                time[..end].copy_from_slice(&d[..end]);
++                self.shift(piece, time, &labels, g);
++                for (i, s) in labels.into_iter().take(piece.used).enumerate() {
+                     let h = piece.start + i;
+                     for (j, &u) in d.iter().take(t).enumerate() {
+                         self.key[h].diagonal[j] = g * s * u;
+@@ -433,6 +461,17 @@
+         let z = self.z;
+         self.f.goal += eta * total;
+         let eta = eta * z * z;
++        // F4169. Tags for u and v are in different columns.
++        let mut time = vec![E::zero(); n];
++        time[..t].copy_from_slice(&a.masses[..t]);
++        let mut col = vec![E::zero(); K];
++        for h in 0..HEADS {
++            col[h] = -(eta * a.masses[t + 2 * h]);
++            col[HEADS + h] = eta * a.masses[t + 2 * h + 1];
++        }
++        self.f.goal +=
++            sum(&time) * (scale(sum(&col[..HEADS]), MASS) - scale(sum(&col[HEADS..]), MASS + 1));
++        self.f.rank(ROWS + 1, time, col);
+         for s in 0..STAGES {
+             let delta = a.stage[s] - a.stage.get(s + 1).copied().unwrap_or_default();
+             self.f.state(
+@@ -458,21 +497,12 @@
+             for i in 0..8 {
+                 let h = b * 8 + i;
+                 let l = h / 16;
+-                let key = self.key[h].row_sums();
+                 let weight = self.value[h].row_sums();
+                 let u: Vec<_> = (0..n).map(|j| a.att(l, j)).collect();
+                 let tail = self.value[h].suffix(&u);
+                 for j in 0..t {
+-                    // F4165. New logical planes are unsigned after the trace bias.
+                     let [m, f] = a.tags(h, j);
+-                    let x = j * K + h;
+-                    self.f.sparse(ROWS, x, key[j]);
+-                    self.f.sparse(ROWS, x + HEADS, scale(key[j], 65536));
+-                    self.f.sparse(ROWS + 1, x, -(eta * m));
+-                    self.f.sparse(ROWS + 1, x + HEADS, eta * f);
+-                    self.f.goal -= eta * (scale(m, MASS) + scale(f, MASS + 1));
+-                    self.f.goal -=
+-                        key[j] * (mark() - num(1 << 31)) + weight[j] * (E::one() + z * (m + z * f));
++                    self.f.goal -= weight[j] * (E::one() + z * (m + z * f));
+                     v[j * 8 + i] = z * (tail[j] - u[j] * weight[j]) - scale(eta * u[j], MASS);
+                     self.key[h].query[j] = -self.key[h].query[j];
+                     self.key[h].diagonal[j] = -self.key[h].diagonal[j];
+--- a/src/linear.rs
++++ b/src/linear.rs
+@@ -76,13 +76,13 @@
+     pub fn prescribed(&mut self, io: &mut Wire, p: &Advice) {
+         // At a failed predecessor test the public sparse vector provides a
+         // witness with a strictly positive score. Its exact advantage is linear.
+-        let tags = io.device.then(|| io.draw(p.dirs.len()));
++        let tags = io.draw(STAGES + p.shape.live);
+         for (i, row) in p.dirs.iter().enumerate() {
+             if row.jumps.is_empty() {
+                 continue;
+             }
+-            let tag = tags.as_ref().map_or_else(|| io.coin(), |tags| tags[i]);
+             let (s, t) = (i / p.shape.live, i % p.shape.live);
++            let tag = tags[s] * tags[STAGES + t];
+             self.goal += scale(tag, row.improvement);
+             for &(j, v) in &row.jumps {
+                 let idx = t * K + j;
+--- a/src/moments.rs
++++ b/src/moments.rs
+@@ -164,7 +164,11 @@
+     })?;
+     f.goal -= q;
+     let start = if implicit { STAGES } else { 0 };
+-    let u = io.draw(2 * (STAGES - start) * n);
++    let rows = 2 * (STAGES - start);
++    let axes = io.draw(rows + n);
++    let u: Vec<_> = (0..rows * n)
++        .map(|i| axes[(i / 2 / n) * 2 + i % 2] * axes[rows + (i / 2) % n])
++        .collect();
+     check(heads.len() == 3 * L * 8 * n, "projected energy count")?;
+     let products = Products {
+         p,
+--- a/src/vocab.rs
++++ b/src/vocab.rs
+@@ -233,15 +233,13 @@
+         f: &mut Linear,
+         terms: &mut Vec<Term>,
+     ) -> Result<()> {
+-        // One weighted embedding row per target. Independent tags are drawn
+-        // after every score is bound. The sumcheck variable is now the target.
++        // Edge numbers are unique, including the exact comparison tail.
+         let rows = self.leaders.len();
+         let n = rows.next_power_of_two();
+-        let tags = io.draw(if io.device {
+-            EDGE_LIMIT
+-        } else {
+-            self.edges.len()
+-        });
++        let axes = io.draw(1024);
++        let tags: Vec<_> = (0..self.edges.len())
++            .map(|i| axes[i / 512] * axes[512 + i % 512])
++            .collect();
+         let mut goal = self
+             .edges
+             .iter()

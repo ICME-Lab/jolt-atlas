@@ -1,0 +1,166 @@
+"""I0613. Independent verification and byte cross-check for the row variants."""
+from pathlib import Path
+import csv,json,sys,hashlib,os,subprocess as sp,struct
+import numpy as np
+if not __debug__:raise RuntimeError('enable checks')
+stage,meta,plans,inputs,old,raw,scratch,out=map(Path,sys.argv[1:])
+scratch.mkdir(exist_ok=True,parents=True)
+out.mkdir(exist_ok=True,parents=True)
+here=Path(__file__).resolve().parent
+sys.path.insert(0,str(here.parent/'qwen3-packet'))
+from disclosure import head_cells
+def sha(b):return hashlib.sha256(b).hexdigest()
+def load(f):return json.loads(f.read_bytes())
+def write(f,rows):
+    with (out/(f+'.csv')).open('w') as h:
+        w=csv.DictWriter(h,rows[0].keys(),lineterminator='\n')
+        w.writeheader()
+        w.writerows(rows)
+truth={r['case']:r for r in csv.DictReader((here.parents[1]/'results/qwen3-soundness/paired/verified.csv').open())}
+requests={r['name']:Path(r['input']) for r in load(plans) if r['control']=='run66'}
+pin=(inputs/'pin').read_text().strip()
+assert sha((inputs/'device.reg').read_bytes())==pin
+digests=load(raw/'digests.json')
+domain=dict(control='0',center='a',interval='b',factored='c')
+def request(key):return requests['fresh' if key in ('basefresh','vfresh') else key]
+def kind(key):return {'basefresh':'','vfresh':'-vectors'}.get(key,'-pair')
+def baseline():
+    paths={}
+    for c in load(inputs/'bench.json'):
+        for i,k in enumerate(c['requests']):
+            p=old/(c['label']+'-'+str(i)+'.proof')
+            if p.exists():
+                assert k not in paths and sha(p.read_bytes())==truth[k]['digest']
+                paths[k]=p
+    return paths
+prior=baseline()
+def lead(key):
+    src=prior[key].read_bytes()
+    return src[16:] if kind(key)=='-pair' else src
+def parse(arm,key,n,b,row,vocab):
+    c=domain[arm]
+    source=lead(key)
+    if kind(key)=='-pair':b=b[16:]
+    assert b[:8]==('Q3cuda'+c+('2' if kind(key) else '1')).encode() and b[8]==2
+    s=9
+    for _ in range(57*n):
+        d=struct.unpack_from('<Q',source,s)[0]
+        m=source[s+20]
+        s+=21+(8+3*m if m else 0)+1024*int(d>2**32)
+    assert b[8:s]==source[8:s]
+    t=s
+    first=None
+    for _ in range(28):
+        for j in range(4):
+            size=4+5*struct.unpack_from('<I',source,s)[0]
+            assert b[t:t+size]==source[s:s+size]
+            s+=size;t+=size
+            if j==3:break
+            if first is None:first=t
+            if arm in ('control','center'):
+                assert b[t:t+64*n]==source[s:s+64*n]
+                t+=64*n
+            else:
+                z=np.frombuffer(source,'<i8',8*n,s)
+                h,q,r,lo,hi=head_cells(z)
+                idx=np.frombuffer(b,[('c','<u2'),('k','u1')],8*n,t)
+                assert np.array_equal(r,idx['c'])
+                assert np.array_equal(q,(1<<idx['k'].astype('<i8'))-1)
+                t+=24*n
+            s+=64*n
+        if arm=='control':
+            assert b[t:t+160*n]==source[s:s+160*n]
+            t+=160*n
+        s+=160*n
+    assert s-t==n*dict(control=0,center=4480,interval=7840,factored=7840)[arm]
+    end=row+vocab
+    assert end>t and b[t:end]==source[s:s+(end-t)]
+    return first
+checks=[]
+def check(arm,key,path,why='valid',want=True,cmd=None,req=None):
+    if isinstance(path,bytes):
+        p=scratch/'negative.bin'
+        p.write_bytes(path);path=p
+    op=cmd or (('check' if truth[key]['generated']=='True' else 'verify')+kind(key))
+    run=sp.run([stage/(arm+'.reader'),op,inputs/'device.reg',pin,req or request(key),path],
+               capture_output=True,text=True,timeout=100,env=dict(os.environ,RAYON_NUM_THREADS='3'))
+    reason=run.stderr.strip().removeprefix('qwen3-proof: ')
+    assert run.returncode==int(not want),(arm,key,op,why,reason[-250:])
+    assert want or (reason and len(reason)<240 and '\n' not in reason),reason[:250]
+    checks.append(dict(arm=arm,case=key,test=why,action=op,accepted=int(want),reason=reason))
+    if want:return json.loads(run.stdout)
+paths={}
+verified=[];phases=[]
+def audit(arm,key,p,r,record):
+    ref=truth[key]
+    assert r['packet_bytes']==p.stat().st_size and r['pin']==pin
+    report=r['report']
+    ids=report['predictions']
+    assert all(str(report[f])==ref[f] for f in ('boundary','generated','matches'))
+    assert ('' if report['first_difference'] is None else str(report['first_difference']))==ref['first_difference']
+    assert len(ids)==r['targets'] and sha(np.array(ids,'<u4').tobytes())==ref['predictions_sha256']
+    if not record:return
+    b=p.read_bytes()
+    proof=r['profile']
+    assert len(proof)==(22 if kind(key)=='-pair' else 11)
+    prefix=sum(x['bytes'] for x in proof[:4])
+    offset=parse(arm,key,r['sources'],b,proof[0]['bytes'],proof[1]['bytes'])
+    suffix=sum(x['bytes'] for x in proof[4:11])
+    native=proof[10]['bytes']
+    if kind(key)=='-pair':
+        assert b[:8]==('Q3pair'+domain[arm]+'2').encode()
+        h,t=struct.unpack_from('<II',b,8)
+        assert h==prefix and t==prefix+suffix
+        assert h==sum(x['bytes'] for x in proof[11:15])
+        assert len(b)==16+t+sum(x['bytes'] for x in proof[15:])
+        assert b[16+h:16+t]!=b[16+t:]
+        if key=='fresh':assert b[16:16+t]==paths[arm,'vfresh'].read_bytes()
+    else:assert prefix+suffix==len(b)
+    for j,phase in enumerate(proof):
+        phases.append(dict(arm=arm,case=key,lane=1+j//11,**phase))
+    verified.append(dict(arm=arm,case=key,sources=r['sources'],targets=r['targets'],bytes=len(b),
+        prefix=prefix,first_app=suffix-native,first_native=native,head_pos=offset,seconds=r['seconds'],
+        matches=report['matches'],generated=report['generated'],predictions=ref['predictions_sha256'],sha256=sha(b)))
+    if ref['generated']=='False':check(arm,key,p,'strict mismatch',False,'check'+kind(key))
+for case in load(meta/'bench.json'):
+    arm=case['arm']
+    if case.get('fault'):continue
+    for idx,key in enumerate(case['requests']):
+        if key.startswith('bad') or (arm,key) in paths:continue
+        p=prior[key] if arm=='control' else raw/(case['label']+'-'+str(idx)+'.proof')
+        assert sha(p.read_bytes())==digests[arm+'-'+key]
+        path=scratch/(arm+'-'+key+'.ids')
+        if not path.exists():sp.run([stage/(arm+'.reader'),'encode',request(key),path],check=True,capture_output=True)
+        assert path.read_bytes()==(inputs/(key+'.ids')).read_bytes()
+        paths[arm,key]=p
+        r=check(arm,key,p)
+        audit(arm,key,p,r,True)
+        print(arm,key,len(r['report']['predictions']),r['packet_bytes'],round(r['seconds'],4),flush=True)
+        (scratch/(arm+'-'+key+'.json')).write_text(json.dumps(r))
+write('verified',verified)
+write('reader-phases',phases)
+for c in load(meta/'bench.json'):
+    if not c.get('fault'):continue
+    f=raw/(c['label']+'-0.proof')
+    assert sha(f.read_bytes())==digests[c['label']]
+    check(c['arm'],'demo',f,'regenerated '+c['label'],False)
+for arm in ('center','interval','factored'):
+    d=paths[arm,'demo'].read_bytes()
+    u=next(r for r in verified if r['arm']==arm and r['case']=='demo')
+    _,a,b=struct.unpack_from('<8sII',d)
+    for label,pos in [('head code',16+u['head_pos']+2),('trace root',16+a-256-4*65536),
+                      ('histogram',16+a-1),('first sum',16+a+1),('first opening',16+b-1),
+                      ('second sum',16+b+1),('second opening',len(d)-1)]:
+        mask=255 if label=='head code' else 1
+        check(arm,'demo',d[:pos]+bytes([d[pos]^mask])+d[pos+1:],label,False)
+    check(arm,'demo',d[:-1],'short',False)
+    check(arm,'demo',d+b'\0','trailing',False)
+    check(arm,'demo',d,'wrong input',False,req=request('mini'))
+    check(arm,'mini',paths[arm,'mini'],'same shape substitution',False,'verify-pair',request('other'))
+    check(arm,'demo',d[:16+b]+d[16+a:16+b],'duplicated lane',False)
+    check(arm,'demo',d[16:16+b],'original downgrade',False,'check')
+    for alt in domain:
+        if alt!=arm:check(alt,'demo',d,'format from '+arm,False)
+assert len(digests)==len(paths)+6
+write('checked',checks)
+print('distinct',len(paths),'checks',len(checks),flush=True)

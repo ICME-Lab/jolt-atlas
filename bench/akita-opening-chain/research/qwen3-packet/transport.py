@@ -84,7 +84,10 @@ def transform(ids,packet=None,split=None):
                         if tile*1024+pos%1024 not in keys[pos//1024]:hand(group,8)
     P,R,_,policy=struct.unpack_from('<4I',ids)
     T=P+R-1
-    pair=hand('rows',8)==b'Q3pair02'
+    magic=hand('rows',8)
+    pair=magic[:6]==b'Q3pair'
+    family=magic[6:7]
+    assert family in (b'0',b'a',b'b',b'c')
     if pair:hand('rows',16)
     assert hand('rows',1)==b'\x02'
     dt=np.dtype([('d','<u8'),('energy','<u4'),('cross','<i8'),('count','u1')])
@@ -119,7 +122,10 @@ def transform(ids,packet=None,split=None):
     for layer in range(28):
         for b in range(4):
             edits('qkv')
-            if b<3:direct('energies','<u8',8*T,8)
+            if b<3:
+                cell='<u8' if family in (b'0',b'a') else np.dtype([('cell','<u2'),('band','u1')])
+                direct('energies',cell,8*T,8)
+        if family!=b'0':continue
         dt2=np.dtype([('shift','<i4'),('total','<u2'),('prior','<u4')])
         a=(np.frombuffer(wire.read(160*T),dt2) if enc else plane('attention',dt2,16*T,width=16)).copy()
         a['total']=4096-a['total']

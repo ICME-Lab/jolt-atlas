@@ -1,0 +1,723 @@
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -67,7 +67,7 @@
+     Mail* m;
+     D unsigned dirs(Shape h)const{return 9+sizes[ST*h.t];}
+     D unsigned fix(Shape h,int b)const{
+-        return dirs(h)+4*b+5*unsigned(changes[b*h.t])+64*h.t*(b-b/4);
++        return dirs(h)+4*b+5*unsigned(changes[b*h.t])+24*h.t*(b-b/4);
+     }
+     D unsigned leaders(Shape h,Trace x)const{return fix(h,4*L)+h.r*K*2+4+4*(*x.ntail);}
+     D unsigned vocab(Shape h,Trace x,int b)const{
+@@ -133,7 +133,7 @@
+     }
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudaa2"):tag8("Q3cudaa1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudab2"):tag8("Q3cudab1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+     if(!w.m->public_len)return;
+@@ -157,7 +157,12 @@
+         int b=i/(h.t*16),k=i%(h.t*16);
+         B* u=w.data+w.fix(h,b+1);
+         if(b%4!=3){
+-            if(k<8*h.t)store64(u-64*h.t+8*k,x.heads[(b-b/4)*8*h.t+k].sq);
++            if(k<8*h.t){
++                auto h0=x.heads[(b-b/4)*8*h.t+k];
++                B* ptr=u-24*h.t+3*k;
++                store16(ptr,h0.stride?unsigned(h0.stride/2):unsigned(h0.d/128));
++                ptr[2]=B(__ffs(h0.upper)-1);
++            }
+         }
+     }
+     B* f=w.data+w.fix(h,4*L);
+--- a/device/core.cuh
++++ b/device/core.cuh
+@@ -22,7 +22,7 @@
+ using U32 = uint32_t;
+ using Z = __int128;
+ constexpr int K=1024, L=28, ST=57, F=84, A=448, V=151936, EMB=149, M=737, TILE=K*K;
+-constexpr int Y=171, ROT=283, HIGH=367, ROWS=451, PLANES=ROWS+2, OUT=872, ROW_WORD=OUT+EMB, WORDS=ROW_WORD+2;
++constexpr int Y=171, ROT=283, HIGH=367, ROWS=451, BINS=ROWS+2, PLANES=BINS+2, OUT=788, ROW_WORD=OUT+EMB, BIN_WORD=ROW_WORD+2, WORDS=BIN_WORD+4;
+ constexpr int BITS=18, DICT=1<<BITS, DB=25, GAP=131072, EDGE=1<<18;
+ constexpr int MAX_BYTES=192<<20, MAX_PUBLIC=160<<20, MAX_FIELDS=1<<19;
+ constexpr E ONE{1,0}, MARK{0,1};
+@@ -217,14 +217,14 @@
+         if(plane<2*ST)return int(word[(4*(plane-ST)+1)*m+i])+(int(upper[(plane-ST)*m+i])<<16);
+         if(plane<Y)return int(word[(4*(plane-2*ST)+3)*m+i]);
+         if(plane<ROT)return y[(plane-Y)*m+i];
+-        if(plane<HIGH)return int(word[(452+5*(plane-ROT))*m+i])-32768;
+-        if(plane<ROWS)return int(word[(453+5*(plane-HIGH))*m+i]);
++        if(plane<HIGH)return int(word[(452+4*(plane-ROT))*m+i])-32768;
++        if(plane<ROWS)return int(word[(453+4*(plane-HIGH))*m+i]);
+         return int(word[(ROW_WORD+plane-ROWS)*m+i]);
+     }
+     D int signed_plane(int plane,int i,int m)const{
+         if(plane>=ROWS)return logical(plane,i,m)-32768;
+         int q=plane<Y ? (plane/ST==0?0:plane/ST==1?1:3)+4*(plane%ST):
+-              plane<ROT?228+2*(plane-Y):plane<HIGH?452+5*(plane-ROT):453+5*(plane-HIGH);
++              plane<ROT?228+2*(plane-Y):plane<HIGH?452+4*(plane-ROT):453+4*(plane-HIGH);
+         return int(word[q*m+i])-32768;
+     }
+ };
+--- a/device/counts.cuh
++++ b/device/counts.cuh
+@@ -4,7 +4,7 @@
+ namespace q3 {
+ G void range_hist(Shape h,const W* word,unsigned* hist){
+     unsigned* dst=hist+65536*(blockIdx.x%256);
+-    for(int i=gid();i<1024*h.m;i+=stride()){
++    for(int i=gid();i<(h.n==1024?960:1024)*h.m;i+=stride()){
+         unsigned k=word[i],votes=__match_any_sync(FULL,k);
+         if(lane()+1==__ffs(votes))atomicAdd(dst+k,__popc(votes));
+     }
+@@ -56,8 +56,8 @@
+ }
+ inline void count_range(Shape h,const W* word,unsigned* hist,cudaStream_t s,int method){
+     if(method!=2)GPU(cudaMemsetAsync(hist,0,256*65536*4,s));
+-    if(method==1)count_words<1><<<256,1024,shared_bytes,s>>>(word,1024*h.m,hist);
+-    else if(method==2)count_words<2><<<512,1024,shared_bytes,s>>>(word,1024*h.m,hist);
++    if(method==1)count_words<1><<<256,1024,shared_bytes,s>>>(word,(h.n==1024?960:1024)*h.m,hist);
++    else if(method==2)count_words<2><<<512,1024,shared_bytes,s>>>(word,(h.n==1024?960:1024)*h.m,hist);
+     else range_hist<<<8192,256,0,s>>>(h,word,hist);
+ }
+ } // namespace q3
+--- a/device/inference.cuh
++++ b/device/inference.cuh
+@@ -189,9 +189,21 @@
+     I up=head.stride?min(r/head.stride,I(head.upper-1)):0;
+     I lo=r-up*head.stride;
+     if(rot<-32768||rot>=32768||lo<0||lo>=min(UNIT,head.d))bad(&m->err,12);
+-    W* w=x.word+(452+5*p)*h.m+off;
+-    w[0]=W(rot+32768);w[h.m]=W(up);w[h.m*2]=W(up+UNIT-head.upper);
+-    w[h.m*3]=W(lo);w[h.m*4]=W(lo+UNIT-min(UNIT,head.d));
++    W* w=x.word+(452+4*p)*h.m+off;
++    w[0]=W(rot+32768);w[h.m]=W(up);
++    w[h.m*2]=W(head.d<UNIT?lo+UNIT-head.d:up+UNIT-head.upper);
++    w[h.m*3]=W(lo);
++    if(!j){
++        I q=head.upper-1,g=head.upper/2;
++        I prev=q?max(head.d-2*q,1+65535*g-I(g==1)):head.d-1;
++        I l=prev/128+1,u=head.d/128+1;
++        I lower=max(I(0),(l*l-4295+31)/32),end=(u*u-4295+31)/32;
++        I left=norm-lower,right=end-1-norm;
++        if(left<0||right<0||end-lower>(1<<29))bad(&m->err,11);
++        auto dst=x.word+BIN_WORD*h.m+t*K+p*8+row%8;
++        dst[0]=W(left>>16);dst[h.m]=W(right>>16);
++        dst[2*h.m]=W(left);dst[3*h.m]=W(right);
++    }
+ }
+ G void expand_attention(Shape h,Trace x,int l,double* q,double* key,double* v){
+     for(int i=gid();i<2*h.m;i+=stride()){
+--- a/device/linear.cuh
++++ b/device/linear.cuh
+@@ -208,7 +208,7 @@
+     if(id<2*ST)return r.coeff(4*s+1,pos,h)+r.coeff(4*s+2,pos,h)+times(z,d.c);
+     return r.coeff(4*s+3,pos,h)+z;
+ }
+-D E qkv_form(Shape h,const Constants* c,Forms f,int b,int pos){
++D E qkv_form(Shape h,Trace x,const Constants* c,Forms f,int b,int pos){
+     int l=b/4,j=pos%K,t=pos/K,head=j/128;
+     E y=f.r.coeff(228+2*b,pos,h)-times(f.r.coeff(229+2*b,pos,h),UNIT);
+     if(b%4==3){
+@@ -226,7 +226,8 @@
+     addto(y,test*m.time[t]*m.channels[j]);
+     auto ph=c->phases+128*t+j%64;
+     int gain=c->heads[(l*2+(b%4==2))*128+j%128];
+-    for(int word=455+5*g;word<457+5*g;word++){
++    int extra=x.heads[g*h.t*8+pos/128].d<UNIT;
++    for(int word=455+4*g-extra;word<456+4*g;word++){
+         E z=times(f.r.coeff(word,pos,h),ph[0])
+             +times(f.r.coeff(word,pos^64,h),j&64?-ph[64]:ph[64]);
+         addto(y,times(z,gain));
+@@ -234,11 +235,12 @@
+     return y;
+ }
+ D E rotation_form(Shape h,Trace x,Forms f,int id,int pos){
+-    int b=id>=HIGH?id-HIGH:id-ROT,w=452+5*b,j=pos%K,t=pos/K;
++    int b=id>=HIGH?id-HIGH:id-ROT,w=452+4*b,j=pos%K,t=pos/K;
+     auto head=x.heads[b*8*h.t+pos/128];
+     auto r=f.r;auto m=f.m;
+-    E a=r.coeff(w+3,pos,h)+r.coeff(w+4,pos,h);
+-    if(id>=HIGH)return r.coeff(w+1,pos,h)+r.coeff(w+2,pos,h)-times(a,head.stride);
++    E guard=r.coeff(w+2,pos,h);
++    E a=r.coeff(w+3,pos,h)+(head.d<UNIT?guard:E{});
++    if(id>=HIGH)return r.coeff(w+1,pos,h)+(head.d<UNIT?E{}:guard)-times(a,head.stride);
+     E y=r.coeff(w,pos,h)-times(a,head.d);
+     if(b%3<2)return y+m.tags[2*(HEADS+2*(b/3)+b%3)]*m.time[t]*m.channels[j];
+     int k=(16*(b/3)+2*(j/128))*h.n+t;
+@@ -249,7 +251,7 @@
+         int id=i/h.m,pos=i%h.m;
+         E y{};
+         if(pos<h.t*K)
+-            y=id<Y?state_form(h,x,f,w,id,pos):id<ROT?qkv_form(h,c,f,id-Y,pos):
++            y=id<Y?state_form(h,x,f,w,id,pos):id<ROT?qkv_form(h,x,c,f,id-Y,pos):
+                                                              rotation_form(h,x,f,id,pos);
+         table[trace_slot(h,i)]=y;
+     }
+@@ -302,12 +304,12 @@
+             E tag=f.q.tags[2*(VALUE+target)];
+             a.test=y[0]*tag;a.turn=y[h.n]*tag;
+         }else{
+-            int g=3*l+b%4,w=452+5*g,k=(g*h.t+t)*8+head;
++            int g=3*l+b%4,w=452+4*g,k=(g*h.t+t)*8+head;
+             auto m=f.m;auto d=x.heads[k];
+             a.test=m.time[t]*(m.tags[2*(ST+g)]+m.tags[2*(ST+g)+1]*m.heads[k]);
+-            a.turn=r[(w+3)*h.n]+r[(w+4)*h.n];
++            a.turn=r[(w+3)*h.n]+(d.d<UNIT?r[(w+2)*h.n]:E{});
+             a.low=r[w*h.n]-times(a.turn,d.d);
+-            a.high=r[(w+1)*h.n]+r[(w+2)*h.n]-times(a.turn,d.stride);
++            a.high=r[(w+1)*h.n]+(d.d<UNIT?E{}:r[(w+2)*h.n])-times(a.turn,d.stride);
+             if(b%4<2)a.extra=m.tags[2*(HEADS+2*l+b%4)]*m.time[t];
+             else{
+                 int id=(16*l+2*head)*h.n+t;
+@@ -329,7 +331,7 @@
+                 int src=2*(j/128%4)*128+j%128;
+                 addto(y,a.test*f.q.row[src]+a.turn*f.q.row[src+128]);
+             }else{
+-                int w=452+5*g,k=(w+3)/r.group;
++                int w=452+4*g,k=(w+3)/r.group;
+                 auto channel=r.channel+k*K;auto ph=c->phases+128*t+j%64;
+                 E z=channel[j];
+                 int gain=c->heads[(b/4*2+(b%4==2))*128+j%128];
+@@ -337,13 +339,7 @@
+                 addto(y,a.test*f.m.channels[j]+times(a.turn*turn,gain));
+                 lo=a.low*z+a.extra*(b%4<2?f.m.channels[j]:f.m.local[j%128]);
+                 hi=a.high*z;
+-                // Only groups 37 and 63 can cross, and the two inner
+-                // words always share a channel even at a crossing.
+-                if(w/r.group!=k)
+-                    addto(lo,r.time[w*h.n+t]*(r.channel[w/r.group*K+j]-z));
+-                if((w+1)/r.group!=k)
+-                    addto(hi,(r.time[(w+1)*h.n+t]+r.time[(w+2)*h.n+t])*
+-                        (r.channel[(w+1)/r.group*K+j]-z));
++                // Words 452+4g through 455+4g always share a group.
+             }
+         }
+         out[trace_slot(h,Y*h.m+i)]=y;
+@@ -379,6 +375,17 @@
+         }
+         out[trace_slot(h,ROWS*h.m+i)]=shift;
+         out[trace_slot(h,(ROWS+1)*h.m+i)]=mass;
++    }
++}
++G void bin_columns(Shape h,Ranges r,E* out){
++    for(int i=gid();i<2*h.m;i+=stride()){
++        int pos=i%h.m,w=BIN_WORD+i/h.m;
++        E v{};
++        if(pos<h.t*K){
++            v=r.coeff(w,pos,h);
++            if(pos%K<8*F)v=v-times(r.coeff(w+2,pos,h),UNIT);
++        }
++        out[trace_slot(h,BINS*h.m+i)]=v;
+     }
+ }
+ inline Query finish_trace(Program& p,Forms f,const device::Stack& trace){
+@@ -402,6 +409,7 @@
+             projection_columns<<<blocks(4*L*h.m),256,0,s>>>(h,f,p.model.c,a,coef);
+         }
+         row_columns<<<blocks(h.m),256,0,s>>>(h,f,coef);
++        bin_columns<<<blocks(2*h.m),256,0,s>>>(h,f.r,coef);
+         jumps<<<ST*h.t,64,0,s>>>(h,p.x,f.fixed,coef);
+         if(!h.compact){
+             int grid=blocks(PLANES*h.m/2);
+--- a/device/main.cu
++++ b/device/main.cu
+@@ -134,7 +134,7 @@
+     g.scores.build(s,[&]{f.e=exact(p,single);});
+     g.lookup.build(s,[&]{f.a=make_test(p);f.o=lookup(p,f.a,late,single,q[0]);});
+     auto lookup_peak=a.peak;
+-    g.moments.build(s,[&]{f.m=moments(p,f.o);});
++    g.moments.build(s,[&]{f.m=moments(p,f.o,f.r);});
+     auto moment_peak=a.peak;
+     g.mat.build(s,[&]{f.q=matrix(p,f.r,f.e,f.a,f.o,single,q[2]);});
+     g.trace.build(s,[&]{q[1]=finish_trace(p,f,trace);bind_all(p,groups,q);});
+--- a/device/moments.cuh
++++ b/device/moments.cuh
+@@ -237,19 +237,32 @@
+         m.keys[i+t]=weight*y;
+     }
+ }
+-inline Moments moments(Program& p,Coeff o){
++// F4164. The head share and causal share are fixed together.
++G void head_share(Shape h,Trace x,Ranges r,E* weights,E* sums){
++    E s{};
++    for(int i=gid();i<F*8*h.t;i+=stride()){
++        int pos=(i/8%h.t)*K+(i/8/h.t)*8+i%8;
++        E w=r.coeff(BIN_WORD+2,pos,h)-r.coeff(BIN_WORD+3,pos,h);
++        weights[i]=w;
++        addto(s,times(w,x.heads[i].sq));
++    }
++    s=all(s);
++    if(!threadIdx.x)sums[blockIdx.x]=s;
++}
++inline Moments moments(Program& p,Coeff o,Ranges r){
+     auto h=p.h;auto s=p.s;
+-    Moments m{};
++    Moments m{};m.heads=p.a.get<E>(F*h.t*8);
+     E* point{};
+     {
+         Scope tmp(p.a);
+         auto v=p.a.get<E>((h.thin?1:2)*MOM*h.m);
+         constexpr int nb=A*128/256;
+-        auto sums=p.a.get<E>(nb);
++        int groups=blocks(F*h.t*8);
++        auto sums=p.a.get<E>(nb+groups);
+         causal_pairs<<<nb,256,0,s>>>(h,p.x,o,v,sums);
+-        p.total<1>(p.emit(),sums,nb);
++        head_share<<<groups,256,0,s>>>(h,p.x,r,m.heads,sums+nb);
++        p.total<1>(p.emit(),sums,nb+groups);
+         m.dirs=p.draw(2*ST*h.t);
+-        m.heads=p.draw(F*h.t*8);
+         energy_pairs<<<blocks(HEADS*h.m),256,0,s>>>(h,p.x,m,v);
+         point=p.coins+p.nc;
+         if(h.thin)compact_product<true>(p,v);
+--- a/device/sumcheck.cuh
++++ b/device/sumcheck.cuh
+@@ -529,10 +529,11 @@
+     auto b=p.draw();
+     E* end[8];
+     for(int i=0;i<1024/group;i++)
+-        end[i]=word_layer(p,p.x.word+i*n,depth,a,b);
++        end[i]=word_layer(p,p.x.word+i*n,depth-int(h.n==1024&&i==7),a,b);
+     for(int i=0;i<1024/group;i++){
+         auto tag=p.draw();
+-        word_times<<<blocks(h.n*group),256,0,p.s>>>(ret.time+i*h.n*group,end[i],tag,h,group,depth);
++        int cut=int(h.n==1024&&i==7);
++        word_times<<<blocks(h.n*(group>>cut)),256,0,p.s>>>(ret.time+i*h.n*group,end[i],tag,h,group>>cut,depth-cut);
+         expand_eq<<<4,256,0,p.s>>>(ret.channel+i*K,end[i],10,K);
+     }
+     GPU(cudaGetLastError());
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudaa1"):m->first?tag8("Q3twina2"):tag8("Q3cudaa2");
++    U magic=!vectors?tag8("Q3cudab1"):m->first?tag8("Q3twinb2"):tag8("Q3cudab2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+     U h=sponge<9>(head,ids,bytes,6);
+@@ -57,19 +57,19 @@
+     int i=gid()/32,l=lane(),len=int(m->public_len);
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leafa2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafb2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leada2"):tag8("Q3leada1");
++    U domain=m->vectors?tag8("Q3leadb2"):tag8("Q3leadb1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+ }
+ D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepa2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepb2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+     if(n<=6)samples(v,4,reinterpret_cast<U*>(coins),2*n);
+@@ -80,7 +80,7 @@
+ G void bulk(Mail* m,E* coins,int n){
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulka2"):tag8("Q3bulka1");
++    U domain=m->vectors?tag8("Q3bulkb2"):tag8("Q3bulkb1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
+@@ -171,7 +171,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3paira2"));
++    store64(packet,tag8("Q3pairb2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -11,10 +11,10 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudaa1";
+-const VECTOR: &[u8; 8] = b"Q3cudaa2";
+-const SECOND: &[u8; 8] = b"Q3twina2";
+-const PAIR: &[u8; 8] = b"Q3paira2";
++pub const MAGIC: &[u8; 8] = b"Q3cudab1";
++const VECTOR: &[u8; 8] = b"Q3cudab2";
++const SECOND: &[u8; 8] = b"Q3twinb2";
++const PAIR: &[u8; 8] = b"Q3pairb2";
+
+ #[derive(Clone, Copy, PartialEq)]
+ pub(crate) enum Lane {
+@@ -94,14 +94,14 @@
+             let j = (i * stride).min(bytes.len());
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leafa2");
++                h.update(b"Q3leafb2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+             h.finalize()
+         })
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leada2" } else { b"Q3leada1" });
++    h.update(if vectors { b"Q3leadb2" } else { b"Q3leadb1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+         h.update(v)
+@@ -148,7 +148,7 @@
+         data
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepa2" } else { b"" },
++        if vectors { b"Q3stepb2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+         &(msg.len() as u64).to_le_bytes(),
+@@ -160,7 +160,7 @@
+         sample(s, &mut out)
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulka2" } else { b"Q3bulka1" };
++            let domain = if vectors { b"Q3bulkb2" } else { b"Q3bulkb1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+         });
+--- a/src/moments.rs
++++ b/src/moments.rs
+@@ -139,6 +139,7 @@
+     tr: Option<&Trace>,
+     scores: &[Causal],
+     implicit: bool,
++    heads: Vec<E>,
+ ) -> Result<()> {
+     check(scores.len() == 16 * L, "causal coefficient count")?;
+     let n = p.shape.live;
+@@ -164,7 +165,7 @@
+     f.goal -= q;
+     let start = if implicit { STAGES } else { 0 };
+     let u = io.draw(2 * (STAGES - start) * n);
+-    let heads = io.draw(3 * L * 8 * n);
++    check(heads.len() == 3 * L * 8 * n, "projected energy count")?;
+     let products = Products {
+         p,
+         dirs: u,
+@@ -175,9 +176,7 @@
+     for (i, d) in p.dirs.iter().take(products.dirs.len() / 2).enumerate() {
+         target += scale(products.dirs[2 * i], d.norm) + scale(products.dirs[2 * i + 1], d.cross);
+     }
+-    for (r, &tag) in p.roots.iter().zip(&products.heads) {
+-        target += scale(tag, r.norm)
+-    }
++    // F4164. The one scalar q now includes the energy projection.
+     let last = batch::streamed(io, COUNT - start, p.shape.vars(), target, |id| {
+         products.data(start + id, tr.unwrap())
+     })?;
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -197,7 +197,7 @@
+         check(io.position() == end, "pair seal boundary")?;
+     }
+     f.prescribed(&mut io, &advice);
+-    range.reduce(&mut io, r, &advice, &top, &mut f, &mut terms)?;
++    let heads = range.reduce(&mut io, r, &advice, &top, &mut f, &mut terms)?;
+     timer.tick("range_products", &io);
+     top.exact(&mut io, w.map(|(e, _)| e.model()), &mut f, &mut terms)?;
+     timer.tick("exact_scores", &io);
+@@ -222,7 +222,7 @@
+     };
+     let lookup = joint::run(&mut io, &inst, &alphabet, &mut f, &mut terms)?;
+     timer.tick("weighted_lookup", &io);
+-    moments::run(&mut io, &mut f, &advice, t, &lookup.scores, implicit)?;
++    moments::run(&mut io, &mut f, &advice, t, &lookup.scores, implicit, heads)?;
+     timer.tick("moments", &io);
+     let mq = matrix::finish(&mut io, &mut f, &r.c, &terms, matrix_source)?;
+     timer.tick("weight_reduction", &io);
+--- a/src/ranges.rs
++++ b/src/ranges.rs
+@@ -23,6 +23,7 @@
+     Qkv(usize),
+     Rotation(usize, bool),
+     High(usize),
++    Low(bool),
+     Out(usize),
+ }
+ fn layout(p: &Advice, device: bool) -> Vec<Word> {
+@@ -46,13 +47,20 @@
+             Word::Rotation(b, false),
+         ]);
+         let n = p.shape.live * 8;
+-        if device || p.roots[b * n..][..n].iter().any(|u| u.d < B) {
++        if !device && p.roots[b * n..][..n].iter().any(|u| u.d < B) {
+             v.push(Word::Rotation(b, true))
+         }
+     }
+     v.extend((0..EMB).map(Word::Out));
+     if device {
+-        v.extend([Word::State(ROWS), Word::State(ROWS + 1)]);
++        v.extend([
++            Word::State(ROWS),
++            Word::State(ROWS + 1),
++            Word::State(BINS),
++            Word::State(BINS + 1),
++            Word::Low(false),
++            Word::Low(true),
++        ]);
+     }
+     v
+ }
+@@ -115,7 +123,7 @@
+                 }
+             }
+         }
+-        Word::Out(..) => unreachable!(),
++        Word::Out(..) | Word::Low(..) => unreachable!(),
+     }
+     Ok(out)
+ }
+@@ -144,6 +152,7 @@
+ }
+
+ struct Terminal<'a> {
++    heads: Vec<E>,
+     r: &'a Registration,
+     p: &'a Advice,
+     top: &'a Top,
+@@ -182,10 +191,63 @@
+                     beta: b.to_vec(),
+                 });
+             }
++            Word::Low(upper) => {
++                // F4163. Low words use only the first 672 columns.
++                let mut cols = vec![E::zero(); K];
++                cols[..24 * L].copy_from_slice(&b[..24 * L]);
++                f.rank(BINS + usize::from(upper), scaled(&a, num(-B)), cols);
++                let n = p.shape.live;
++                for g in 0..3 * L {
++                    for (t, &x) in a.iter().take(n).enumerate() {
++                        for j in 0..8 {
++                            let i = (g * n + t) * 8 + j;
++                            let root = p.roots[i];
++                            let w = x * b[g * 8 + j];
++                            self.heads[i] += if upper { -w } else { w };
++                            f.goal += scale(w, if upper { 1 - root.end } else { root.start });
++                        }
++                    }
++                }
++            }
+             Word::High(k) => {
+-                let bias = head_coeff(p, k, &a, |root| B - root.upper);
++                // The fourth word has the usual low projection. The third is
++                // the only guard. For d<B it participates in the same numerator.
++                let bias = head_coeff(p, k, &a, |r| {
++                    if r.d < B {
++                        B - r.d + r.d / 2
++                    } else {
++                        B - r.upper
++                    }
++                });
+                 f.goal -= head_constant(&bias, b);
+-                f.rank(HIGH + k, a, b.to_vec());
++                let roots = &p.roots[k * p.shape.live * 8..][..p.shape.live * 8];
++                if roots.iter().all(|r| r.d >= B) {
++                    f.rank(HIGH + k, a, b.to_vec());
++                } else {
++                    f.rank(
++                        HIGH + k,
++                        head_coeff(p, k, &a, |r| i64::from(r.d >= B)),
++                        b.to_vec(),
++                    );
++                    f.rank(
++                        ROT + k,
++                        head_coeff(p, k, &a, |r| if r.d < B { -r.d } else { 0 }),
++                        b.to_vec(),
++                    );
++                    for j in 0..8 {
++                        let mut time = vec![E::zero(); p.shape.n];
++                        for t in 0..p.shape.live {
++                            if roots[8 * t + j].d < B {
++                                time[t] = a[t];
++                            }
++                        }
++                        if time.iter().any(|x| !x.is_zero()) {
++                            let mut col = vec![E::zero(); K];
++                            col[128 * j..][..128].copy_from_slice(&b[128 * j..][..128]);
++                            f.rope(Y + k / 3 * 4 + k % 3, time, col);
++                        }
++                    }
++                }
+             }
+             Word::Rotation(k, extra) => {
+                 let bias = head_coeff(p, k, &a, |root| {
+@@ -275,7 +337,7 @@
+         top: &Top,
+         f: &mut Linear,
+         terms: &mut Vec<Term>,
+-    ) -> Result<()> {
++    ) -> Result<Vec<E>> {
+         let poles = [io.coin(), io.coin()];
+         let mut expected = [E::one(); 2];
+         let mut product = expected;
+@@ -309,6 +371,7 @@
+         }
+         check(product == expected, "range product")?;
+         let mut terminal = Terminal {
++            heads: vec![E::zero(); p.roots.len()],
+             r,
+             p,
+             top,
+@@ -324,7 +387,7 @@
+                 terminal.push(w, scaled(&a, u * tag), &b);
+             }
+         }
+-        Ok(())
++        Ok(terminal.heads)
+     }
+ }
+ pub fn layout_size(p: &Advice) -> usize {
+--- a/src/trace.rs
++++ b/src/trace.rs
+@@ -10,7 +10,8 @@
+ pub const ROT: usize = Y + 4 * L;
+ pub const HIGH: usize = ROT + 3 * L;
+ pub const ROWS: usize = HIGH + 3 * L;
+-pub const PLANES: usize = ROWS + 2;
++pub const BINS: usize = ROWS + 2;
++pub const PLANES: usize = BINS + 2;
+
+ #[derive(Clone, Copy, Debug)]
+ pub struct Shape {
+@@ -129,40 +130,52 @@
+
+ #[derive(Clone, Copy, Debug)]
+ pub struct Root {
+-    pub norm: i64,
++    pub start: i64,
++    pub end: i64,
+     pub d: i64,
+     pub stride: i64,
+     pub upper: i64,
+ }
+ impl Root {
+-    pub fn new(norm: i64) -> Result<Self> {
+-        check((0..1 << 56).contains(&norm), "head energy")?;
+-        let z = (32 * norm + 4295).isqrt() * 128;
+-        check(z <= 1 + 65535 * 32768, "head denominator")?;
+-        let d = shaped(norm);
+-        if z < B {
++    // F4161 and F4162. Accept only an occupied code, never round an untrusted energy.
++    pub fn bin(k: u8, c: i64) -> Result<Self> {
++        let cut = |h: i64| ((h * h - 4295 + 31) / 32).max(0);
++        if k == 0 {
++            check((65..512).contains(&c), "direct root")?;
+             return Ok(Self {
+-                norm,
+-                d,
++                start: cut(c),
++                end: cut(c + 1),
++                d: 128 * c,
+                 stride: 0,
+                 upper: 1,
+             });
+         }
+-        let mut q = ((z - 2) / (B - 1)).max(1);
+-        for s in [1, 2, 4, 8] {
+-            q |= q >> s;
+-        }
+-        let stride = (d - B) / q;
+-        check(
+-            (1..=B).contains(&stride) && d == B + q * stride && q < B,
+-            "head lattice",
+-        )?;
++        check(k <= 15 && (0..32768).contains(&c), "head code")?;
++        let upper = 1i64 << k;
++        let m = upper / 2;
++        let stride = 2 * c + 1;
++        let d = B + stride * (upper - 1);
++        let before = (d - 2 * (upper - 1)).max(1 + 65535 * m - i64::from(m == 1));
++        let start = cut(before / 128 + 1);
++        let end = cut(d / 128 + 1);
++        check(start < end, "empty head interval")?;
+         Ok(Self {
+-            norm,
++            start,
++            end,
+             d,
+             stride,
+-            upper: q + 1,
++            upper,
+         })
++    }
++    #[cfg(test)]
++    fn new(norm: i64) -> Result<Self> {
++        let z = (32 * norm + 4295).isqrt() * 128;
++        if z < B {
++            return Self::bin(0, z / 128);
++        }
++        let k = ((z - 2) / (B - 1)).max(1).ilog2() as u8 + 1;
++        let c = (shaped(norm) - B) / ((1i64 << k) - 1) / 2;
++        Self::bin(k, c)
+     }
+     pub fn digits(self, residual: i64) -> (i64, i64) {
+         let w = residual + self.d / 2;
+@@ -282,14 +295,9 @@
+                 if b == 3 {
+                     continue;
+                 }
+-                for i in 0..8 * t {
+-                    let s = tr.map_or(0, |tr| {
+-                        tr.blocks[l].y[b][128 * i..][..128]
+-                            .iter()
+-                            .map(|&x| i64::from(x).pow(2))
+-                            .sum()
+-                    });
+-                    roots.push(Root::new(word(io, s)?)?);
++                for p in io.fixed(24 * t, &[])?.as_chunks::<3>().0 {
++                    let c = i64::from(u16::from_le_bytes([p[0], p[1]]));
++                    roots.push(Root::bin(p[2], c)?);
+                 }
+             }
+         }
+@@ -387,6 +395,32 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    #[test]
++    fn all_intervals() {
++        let mut next = 0;
++        let mut count = 0;
++        for k in 0..=15 {
++            for c in 0..32768 {
++                let Ok(b) = Root::bin(k, c) else { continue };
++                assert_eq!(b.start, next);
++                assert!((1..=1 << 29).contains(&(b.end - b.start)));
++                for s in [b.start, b.end - 1] {
++                    assert_eq!(b.d, shaped(s));
++                    let r = Root::new(s).unwrap();
++                    assert_eq!(
++                        (r.start, r.end, r.upper, r.stride),
++                        (b.start, b.end, b.upper, b.stride)
++                    );
++                }
++                next = b.end;
++                count += 1;
++            }
++        }
++        assert_eq!((next, count), (8795825637226, 180416));
++        for (k, c) in [(0, 64), (0, 512), (16, 0), (255, 0), (15, 32768)] {
++            assert!(Root::bin(k, c).is_err());
++        }
++    }
+     #[test]
+     fn shaped_interval() {
+         for s in [0, 1, 1000, 9000, 1 << 18, 1 << 26, 1 << 30, 1 << 40] {

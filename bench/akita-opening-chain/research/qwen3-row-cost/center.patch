@@ -1,0 +1,468 @@
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -67,7 +67,7 @@
+     Mail* m;
+     D unsigned dirs(Shape h)const{return 9+sizes[ST*h.t];}
+     D unsigned fix(Shape h,int b)const{
+-        return dirs(h)+4*b+5*unsigned(changes[b*h.t])+64*h.t*(b-b/4)+160*h.t*(b/4);
++        return dirs(h)+4*b+5*unsigned(changes[b*h.t])+64*h.t*(b-b/4);
+     }
+     D unsigned leaders(Shape h,Trace x)const{return fix(h,4*L)+h.r*K*2+4+4*(*x.ntail);}
+     D unsigned vocab(Shape h,Trace x,int b)const{
+@@ -133,7 +133,7 @@
+     }
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cuda02"):tag8("Q3cuda01"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudaa2"):tag8("Q3cudaa1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+     if(!w.m->public_len)return;
+@@ -158,10 +158,6 @@
+         B* u=w.data+w.fix(h,b+1);
+         if(b%4!=3){
+             if(k<8*h.t)store64(u-64*h.t+8*k,x.heads[(b-b/4)*8*h.t+k].sq);
+-        }else{
+-            int head=16*(b/4)+(k/(8*h.t))*8+k%8;
+-            Row r=x.rows[head*h.t+k/8%h.t];
+-            u+=10*k-160*h.t;store32(u,r.shift);store16(u+4,r.total);store32(u+6,r.prev);
+         }
+     }
+     B* f=w.data+w.fix(h,4*L);
+--- a/device/core.cuh
++++ b/device/core.cuh
+@@ -22,7 +22,7 @@
+ using U32 = uint32_t;
+ using Z = __int128;
+ constexpr int K=1024, L=28, ST=57, F=84, A=448, V=151936, EMB=149, M=737, TILE=K*K;
+-constexpr int Y=171, ROT=283, HIGH=367, PLANES=451, OUT=872, WORDS=1021;
++constexpr int Y=171, ROT=283, HIGH=367, ROWS=451, PLANES=ROWS+2, OUT=872, ROW_WORD=OUT+EMB, WORDS=ROW_WORD+2;
+ constexpr int BITS=18, DICT=1<<BITS, DB=25, GAP=131072, EDGE=1<<18;
+ constexpr int MAX_BYTES=192<<20, MAX_PUBLIC=160<<20, MAX_FIELDS=1<<19;
+ constexpr E ONE{1,0}, MARK{0,1};
+@@ -218,9 +218,11 @@
+         if(plane<Y)return int(word[(4*(plane-2*ST)+3)*m+i]);
+         if(plane<ROT)return y[(plane-Y)*m+i];
+         if(plane<HIGH)return int(word[(452+5*(plane-ROT))*m+i])-32768;
+-        return int(word[(453+5*(plane-HIGH))*m+i]);
++        if(plane<ROWS)return int(word[(453+5*(plane-HIGH))*m+i]);
++        return int(word[(ROW_WORD+plane-ROWS)*m+i]);
+     }
+     D int signed_plane(int plane,int i,int m)const{
++        if(plane>=ROWS)return logical(plane,i,m)-32768;
+         int q=plane<Y ? (plane/ST==0?0:plane/ST==1?1:3)+4*(plane%ST):
+               plane<ROT?228+2*(plane-Y):plane<HIGH?452+5*(plane-ROT):453+5*(plane-HIGH);
+         return int(word[q*m+i])-32768;
+--- a/device/inference.cuh
++++ b/device/inference.cuh
+@@ -232,6 +232,11 @@
+     if(!j){
+         if(hi<INT32_MIN||hi>INT32_MAX||total>MASS||prev<=MASS)bad(&m->err,14);
+         x.rows[head*h.t+t]={int(hi),int(total),int(prev)};
++        if(total<0||prev-MASS-1>=UNIT)bad(&m->err,14);
++        auto dst=x.word+ROW_WORD*h.m+t*K+head;
++        unsigned shift=unsigned(hi)^(1u<<31);
++        dst[0]=W(shift);dst[A]=W(shift>>16);
++        dst[h.m]=W(MASS-total);dst[h.m+A]=W(prev-MASS-1);
+     }
+     for(int a=0;a<4;a++){
+         int k=j+a*256;
+--- a/device/linear.cuh
++++ b/device/linear.cuh
+@@ -245,7 +245,7 @@
+     return y+(m.keys[k]+m.keys[k+h.n])*m.local[j%128];
+ }
+ G void trace_coefficients(Shape h,Trace x,Forms f,const Constants* c,const E* w,E* table){
+-    for(int i=gid();i<PLANES*h.m;i+=stride()){
++    for(int i=gid();i<ROWS*h.m;i+=stride()){
+         int id=i/h.m,pos=i%h.m;
+         E y{};
+         if(pos<h.t*K)
+@@ -363,6 +363,24 @@
+     addto(v[trace_slot(h,ST*h.m+k)],times(z,d.c));
+     addto(v[trace_slot(h,2*ST*h.m+k)],z);
+ }
++G void row_columns(Shape h,Forms f,E* out){
++    for(int i=gid();i<h.m;i+=stride()){
++        int t=i/K,j=i%K,head=j%A;
++        E shift{},mass{};
++        if(t<h.t){
++            shift=f.r.coeff(ROW_WORD,i,h);
++            mass=f.r.coeff(ROW_WORD+1,i,h);
++            if(j<2*A){
++                E k=f.o.shift[head*h.n+t];
++                auto a=f.a.tags(head,t);
++                addto(shift,j<A?k:times(k,65536));
++                addto(mass,*f.o.eta*(j<A?neg(a[0]):a[1]));
++            }
++        }
++        out[trace_slot(h,ROWS*h.m+i)]=shift;
++        out[trace_slot(h,(ROWS+1)*h.m+i)]=mass;
++    }
++}
+ inline Query finish_trace(Program& p,Forms f,const device::Stack& trace){
+     Scope tmp(p.a);
+     auto h=p.h;auto s=p.s;
+@@ -383,6 +401,7 @@
+             prepare_projections<<<blocks(4*L*8*h.t),256,0,s>>>(h,p.x,f,a);
+             projection_columns<<<blocks(4*L*h.m),256,0,s>>>(h,f,p.model.c,a,coef);
+         }
++        row_columns<<<blocks(h.m),256,0,s>>>(h,f,coef);
+         jumps<<<ST*h.t,64,0,s>>>(h,p.x,f.fixed,coef);
+         if(!h.compact){
+             int grid=blocks(PLANES*h.m/2);
+--- a/device/lookup.cuh
++++ b/device/lookup.cuh
+@@ -113,7 +113,7 @@
+     }
+     D E gap(Shape h,int head,int t,int k)const{
+         auto q=tags(head,t);
+-        return ONE+*z*(att(head,t)*values[head*h.n+k]+q[0]+*z*q[1]);
++        return ONE+*z*(att(head,t)*(values[head*h.n+k]-values[head*h.n+t])+q[0]+*z*q[1]);
+     }
+ };
+ inline Test make_test(Program& p){
+@@ -167,7 +167,7 @@
+         int k=i%h.n,t=i/h.n%h.n,b=i/h.n/h.n;
+         if(t>=h.t||k>t)continue;
+         int s=mass(c,x.gap[i]-1);
+-        if(s)addto(y[1],times(a.att(b,t)*a.values[b*h.n+k],s));
++        if(s)addto(y[1],times(a.att(b,t)*(a.values[b*h.n+k]-a.values[b*h.n+t]),s));
+         if(!k){
+             auto r=x.rows[b*h.t+t];auto tags=a.tags(b,t);
+             addto(y[0],num(r.prev));addto(y[1],num(r.total)+times(tags[0],r.prev));
+--- a/device/moments.cuh
++++ b/device/moments.cuh
+@@ -5,7 +5,7 @@
+ struct Coeff {
+     E *gate_time,*gate_beta;
+     E *key,*query,*diag,*wq,*wd;
+-    E *value,*eta;
++    E *value,*shift,*eta;
+     D E* time(Shape h,int b)const{return gate_time+b*h.n;}
+ };
+ G void gate_coeff(Shape h,Test a,Piece p,Coeff o,int dim){
+@@ -43,13 +43,13 @@
+         o.wd[j]=*p.w*m;
+     }
+ }
+-G void discharge(Shape h,Trace x,Test a,Coeff o,const E* eta){
++G void discharge(Shape h,Test a,Coeff o,const E* eta){
+     int head=gid();
+     if(head>=A)return;
+     E k=*eta*square(*a.z);
+     if(!head)*o.eta=k;
+     int i=head*h.n;
+-    E hi{},lo{};
++    E hi{},lo{},prefix=ONE,reverse{};
+     for(int t=h.n-1;t>=0;t--){
+         E u=a.att(head,t),s=u*o.wq[i+t],tail;
+         if(t>=h.n/2){
+@@ -59,7 +59,18 @@
+             tail=hi*o.key[i+t]+lo*o.key[i+h.n-1-t]+u*o.wd[i+t];
+             addto(lo,s);
+         }
+-        o.value[i+t]=t<h.t?*a.z*tail-times(k*u,MASS-x.rows[head*h.t+t].total):E{};
++        // Query and diag already include the negation for causal products.
++        E key=o.query[i+t],w=o.wq[i+t];
++        if(t>=h.n/2){
++            key=key*prefix;w=w*prefix;
++            prefix=prefix-o.key[i+t];
++            addto(reverse,o.key[i+t]);
++        }else{
++            reverse=reverse-o.key[i+h.n-1-t];
++            key=key*reverse+o.diag[i+t];w=w*reverse+o.wd[i+t];
++        }
++        o.shift[i+t]=neg(key);
++        o.value[i+t]=t<h.t?*a.z*(tail-u*w)-times(k*u,MASS):E{};
+     }
+ }
+ inline Coeff lookup(Program& p,Test& a,const device::Stack& late,bool single,Query& query){
+@@ -74,7 +85,7 @@
+         query=dictionary_end(p,a,table,poles,late);
+     }
+     auto g=[&](){return p.a.get<E>(A*h.n);};
+-    Coeff o{p.a.get<E>(2*F*h.n),p.a.get<E>(2*F*K),g(),g(),g(),g(),g(),g(),p.a.get<E>(1)};
++    Coeff o{p.a.get<E>(2*F*h.n),p.a.get<E>(2*F*K),g(),g(),g(),g(),g(),g(),g(),p.a.get<E>(1)};
+     for(auto& t:v){
+         t.g=p.draw();t.w=p.draw();
+         int d=bits(t.n/t.step);
+@@ -83,7 +94,7 @@
+         if(t.kind==Diagonal)diagonal_coeff<<<blocks(t.used*h.n),256,0,s>>>(h,t,o,d);
+     }
+     auto eta=p.draw();
+-    discharge<<<blocks(A),256,0,s>>>(h,p.x,a,o,eta);
++    discharge<<<blocks(A),256,0,s>>>(h,a,o,eta);
+     GPU(cudaGetLastError());
+     return o;
+ }
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cuda01"):m->first?tag8("Q3twin02"):tag8("Q3cuda02");
++    U magic=!vectors?tag8("Q3cudaa1"):m->first?tag8("Q3twina2"):tag8("Q3cudaa2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+     U h=sponge<9>(head,ids,bytes,6);
+@@ -57,19 +57,19 @@
+     int i=gid()/32,l=lane(),len=int(m->public_len);
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leaf02"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafa2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3lead02"):tag8("Q3lead01");
++    U domain=m->vectors?tag8("Q3leada2"):tag8("Q3leada1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+ }
+ D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3step02"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepa2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+     if(n<=6)samples(v,4,reinterpret_cast<U*>(coins),2*n);
+@@ -80,7 +80,7 @@
+ G void bulk(Mail* m,E* coins,int n){
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulk02"):tag8("Q3bulk01");
++    U domain=m->vectors?tag8("Q3bulka2"):tag8("Q3bulka1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
+@@ -118,7 +118,7 @@
+ inline void bind_all(Program& p,device::Stack* const (&groups)[3],Query (&q)[3]){
+     auto high=p.draw(27);
+     auto sessions=p.draw(6);
+-    const int cols[]={200,451,737};
++    const int cols[]={200,PLANES,737};
+     for(int i=0,j=0;i<3;j+=8+i,++i){
+         auto& g=*groups[i];
+         stack_query<<<1,256,0,p.s>>>(g.point,g.binding,q[i].point,q[i].values,
+@@ -171,7 +171,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pair02"));
++    store64(packet,tag8("Q3paira2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -11,10 +11,10 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cuda01";
+-const VECTOR: &[u8; 8] = b"Q3cuda02";
+-const SECOND: &[u8; 8] = b"Q3twin02";
+-const PAIR: &[u8; 8] = b"Q3pair02";
++pub const MAGIC: &[u8; 8] = b"Q3cudaa1";
++const VECTOR: &[u8; 8] = b"Q3cudaa2";
++const SECOND: &[u8; 8] = b"Q3twina2";
++const PAIR: &[u8; 8] = b"Q3paira2";
+
+ #[derive(Clone, Copy, PartialEq)]
+ pub(crate) enum Lane {
+@@ -94,14 +94,14 @@
+             let j = (i * stride).min(bytes.len());
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leaf02");
++                h.update(b"Q3leafa2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+             h.finalize()
+         })
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3lead02" } else { b"Q3lead01" });
++    h.update(if vectors { b"Q3leada2" } else { b"Q3leada1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+         h.update(v)
+@@ -148,7 +148,7 @@
+         data
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3step02" } else { b"" },
++        if vectors { b"Q3stepa2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+         &(msg.len() as u64).to_le_bytes(),
+@@ -160,7 +160,7 @@
+         sample(s, &mut out)
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulk02" } else { b"Q3bulk01" };
++            let domain = if vectors { b"Q3bulka2" } else { b"Q3bulka1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+         });
+@@ -178,7 +178,10 @@
+         let width = [8, 9, 10][i];
+         let h = &high[offset..offset + width];
+         offset += width;
+-        check(q.values.len() == [200, 451, 737][i], "plane count")?;
++        check(
++            q.values.len() == [200, crate::trace::PLANES, 737][i],
++            "plane count",
++        )?;
+         q.values
+             .resize(1 << width, E::new(F::from_u64(0), F::from_u64(0)));
+         q.values = vec![dot(&eq(h), &q.values)];
+--- a/src/joint.rs
++++ b/src/joint.rs
+@@ -135,7 +135,7 @@
+                 let mut v = Vec::with_capacity(t);
+                 for i in 0..t {
+                     let q = &block.rot[h % 16 / 8][i * K + h % 8 * 128..][..128];
+-                    let shift = p.row(h / 16, i, h % 16).shift;
++                    let shift = block.rows[((h % 16 / 8) * t + i) * 8 + h % 8].shift;
+                     for j in 0..=i {
+                         let k = &block.rot[2][j * K + kv..][..128];
+                         let score = q
+@@ -210,7 +210,7 @@
+                         prev += s;
+                         e += mass(c, gap);
+                         if s != 0 {
+-                            w += scale(a0.v[k], s)
++                            w += scale(a0.v[k] - a0.v[t], s)
+                         }
+                     }
+                     let [u, v] = a.tags(h, t);
+@@ -238,7 +238,7 @@
+         let [u, v] = a.tags(h, t);
+         (
+             g.gaps[tri(t) + k] as usize,
+-            E::one() + z * (a.att(h / 16, t) * g.v[k] + u + z * v),
++            E::one() + z * (a.att(h / 16, t) * (g.v[k] - g.v[t]) + u + z * v),
+         )
+     }
+     fn histogram(&self, d: &Alphabet, a: &Test, z: E, n: usize) -> Vec<E> {
+@@ -463,12 +463,17 @@
+                 let u: Vec<_> = (0..n).map(|j| a.att(l, j)).collect();
+                 let tail = self.value[h].suffix(&u);
+                 for j in 0..t {
+-                    let row = self.p.row(l, j, h % 16);
++                    // F4165. New logical planes are unsigned after the trace bias.
+                     let [m, f] = a.tags(h, j);
+-                    self.f.goal -= eta * (scale(m, row.total) + scale(f, row.predecessor));
+-                    self.f.goal -= key[j] * (mark() + num(row.shift))
+-                        + weight[j] * (E::one() + z * (m + z * f));
+-                    v[j * 8 + i] = z * tail[j] - scale(eta * u[j], MASS - row.total);
++                    let x = j * K + h;
++                    self.f.sparse(ROWS, x, key[j]);
++                    self.f.sparse(ROWS, x + HEADS, scale(key[j], 65536));
++                    self.f.sparse(ROWS + 1, x, -(eta * m));
++                    self.f.sparse(ROWS + 1, x + HEADS, eta * f);
++                    self.f.goal -= eta * (scale(m, MASS) + scale(f, MASS + 1));
++                    self.f.goal -=
++                        key[j] * (mark() - num(1 << 31)) + weight[j] * (E::one() + z * (m + z * f));
++                    v[j * 8 + i] = z * (tail[j] - u[j] * weight[j]) - scale(eta * u[j], MASS);
+                     self.key[h].query[j] = -self.key[h].query[j];
+                     self.key[h].diagonal[j] = -self.key[h].diagonal[j];
+                 }
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -138,6 +138,10 @@
+     owned: Option<(&Author<'_>, Trace)>,
+     mut timer: Meter,
+ ) -> Result<Output> {
++    check(
++        io.device && !io.author,
++        "row benchmark requires device transcript",
++    )?;
+     let source = owned.as_ref().map(|(a, t)| (*a, t));
+     let t = source.map(|(_, tr)| tr);
+     let w = source.map(|(u, tr)| (u.engine, tr));
+--- a/src/ranges.rs
++++ b/src/ranges.rs
+@@ -51,6 +51,9 @@
+         }
+     }
+     v.extend((0..EMB).map(Word::Out));
++    if device {
++        v.extend([Word::State(ROWS), Word::State(ROWS + 1)]);
++    }
+     v
+ }
+ pub struct Range {
+--- a/src/trace.rs
++++ b/src/trace.rs
+@@ -9,7 +9,8 @@
+ pub const Y: usize = LO + STAGES;
+ pub const ROT: usize = Y + 4 * L;
+ pub const HIGH: usize = ROT + 3 * L;
+-pub const PLANES: usize = HIGH + 3 * L;
++pub const ROWS: usize = HIGH + 3 * L;
++pub const PLANES: usize = ROWS + 2;
+
+ #[derive(Clone, Copy, Debug)]
+ pub struct Shape {
+@@ -181,7 +182,6 @@
+     pub shape: Shape,
+     pub dirs: Vec<Dir>,
+     pub roots: Vec<Root>,
+-    pub rows: Vec<Row>,
+     pub final_h: Vec<i16>,
+     /// Public high multiples of 2^16, in increasing order within each plane.
+     pub extra: Vec<Vec<(usize, i64)>>,
+@@ -192,9 +192,6 @@
+     }
+     pub fn root(&self, b: usize, t: usize, h: usize) -> Root {
+         self.roots[(b * self.shape.live + t) * 8 + h]
+-    }
+-    pub fn row(&self, l: usize, t: usize, h: usize) -> Row {
+-        self.rows[((2 * l + h / 8) * self.shape.live + t) * 8 + h % 8]
+     }
+     pub fn exchange(io: &mut Wire, req: &Request, tr: Option<&Trace>) -> Result<Self> {
+         let shape = Shape::new(req);
+@@ -202,7 +199,6 @@
+         let mut dirs = Vec::with_capacity(t * STAGES);
+         let mut extra = vec![vec![]; PLANES];
+         let mut roots = Vec::with_capacity(t * L * 24);
+-        let mut rows = Vec::with_capacity(t * L * 16);
+         let mut final_h = vec![];
+         for s in 0..STAGES {
+             for j in 0..t {
+@@ -296,21 +292,6 @@
+                     roots.push(Root::new(word(io, s)?)?);
+                 }
+             }
+-            for j in 0..16 * t {
+-                let a = tr.map_or(Row::default(), |tr| tr.blocks[l].rows[j]);
+-                let shift = i64::from(io.u32(a.shift as u32)? as i32);
+-                let total = i64::from(short(io, a.total as u16)?);
+-                let predecessor = i64::from(io.u32(a.predecessor as u32)?);
+-                check(
+-                    total <= MASS && predecessor > MASS && predecessor <= (MASS + 1) * (t as i64),
+-                    "attention crossing",
+-                )?;
+-                rows.push(Row {
+-                    shift,
+-                    total,
+-                    predecessor,
+-                })
+-            }
+         }
+         let mut bytes = Vec::new();
+         if let Some(tr) = tr {
+@@ -330,7 +311,6 @@
+             dirs,
+             extra,
+             roots,
+-            rows,
+             final_h,
+         })
+     }

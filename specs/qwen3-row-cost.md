@@ -38,10 +38,10 @@ No change to a shipping format, cryptographic parameter promotion, zero-knowledg
 
 ### Acceptance Criteria
 
-- [ ] Reproduce the baseline and expected byte deltas. Retain a separate row-only arm and a combined arm. Use all 1024 live positions and 1001 predictions, also a short non-power-of-two and a single-position control. Include a non-greedy case.
-- [ ] Check exact prediction reports against the trusted control. Verify each distinct complete GPU packet on the independent Rust path. Reject truncation, altered public rows or binding, crossed formats, altered application or opening data and invalid requests. Include deliberately inconsistent row or energy material inside an otherwise regenerated transcript.
-- [ ] Check the coefficient identities, interval boundaries, direct roots, last group padding and actual stack widths. Record what the tests establish separately from any conditional soundness estimates.
-- [ ] Record bytes, session count, completed hot latency including both transfers and independent reader times with conditions. Keep paired and single-session measurements separate. A measured slowdown is an admissible result.
+- [x] Reproduce the baseline and expected byte deltas. Retain a separate row-only arm and a combined arm. Use all 1024 live positions and 1001 predictions, also a short non-power-of-two and a single-position control. Include a non-greedy case.
+- [x] Check exact prediction reports against the trusted control. Verify each distinct complete GPU packet on the independent Rust path. Reject truncation, altered public rows or binding, crossed formats, altered application or opening data and invalid requests. Include deliberately inconsistent row or energy material inside an otherwise regenerated transcript.
+- [x] Check the coefficient identities, interval boundaries, direct roots, last group padding and actual stack widths. Record what the tests establish separately from any conditional soundness estimates.
+- [x] Record bytes, session count, completed hot latency including both transfers and independent reader times with conditions. Keep paired and single-session measurements separate. A measured slowdown is an admissible result.
 
 ### Testing Strategy
 
@@ -62,6 +62,10 @@ The row-only arm uses [centered mass](../research/Akita/CenteredMass.lean) and t
 ### Alternatives Considered
 
 An offline [lossless control](../research/observations/O0316-public-prefix.md) preserves existing checks and disclosures. Fully private root arithmetic requires additional products. Separate the measured partial move from the prospective full move. Keep the steering effect of host speed, CPU work, transport and GPU time distinct.
+
+## Experimental status
+
+The [matched measurements](../research/observations/O0319-row-cost.md) cover the three cumulative controls and both lane counts. The third arm uses [axis tags](../research/Akita/FactoredRows.lean) for the jumps, mass, exact scores and directions. These checks apply to the staged experiment only. Release integration remains separate.
 
 ## Documentation
 

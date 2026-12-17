@@ -1,0 +1,49 @@
+"""Record the challenge schedule of accepted packets using temporary reader copies."""
+from pathlib import Path
+import sys,csv,json,subprocess as sp,hashlib,os,gzip
+if not __debug__:raise RuntimeError('enable checks')
+app,meta,plans,inputs,old,raw,scratch,out=map(lambda x:Path(x).resolve(),sys.argv[1:])
+scratch.mkdir(parents=True,exist_ok=True)
+here=Path(__file__).resolve().parent
+refs=list(csv.DictReader((out/'verified.csv').open()))
+requests={r['name']:Path(r['input']).resolve() for r in json.loads(plans.read_bytes()) if r['control']=='run66'}
+pin=(inputs/'pin').read_text().strip()
+def index(plan,root):
+    for c in json.loads((plan/'bench.json').read_bytes()):
+        if c.get('fault'):continue
+        for i,k in enumerate(c['requests']):
+            p=root/(c['label']+'-'+str(i)+'.proof')
+            if p.exists():yield (c.get('arm','control'),k),p
+paths=dict(index(inputs,old))
+paths.update(index(meta,raw))
+os.environ.update(RAYON_NUM_THREADS='3',CARGO_BUILD_JOBS='3')
+layers=[]
+for arm in dict.fromkeys(r['arm'] for r in refs):
+    if arm!='control':layers.append(arm)
+    dest=scratch/arm
+    if not dest.is_dir():
+        sp.run([sys.executable,'-B',here/'stage.py',app,dest,*layers],check=True)
+        p=dest/'src/wire.rs'
+        a=p.read_text()
+        marker='    pub fn draw(&mut self, n: usize) -> Vec<E> {'
+        assert a.count(marker)==1
+        p.write_text(a.replace(marker,marker+'\n        eprintln!("challenge {} {} {}",self.cursor,self.cursor-self.absorbed,n);'))
+    # Shared Cargo target and identically named local packages require a fresh source timestamp.
+    (dest/'src/lib.rs').touch()
+    sp.run(['cargo','+1.99.1','build','--locked','--release','--bin','qwen3-proof'],cwd=dest,check=True)
+    exe=Path(os.environ['CARGO_TARGET_DIR'])/'release/qwen3-proof'
+    for ref in refs:
+        if ref['arm']!=arm:continue
+        key=ref['case']
+        p=paths[arm,key]
+        assert hashlib.sha256(p.read_bytes()).hexdigest()==ref['sha256']
+        op={'basefresh':'check','vfresh':'check-vectors'}.get(key,'check-pair')
+        if ref["generated"]=="False":op=op.replace("check","verify")
+        req=requests['fresh' if key in ('basefresh','vfresh') else key]
+        r=sp.run([exe,op,inputs/'device.reg',pin,req,p],capture_output=True)
+        assert r.returncode==0,(arm,key,r.stderr[-200:])
+        ids=json.loads(r.stdout)['report']['predictions']
+        assert hashlib.sha256(b''.join(x.to_bytes(4,'little') for x in ids)).hexdigest()==ref['predictions']
+        draws=[l[10:] for l in r.stderr.splitlines() if l.startswith(b'challenge ')]
+        print(arm,key,len(draws),flush=True)
+        (scratch/(arm+'-'+key+'.gz')).write_bytes(gzip.compress(b'\n'.join(draws)+b'\n',mtime=0))

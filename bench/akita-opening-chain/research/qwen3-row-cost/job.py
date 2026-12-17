@@ -1,0 +1,105 @@
+"""I0613. Prepare all sources, cache identities and tapes before leasing one H100."""
+from pathlib import Path
+import csv,hashlib,io,json,shutil,subprocess as sp,sys,tarfile
+if not __debug__:raise RuntimeError('enable checks')
+app,stage,inputs,dest=map(lambda p:Path(p).resolve(),sys.argv[1:5])
+here=Path(__file__).resolve().parent
+bench=here.parent/'qwen3-device'
+refs=here.parents[1]/'results/qwen3-soundness/paired/verified.csv'
+dest.mkdir(parents=True)
+arms=['control','center','interval','factored']
+cases=[]
+def case(arm,name,method,reqs,shape=(1024,1001,1),**control):
+    cases.append(dict(label=arm+'-'+name,arm=arm,method=method,requests=reqs,shape=shape,**control))
+for j,order in enumerate([arms,arms[::-1]]):
+    for arm in order:
+        case(arm,'vector'+str(j),'vectors-split',['vfresh']*9)
+for arm in arms:
+    case(arm,'original','split',['basefresh']*7)
+for arm in arms[::-1]:
+    case(arm,'pair','pair-split',['fresh']*5)
+for arm in arms[1:]:
+    case(arm,'tiny','pair-single',['demo']*2,[1,1,1])
+    case(arm,'small','pair-single',['mini','other','badid','badtarget','badseed',
+         'badlimit','badsplit','badpolicy','other','mini'],[13,3,1])
+    case(arm,'sample','pair-single',['sample']*2,[244,151,20])
+case('factored','forms','pair-single',['mini','other'],[13,3,1],direct_forms=True,half_hist=True)
+case('factored','short','pair-split',['shape257']*2,[257,8,1])
+case('factored','cross','pair-split',['shape513']*2,[513,17,20])
+case('factored','changed','pair-split',['fresh','badlast','fresh'])
+for fault in range(1,7):
+    case('factored','fault'+str(fault),'pair-single',['demo'],[1,1,1],fault=fault)
+assert len({x['label'] for x in cases})==len(cases)
+meta=dest/'source'
+meta.mkdir()
+(meta/'plan').symlink_to(inputs/'plan',target_is_directory=True)
+(meta/'bench.json').write_text(json.dumps(cases,indent=2)+'\n')
+for f in ['pin','device.reg']+[q+'.ids' for q in sorted({q for c in cases for q in c['requests']})]:
+    shutil.copyfile(inputs/f,meta/f)
+sp.run([sys.executable,'-B',bench/'pack.py',app,meta/'plan',dest,*map(str,range(23,31)),
+        '--author','--cache'],check=True)
+with tarfile.open(dest/'bundle.tar','r:xz') as f:
+    files={p.name:f.extractfile(p).read() for p in f if p.name!='inputs.sha256'}
+for arm in arms[1:]:
+    for name in [k for k in files if k.startswith('app/')]:
+        files[arm+'/'+name[4:]]=(stage/arm/'device'/name[4:]).read_bytes()
+def edit(path,start,end,body):
+    old=files[path].decode()
+    a=old.index(start)
+    b=old.index(end,a)
+    files[path]=(old[:a]+body+old[b:]).encode()
+# All fault graphs are explicit benchmark controls, never a device verifier switch.
+edit('factored/advice.cuh','inline void advice(','inline void advice(',r'''
+G void inconsistent(Shape h,Trace x,int fault){
+    if(gid())return;
+    int base[]={ROW_WORD,ROW_WORD+1,ROW_WORD+1,BIN_WORD,BIN_WORD+2,454};
+    int i=base[fault-1]*h.m+(fault==3?A:0);
+    x.word[i]^=1;
+}
+''')
+edit('factored/advice.cuh','    source_words<<<','    source_words<<<',r'''    if(const char* fault=std::getenv("Q3_FAULT")){
+        int f=std::atoi(fault);
+        need(f>=1&&f<=6,"negative control");
+        inconsistent<<<1,32,0,s>>>(h,x,f);
+    }
+''')
+files['baseline.json']=json.dumps({r['case']:r['digest'] for r in csv.DictReader(refs.open())},
+                                    sort_keys=True).encode()
+edit('h100.py','        def author(name,archive):','        save(\'machine.json\',info)',r'''        from concurrent.futures import ThreadPoolExecutor
+        def compile_arm(name):
+            folder='app' if name=='control' else name
+            exe='author-'+name
+            assert run('compile-'+name,[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-constexpr',
+                       '-I.',folder+'/main.cu',lib,'-lcublas','-l:libcrypto.so.3','-o',exe])
+            return name,digest(Path(exe))
+        with ThreadPoolExecutor(max_workers=max(1,min(3,threads//3))) as pool:
+            info['authors']=dict(pool.map(compile_arm,sorted(set(c['arm'] for c in cases))))
+''')
+edit('h100.py',"        exe='./grouped'",'        args=[exe',r'''        arm=case['arm']
+        exe='./author-'+arm
+        os.environ.pop('Q3_FAULT',None)
+        if 'fault' in case:os.environ['Q3_FAULT']=str(case['fault'])
+''')
+edit('h100.py','            if req in fingerprints:', '        if not ok and not fingerprints:',r'''            key=arm+'-'+req if 'fault' not in case else label
+            if arm=='control':
+                assert sha==json.loads((root/'baseline.json').read_bytes())[req]
+                f.unlink()
+            if key in fingerprints:
+                assert fingerprints[key]==sha
+                f.unlink(missing_ok=True)
+            else:fingerprints[key]=sha
+''')
+compile(files['h100.py'],'h100.py','exec')
+def add(tar,name,data):
+    item=tarfile.TarInfo(name)
+    item.size=len(data)
+    item.mode=0o600
+    tar.addfile(item,io.BytesIO(data))
+with tarfile.open(dest/'bundle.tar','w:xz',preset=0) as tar:
+    checks=''
+    for name,payload in sorted(files.items()):
+        checks+=hashlib.sha256(payload).hexdigest()+'  '+name+'\n'
+        add(tar,name,payload)
+    add(tar,'inputs.sha256',checks.encode())
+    (dest/'inputs.sha256').write_text(checks)
+print(len(cases),sum(len(c['requests']) for c in cases),(dest/'bundle.tar').stat().st_size)

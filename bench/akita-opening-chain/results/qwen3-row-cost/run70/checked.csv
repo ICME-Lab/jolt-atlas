@@ -1,0 +1,89 @@
+arm,case,test,action,accepted,reason
+control,vfresh,valid,check-vectors,1,
+center,vfresh,valid,check-vectors,1,
+interval,vfresh,valid,check-vectors,1,
+factored,vfresh,valid,check-vectors,1,
+control,basefresh,valid,check,1,
+center,basefresh,valid,check,1,
+interval,basefresh,valid,check,1,
+factored,basefresh,valid,check,1,
+factored,fresh,valid,check-pair,1,
+interval,fresh,valid,check-pair,1,
+center,fresh,valid,check-pair,1,
+control,fresh,valid,check-pair,1,
+center,demo,valid,check-pair,1,
+center,mini,valid,verify-pair,1,
+center,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+center,other,valid,verify-pair,1,
+center,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+center,sample,valid,check-pair,1,
+interval,demo,valid,check-pair,1,
+interval,mini,valid,verify-pair,1,
+interval,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+interval,other,valid,verify-pair,1,
+interval,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+interval,sample,valid,check-pair,1,
+factored,demo,valid,check-pair,1,
+factored,mini,valid,verify-pair,1,
+factored,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+factored,other,valid,verify-pair,1,
+factored,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+factored,sample,valid,check-pair,1,
+factored,shape257,valid,verify-pair,1,
+factored,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+factored,shape513,valid,verify-pair,1,
+factored,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+factored,demo,regenerated factored-fault1,check-pair,0,sumcheck terminal
+factored,demo,regenerated factored-fault2,check-pair,0,sumcheck terminal
+factored,demo,regenerated factored-fault3,check-pair,0,sumcheck terminal
+factored,demo,regenerated factored-fault4,check-pair,0,sumcheck terminal
+factored,demo,regenerated factored-fault5,check-pair,0,sumcheck terminal
+factored,demo,regenerated factored-fault6,check-pair,0,sumcheck terminal
+center,demo,head code,check-pair,0,tree descent
+center,demo,trace root,check-pair,0,tree descent
+center,demo,histogram,check-pair,0,range histogram
+center,demo,first sum,check-pair,0,tree descent
+center,demo,first opening,check-pair,0,Invalid proof
+center,demo,second sum,check-pair,0,tree descent
+center,demo,second opening,check-pair,0,Invalid proof
+center,demo,short,check-pair,0,truncated proof
+center,demo,trailing,check-pair,0,trailing proof bytes
+center,demo,wrong input,check-pair,0,predecessor direction score
+center,mini,same shape substitution,verify-pair,0,tree descent
+center,demo,duplicated lane,check-pair,0,tree descent
+center,demo,original downgrade,check,0,device proof format
+control,demo,format from center,check-pair,0,pair format
+interval,demo,format from center,check-pair,0,pair format
+factored,demo,format from center,check-pair,0,pair format
+interval,demo,head code,check-pair,0,head code
+interval,demo,trace root,check-pair,0,tree descent
+interval,demo,histogram,check-pair,0,range histogram
+interval,demo,first sum,check-pair,0,tree descent
+interval,demo,first opening,check-pair,0,Invalid proof
+interval,demo,second sum,check-pair,0,tree descent
+interval,demo,second opening,check-pair,0,Invalid proof
+interval,demo,short,check-pair,0,truncated proof
+interval,demo,trailing,check-pair,0,trailing proof bytes
+interval,demo,wrong input,check-pair,0,predecessor direction score
+interval,mini,same shape substitution,verify-pair,0,tree descent
+interval,demo,duplicated lane,check-pair,0,tree descent
+interval,demo,original downgrade,check,0,device proof format
+control,demo,format from interval,check-pair,0,pair format
+center,demo,format from interval,check-pair,0,pair format
+factored,demo,format from interval,check-pair,0,pair format
+factored,demo,head code,check-pair,0,head code
+factored,demo,trace root,check-pair,0,tree descent
+factored,demo,histogram,check-pair,0,range histogram
+factored,demo,first sum,check-pair,0,tree descent
+factored,demo,first opening,check-pair,0,Invalid proof
+factored,demo,second sum,check-pair,0,tree descent
+factored,demo,second opening,check-pair,0,Invalid proof
+factored,demo,short,check-pair,0,truncated proof
+factored,demo,trailing,check-pair,0,trailing proof bytes
+factored,demo,wrong input,check-pair,0,predecessor direction score
+factored,mini,same shape substitution,verify-pair,0,tree descent
+factored,demo,duplicated lane,check-pair,0,tree descent
+factored,demo,original downgrade,check,0,device proof format
+control,demo,format from factored,check-pair,0,pair format
+center,demo,format from factored,check-pair,0,pair format
+interval,demo,format from factored,check-pair,0,pair format

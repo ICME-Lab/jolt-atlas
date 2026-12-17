@@ -1,0 +1,86 @@
+"""Check each actual draw and reprice the application under the same ideal-owner model."""
+from pathlib import Path
+from fractions import Fraction as F
+from collections import defaultdict
+import csv,math,sys,gzip,hashlib
+if not __debug__:raise RuntimeError('enable checks')
+raw,dst=map(Path,sys.argv[1:])
+models=Path(__file__).resolve().parent.parent/'qwen3-soundness'
+cost=(models/'ledger.py').read_text()
+owner=(models/'owners.py').read_text()
+def read(stem):return list(csv.DictReader((dst/(stem+'.csv')).open()))
+def save(stem,rows):
+    with (dst/(stem+'.csv')).open('w') as f:
+        w=csv.DictWriter(f,rows[0].keys(),lineterminator='\n')
+        w.writeheader()
+        w.writerows(rows)
+# Preserve the previous ledger labels as event keys even if the lines moved.
+def build(arm):
+    f=arm=='factored'
+    reduced=arm in ('interval','factored')
+    planes=455 if reduced else 453 if arm=='center' else 451
+    words=943 if reduced else 1023 if arm=='center' else 1021
+    s=cost[cost.index('p = 2**64'):cost.index('calls = defaultdict')]
+    s+=owner[owner.index('def prices'):owner.index('profiles = []')]
+    def change(a,b):
+        nonlocal s
+        assert s.count(a)==1,a
+        s=s.replace(a,b)
+    change('4*57+2*112+5*84+149',str(words))
+    change('2*451',f'2*{planes}')
+    change('assert sum(2**d for d in r) == 2**(20+b)',
+           'assert words*1024*n <= sum(2**d for d in r) <= 2**(20+b)')
+    change('nr = n*2**20','nr = sum(2**d for d in r)')
+    if reduced:change("draw('moments','moments.rs:167',672*t)",'')
+    if f:
+        change("'linear.rs:79',57*t","'linear.rs:79',57+t")
+        change("'vocab.rs:240',2**18","'vocab.rs:240',1024")
+        change('(42,896*t)','(42,896+t)')
+        change("'moments.rs:166',114*t","'moments.rs:166',114+t")
+        for k in ['linear.rs:79','vocab.rs:240','moments.rs:166']:
+            change("'"+k+"':1","'"+k+"':2")
+        change('int(costs[\'all_units\'])-1','int(costs[\'all_units\'])-1+3')
+    env=dict(math=math,F=F,defaultdict=defaultdict)
+    exec(s,env)
+    return env
+checks=[];profiles=[]
+for arm in dict.fromkeys(r['arm'] for r in read('verified')):
+    env=build(arm)
+    for b in range(4,11):
+        for j in range(b+1):
+            for vectors in (True,False):
+                groups,steps=env['prices'](2**b,2**j,vectors)
+                peak=max(g[1] for g in groups)
+                profiles.append(dict(arm=arm,positions=2**b,targets=2**j,vectors=int(vectors),
+                    groups=len(groups),steps=steps,peak=peak,site=next(g[0] for g in groups if g[1]==peak),
+                    peak_bits=env['bits'](peak/env['q']),sum_bits=env['bits'](sum(g[1] for g in groups)/env['q'])))
+    for r in read('verified'):
+        if r['arm']!=arm:continue
+        k=r['case']
+        live,targets,prefix,app=map(int,(r['sources'],r['targets'],r['prefix'],r['first_app']))
+        vec=k!='basefresh'
+        lanes=1 if k in ('vfresh','basefresh') else 2
+        data=gzip.decompress((raw/(arm+'-'+k+'.gz')).read_bytes())
+        calls=[tuple(map(int,l.split())) for l in data.splitlines()]
+        expected=[]
+        for phase,(offset,inc,n,src) in env['schedule'](live,targets,prefix):
+            if vec:n={'linear.rs:97':1024,'joint.rs:36':1<<max(4,env['height'](live)),'joint.rs:39':1024}.get(src,n)
+            expected.append((offset,inc,n))
+        assert len(calls)==lanes*len(expected),(arm,k,len(calls),len(expected))
+        for i,(a,b) in enumerate(zip(calls,expected*lanes,strict=True)):
+            assert a==b,(arm,k,i,a,b)
+        assert expected[-1][0]-prefix==app
+        groups,steps=env['prices'](live,targets,vec)
+        bulk=sum((n+7)//8 if n>6 else 0 for _,_,n in expected)
+        assert len(expected)+bulk==steps
+        assert sum(inc>0 for _,inc,_ in expected)==len(groups)
+        mode='vectors-split' if k=='vfresh' else 'split' if k=='basefresh' else 'pair-'
+        setups=[s for s in read('setup') if s['arm']==arm and int(s['sources'])==live and
+                int(s['targets'])==targets and s['method'].startswith(mode)]
+        assert setups and all(int(s['fields'])*16==app for s in setups)
+        checks.append(dict(arm=arm,case=k,lanes=lanes,app_B=app,draws=len(expected),groups=len(groups),
+                        elements=sum(n for _,_,n in expected),bulk=bulk,steps=steps,peak=max(g[1] for g in groups),
+                        full_schedule_sha256=hashlib.sha256(data).hexdigest()))
+    print(arm,[(x['elements'],x['steps'],x['peak']) for x in checks if x['arm']==arm and x['case'] in ('vfresh','basefresh')])
+save('challenges',checks)
+save('prices',profiles)

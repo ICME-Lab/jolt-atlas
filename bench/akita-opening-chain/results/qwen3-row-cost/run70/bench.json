@@ -1,0 +1,607 @@
+[
+  {
+    "label": "control-vector0",
+    "arm": "control",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "center-vector0",
+    "arm": "center",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "interval-vector0",
+    "arm": "interval",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "factored-vector0",
+    "arm": "factored",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "factored-vector1",
+    "arm": "factored",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "interval-vector1",
+    "arm": "interval",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "center-vector1",
+    "arm": "center",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "control-vector1",
+    "arm": "control",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "control-original",
+    "arm": "control",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "center-original",
+    "arm": "center",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "interval-original",
+    "arm": "interval",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "factored-original",
+    "arm": "factored",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "factored-pair",
+    "arm": "factored",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "interval-pair",
+    "arm": "interval",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "center-pair",
+    "arm": "center",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "control-pair",
+    "arm": "control",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "center-tiny",
+    "arm": "center",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "center-small",
+    "arm": "center",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "center-sample",
+    "arm": "center",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "interval-tiny",
+    "arm": "interval",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "interval-small",
+    "arm": "interval",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "interval-sample",
+    "arm": "interval",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "factored-tiny",
+    "arm": "factored",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "factored-small",
+    "arm": "factored",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "factored-sample",
+    "arm": "factored",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "factored-forms",
+    "arm": "factored",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "direct_forms": true,
+    "half_hist": true
+  },
+  {
+    "label": "factored-short",
+    "arm": "factored",
+    "method": "pair-split",
+    "requests": [
+      "shape257",
+      "shape257"
+    ],
+    "shape": [
+      257,
+      8,
+      1
+    ]
+  },
+  {
+    "label": "factored-cross",
+    "arm": "factored",
+    "method": "pair-split",
+    "requests": [
+      "shape513",
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ]
+  },
+  {
+    "label": "factored-changed",
+    "arm": "factored",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "badlast",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "factored-fault1",
+    "arm": "factored",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 1
+  },
+  {
+    "label": "factored-fault2",
+    "arm": "factored",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 2
+  },
+  {
+    "label": "factored-fault3",
+    "arm": "factored",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 3
+  },
+  {
+    "label": "factored-fault4",
+    "arm": "factored",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 4
+  },
+  {
+    "label": "factored-fault5",
+    "arm": "factored",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 5
+  },
+  {
+    "label": "factored-fault6",
+    "arm": "factored",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 6
+  }
+]

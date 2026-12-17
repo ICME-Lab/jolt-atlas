@@ -511,3 +511,4 @@ import Akita.BandCode
 import Akita.HeadWitness
 import Akita.QueryRadius
 import Akita.ProjectedBin
+import Akita.FactoredRows

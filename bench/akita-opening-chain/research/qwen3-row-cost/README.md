@@ -1,0 +1,58 @@
+# Measuring Qwen3 proof size on an H100
+
+See [the experiment](../../../../specs/qwen3-row-cost.md), [the equations](../../../../research/intents/I0613-row-cost.md) and [the measurements](../../../../research/observations/O0319-row-cost.md). These cumulative patches apply to a scratch copy of the standalone Qwen3-0.6B device author and device reader at 304cb4670. They change the transcript domains. The original application and the pinned registration remain the control. Run from the repository root. The small summary needs only the published data.
+
+```sh
+base=bench/akita-opening-chain
+b=$base/research/qwen3-row-cost
+dst=$base/results/qwen3-row-cost/run70
+python3 -B "$b/summary.py" "$dst"
+```
+
+## Private reproduction
+
+Use the [run 69 inputs](../qwen3-soundness/README.md), including the native plan for sizes 23 through 30 and the original verified packets. The input directory contains the request tapes, pin, device.reg, plan and bench.json. The review file contains the original run66 JSON request paths as in the [packet controls](../qwen3-packet/README.md). The original H100 packet hashes are fixed. Reusing their local copies is permitted only after checking the rerun digests. The raw packets, native objects, weights and account details stay outside Git.
+
+Use absolute paths for work, inputs, review, old and raw. Use a fresh work directory. The build requires the prepared standalone dependencies, Rust 1.99.1, Python 3 with NumPy, Zstandard CLI and Git.
+
+```sh
+set -eu
+app=$PWD/qwen3-proof
+export CARGO_TARGET_DIR="$work/target" CARGO_BUILD_JOBS=3 RAYON_NUM_THREADS=3
+mkdir -p "$work"
+(
+  cd "$app"
+  cargo +1.99.1 build --release --locked --bin qwen3-proof
+  cp "$CARGO_TARGET_DIR/release/qwen3-proof" "$work/control.reader"
+)
+set --
+for arm in center interval factored
+do
+  set -- "$@" "$arm"
+  python3 -B "$b/stage.py" "$app" "$work/$arm" "$@"
+  (
+    cd "$work/$arm"
+    cargo +1.99.1 fmt --all --check
+    RUSTFLAGS="-D warnings" cargo +1.99.1 clippy --locked --workspace --all-targets
+    cargo +1.99.1 nextest run --locked --workspace --test-threads 2
+    cargo +1.99.1 build --release --locked --bin qwen3-proof
+    cp "$CARGO_TARGET_DIR/release/qwen3-proof" "$work/$arm.reader"
+  )
+done
+python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job"
+```
+
+The scratch workspace omits CPU examples that consume the original public row arrays. The three readers require the device route. Unpack bundle.tar as xz in a fresh directory on the prepared H100 worker. Run python3 -Bu h100.py there as the unprivileged worker under the normal time and idle guards with the matching volume mounted at /workspace/akita-qwen3-v1. The worker checks inputs.sha256 and the cached setups before compiling. It refuses any differing control or nondeterministic duplicate. Five of the six regenerated faults flip a new row word or an interval word. The last flips the rotation guard. These experiments have a test hook added by job.py, outside the three patches. Use the retrieved results directory as raw.
+
+```sh
+meta=$work/job/source
+python3 -B "$b/collect.py" "$work/job" "$raw" "$dst"
+python3 -B "$b/read.py" "$work" "$meta" "$review" "$inputs" "$old" "$raw" "$work/verified" "$dst"
+python3 -B "$b/reader_time.py" "$work" "$meta" "$review" "$inputs" "$old" "$raw" "$dst"
+python3 -B "$b/summary.py" "$dst"
+python3 -B "$b/transport_rows.py" "$meta" "$inputs" "$old" "$raw" "$dst"
+python3 -B "$b/challenges.py" "$app" "$meta" "$review" "$inputs" "$old" "$raw" "$work/draws" "$dst"
+python3 -B "$b/prices.py" "$work/draws" "$dst"
+```
+
+The last two commands use fresh instrumented copies and the earlier [application schedule](../qwen3-soundness/ledger.py) and [group charges](../qwen3-soundness/owners.py). The line identifiers are stable ledger keys. Only cursor, incoming bytes and draw length are observed in the instrumented copies. The price is conditional on the earlier ideal application assumptions. The offline transport command processes already verified bytes and has no resource limits for untrusted input.

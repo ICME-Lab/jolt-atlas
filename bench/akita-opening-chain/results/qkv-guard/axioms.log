@@ -1,0 +1,7 @@
+'Akita.QKVGuard.honest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QKVGuard.quotient' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QKVGuard.aliasZero' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QKVGuard.neutral' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QKVGuard.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QKVGuard.notFromOne' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.QKVGuard.diagonal' depends on axioms: [propext, Classical.choice, Quot.sound]

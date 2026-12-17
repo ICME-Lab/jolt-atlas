@@ -13,7 +13,7 @@ pub fn rn(x: i64, d: i64) -> i64 {
     (x + d / 2).div_euclid(d)
 }
 pub fn r(stage: usize) -> i64 {
-    if stage % 2 == 0 {
+    if stage.is_multiple_of(2) {
         32768
     } else {
         8192

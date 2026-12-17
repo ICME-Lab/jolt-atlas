@@ -16,7 +16,7 @@ impl Engine for Host {
         let src = self.0.tile(tile);
         let mut w: Vec<i32> = src.iter().map(|&x| i32::from(x)).collect();
         if let Some(shift) = self.0.c.shift(tile) {
-            for row in w.chunks_exact_mut(K) {
+            for row in w.as_chunks_mut::<K>().0 {
                 for (x, s) in row.iter_mut().zip(shift) {
                     *x <<= s
                 }
@@ -198,8 +198,10 @@ fn advance(e: &dyn Engine, stages: &mut Vec<Stage>, blocks: &mut Vec<Block>) -> 
     let rot = std::array::from_fn(|i| {
         let mut out = vec![0; n * K];
         for (j, (a, b)) in y[i]
-            .chunks_exact(128)
-            .zip(out.chunks_exact_mut(128))
+            .as_chunks::<128>()
+            .0
+            .iter()
+            .zip(out.as_chunks_mut::<128>().0.iter_mut())
             .enumerate()
         {
             head(c, l, j / 8, i == 2, a, b);
@@ -248,7 +250,7 @@ pub fn readout(e: &dyn Engine, h: &[i32]) -> Vec<[Leader; 20]> {
         .collect();
     for j in 0..EMB {
         let raw = e.project(j, &v, false);
-        for (list, row) in lists.iter_mut().zip(raw.chunks_exact(K)) {
+        for (list, row) in lists.iter_mut().zip(raw.as_chunks::<K>().0.iter()) {
             for (i, &a) in row.iter().take((V - j * K).min(K)).enumerate() {
                 let z: i32 = rn(a, 1 << 20).try_into().unwrap();
                 if z > list[19].1 {

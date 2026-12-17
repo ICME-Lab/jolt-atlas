@@ -152,7 +152,7 @@ impl<'a> Data<'a> {
             .map(|(b, g)| {
                 let keys = &self.tr.blocks[b / 3].gate[b % 3];
                 let mut out = [E::zero(); 4];
-                for (t, row) in keys.chunks_exact(K).enumerate() {
+                for (t, row) in keys.as_chunks::<K>().0.iter().enumerate() {
                     let u = a.ff(b / 3, t);
                     let mut tmp = [E::zero(); 3];
                     let mut f0 = 0i64;
@@ -430,7 +430,7 @@ impl Sink<'_> {
         for (i, id) in req.ids().enumerate() {
             input[id as usize] -= scale(eta * a.stage[0] * a.p[i], 1 << 24)
         }
-        for (tile, b) in input.chunks_exact(K).enumerate() {
+        for (tile, b) in input.as_chunks::<K>().0.iter().enumerate() {
             if b.iter().any(|x| !x.is_zero()) {
                 self.terms
                     .push(matrix::plain(tile, a.c.clone(), b.to_vec()))

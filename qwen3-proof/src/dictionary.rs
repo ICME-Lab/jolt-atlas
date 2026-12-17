@@ -117,7 +117,9 @@ fn pack(histogram: &[E]) -> Vec<Vec<i16>> {
     histogram
         .par_chunks_exact(SIZE)
         .flat_map_iter(|chunk| {
-            let mut a = vec![Vec::with_capacity(SIZE); LIMBS];
+            let mut a = (0..LIMBS)
+                .map(|_| Vec::with_capacity(SIZE))
+                .collect::<Vec<_>>();
             for x in chunk {
                 for j in 0..2 {
                     let z = x.coeffs[j].to_canonical_u64();
@@ -210,8 +212,10 @@ impl Table {
         let mut values = vec![E::zero(); LIMBS * d.blocks];
         if io.author {
             for (v, t) in values
-                .chunks_exact_mut(LIMBS)
-                .zip(self.histogram.chunks_exact(SIZE))
+                .as_chunks_mut::<LIMBS>()
+                .0
+                .iter_mut()
+                .zip(self.histogram.as_chunks::<SIZE>().0.iter())
             {
                 let h = t
                     .par_iter()
@@ -235,8 +239,10 @@ impl Table {
         }
         io.fields(&mut values)?;
         for ((v, t), &[a, b]) in values
-            .chunks_exact(LIMBS)
-            .zip(public.chunks_exact(SIZE))
+            .as_chunks::<LIMBS>()
+            .0
+            .iter()
+            .zip(public.as_chunks::<SIZE>().0.iter())
             .zip(&last.values)
         {
             let limb = |j: usize| {

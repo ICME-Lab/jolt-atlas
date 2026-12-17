@@ -1162,5 +1162,33 @@
     "retained": true,
     "storage_usd": 3.055,
     "upper_usd": 30.8826427
+  },
+  {
+    "outcome": "Qwen3-0.6B paired catalog and signed fold ABBA with reference digest and reader checks",
+    "previous_usd": 27.8276427,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T08:50:48Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 358.821,
+    "end": "2026-12-17T08:56:47Z",
+    "guarded_usd": 28.36767136,
+    "reconciled_usd": 28.36767083,
+    "compute_usd": 28.36767136,
+    "retained": true,
+    "storage_usd": 3.055,
+    "upper_usd": 31.42267136
   }
 ]

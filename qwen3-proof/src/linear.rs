@@ -95,7 +95,13 @@ impl Linear {
         let mut time = vec![E::zero(); p.shape.n];
         let col = eq(&io.draw(10));
         time[p.shape.live - k..p.shape.live].copy_from_slice(&io.draw(k));
-        for (x, &a) in p.final_h.chunks_exact(K).zip(&time[p.shape.live - k..]) {
+        for (x, &a) in p
+            .final_h
+            .as_chunks::<K>()
+            .0
+            .iter()
+            .zip(&time[p.shape.live - k..])
+        {
             self.goal += a * x
                 .iter()
                 .zip(&col)
@@ -200,7 +206,9 @@ impl Coeff {
             } else {
                 for j in 0..8 {
                     let u = a
-                        .chunks_exact(8)
+                        .as_chunks::<8>()
+                        .0
+                        .iter()
                         .zip(r)
                         .fold(E::zero(), |s, (v, &z)| s + v[j] * z);
                     ans += u * dot(&b[128 * j..][..128], &q[128 * j..][..128]);
@@ -256,13 +264,13 @@ impl Causal {
         let mut rev = E::zero();
         let mut fwd = E::zero();
         let mut a = vec![E::zero(); n];
-        for t in 0..n {
+        for (t, slot) in a.iter_mut().enumerate() {
             fwd += self.key[t];
             if t < n / 2 {
-                a[t] = self.query[t] * rev + self.diagonal[t];
+                *slot = self.query[t] * rev + self.diagonal[t];
                 rev += self.key[n - 1 - t]
             } else {
-                a[t] = self.query[t] * fwd
+                *slot = self.query[t] * fwd
             }
         }
         a
@@ -283,39 +291,6 @@ impl Causal {
             }
         }
         v
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::wire::num;
-    #[test]
-    fn reflected_triangle() {
-        let n = 16;
-        let a = Causal {
-            query: (1..=16).map(num).collect(),
-            key: (4..20).map(num).collect(),
-            diagonal: (2..18).map(num).collect(),
-        };
-        let x: Vec<_> = (9..25).map(num).collect();
-        let mut y = vec![E::zero(); n];
-        for (t, &z) in a.row_sums().iter().enumerate() {
-            let mut u = E::zero();
-            for k in 0..=t {
-                let w = if t >= n / 2 {
-                    a.query[t] * a.key[k]
-                } else if k == t {
-                    a.diagonal[t]
-                } else {
-                    a.query[t] * a.key[n - 1 - k]
-                };
-                u += w;
-                y[k] += w * x[t];
-            }
-            assert_eq!(u, z)
-        }
-        assert_eq!(y, a.suffix(&x))
     }
 }
 
@@ -370,7 +345,7 @@ impl Linear {
         // A and B are sampled strictly after q.
         let tags = io.draw(2 * STAGES * live);
         let mut target = q;
-        for (z, row) in tags.chunks_exact(2).zip(&p.dirs) {
+        for (z, row) in tags.as_chunks::<2>().0.iter().zip(&p.dirs) {
             target += scale(z[0], row.norm) + scale(z[1], row.cross);
         }
         let last = batch::streamed(io, 2 * STAGES, p.shape.vars(), target, |id| {
@@ -438,5 +413,38 @@ impl Linear {
             c: col,
             lo: ends,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::num;
+    #[test]
+    fn reflected_triangle() {
+        let n = 16;
+        let a = Causal {
+            query: (1..=16).map(num).collect(),
+            key: (4..20).map(num).collect(),
+            diagonal: (2..18).map(num).collect(),
+        };
+        let x: Vec<_> = (9..25).map(num).collect();
+        let mut y = vec![E::zero(); n];
+        for (t, &z) in a.row_sums().iter().enumerate() {
+            let mut u = E::zero();
+            for (k, slot) in y.iter_mut().enumerate().take(t + 1) {
+                let w = if t >= n / 2 {
+                    a.query[t] * a.key[k]
+                } else if k == t {
+                    a.diagonal[t]
+                } else {
+                    a.query[t] * a.key[n - 1 - k]
+                };
+                u += w;
+                *slot += w * x[t];
+            }
+            assert_eq!(u, z)
+        }
+        assert_eq!(y, a.suffix(&x))
     }
 }

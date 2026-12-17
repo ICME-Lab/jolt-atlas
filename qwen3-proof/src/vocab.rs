@@ -75,7 +75,7 @@ impl Top {
         let mut leaders = vec![];
         let mut edges = vec![];
         let mut corrections = vec![vec![]; EMB];
-        for (t, h) in p.final_h.chunks_exact(K).enumerate() {
+        for (t, h) in p.final_h.as_chunks::<K>().0.iter().enumerate() {
             let mut norm = 0;
             let mut residual = 0;
             let mut norm_q = 0;
@@ -123,7 +123,7 @@ impl Top {
             vec![]
         };
         let mut words = vec![];
-        for tile in 0..EMB {
+        for (tile, edits) in corrections.iter_mut().enumerate() {
             let mut fix = vec![];
             if let Some((e, _)) = source {
                 let a = e.project(tile, &q, false);
@@ -156,7 +156,7 @@ impl Top {
                     "readout displacement",
                 )?;
                 last = Some(i);
-                corrections[tile].push((i, d * B));
+                edits.push((i, d * B));
                 if d < 0 && !leaders[t][..kept].iter().any(|e| e.0 as usize == id) {
                     let a = word(
                         io,
@@ -273,12 +273,17 @@ impl Top {
             a[id] += weights[t] * tag;
         }
         let y = transpose_sum(&self.raw, &weights[..rows]);
-        for (tile, v) in a.chunks_exact(K).enumerate() {
+        for (tile, v) in a.as_chunks::<K>().0.iter().enumerate() {
             if v.iter().any(|x| !x.is_zero()) {
                 terms.push(plain(tile, y.clone(), scaled(v, merge)))
             }
         }
         Ok(())
+    }
+}
+impl Top {
+    pub fn reports(&self) -> usize {
+        self.edges.len()
     }
 }
 
@@ -295,10 +300,5 @@ mod tests {
         assert!(validate(&list).is_err());
         list[19] = (21, 19);
         assert!(validate(&list).is_err());
-    }
-}
-impl Top {
-    pub fn reports(&self) -> usize {
-        self.edges.len()
     }
 }

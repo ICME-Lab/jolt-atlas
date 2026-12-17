@@ -77,7 +77,7 @@ fn command() -> Result<()> {
                 );
             }
             let prep = start.elapsed().as_secs_f64();
-            for pair in args[n + 2..].chunks_exact(2) {
+            for pair in args[n + 2..].as_chunks::<2>().0 {
                 let start = Instant::now();
                 let req = Request::read(Path::new(&pair[0]))?;
                 let path = Path::new(&pair[1]);

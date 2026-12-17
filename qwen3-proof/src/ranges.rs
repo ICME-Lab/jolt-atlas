@@ -95,7 +95,12 @@ fn materialize(
             }
         }
         Word::Rotation(b, extra) => {
-            for (j, y) in tr.blocks[b / 3].y[b % 3].chunks_exact(128).enumerate() {
+            for (j, y) in tr.blocks[b / 3].y[b % 3]
+                .as_chunks::<128>()
+                .0
+                .iter()
+                .enumerate()
+            {
                 let root = p.root(b, j / 8, j % 8);
                 for i in 0..128 {
                     let idx = j * 128 + i;
@@ -123,12 +128,14 @@ fn head_coeff(p: &Advice, b: usize, a: &[E], f: impl Fn(Root) -> i64) -> Vec<E> 
 }
 fn head_constant(coeff: &[E], col: &[E]) -> E {
     let mut sums = [E::zero(); 8];
-    for v in coeff.chunks_exact(8) {
+    for v in coeff.as_chunks::<8>().0 {
         for (s, &x) in sums.iter_mut().zip(v) {
             *s += x
         }
     }
-    col.chunks_exact(128)
+    col.as_chunks::<128>()
+        .0
+        .iter()
         .zip(sums)
         .fold(E::zero(), |s, (v, b)| s + b * sum(v))
 }

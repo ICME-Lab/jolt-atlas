@@ -114,7 +114,7 @@ pub fn embedding_sum(model: &Model, ids: &[(usize, E)]) -> Vec<E> {
 /// The inputs are signed integer witnesses, with at most 1024 terms per sum.
 pub fn transpose_sum(a: &[i32], r: &[E]) -> Vec<E> {
     let mut v = vec![[0; 2]; K];
-    for (row, &z) in a.chunks_exact(K).zip(r) {
+    for (row, &z) in a.as_chunks::<K>().0.iter().zip(r) {
         let p = words(z);
         for (x, &t) in v.iter_mut().zip(row) {
             accumulate(x, p, i64::from(t))
@@ -135,7 +135,7 @@ pub fn projection(model: &Model, tile: usize, x: &[E], transpose: bool) -> Vec<E
     }
     let coeff = src.iter().copied().map(words).collect::<Vec<_>>();
     let mut v = vec![[0; 2]; K];
-    for (i, row) in model.tile(tile).chunks_exact(K).enumerate() {
+    for (i, row) in model.tile(tile).as_chunks::<K>().0.iter().enumerate() {
         if transpose {
             for (j, &w) in row.iter().enumerate() {
                 accumulate(&mut v[j], coeff[i], i64::from(w))
@@ -165,7 +165,7 @@ fn coordinates(tr: &Trace, read: &Read) -> Vec<E> {
         Input::Values(b, tags) => {
             let v = &tr.blocks[b / 2].y[3];
             let mut a = vec![[0; 2]; K];
-            for (t, row) in v.chunks_exact(K).enumerate() {
+            for (t, row) in v.as_chunks::<K>().0.iter().enumerate() {
                 for h in 0..8 {
                     let f = words(tags[t * 8 + h]);
                     let off = (b % 2 * 4 + h / 2) * 128;
@@ -217,7 +217,12 @@ fn row_endpoint(f: &mut Linear, read: &Read, r: &[E], tag: E, target: E) {
         for h in 0..4 {
             let src = h * 2 + parity;
             let dst = b % 2 * 4 + h;
-            for (v, w) in a.chunks_exact_mut(8).zip(weights.chunks_exact(8)) {
+            for (v, w) in a
+                .as_chunks_mut::<8>()
+                .0
+                .iter_mut()
+                .zip(weights.as_chunks::<8>().0.iter())
+            {
                 v[dst] = w[src] * tag;
             }
             col[dst * 128..][..128].copy_from_slice(&r[src * 128..][..128])

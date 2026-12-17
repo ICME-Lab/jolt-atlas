@@ -370,8 +370,9 @@ pub fn planes(c: &Constants, p: &Advice, tr: &Trace) -> Result<Vec<Vec<i16>>> {
     for (s, a) in tr.stages.iter().enumerate() {
         for j in 0..t {
             let dir = p.dir(s, j);
-            for i in j * K..(j + 1) * K {
-                let (u, v) = dir.digits(a.x[i], a.h[i]);
+            for (col, &x) in a.x[j * K..][..K].iter().enumerate() {
+                let i = j * K + col;
+                let (u, v) = dir.digits(x, a.h[i]);
                 data[H + s][i] = a.h[i].try_into()?;
                 data[U + s][i] = ((u % B) - B / 2).try_into()?;
                 data[LO + s][i] = (v - B / 2).try_into()?;
@@ -388,7 +389,7 @@ pub fn planes(c: &Constants, p: &Advice, tr: &Trace) -> Result<Vec<Vec<i16>>> {
             }
             let b = l * 3 + j;
             data[ROT + b][..t * K].copy_from_slice(&a.rot[j]);
-            for (k, y) in a.y[j].chunks_exact(128).enumerate() {
+            for (k, y) in a.y[j].as_chunks::<128>().0.iter().enumerate() {
                 let root = p.roots[b * t * 8 + k];
                 for i in 0..128 {
                     let z = numerator(c, l, k / 8, j == 2, y, i);

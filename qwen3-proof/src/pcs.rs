@@ -28,7 +28,7 @@ impl Registration {
         bytes.extend(info);
         let radii: Vec<u16> = model.w[..EMB]
             .par_iter()
-            .flat_map_iter(|v| v.chunks_exact(K))
+            .flat_map_iter(|v| v.as_chunks::<K>().0.iter())
             .map(|row| {
                 let s = row.iter().map(|&x| i64::from(x).pow(2)).sum::<i64>();
                 if s == 0 {

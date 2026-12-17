@@ -67,7 +67,9 @@ pub fn reduce_pairs<const D: usize>(a: &[E; D], b: &[E; D]) -> [E; 3] {
 }
 pub fn message<const D: usize>(v: &[[E; D]]) -> [E; 3] {
     if v.len() < 8192 {
-        v.chunks_exact(2)
+        v.as_chunks::<2>()
+            .0
+            .iter()
             .fold([E::zero(); 3], |s, a| add(s, reduce_pairs(&a[0], &a[1])))
     } else {
         v.par_chunks_exact(2)

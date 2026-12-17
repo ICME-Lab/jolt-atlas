@@ -49,7 +49,7 @@ fn main() -> Result<()> {
     let out = words.iter().map(|w| w.len()).sum::<usize>();
     let size = p.shape.size();
     let padded = (groups / (4194304 / size)) * 4194304
-        + if groups % (4194304 / size) == 0 {
+        + if groups.is_multiple_of(4194304 / size) {
             0
         } else {
             (groups % (4194304 / size)).next_power_of_two() * size

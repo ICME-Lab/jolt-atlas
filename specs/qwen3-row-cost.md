@@ -59,6 +59,16 @@ Stage copies of qwen3-proof in temporary directories via a benchmark recipe. The
 
 The row-only arm uses [centered mass](../research/Akita/CenteredMass.lean) and two packed 1024-channel planes at the end of both trace and range. Shift by 2³¹ before splitting. Append the unsigned deficit and predecessor excess in the second plane. The combined arm uses the [single rotation guard](../research/Akita/RotationGuard.lean) and the [exact occupied intervals](../research/observations/O0317-row-return.md). Publish a checked band and step index. Bind two high limbs and test the complementary virtual lows. Fold their only energy occurrence into the existing scalar for causal products. Shorten the last range tree only where its actual padded length changes. A further arm may hide additional coefficients if separate proofs and cost accounting justify it.
 
+### Final direction extension
+
+After the factored control, [one more arm](../research/intents/I0614-final-read.md) removes the public copy of the final hidden row. Bind one extra signed plane with the prediction suffix and expose two integer energies, replacing 2,048 bytes by 12 per prediction. Reuse the original signed H, gain and step. Apply [the two integer lifts](../research/Akita/FinalRead.lean) before interpreting the outsider comparisons. The auxiliary row may be any signed row meeting both bounds. The exact leader and exception checks, step range, inference semantics and vocabulary coverage must be identical. The current author continues to use nearest rounding.
+
+Use the existing directional test with two more row tags, one extra short product and unchanged high dimensions. Retire the obsolete public row projection. Feed the matrix terminal for every coarse and exact edge into the shared signed trace. Include the step, two energies and signed plane root in the first seal. The protocol has its own domain. This remains a temporary device experiment.
+
+- [ ] Compare the factored and final arms on the same accelerator with the original long history, a single target, single and paired lanes, non-powers of two and ordered sampling. Include strict mismatch and invalid input checks.
+- [ ] Reject regenerated inconsistent coarse, norm and distance data. Reconstruct N and D independently from the reference H and registration. Check every schedule draw, opening width and protocol byte count.
+- [ ] Report the exact byte delta, warm timings and limitations alongside the existing controls.
+
 ### Alternatives Considered
 
 An offline [lossless control](../research/observations/O0316-public-prefix.md) preserves existing checks and disclosures. Fully private root arithmetic requires additional products. Separate the measured partial move from the prospective full move. Keep the steering effect of host speed, CPU work, transport and GPU time distinct.

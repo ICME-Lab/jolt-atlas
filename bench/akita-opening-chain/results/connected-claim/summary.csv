@@ -1,0 +1,2 @@
+inputs,targets,greedy_mismatch,policy_mismatch,first_or_end,accepted,membership_miss,outside_nucleus,cutoff_ties,unfixed_pivots,strict_caps,nucleus,pivot,decision,pivot_cap,decision_cap
+22956,17375,841,162,3966,3,0,30,66,4156,17115,20373,46456,44264,29164,27149

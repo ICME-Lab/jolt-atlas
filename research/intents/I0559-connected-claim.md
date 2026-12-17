@@ -46,3 +46,5 @@ The [fixed panel](../../bench/akita-opening-chain/results/answer-proof/fixed.csv
 Treat a path as a complete candidate only after every edge above has its numerical definition, authenticated source and exact consumption, justified lift or fallback, and cost at a common policy and security setting. Start with explicit expensive checks where convenient. Substitute a faster proof by showing equivalence under these same inputs, or a changed arithmetic by retesting the complete quality and proof pair. Keep unresolved alternatives open when the new result only changes one term.
 
 [F3770–F3775](../Akita/ConnectedClaim.lean) and the [axiom audit](../../bench/akita-opening-chain/results/connected-claim/axioms.log) establish the conditional propagation, offset-dependent replay, boundary equivalence and first-disagreement result. Every numerical and authentication premise above is still required.
+
+[The policy replay](../observations/O0261-connected-claim.md) checked the full readout at every target. A public ceiling greatly shortened the list needed to determine the decision. The residual cost of checking every outsider must be compared before selecting the disclosure.

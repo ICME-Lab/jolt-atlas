@@ -1,0 +1,8 @@
+'Akita.VocabularyRepair.size' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VocabularyRepair.repair' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VocabularyRepair.rounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VocabularyRepair.largest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VocabularyRepair.minimum' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VocabularyRepair.cancel' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VocabularyRepair.coefficients' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.VocabularyRepair.step' depends on axioms: [propext, Classical.choice, Quot.sound]

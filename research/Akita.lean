@@ -456,3 +456,4 @@ import Akita.PolicyPrefix
 import Akita.HeadDirectory
 import Akita.MassIsolation
 import Akita.VocabularyBlocks
+import Akita.VocabularyRepair

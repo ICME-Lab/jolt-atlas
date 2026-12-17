@@ -1,6 +1,6 @@
 # Measuring Qwen3 proof size on an H100
 
-See [the experiment](../../../../specs/qwen3-row-cost.md), [the equations](../../../../research/intents/I0613-row-cost.md) [the first measurements](../../../../research/observations/O0319-row-cost.md) and [the final read](../../../../research/observations/O0320-final-read.md). These cumulative patches apply to a scratch copy of the standalone Qwen3-0.6B device author and device reader at 304cb4670. The staging step also accepts the same tree with the invariant sum hoisted and reverses that edit for the first timing control. They change the transcript domains. The original application and the pinned registration remain the control. Run from the repository root. The small summary needs only the published data.
+See [the experiment](../../../../specs/qwen3-row-cost.md), [the equations](../../../../research/intents/I0613-row-cost.md), [the first measurements](../../../../research/observations/O0319-row-cost.md) and [the final read](../../../../research/observations/O0320-final-read.md). These cumulative patches apply to a scratch copy of the standalone Qwen3-0.6B device author and device reader at 304cb4670. The staging step also accepts the same tree with the invariant sum hoisted and the division-free reader, and reverses those edits for the first timing control. They change the transcript domains. The original application and the pinned registration remain the control. Run from the repository root. The small summary needs only the published data.
 
 ```sh
 base=bench/akita-opening-chain
@@ -67,3 +67,16 @@ After run 72 the separate verifier comparison uses the same packets and fresh re
 ```sh
 python3 -B "$b/columns.py" "$app" "$work" "$meta" "$review" "$inputs" "$old" "$raw" "$dst"
 ```
+
+## Dictionary check
+
+After the crossed sum test, retain its optimized readers for the control. Both variants below cache the causal sums. The new one also applies projective.patch. The extra tests in that patch do not change the release executable. The original application and the two experiments use identical packet files in both modes.
+
+```sh
+python3 -B "$b/columns.py" "$app" "$work" "$meta" "$review" "$inputs" "$old" "$raw" "$dst" terminal
+clang++ -std=c++20 -O3 -Wno-return-type "$b/terminal.cpp" -o "$work/core"
+"$work/core" >"$work/core.csv"
+cmp "$dst/terminal-core.csv" "$work/core.csv"
+```
+
+The C++ operation counter renames the original main function in the [older benchmark](../dual-evaluation/verify.cpp) without calling it. Cutoff controls the switch to a quadratic product in the transposed routine. Check the synthetic regular and pole cases against the [17-block count and full reader results](../../../../research/observations/O0322-rational-runs.md). The reader uses the projective algorithm over the entire table.

@@ -2,9 +2,10 @@
 from pathlib import Path
 import sys,os,csv,hashlib,subprocess as sp,json,statistics
 if not __debug__:raise RuntimeError('enable assertions')
-app,stage,meta,plans,inputs,old,raw,out=map(lambda s:Path(s).resolve(),sys.argv[1:])
+app,stage,meta,plans,inputs,old,raw,out=map(lambda s:Path(s).resolve(),sys.argv[1:9])
+terminal=sys.argv[9:]==['terminal']
 b=Path(__file__).resolve().parent
-work=stage/'invariant'
+work=stage/('terminal' if terminal else 'invariant')
 work.mkdir(exist_ok=True)
 def read(p):return list(csv.DictReader((p/'verified.csv').open()))
 def save(name,records):
@@ -25,11 +26,13 @@ paths=dict(index(inputs,old))
 paths.update(index(meta,raw))
 refs={(r['arm'],r['case']):r for r in read(out.parent/'run70')+read(out)}
 arms=['control','factored','final']
+before,after=('cached','projective') if terminal else ('original','cached')
 for arm in arms:
     dest=work/arm
     if (work/(arm+'.reader')).is_file():continue
     patches=['center','interval','factored','final'][:{'control':0,'factored':3,'final':4}[arm]]
-    sp.run([sys.executable,'-B',b/'stage.py',app,dest,*patches,'cached'],check=True)
+    sp.run([sys.executable,'-B',b/'stage.py',app,dest,*patches,'cached',*(['projective'] if terminal else [])],check=True)
+    (dest/'src/lib.rs').touch()
     for args in [['fmt','--all'],['build','--locked','--release','--bin','qwen3-proof']]:
         sp.run(['cargo','+1.99.1',*args],cwd=dest,check=True)
     exe=Path(os.environ['CARGO_TARGET_DIR'])/'release/qwen3-proof'
@@ -38,7 +41,8 @@ def verify(arm,key,mode,repeats):
     ref=refs[arm,key]
     packet=paths[arm,key]
     assert hashlib.sha256(packet.read_bytes()).hexdigest()==ref['sha256']
-    exe=(work if mode=='cached' else stage)/(arm+'.reader')
+    prior=stage/'invariant' if terminal else stage
+    exe=(work if mode==after else prior)/(arm+'.reader')
     op=('check' if ref['generated']=='True' else 'verify')+{'vfresh':'-vectors','basefresh':''}.get(key,'-pair')
     req=requests['fresh' if key in ('vfresh','basefresh') else key]
     result=sp.run([exe,op,inputs/'device.reg',pin,*([req,packet]*repeats)],capture_output=True,check=True)
@@ -53,9 +57,9 @@ def verify(arm,key,mode,repeats):
 for arm in arms:
     for aa,k in paths:
         if aa==arm and (arm,k) in refs:
-            assert len(list(verify(arm,k,'cached',1)))==1
+            assert len(list(verify(arm,k,after,1)))==1
 rows=[]; medians=[]
-order=[(a,c) for a in arms for c in ('original','cached')]
+order=[(a,c) for a in arms for c in (before,after)]
 for key,repeats in [('vfresh',5),('fresh',3),('basefresh',3)]:
     for sweep,sequence in enumerate([order,order[::-1]]):
         for arm,mode in sequence:
@@ -71,6 +75,7 @@ for key,repeats in [('vfresh',5),('fresh',3),('basefresh',3)]:
         for header in list(items[0])[5:]:
             med[header]=statistics.median(r[header] for r in items)
         medians.append(med)
-        print(arm,key,mode,len(items),round(med['ms'],2),round(med['moments'],2),flush=True)
-save('column-samples',rows)
-save('column-medians',medians)
+        print(arm,key,mode,len(items),round(med['ms'],2),round(med['weighted_lookup' if terminal else 'moments'],2),flush=True)
+stem='terminal' if terminal else 'column'
+save(stem+'-samples',rows)
+save(stem+'-medians',medians)

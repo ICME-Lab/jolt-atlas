@@ -69,6 +69,16 @@ Use the existing directional test with two more row tags, one extra short produc
 - [x] Reject regenerated inconsistent coarse, norm and distance data. Reconstruct N and D independently from the reference H and registration. Check every schedule draw, opening width and protocol byte count.
 - [x] Report the exact byte delta, warm timings and limitations alongside the existing controls.
 
+### Selected QKV channels and explicit signed inputs
+
+The [time-column measurement](../research/observations/O0323-carry-cover.md) motivates [an additional comparison](../research/intents/I0617-selected-channels.md). Keep the run 72 final arm as an exact-byte control. Its coarse signed bound was a premise of F4170. Check that premise in the next arm with a live shifted range word for C, including signed zero at every position before the suffix. Two more arms add four or eight trace and range planes for selected signed QKV high words. Use fresh device domains. The same three opening widths and padded range tree suffice. Do not apply the proposed layouts to a release.
+
+For each projection, encode the number of residual edits in the low 21 bits and the selected count in the high 11 bits. List strictly increasing local u16 channel indices followed by the existing five-byte residuals, disjoint from those channels. The reader enforces a total cap of 4,096 or 8,192, occupancy bounds and per-plane limits. No assumption about which channels are selected is needed. Preserve all low-only range reads, full logical projections, RoPE indices, energy and value reads. Keep the map alive across both suffixes. The reader in trace.rs, ranges.rs and linear.rs must reconstruct the new coefficient using the time projection of the original channel and the point of the new channel. The author in device/ must apply that same transpose on the signed stack, including the compact coefficient permutation. Only the original physical low receives the low range contribution. Charge ranges on all new inputs. Prove the lift in the order required by the previous independent bound. Keep the common reader optimizations for all comparisons.
+
+- [ ] Reproduce the earlier full vector hash, verify the three new full histories in one- and two-lane modes and exercise a direct case, ragged time, ordered sampling, strict mismatches, selective and residual edits, and invalid requests.
+- [ ] Compare every decoded column against the earlier list on identical histories. Recover the two readout energy reports from the earlier H. Match every application draw and header, prefix, application and native byte count. Recheck all depth costs. Include malformed map tests, crossed domains and proof regenerations with inconsistent coarse or high material.
+- [ ] Report the exact tradeoff on one H100 with reverse-order warm measurements and the independent cached projective reader. Include GPU setup, return and replay memory as separate costs. Keep the limitations on soundness, memory and generalization explicit.
+
 ### Alternatives Considered
 
 An offline [lossless control](../research/observations/O0316-public-prefix.md) preserves existing checks and disclosures. Fully private root arithmetic requires additional products. Separate the measured partial move from the prospective full move. Keep the steering effect of host speed, CPU work, transport and GPU time distinct.

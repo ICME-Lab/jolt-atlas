@@ -10,7 +10,7 @@ use crate::{
     wire::{dot, eq, num, scale, Wire},
     Result,
 };
-use jolt_field::{Field, One, Zero};
+use jolt_field::{ExtField, Field, One, Zero};
 use rayon::prelude::*;
 
 const GAP: usize = 131072;
@@ -110,6 +110,116 @@ impl Alphabet {
         }
     }
 }
+
+// F4185–F4191. A scaled sum u/t with one base-field denominator.
+// Zero t rejects even at a zero equality weight, label or mixing coin.
+#[derive(Clone, Copy)]
+struct Ratio(E, F);
+impl Ratio {
+    fn at(p: Poles, x: E) -> Self {
+        let d = (p.a - x) * (p.b - x);
+        Self((p.c - x) * d.conjugate(), d.norm())
+    }
+    fn add(&mut self, w: E, r: Ratio) {
+        self.0 = self.0.mul_base(r.1) + (w * r.0).mul_base(self.1);
+        self.1 *= r.1;
+    }
+    fn progression(&mut self, p: Poles, x: E, weights: &[E]) {
+        // Forward differences of the cubic numerator and quartic denominator.
+        // Extra initialization samples are never included in the product.
+        let mut d: [_; 5] = std::array::from_fn(|j| Self::at(p, x + num(j as i64)));
+        for k in 1..5 {
+            for j in (k..5).rev() {
+                let prev = d[j - 1];
+                d[j].0 -= prev.0;
+                d[j].1 -= prev.1;
+            }
+        }
+        for &w in weights {
+            self.add(w, d[0]);
+            for j in 0..3 {
+                let step = d[j + 1];
+                d[j].0 += step.0;
+                d[j].1 += step.1;
+            }
+            d[3].1 += d[4].1;
+        }
+    }
+    fn check(self, expected: E, mix: E) -> Result<()> {
+        check(!self.1.is_zero(), "pole on dictionary")?;
+        check(
+            expected.mul_base(self.1) == mix * self.0,
+            "histogram terminal",
+        )
+    }
+}
+impl Alphabet {
+    fn verify_column(
+        &self,
+        c: &Constants,
+        z: E,
+        p: Poles,
+        eta: E,
+        chi: &[E],
+        claims: &[[E; 2]],
+    ) -> Result<()> {
+        // The low-axis point is shared. Every block still has its own check.
+        let mut prefix = Vec::with_capacity(SIZE + 1);
+        prefix.push(E::zero());
+        for &w in chi {
+            prefix.push(*prefix.last().unwrap() + w);
+        }
+        let tail = GAP + 2 * self.core as usize;
+        claims
+            .par_iter()
+            .enumerate()
+            .try_for_each(|(chunk, &[_, b])| {
+                let start = chunk * SIZE;
+                let end = (start + SIZE).min(self.len());
+                let mut l = E::zero();
+                let mut sum = Ratio(E::zero(), F::one());
+                if start < GAP {
+                    let stop = end.min(GAP);
+                    sum.progression(p, mark() + num(start as i64), &chi[..stop - start]);
+                    for (i, &w) in chi[..stop - start].iter().enumerate() {
+                        l += w * self.pair(start + i, c, z).1;
+                    }
+                }
+                let left = start.max(GAP);
+                let right = end.min(tail);
+                if left < right {
+                    // The dense core lies strictly inside the registered run table.
+                    let key = |i: usize| (i - GAP) as i32 - self.core;
+                    sum.progression(
+                        p,
+                        num(i64::from(key(left))),
+                        &chi[left - start..right - start],
+                    );
+                    let mut i = left;
+                    let mut u = c.runs.partition_point(|r| r.0 <= key(i)) - 1;
+                    while i < right {
+                        let (_, a, g) = c.runs[u];
+                        let j = match c.runs.get(u + 1) {
+                            Some(r) if r.0 < key(right) => GAP + (r.0 + self.core) as usize,
+                            _ => right,
+                        };
+                        l += (prefix[j - start] - prefix[i - start])
+                            * (num(i64::from(a)) + scale(z, i64::from(g)));
+                        i = j;
+                        u += 1;
+                    }
+                }
+                for i in start.max(tail)..end {
+                    let (x, label) = self.pair(i, c, z);
+                    let w = chi[i - start];
+                    sum.add(w, Ratio::at(p, x));
+                    l += w * label;
+                }
+                sum.check(b - l, eta)
+            })
+    }
+}
+
 pub struct Table {
     pub group: Group,
     pub root: Vec<u8>,
@@ -186,28 +296,29 @@ impl Table {
     ) -> Result<Query> {
         let eta = io.coin();
         let goal = self.total + eta * kernel;
-        let mut public = vec![E::zero(); d.size()];
-        public[..d.len()]
-            .par_chunks_mut(4096)
-            .enumerate()
-            .try_for_each(|(chunk, out)| -> Result<()> {
-                let mut prod = E::one();
-                let mut cache = Vec::with_capacity(out.len());
-                for j in 0..out.len() {
-                    let (x, l) = d.pair(4096 * chunk + j, c, z);
-                    let den = (p.a - x) * (p.b - x);
-                    cache.push((prod, den, p.c - x, l));
-                    prod *= den;
-                }
-                let mut inv = prod.inverse().ok_or("pole on dictionary")?;
-                for (v, (prefix, den, f, l)) in out.iter_mut().zip(cache).rev() {
-                    *v = l + eta * f * (inv * prefix);
-                    inv *= den;
-                }
-                Ok(())
-            })?;
+        let mut public = Vec::new();
         let mut tables = vec![];
         if io.author {
+            public.resize(d.size(), E::zero());
+            public[..d.len()]
+                .par_chunks_mut(4096)
+                .enumerate()
+                .try_for_each(|(chunk, out)| -> Result<()> {
+                    let mut prod = E::one();
+                    let mut cache = Vec::with_capacity(out.len());
+                    for j in 0..out.len() {
+                        let (x, l) = d.pair(4096 * chunk + j, c, z);
+                        let den = (p.a - x) * (p.b - x);
+                        cache.push((prod, den, p.c - x, l));
+                        prod *= den;
+                    }
+                    let mut inv = prod.inverse().ok_or("pole on dictionary")?;
+                    for (v, (prefix, den, f, l)) in out.iter_mut().zip(cache).rev() {
+                        *v = l + eta * f * (inv * prefix);
+                        inv *= den;
+                    }
+                    Ok(())
+                })?;
             tables = self
                 .histogram
                 .par_chunks_exact(SIZE)
@@ -246,11 +357,14 @@ impl Table {
             }
         }
         io.fields(&mut values)?;
-        for ((v, t), &[a, b]) in values
+        if !io.author {
+            d.verify_column(c, z, p, eta, &chi, &last.values)?;
+        }
+        for ((i, v), &[a, b]) in values
             .as_chunks::<LIMBS>()
             .0
             .iter()
-            .zip(public.as_chunks::<SIZE>().0.iter())
+            .enumerate()
             .zip(&last.values)
         {
             let limb = |j: usize| {
@@ -259,7 +373,8 @@ impl Table {
                 })
             };
             check(
-                limb(0) + mark() * limb(1) == a && dot(&chi, t) == b,
+                limb(0) + mark() * limb(1) == a
+                    && (!io.author || dot(&chi, &public[i * SIZE..(i + 1) * SIZE]) == b),
                 "histogram terminal",
             )?;
         }
@@ -267,5 +382,87 @@ impl Table {
             point: last.point,
             values,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn progression_and_live_poles() {
+        for offset in [E::zero(), mark()] {
+            let x = offset + num(-41);
+            let a = x + num(65);
+            let weights: Vec<_> = (0..65).map(|i| num(i) * mark() + num(2 - i)).collect();
+            for b in [a, a + num(8) * mark()] {
+                let poles = Poles {
+                    a,
+                    b,
+                    c: a + (b - a) * num(-3),
+                };
+                let mut sum = Ratio(E::zero(), F::one());
+                let mut expected = E::zero();
+                for (i, w) in weights.iter().enumerate() {
+                    let key = x + num(i as i64);
+                    expected += *w * (poles.c - key) * ((a - key) * (b - key)).inverse().unwrap();
+                }
+                sum.progression(poles, x, &weights);
+                sum.check(expected, E::one()).unwrap();
+                assert!(sum.check(expected + E::one(), E::one()).is_err());
+                sum.progression(poles, a, &[E::zero()]);
+                assert!(sum.check(E::zero(), E::zero()).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn ragged_column_with_empty_block() {
+        let d = Alphabet {
+            core: 8192,
+            tails: vec![-5_000_000, 16384, 5_000_000],
+            blocks: 2,
+        };
+        let c = Constants {
+            gain: vec![],
+            shifts: vec![],
+            heads: vec![],
+            phases: vec![],
+            mass: vec![17; GAP],
+            corrections: vec![],
+            runs: vec![(-4_194_304, -3, 7), (-2, 8, -7), (17, 11, 2)],
+        };
+        let z = mark() + num(7);
+        let eta = mark() - num(9);
+        let a = num(8192);
+        let mut poles = Poles { a, b: a, c: a };
+        let mut chi = vec![E::zero(); SIZE];
+        let mut claims = [[E::zero(); 2]; 2];
+        for i in [
+            0,
+            GAP - 1,
+            GAP,
+            GAP + 8190,
+            GAP + 8209,
+            d.len() - 4,
+            d.len() - 3,
+            d.len() - 2,
+            d.len() - 1,
+        ] {
+            let (x, l) = d.pair(i, &c, z);
+            let w = z + num(i as i64);
+            chi[i] = w;
+            claims[0][1] += w * (l + eta * (a - x).inverse().unwrap());
+        }
+        // The first key beyond the core may be a pole. A padded block has zero value.
+        d.verify_column(&c, z, poles, eta, &chi, &claims).unwrap();
+        claims[1][1] = E::one();
+        assert!(d.verify_column(&c, z, poles, eta, &chi, &claims).is_err());
+        claims[1][1] = E::zero();
+        for point in [num(16_384), num(-5_000_000), num(19), mark() + num(3)] {
+            poles.b = point;
+            assert!(
+                matches!(d.verify_column(&c,z,poles,eta,&chi,&claims),Err(e) if e.to_string()=="pole on dictionary")
+            );
+        }
     }
 }

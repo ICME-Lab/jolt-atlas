@@ -181,7 +181,7 @@ pub fn mix_attention(
     (rows, av)
 }
 
-fn advance(e: &impl Engine, stages: &mut Vec<Stage>, blocks: &mut Vec<Block>) -> Result<()> {
+fn advance(e: &dyn Engine, stages: &mut Vec<Stage>, blocks: &mut Vec<Block>) -> Result<()> {
     let c = &e.model().c;
     let l = blocks.len();
     let tile = EMB + 21 * l;
@@ -239,7 +239,7 @@ fn insert(list: &mut [Leader; 20], v: Leader) {
     }
 }
 
-pub fn readout(e: &impl Engine, h: &[i32]) -> Vec<[Leader; 20]> {
+pub fn readout(e: &dyn Engine, h: &[i32]) -> Vec<[Leader; 20]> {
     let mut lists = vec![[(u32::MAX, i32::MIN); 20]; h.len() / K];
     let v: Vec<_> = h
         .iter()
@@ -259,7 +259,7 @@ pub fn readout(e: &impl Engine, h: &[i32]) -> Vec<[Leader; 20]> {
     }
     lists
 }
-pub fn run(e: &impl Engine, req: &Request) -> Result<Trace> {
+pub fn run(e: &dyn Engine, req: &Request) -> Result<Trace> {
     req.validate()?;
     let x = req
         .ids()

@@ -1,0 +1,192 @@
+//! End-to-end public evaluation. Both roles execute this function,
+//! including all integer checks and transcript operations.
+use crate::{
+    check,
+    dictionary::Alphabet,
+    forward::{self, Engine, Trace},
+    joint::{self, Instance},
+    linear::Linear,
+    matrix,
+    model::*,
+    moments,
+    pcs::{Group, Query, Registration, Secret},
+    policy::{Report, Request},
+    ranges::Range,
+    trace::{self, Advice, PLANES},
+    vocab::Top,
+    wire::Wire,
+    Result,
+};
+use serde::Serialize;
+use std::time::Instant;
+
+#[derive(Serialize)]
+pub struct Profile {
+    pub phase: &'static str,
+    pub seconds: f64,
+    pub bytes: usize,
+}
+struct Meter {
+    last: Instant,
+    pos: usize,
+    rows: Vec<Profile>,
+    verbose: bool,
+}
+impl Meter {
+    fn new() -> Self {
+        Self {
+            last: Instant::now(),
+            pos: 0,
+            rows: vec![],
+            verbose: std::env::var_os("Q3_PROGRESS").is_some(),
+        }
+    }
+    fn tick(&mut self, phase: &'static str, io: &Wire) {
+        let seconds = self.last.elapsed().as_secs_f64();
+        let bytes = io.position() - self.pos;
+        if self.verbose {
+            eprintln!("{phase} {seconds:.4}s {bytes} B")
+        }
+        self.rows.push(Profile {
+            phase,
+            seconds,
+            bytes,
+        });
+        self.pos = io.position();
+        self.last = Instant::now();
+    }
+}
+pub struct Output {
+    pub report: Report,
+    pub bytes: Vec<u8>,
+    pub profile: Vec<Profile>,
+}
+pub struct Author<'a> {
+    pub engine: &'a dyn Engine,
+    pub key: &'a Secret,
+}
+
+fn opening(
+    io: &mut Wire,
+    group: &Group,
+    secret: Option<&Secret>,
+    commitment: &[u8],
+    q: Query,
+    tag: &[u8],
+) -> Result<()> {
+    let binding = io.bind(tag);
+    if let Some(key) = secret {
+        let proof = group.open(key, q, &binding)?;
+        io.frame(&proof, 1 << 23)?;
+    } else {
+        let proof = io.frame(&[], 1 << 23)?;
+        group.verify(commitment, q, &binding, &proof)?;
+    }
+    Ok(())
+}
+pub fn prove(r: &Registration, req: &Request, prover: &Author<'_>) -> Result<Output> {
+    let mut meter = Meter::new();
+    let io = Wire::new(&r.pin, &req.bytes(), None)?;
+    let trace = forward::run(prover.engine, req)?;
+    meter.tick("inference", &io);
+    run(r, req, io, Some((prover, &trace)), meter)
+}
+pub fn verify(r: &Registration, req: &Request, proof: Vec<u8>) -> Result<Output> {
+    req.validate()?;
+    let io = Wire::new(&r.pin, &req.bytes(), Some(proof))?;
+    run(r, req, io, None, Meter::new())
+}
+
+fn run(
+    r: &Registration,
+    req: &Request,
+    mut io: Wire,
+    source: Option<(&Author<'_>, &Trace)>,
+    mut timer: Meter,
+) -> Result<Output> {
+    let t = source.map(|(_, tr)| tr);
+    let w = source.map(|(u, tr)| (u.engine, tr));
+    let matrix_source = source.map(|(u, tr)| (u.engine.model(), tr));
+    let advice = Advice::exchange(&mut io, req, t)?;
+    let alphabet = Alphabet::exchange(&mut io, advice.shape, t)?;
+    timer.tick("row_advice", &io);
+    let (top, output) = Top::exchange(&mut io, r, &advice, req.policy, w)?;
+    let report = forward::decide(req, &top.leaders)?;
+    timer.tick("vocabulary", &io);
+    let early = Group::new(advice.shape.vars(), PLANES)?;
+    let mut planes = None;
+    let mut trace_key = None;
+    let mut trace_root = vec![];
+    if let Some(tr) = t {
+        let z = trace::planes(&r.c, &advice, tr)?;
+        let key = early.commit(z.clone())?;
+        trace_root = key.bytes();
+        trace_key = Some(key);
+        planes = Some(z);
+    }
+    let trace_root = io.fixed(early.bytes()?, &trace_root)?.to_vec();
+    timer.tick("trace_commitment", &io);
+    let keys = w.zip(planes.as_deref()).map(|((e, t), z)| (e, t, z));
+    let range = Range::exchange(&mut io, &advice, keys, output)?;
+    timer.tick("range_inputs", &io);
+    let mut f = Linear::default();
+    let mut terms = vec![];
+    f.prescribed(&mut io, &advice);
+    range.reduce(&mut io, r, &advice, &top, &mut f, &mut terms)?;
+    timer.tick("range_products", &io);
+    top.exact(&mut io, w.map(|(e, _)| e.model()), &mut f, &mut terms)?;
+    timer.tick("exact_scores", &io);
+    let inst = Instance {
+        c: &r.c,
+        request: req,
+        advice: &advice,
+        source: w,
+    };
+    let lookup = joint::run(&mut io, &inst, &alphabet, &mut f, &mut terms)?;
+    timer.tick("weighted_lookup", &io);
+    moments::run(&mut io, &mut f, &advice, t, &lookup.scores)?;
+    timer.tick("moments", &io);
+    let mq = matrix::finish(&mut io, &mut f, &r.c, &terms, matrix_source)?;
+    timer.tick("weight_reduction", &io);
+    drop(terms);
+    let tq = f.finish(&mut io, &r.c, &advice, planes.as_deref())?;
+    timer.tick("trace_reduction", &io);
+    drop(planes);
+    drop(f);
+    let table = lookup.table;
+    opening(
+        &mut io,
+        &table.group,
+        table.secret.as_ref(),
+        &table.root,
+        lookup.query,
+        b"late/once24",
+    )?;
+    drop(table);
+    timer.tick("late_opening", &io);
+    opening(
+        &mut io,
+        &early,
+        trace_key.as_ref(),
+        &trace_root,
+        tq,
+        b"trace/once24",
+    )?;
+    drop(trace_key);
+    timer.tick("trace_opening", &io);
+    check(mq.values.len() == M, "model count")?;
+    opening(
+        &mut io,
+        &r.group,
+        source.map(|(u, _)| u.key),
+        &r.root,
+        mq,
+        b"model/once24",
+    )?;
+    timer.tick("model_opening", &io);
+    Ok(Output {
+        report,
+        bytes: io.finish()?,
+        profile: timer.rows,
+    })
+}

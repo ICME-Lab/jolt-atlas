@@ -25,10 +25,12 @@ pub fn read_file(path: &std::path::Path, cap: u64) -> Result<Vec<u8>> {
 pub mod batch;
 pub mod dictionary;
 pub mod gkr;
+pub mod joint;
 pub mod linear;
 pub mod matrix;
 pub mod moments;
 pub mod pcs;
+pub mod protocol;
 pub mod ranges;
 pub mod trace;
 pub mod vocab;

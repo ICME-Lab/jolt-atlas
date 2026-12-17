@@ -56,11 +56,21 @@ impl Products<'_> {
                 let s = &self.scores[b * 8 + h];
                 let kv = (b % 2 * 4 + h / 2) * 128;
                 let mut acc = [E::zero(); 128];
+                let mut rev = [E::zero(); 128];
+                let size = self.p.shape.n;
                 for t in 0..n {
                     for (k, x) in acc.iter_mut().enumerate() {
-                        *x += scale(s.key[t], i64::from(a.rot[2][t * K + kv + k]));
+                        let w = i64::from(a.rot[2][t * K + kv + k]);
+                        *x += scale(s.key[t], w);
                         let j = t * K + h * 128 + k;
-                        v[j] = [scale(s.query[t], i64::from(a.rot[b % 2][j])), *x];
+                        let y = if t < size / 2 {
+                            let z = s.query[t] * rev[k] + scale(s.diagonal[t], w);
+                            rev[k] += scale(s.key[size - 1 - t], w);
+                            z
+                        } else {
+                            s.query[t] * *x
+                        };
+                        v[j] = [crate::wire::num(i64::from(a.rot[b % 2][j])), y];
                     }
                 }
             }
@@ -103,7 +113,7 @@ impl Products<'_> {
                     let s = &self.scores[k * 8 + h];
                     let suffix = s.suffix(a);
                     for t in 0..n {
-                        q[t * 8 + h] = u * a[t] * s.query[t];
+                        q[t * 8 + h] = u * a[t];
                         keys[t * 8 + (k % 2 * 4 + h / 2)] += v
                             * suffix[t]
                             * b[h * 128..][..128].iter().fold(E::zero(), |x, &y| x + y);

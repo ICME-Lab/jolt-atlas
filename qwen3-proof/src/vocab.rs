@@ -281,7 +281,7 @@ mod tests {
     use super::*;
     #[test]
     fn ties_and_duplicates() {
-        let mut list = std::array::from_fn(|j| (j as u32, 18));
+        let mut list: [Leader; 20] = std::array::from_fn(|j| (j as u32, 18));
         validate(&list).unwrap();
         assert!(precedes(list[19], (20, 18)));
         assert!(!precedes(list[19], (13, 18)));

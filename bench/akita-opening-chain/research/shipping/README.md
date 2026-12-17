@@ -29,3 +29,9 @@ python3 inventory.py "$d/counts.json" "$d/layouts.csv"
 ```
 
 The [first inventory](../../../../research/observations/O0283-shipping-counts.md) precedes later proof changes. Keep the pinned input for speed comparisons.
+
+## First complete host control
+
+The initial wire and unoptimized allocation strategy are recorded in this revision. Run `smoke.py "$QWEN" "$d/model" "$exe" "$smoke"` with an empty output directory and the local MLX environment. It uses six public hand-written requests and the BF16 weights in that directory. Inspect [smoke.json](../../results/shipping/smoke.json). The logits are from BF16. The integer scores are in units of 1/1024.
+
+Use `$smoke/0`, `$d/525-112.json` and `$d/996-151.json` from the replay as request paths. Run one three-request author and a separate reader. Name the packet files a, b and c respectively in a clean directory. For each role, redirect stdout to author or reader and the combined stderr from `/usr/bin/time -l` and the command to author.log or reader.log. Pass that directory and the output path to `first.py`. The [receipt](../../results/shipping/first.json) records the first integration test on a shared Mac. Concurrent MLX work and a cross-build created memory pressure. Do not use these wall times for ranking.

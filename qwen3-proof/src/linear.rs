@@ -8,7 +8,7 @@ use crate::{
     wire::{dot, eq, scale, Wire},
     Result,
 };
-use jolt_field::{One, Zero};
+use jolt_field::Zero;
 use rayon::prelude::*;
 
 #[derive(Default)]
@@ -235,28 +235,85 @@ impl Coeff {
     }
 }
 
-/// Repeated, public channel weights per key/value group. Prefix accumulation
-/// is used for the prover and the transposed suffix map for the reader.
+/// The long rows occupy the lower part of the original triangle. The
+/// unused columns hold each complementary short row, minus its diagonal.
 pub struct Causal {
     pub query: Vec<E>,
     pub key: Vec<E>,
+    pub diagonal: Vec<E>,
 }
 impl Causal {
+    pub fn empty(n: usize) -> Self {
+        Self {
+            query: vec![E::zero(); n],
+            key: vec![E::zero(); n],
+            diagonal: vec![E::zero(); n],
+        }
+    }
+    pub fn row_sums(&self) -> Vec<E> {
+        let n = self.key.len();
+        let mut rev = E::zero();
+        let mut fwd = E::zero();
+        let mut a = vec![E::zero(); n];
+        for t in 0..n {
+            fwd += self.key[t];
+            if t < n / 2 {
+                a[t] = self.query[t] * rev + self.diagonal[t];
+                rev += self.key[n - 1 - t]
+            } else {
+                a[t] = self.query[t] * fwd
+            }
+        }
+        a
+    }
     pub fn suffix(&self, weights: &[E]) -> Vec<E> {
-        let mut s = E::zero();
-        let mut v = vec![E::zero(); self.key.len()];
-        for i in (0..v.len()).rev() {
-            s += weights[i];
-            v[i] = s * self.key[i]
+        let n = self.key.len();
+        let mut hi = E::zero();
+        let mut lo = E::zero();
+        let mut v = vec![E::zero(); n];
+        for i in (0..n).rev() {
+            let s = weights[i] * self.query[i];
+            if i >= n / 2 {
+                hi += s;
+                v[i] = hi * self.key[i]
+            } else {
+                v[i] = hi * self.key[i] + lo * self.key[n - 1 - i] + weights[i] * self.diagonal[i];
+                lo += s
+            }
         }
         v
     }
 }
-pub fn broadcast_head(b: &[E], h: usize) -> Vec<E> {
-    let mut v = vec![E::zero(); K];
-    v[128 * h..][..128].copy_from_slice(b);
-    v
-}
-pub fn ones(n: usize) -> Vec<E> {
-    vec![E::one(); n]
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::num;
+    #[test]
+    fn reflected_triangle() {
+        let n = 16;
+        let a = Causal {
+            query: (1..=16).map(num).collect(),
+            key: (4..20).map(num).collect(),
+            diagonal: (2..18).map(num).collect(),
+        };
+        let x: Vec<_> = (9..25).map(num).collect();
+        let mut y = vec![E::zero(); n];
+        for (t, &z) in a.row_sums().iter().enumerate() {
+            let mut u = E::zero();
+            for k in 0..=t {
+                let w = if t >= n / 2 {
+                    a.query[t] * a.key[k]
+                } else if k == t {
+                    a.diagonal[t]
+                } else {
+                    a.query[t] * a.key[n - 1 - k]
+                };
+                u += w;
+                y[k] += w * x[t];
+            }
+            assert_eq!(u, z)
+        }
+        assert_eq!(y, a.suffix(&x))
+    }
 }

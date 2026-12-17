@@ -1,0 +1,542 @@
+{
+  "author": {
+    "maxrss_bytes": 4819189760,
+    "peak_bytes": 14342289856,
+    "rows": [
+      {
+        "case": "smoke-0",
+        "operation": "prove",
+        "packet_bytes": 4114836,
+        "pin": "646b3186571b5ba115ccf865b69d95b9d7762d4af87064f5ead6638c78de1bb7",
+        "profile": [
+          {
+            "bytes": 17,
+            "phase": "inference",
+            "seconds": 0.68942675
+          },
+          {
+            "bytes": 3401590,
+            "phase": "row_advice",
+            "seconds": 0.026593125
+          },
+          {
+            "bytes": 656,
+            "phase": "vocabulary",
+            "seconds": 0.066990542
+          },
+          {
+            "bytes": 256,
+            "phase": "trace_commitment",
+            "seconds": 1.5882830829999999
+          },
+          {
+            "bytes": 262144,
+            "phase": "range_inputs",
+            "seconds": 0.180877291
+          },
+          {
+            "bytes": 101952,
+            "phase": "range_products",
+            "seconds": 1.609617
+          },
+          {
+            "bytes": 64,
+            "phase": "exact_scores",
+            "seconds": 0.000557291
+          },
+          {
+            "bytes": 40480,
+            "phase": "weighted_lookup",
+            "seconds": 2.249645958
+          },
+          {
+            "bytes": 6800,
+            "phase": "moments",
+            "seconds": 0.108379625
+          },
+          {
+            "bytes": 64128,
+            "phase": "weight_reduction",
+            "seconds": 0.691427667
+          },
+          {
+            "bytes": 14912,
+            "phase": "trace_reduction",
+            "seconds": 0.2610335
+          },
+          {
+            "bytes": 71757,
+            "phase": "late_opening",
+            "seconds": 0.248990917
+          },
+          {
+            "bytes": 74867,
+            "phase": "trace_opening",
+            "seconds": 0.755525667
+          },
+          {
+            "bytes": 75213,
+            "phase": "model_opening",
+            "seconds": 3.084246417
+          }
+        ],
+        "proof_sha256": "c680731df94ae5a4d5d21580e673c27049a970d4d4e5a5326bffe3f82aa85554",
+        "registration_s": 4.036896417,
+        "report": {
+          "boundary": true,
+          "first_difference": 0,
+          "generated": false,
+          "matches": 1,
+          "predictions_sha256": "abc4dbf0d58bfd8d8d8411c64270b5c8dd86fe9a3de6cceb6cc9d5c68105d836"
+        },
+        "seconds": 11.57939725,
+        "setup_s": 11.155242875,
+        "sources": 27,
+        "targets": 2
+      },
+      {
+        "case": "525",
+        "operation": "prove",
+        "packet_bytes": 5636442,
+        "pin": "646b3186571b5ba115ccf865b69d95b9d7762d4af87064f5ead6638c78de1bb7",
+        "profile": [
+          {
+            "bytes": 17,
+            "phase": "inference",
+            "seconds": 2.999353458
+          },
+          {
+            "bytes": 2675606,
+            "phase": "row_advice",
+            "seconds": 0.060801833
+          },
+          {
+            "bytes": 1376610,
+            "phase": "vocabulary",
+            "seconds": 0.306172292
+          },
+          {
+            "bytes": 256,
+            "phase": "trace_commitment",
+            "seconds": 2.419143459
+          },
+          {
+            "bytes": 262144,
+            "phase": "range_inputs",
+            "seconds": 0.664082166
+          },
+          {
+            "bytes": 759920,
+            "phase": "range_products",
+            "seconds": 15.46108025
+          },
+          {
+            "bytes": 544,
+            "phase": "exact_scores",
+            "seconds": 5.808474083
+          },
+          {
+            "bytes": 235104,
+            "phase": "weighted_lookup",
+            "seconds": 11.378855375
+          },
+          {
+            "bytes": 6896,
+            "phase": "moments",
+            "seconds": 0.562654542
+          },
+          {
+            "bytes": 79680,
+            "phase": "weight_reduction",
+            "seconds": 0.898961916
+          },
+          {
+            "bytes": 15008,
+            "phase": "trace_reduction",
+            "seconds": 2.722363125
+          },
+          {
+            "bytes": 74599,
+            "phase": "late_opening",
+            "seconds": 0.50409225
+          },
+          {
+            "bytes": 74900,
+            "phase": "trace_opening",
+            "seconds": 1.221206917
+          },
+          {
+            "bytes": 75158,
+            "phase": "model_opening",
+            "seconds": 7.048519208
+          }
+        ],
+        "proof_sha256": "cab4319c8d633380459997754ca8c153260de3962deec10ae604b832fc13b4c5",
+        "registration_s": 4.036896417,
+        "report": {
+          "boundary": true,
+          "first_difference": 3,
+          "generated": false,
+          "matches": 111,
+          "predictions_sha256": "51f21d0e1ae506ba1c022fd8a3661423ceab3c86137421943be9d4e1e972580f"
+        },
+        "seconds": 52.084986959,
+        "setup_s": 11.155242875,
+        "sources": 163,
+        "targets": 112
+      },
+      {
+        "case": "996",
+        "operation": "prove",
+        "packet_bytes": 7468133,
+        "pin": "646b3186571b5ba115ccf865b69d95b9d7762d4af87064f5ead6638c78de1bb7",
+        "profile": [
+          {
+            "bytes": 17,
+            "phase": "inference",
+            "seconds": 3.153516958
+          },
+          {
+            "bytes": 4006279,
+            "phase": "row_advice",
+            "seconds": 0.036145
+          },
+          {
+            "bytes": 1876512,
+            "phase": "vocabulary",
+            "seconds": 0.315177708
+          },
+          {
+            "bytes": 256,
+            "phase": "trace_commitment",
+            "seconds": 1.820567959
+          },
+          {
+            "bytes": 262144,
+            "phase": "range_inputs",
+            "seconds": 0.697760833
+          },
+          {
+            "bytes": 759920,
+            "phase": "range_products",
+            "seconds": 16.177082584
+          },
+          {
+            "bytes": 576,
+            "phase": "exact_scores",
+            "seconds": 16.114670916
+          },
+          {
+            "bytes": 235104,
+            "phase": "weighted_lookup",
+            "seconds": 19.223252125
+          },
+          {
+            "bytes": 6896,
+            "phase": "moments",
+            "seconds": 1.372551875
+          },
+          {
+            "bytes": 80448,
+            "phase": "weight_reduction",
+            "seconds": 1.3510807919999999
+          },
+          {
+            "bytes": 15008,
+            "phase": "trace_reduction",
+            "seconds": 4.556486
+          },
+          {
+            "bytes": 74553,
+            "phase": "late_opening",
+            "seconds": 0.548844333
+          },
+          {
+            "bytes": 75131,
+            "phase": "trace_opening",
+            "seconds": 1.704296334
+          },
+          {
+            "bytes": 75289,
+            "phase": "model_opening",
+            "seconds": 8.506501625
+          }
+        ],
+        "proof_sha256": "0ce00853aa2e5f933a226b44f0d4227f081a75c0bde07cde7e36a23ee75ea1c4",
+        "registration_s": 4.036896417,
+        "report": {
+          "boundary": true,
+          "first_difference": null,
+          "generated": true,
+          "matches": 151,
+          "predictions_sha256": "b3576f617bff8989009e9b8d5b336e27d31163e20ad39886b59ff164990e5a9d"
+        },
+        "seconds": 75.639115708,
+        "setup_s": 11.155242875,
+        "sources": 244,
+        "targets": 151
+      }
+    ]
+  },
+  "reader": {
+    "maxrss_bytes": 815136768,
+    "peak_bytes": 430475648,
+    "rows": [
+      {
+        "case": "smoke-0",
+        "operation": "verify",
+        "packet_bytes": 4114836,
+        "pin": "646b3186571b5ba115ccf865b69d95b9d7762d4af87064f5ead6638c78de1bb7",
+        "profile": [
+          {
+            "bytes": 3401607,
+            "phase": "row_advice",
+            "seconds": 0.003946583
+          },
+          {
+            "bytes": 656,
+            "phase": "vocabulary",
+            "seconds": 2.1375e-05
+          },
+          {
+            "bytes": 256,
+            "phase": "trace_commitment",
+            "seconds": 1.23163425
+          },
+          {
+            "bytes": 262144,
+            "phase": "range_inputs",
+            "seconds": 0.000171584
+          },
+          {
+            "bytes": 101952,
+            "phase": "range_products",
+            "seconds": 0.015628417
+          },
+          {
+            "bytes": 64,
+            "phase": "exact_scores",
+            "seconds": 0.000477292
+          },
+          {
+            "bytes": 40480,
+            "phase": "weighted_lookup",
+            "seconds": 1.062239542
+          },
+          {
+            "bytes": 6800,
+            "phase": "moments",
+            "seconds": 0.006853209
+          },
+          {
+            "bytes": 64128,
+            "phase": "weight_reduction",
+            "seconds": 0.005367584
+          },
+          {
+            "bytes": 14912,
+            "phase": "trace_reduction",
+            "seconds": 0.003490167
+          },
+          {
+            "bytes": 71757,
+            "phase": "late_opening",
+            "seconds": 0.00770225
+          },
+          {
+            "bytes": 74867,
+            "phase": "trace_opening",
+            "seconds": 0.010599584
+          },
+          {
+            "bytes": 75213,
+            "phase": "model_opening",
+            "seconds": 0.01421425
+          }
+        ],
+        "registration_s": 4.073061333,
+        "report": {
+          "boundary": true,
+          "first_difference": 0,
+          "generated": false,
+          "matches": 1,
+          "predictions_sha256": "abc4dbf0d58bfd8d8d8411c64270b5c8dd86fe9a3de6cceb6cc9d5c68105d836"
+        },
+        "seconds": 2.3665858330000002,
+        "setup_s": 4.0730615,
+        "sources": 27,
+        "targets": 2
+      },
+      {
+        "case": "525",
+        "operation": "verify",
+        "packet_bytes": 5636442,
+        "pin": "646b3186571b5ba115ccf865b69d95b9d7762d4af87064f5ead6638c78de1bb7",
+        "profile": [
+          {
+            "bytes": 2675623,
+            "phase": "row_advice",
+            "seconds": 0.00486275
+          },
+          {
+            "bytes": 1376610,
+            "phase": "vocabulary",
+            "seconds": 0.002366375
+          },
+          {
+            "bytes": 256,
+            "phase": "trace_commitment",
+            "seconds": 1.013135291
+          },
+          {
+            "bytes": 262144,
+            "phase": "range_inputs",
+            "seconds": 0.000146792
+          },
+          {
+            "bytes": 759920,
+            "phase": "range_products",
+            "seconds": 0.042818166
+          },
+          {
+            "bytes": 544,
+            "phase": "exact_scores",
+            "seconds": 0.005684792
+          },
+          {
+            "bytes": 235104,
+            "phase": "weighted_lookup",
+            "seconds": 4.405454625
+          },
+          {
+            "bytes": 6896,
+            "phase": "moments",
+            "seconds": 0.039144917
+          },
+          {
+            "bytes": 79680,
+            "phase": "weight_reduction",
+            "seconds": 0.008046708
+          },
+          {
+            "bytes": 15008,
+            "phase": "trace_reduction",
+            "seconds": 0.006791709
+          },
+          {
+            "bytes": 74599,
+            "phase": "late_opening",
+            "seconds": 0.010377083
+          },
+          {
+            "bytes": 74900,
+            "phase": "trace_opening",
+            "seconds": 0.010949667
+          },
+          {
+            "bytes": 75158,
+            "phase": "model_opening",
+            "seconds": 0.016241834
+          }
+        ],
+        "registration_s": 4.073061333,
+        "report": {
+          "boundary": true,
+          "first_difference": 3,
+          "generated": false,
+          "matches": 111,
+          "predictions_sha256": "51f21d0e1ae506ba1c022fd8a3661423ceab3c86137421943be9d4e1e972580f"
+        },
+        "seconds": 5.571132416,
+        "setup_s": 4.0730615,
+        "sources": 163,
+        "targets": 112
+      },
+      {
+        "case": "996",
+        "operation": "verify",
+        "packet_bytes": 7468133,
+        "pin": "646b3186571b5ba115ccf865b69d95b9d7762d4af87064f5ead6638c78de1bb7",
+        "profile": [
+          {
+            "bytes": 4006296,
+            "phase": "row_advice",
+            "seconds": 0.00739825
+          },
+          {
+            "bytes": 1876512,
+            "phase": "vocabulary",
+            "seconds": 0.003475334
+          },
+          {
+            "bytes": 256,
+            "phase": "trace_commitment",
+            "seconds": 1.027065209
+          },
+          {
+            "bytes": 262144,
+            "phase": "range_inputs",
+            "seconds": 0.000204333
+          },
+          {
+            "bytes": 759920,
+            "phase": "range_products",
+            "seconds": 0.052530958
+          },
+          {
+            "bytes": 576,
+            "phase": "exact_scores",
+            "seconds": 0.0081575
+          },
+          {
+            "bytes": 235104,
+            "phase": "weighted_lookup",
+            "seconds": 4.407290666
+          },
+          {
+            "bytes": 6896,
+            "phase": "moments",
+            "seconds": 0.057949875
+          },
+          {
+            "bytes": 80448,
+            "phase": "weight_reduction",
+            "seconds": 0.007955
+          },
+          {
+            "bytes": 15008,
+            "phase": "trace_reduction",
+            "seconds": 0.007689292
+          },
+          {
+            "bytes": 74553,
+            "phase": "late_opening",
+            "seconds": 0.008796542
+          },
+          {
+            "bytes": 75131,
+            "phase": "trace_opening",
+            "seconds": 0.011100417
+          },
+          {
+            "bytes": 75289,
+            "phase": "model_opening",
+            "seconds": 0.015739708
+          }
+        ],
+        "registration_s": 4.073061333,
+        "report": {
+          "boundary": true,
+          "first_difference": null,
+          "generated": true,
+          "matches": 151,
+          "predictions_sha256": "b3576f617bff8989009e9b8d5b336e27d31163e20ad39886b59ff164990e5a9d"
+        },
+        "seconds": 5.619847875,
+        "setup_s": 4.0730615,
+        "sources": 244,
+        "targets": 151
+      }
+    ]
+  }
+}

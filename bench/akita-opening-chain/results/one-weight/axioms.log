@@ -1,0 +1,8 @@
+'Akita.OneWeight.cell' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OneWeight.center' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OneWeight.offset' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OneWeight.shift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OneWeight.affine' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OneWeight.interval' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OneWeight.keeps' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.OneWeight.through' depends on axioms: [propext]

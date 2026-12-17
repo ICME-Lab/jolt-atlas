@@ -2,6 +2,8 @@
 
 Record a research question as an Intent, a proved proposition as a Fact and a result observed under specific conditions as an Observation. Record research activity as Events. Keep the original nodes and their relationships in Git. Search and aggregate them as needed. The IDs below illustrate the format and reserve no numbers.
 
+Implementation is part of research. A constraint encountered in code can reveal a mathematical property or a new condition under which an earlier result holds. Record these discoveries in the graph so later work can build on them. For reusable mathematical claims, make the assumptions explicit and prove them in Lean as Facts. Record findings specific to a model, device or experiment as Observations with their conditions.
+
 ## Choosing a direction
 
 Actively investigate existing discoveries, inventions and methods to avoid reinventing the wheel. Search the graph by keyword and text, follow relevant `from` links in both directions and check the [decision log](events.md) for earlier work, including work predating the graph. Check which assumptions carry over. An existing result may still need a Lean proof or a test in this setting.

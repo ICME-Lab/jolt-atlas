@@ -83,3 +83,11 @@ python3 -B "$base/trained.py" "$work/first-layer" "$local" "$request"
 ```
 
 The policy with scale zero fits both the bit count and the window. Other policies fit one window per head at the indicated value precision. The code uses each choice on every token. The summary columns gate, value, clock, clip, expire, integer and read are successive absolute RMS changes measured after the original learned multiplier and SiLU. The tables retain token and normalized-output hashes without redistributing tensor files.
+
+For [the column comparison](../../../../research/observations/O0333-column-plan.md), keep these inputs and install PyArrow. Use the original WikiText-2 raw validation and test splits, then GSM8K main test. See [the shared data setup](../affine-channels/README.md). The script checks all three hashes and the old control digests and reuses the same compilation and data directory. Run it after trained.py has finished.
+
+```sh
+python3 -B "$base/column.py" "$work/first-layer" "$local" "$request" "$VALID" "$TEST" "$GSM"
+```
+
+In column-plan.csv the 128 multipliers are in natural value order. The scale of channel i is 64G divided by multiplier i. In column-heads.csv each digest covers 1024 sequential post-write directions of width 128 with the selected scale incorporated, before the learned gain and gate.

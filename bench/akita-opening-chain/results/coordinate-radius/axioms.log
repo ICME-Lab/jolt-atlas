@@ -1,0 +1,8 @@
+'Akita.CoordinateRadius.trial' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CoordinateRadius.cap' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CoordinateRadius.prior' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CoordinateRadius.widths' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CoordinateRadius.separate' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CoordinateRadius.bias' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CoordinateRadius.spacing' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.CoordinateRadius.choose' depends on axioms: [propext, Classical.choice, Quot.sound]

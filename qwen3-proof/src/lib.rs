@@ -22,3 +22,6 @@ pub fn read_file(path: &std::path::Path, cap: u64) -> Result<Vec<u8>> {
     check(out.len() as u64 <= cap, "file too large")?;
     Ok(out)
 }
+pub mod pcs;
+pub mod trace;
+pub mod wire;

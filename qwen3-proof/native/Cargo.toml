@@ -1,0 +1,21 @@
+[package]
+name = "qwen3-akita"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.99.1"
+publish = false
+
+[dependencies]
+akita-challenges = { path = "../build/akita/crates/akita-challenges" }
+akita-error = { path = "../build/akita/crates/akita-error" }
+akita-config = { path = "../build/akita/crates/akita-config" }
+akita-cpu-backend = { path = "../build/akita/crates/akita-cpu-backend" }
+akita-params = { path = "../build/akita/crates/akita-params" }
+akita-pcs = { path = "../build/akita/crates/akita-pcs" }
+akita-planner = { path = "../build/akita/crates/akita-planner" }
+akita-prover = { path = "../build/akita/crates/akita-prover" }
+akita-schedules = { path = "../build/akita/crates/akita-schedules" }
+akita-types = { path = "../build/akita/crates/akita-types" }
+akita-verifier = { path = "../build/akita/crates/akita-verifier" }
+akita-transcript = { path = "../build/akita/crates/akita-transcript", features = ["prover"] }
+jolt-field = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699", default-features = false, features = ["asm", "solinas"] }

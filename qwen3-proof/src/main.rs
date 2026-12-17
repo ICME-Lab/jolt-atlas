@@ -10,6 +10,12 @@ use std::{env, path::Path};
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().collect();
     match args.get(1).map(String::as_str) {
+        Some("register") if args.len() == 4 => {
+            println!(
+                "{}",
+                qwen3_proof::pcs::Registration::create(Path::new(&args[2]), Path::new(&args[3]))?
+            );
+        }
         Some("infer") if args.len() >= 4 => {
             let e = Host(Model::load(Path::new(&args[2]))?);
             for f in &args[3..] {

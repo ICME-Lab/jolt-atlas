@@ -569,7 +569,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "qwen3-proof"
+name = "qwen3-akita"
 version = "0.1.0"
 dependencies = [
  "akita-challenges",
@@ -585,12 +585,21 @@ dependencies = [
  "akita-types",
  "akita-verifier",
  "jolt-field",
+]
+
+[[package]]
+name = "qwen3-proof"
+version = "0.1.0"
+dependencies = [
+ "jolt-field",
  "libm",
+ "qwen3-akita",
  "rayon",
  "serde",
  "serde_json",
  "sha2",
  "sha3",
+ "shake",
 ]
 
 [[package]]

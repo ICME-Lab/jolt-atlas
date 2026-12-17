@@ -258,10 +258,6 @@ inline Alphabet bind_table(Program& p,Test a,const device::Stack& late,bool sing
     return d;
 }
 
-struct Poles {
-    const E *a,*b,*u;
-    D E c()const{return fold(*a,*b,*u);}
-};
 enum Kind{Gate,Triangle,Diagonal};
 struct Piece {
     Kind kind;
@@ -310,12 +306,12 @@ G void occurrences(Shape h,Trace x,Test a,Piece piece,E* sites){
         sites[2*i]=key;sites[2*i+1]=v;
     }
 }
-G void factors(E* out,int n,const E* sites,Poles z,const E* tag){
+G void fractions(E* out,int n,const E* sites,Poles z){
     E c=z.c();
     for(int i=gid();i<n;i+=stride()){
         E k=sites[2*i],w=sites[2*i+1];
-        out[2*i]=tag?c-k:(c-k)*w;
-        out[2*i+1]=tag?w+*tag*(*z.a+*z.b-c-k):(*z.a-k)*(*z.b-k);
+        out[2*i]=(c-k)*w;
+        out[2*i+1]=(*z.a-k)*(*z.b-k);
     }
 }
 inline void fraction(Program& p,Test a,Piece& x,Poles z){
@@ -323,11 +319,10 @@ inline void fraction(Program& p,Test a,Piece& x,Poles z){
     int n=x.n,depth=bits(n);
     auto sites=p.a.get<E>(2*n),heap=p.a.get<E>(4*n);
     occurrences<<<blocks(n),256,0,p.s>>>(p.h,p.x,a,x,sites);
-    factors<<<blocks(n),256,0,p.s>>>(heap+2*n,n,sites,z,nullptr);
+    fractions<<<blocks(n),256,0,p.s>>>(heap+2*n,n,sites,z);
     auto r=descend<2>(p,heap,depth);
     auto tag=p.draw();
-    factors<<<blocks(n),256,0,p.s>>>(heap+2*n,n,sites,z,tag);
-    x.point=descend_layer<1>(p,heap,r,depth,nullptr,false);
+    x.point=descend_layer<1>(p,heap,r,depth,tag,false,sites,z);
 }
 G void table_pairs(E* v,Shape h,Trace x,const Constants* c,Test a,Alphabet d,Poles z,
                       const E* eta,Mail* m){

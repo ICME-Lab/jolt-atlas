@@ -103,31 +103,92 @@ template<int C> G void layer_message(E* out,const E* v,int n,const E* mix,Suffix
     }
     sums(y,out+3*blockIdx.x);
 }
-struct WordPoles {E v,variance,second;};
+// F0721/F0722. The preceding pair has exactly this suffix. Read
+// the two unmixed records, since a new projection uses a fresh tag.
+struct Poles {
+    const E *a,*b,*u;
+    D E c()const{return fold(*a,*b,*u);}
+};
+template<int C> G void first_difference(E* out,const E* v,int n,const E* mix,Suffix eq){
+    E sum{},tag=C==2?*mix:E{};
+    for(int i=gid();i<n;i+=stride()){
+        auto l=v+4*C*i,r=l+2*C;
+        E d[2*C];
+        #pragma unroll
+        for(int j=0;j<2*C;j++)d[j]=r[j]-l[j];
+        addto(sum,eq.at(i)*merge_pair<C>(d,tag));
+    }
+    E total=all(sum);
+    if(!threadIdx.x)out[blockIdx.x]=total;
+}
+// F3939. The raw factor difference has no pole. Vacant cells have
+// zero key and weight, not zero factors.
+G void factor_difference(E* out,const E* sites,int n,const E* tag,Suffix eq){
+    E sum{};
+    for(int i=gid();i<n;i+=stride()){
+        auto v=sites+4*i;
+        E delta=v[0]-v[2];
+        addto(sum,eq.at(i)*(delta*(v[3]-v[1]+*tag*delta)));
+    }
+    E total=all(sum);
+    if(!threadIdx.x)out[blockIdx.x]=total;
+}
+// F3942. Fold the raw key and weight first. Write only the folded factors.
+G void factor_fold(E* out,const E* sites,int n,const E* tag,const E* r,Poles z){
+    E c=z.c(),shift=*z.a+*z.b-c;
+    for(int i=gid();i<n;i+=stride()){
+        auto v=sites+4*i;
+        E key=fold(v[0],v[2],*r),w=fold(v[1],v[3],*r);
+        out[2*i]=c-key;
+        out[2*i+1]=w+*tag*(shift-key);
+    }
+}
+D void cubic(E* out,E a,E b,E l,E r,E d,E extra){
+    out[0]=a*(l+extra);out[1]=a*d+b*(r-l-d);out[2]=b*d;
+}
+template<int C> G void first_round(E* out,const E* in,int n,const E* point,const E* ends,
+                                     const E* tag,Poles z){
+    E sum{};
+    for(int i=threadIdx.x;i<n;i+=blockDim.x)addto(sum,in[i]);
+    E d=all(sum);
+    if(threadIdx.x)return;
+    E l=ends[0],r=ends[C],extra{};
+    if constexpr(C==2){
+        l=l+*tag*ends[1];r=r+*tag*ends[3];
+        if(z.a){
+            // F3940/F3941. Factorization subtracts a common public constant.
+            E c=z.c();
+            extra=neg(*tag*(*z.a-c)*(*z.b-c));
+        }
+    }
+    E a=ONE-*point;
+    cubic(out,a,*point-a,l,r,d,extra);
+}
+template<int C> inline void first(Program& p,E* part,int grid,const E* point,
+                                  const E* tag=nullptr,Poles z={}){
+    auto ends=p.fields+p.nf-2*C;
+    first_round<C><<<1,grid<32?32:256,0,p.s>>>(p.emit(3),part,grid,point,ends,tag,z);
+}
+struct WordPoles {E v,variance;};
 G void interpolate(WordPoles* g,const E* z,const E* t,const E* u){
     E v=fold(*z,*t,*u),s=fold((*z)*(*z),(*t)*(*t),*u);
-    *g={v,s-v*v,s};
+    *g={v,s-v*v};
 }
-template<int C> G void gkr_round(E* out,const E* in,int n,const E* original,const E* point,int k,
+G void gkr_round(E* out,const E* in,int n,const E* original,const E* point,int k,
                                  const WordPoles* g){
-    E vals[C]{};
+    E vals[3]{};
     for(int i=threadIdx.x;i<n;i+=blockDim.x){
         #pragma unroll
-        for(int j=0;j<C;j++)addto(vals[j],in[C*i+j]);
+        for(int j=0;j<3;j++)addto(vals[j],in[3*i+j]);
     }
-    __shared__ E v[C];
+    __shared__ E v[3];
     sums(vals,v);
     __syncthreads();
     if(!threadIdx.x){
         E pref=ONE;
         for(int j=0;j<k;j++)pref=pref*fold(ONE-original[j],original[j],point[j]);
         E a=(ONE-original[k])*pref,b=original[k]*pref-a;
-        E l=v[0],r=v[1],d=v[2],extra{};
-        if constexpr(C==5){
-            l=v[0]-g->v*v[1];r=v[2]-g->v*v[3];d=v[4];extra=g->second;
-        }else if(g)extra=g->variance;
-        // F3930. A common endpoint correction enters only the constant slot.
-        out[0]=a*(l+extra);out[1]=a*d+b*(r-l-d);out[2]=b*d;
+        cubic(out,a,b,v[0],v[1],v[2],g?g->variance:E{});
     }
 }
 G void prepend(E* dst,const E* src,int n){
@@ -136,7 +197,8 @@ G void prepend(E* dst,const E* src,int n){
 }
 // Store a complete tree at its standard heap indices. After a level's
 // claim is checked its ancestors are dead and can hold this level's folds.
-template<int C> E* descend_layer(Program& p,E* heap,const E* point,int n,const E* tag,bool child){
+template<int C> E* descend_layer(Program& p,E* heap,const E* point,int n,const E* tag,bool child,
+                                const E* sites=nullptr,Poles z={}){
     Scope tmp(p.a);
     auto v=heap+size_t(2*C)*(1<<n);
     auto r=p.coins+p.nc;
@@ -148,11 +210,21 @@ template<int C> E* descend_layer(Program& p,E* heap,const E* point,int n,const E
         int m=1<<(n-j-1),grid=blocks(m);
         Suffix suffix=j+1<lo?Suffix{eq+(1<<(lo-j-1)),upper+(1<<hi),lo-j-1}:
                             Suffix{upper+m,nullptr,0};
-        layer_message<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
-        gkr_round<3><<<1,grid<32?32:256,0,p.s>>>(p.emit(3),part,grid,point,r,j,nullptr);
-        auto coin=p.draw();
         auto dst=v-size_t(2*C)*m;
-        pairs<2*C><<<grid,256,0,p.s>>>(dst,v,m,coin);
+        if(!j && sites){
+            factor_difference<<<grid,256,0,p.s>>>(part,sites,m,tag,suffix);
+            first<2>(p,part,grid,point,tag,z);
+            factor_fold<<<grid,256,0,p.s>>>(dst,sites,m,tag,p.draw(),z);
+        }else{
+            if(!j){
+                first_difference<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
+                first<C>(p,part,grid,point,tag);
+            }else{
+                layer_message<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
+                gkr_round<<<1,grid<32?32:256,0,p.s>>>(p.emit(3),part,grid,point,r,j,nullptr);
+            }
+            pairs<2*C><<<grid,256,0,p.s>>>(dst,v,m,p.draw());
+        }
         v=dst;
     }
     copy(p,p.emit(2*C),v,2*C);
@@ -186,18 +258,16 @@ G void word_parents(E* out,const W* word,int n,const E* z,const E* t){
         out[i]=aa-times(a,x+y)+c;out[i+n]=bb-times(b,x+y)+c;
     }
 }
-// F3932 and F3934. Widen before multiplying the signed differences.
-G void word_statistics(E* out,const W* word,int n,Suffix eq){
-    E s[5]{};
+// F3929/F3934. Only a signed product of widened differences remains.
+G void word_difference(E* out,const W* word,int n,Suffix eq){
+    E sum{};
     for(int i=gid();i<n;i+=stride()){
         const W* q=word+4*i;
         I a=q[0],b=q[1],c=q[2],d=q[3];
-        E w=eq.at(i);
-        addto(s[0],times(w,a*b));addto(s[1],times(w,a+b));
-        addto(s[2],times(w,c*d));addto(s[3],times(w,c+d));
-        addto(s[4],times(w,(c-a)*(d-b)));
+        addto(sum,times(eq.at(i),(c-a)*(d-b)));
     }
-    sums(s,out+5*blockIdx.x);
+    E total=all(sum);
+    if(!threadIdx.x)out[blockIdx.x]=total;
 }
 G void word_fold(E* out,const W* word,int n,const WordPoles* g,const E* r){
     for(int i=gid();i<n;i+=stride()){
@@ -225,7 +295,7 @@ inline E* word_layer(Program& p,const W* word,int depth,const E* z,const E* t){
     int lo=d/2,hi=d-lo;
     E *eq=p.a.get<E>((2<<lo)+(2<<hi)),*upper=eq+(2<<lo);
     suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
-    auto part=p.a.get<E>(5*32768);
+    auto part=p.a.get<E>(3*32768);
     auto v=heap+2*n;
     for(int j=0;j<d;j++){
         int m=1<<(d-j-1),grid=blocks(m);
@@ -233,19 +303,19 @@ inline E* word_layer(Program& p,const W* word,int depth,const E* z,const E* t){
                             Suffix{upper+m,nullptr,0};
         auto dst=v-2*m;
         if(!j){
-            word_statistics<<<grid,256,0,p.s>>>(part,word,m,suffix);
-            gkr_round<5><<<1,256,0,p.s>>>(p.emit(3),part,grid,point,r,j,g);
+            word_difference<<<grid,256,0,p.s>>>(part,word,m,suffix);
+            first<1>(p,part,grid,point);
             word_fold<<<blocks(2*m),256,0,p.s>>>(dst,word,2*m,g,p.draw());
         }else{
             layer_message<1><<<grid,256,0,p.s>>>(part,v,m,nullptr,suffix);
-            gkr_round<3><<<1,grid<32?32:256,0,p.s>>>(p.emit(3),part,grid,point,r,j,g);
+            gkr_round<<<1,grid<32?32:256,0,p.s>>>(p.emit(3),part,grid,point,r,j,g);
             pairs<2><<<grid,256,0,p.s>>>(dst,v,m,p.draw());
         }
         v=dst;
     }
     // F3933. Recover both actual endpoints for the pole round and its terminal.
     restore<<<1,1,0,p.s>>>(heap,part,v,g,z,t);
-    gkr_round<3><<<1,32,0,p.s>>>(p.emit(3),part,1,point,r,d,nullptr);
+    gkr_round<<<1,32,0,p.s>>>(p.emit(3),part,1,point,r,d,nullptr);
     auto coin=p.draw();
     pairs<2><<<1,32,0,p.s>>>(p.emit(2),heap,1,coin);
     p.draw();

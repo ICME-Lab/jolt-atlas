@@ -1,0 +1,92 @@
+# Qwen3-0.6B inference proofs
+
+This research implementation proves a complete supplied token history against one registered integer model. It runs separately from the ONNX workspace. A CUDA author on an H100 produces a binary packet. A Rust reader on another computer verifies the packet with the request, a 1,018,103-byte public registration and an independently trusted SHA-256 pin.
+
+Use `check` to require an exact response and stopping boundary. Use `verify` to learn which predictions agree. A successful evaluation can include mismatches. The proof is public and discloses intermediate values. This code has no audit, hiding guarantee, proof of the checkpoint conversion or end-to-end security bound.
+
+## Reader only
+
+Use a little-endian 64-bit host, rustup with Rust 1.99.1, a C toolchain, curl, tar and Python 3.11 or newer. Run the commands in this directory. [build.sh](build.sh) fetches the pinned [Akita revision](https://github.com/LayerZero-Labs/akita/tree/b2a2506e0f3b4f86321106d253c4a8521c434e99), verifies the archive and applies the signed-storage patch. Cargo uses the included lockfile. These examples assume the default Cargo target directory.
+
+```sh
+unset CARGO_TARGET_DIR
+./build.sh -p qwen3-proof --bin qwen3-proof
+reader="$PWD/target/release/qwen3-proof"
+pin=230f4dcab02aade2c47d3e1c1ee207a33b20beba2b9504293439e0b59998109c
+"$reader" check device.reg "$pin" request.json answer.proof
+```
+
+Obtain the registration and packet from the author, supply the expected request yourself and authenticate the pin separately. The pin above belongs to this exact device profile. Check the exit status even when the reader prints JSON. Each valid statement reports zero-based `first_difference`, the full predictions, `matches`, `boundary` and `generated`. A strict mismatch can print a valid evaluation and then exit unsuccessfully. No GPU, model directory or author setup files are required to verify.
+
+## Build the author
+
+The host setup also needs NumPy, Git, patch and the project's Akita CUDA source. [device/prepare.py](device/prepare.py) archives the tree `75ff960192d10e8c86cd2250e402a1f981b55a40` from `5c9cb0010026c78c972e894175a43ea9774af5ad:akita-cuda` in the outer repository. It reads the sibling directory by default. Set `AKITA_CUDA` to a directory in that Git checkout if the tree lives elsewhere. It applies [the round-work change](device/round-work.patch) in the build directory. The separate Cargo `cuda` feature is for an older mixed execution path.
+
+Start with an empty `work` directory. Use [the pinned BF16 checkpoint](https://huggingface.co/Qwen/Qwen3-0.6B/blob/c1899de289a04d12100db370d81485cdf75e47ca/model.safetensors). [prepare.py](prepare.py) requires SHA-256 `f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b`. Keep private histories and the model outside Git.
+
+```sh
+set -eu
+unset CARGO_TARGET_DIR
+./device/build.sh host
+reader="$PWD/target/release/qwen3-proof"
+mkdir -p work
+python3 prepare.py /path/to/model.safetensors work/model
+"$reader" register-device work/model work/device.reg > work/pin
+pin=$(cat work/pin)
+test "$pin" = 230f4dcab02aade2c47d3e1c1ee207a33b20beba2b9504293439e0b59998109c
+cp examples/one.json work/request.json
+"$reader" encode work/request.json work/request.ids
+```
+
+On the H100 host use CUDA 13.2, nvcc, a supported C++17 compiler, GNU Make, cuBLAS and OpenSSL 3 libcrypto. If the machines differ, copy `device/`, the prepared `build/akita-cuda/`, `build/plan/`, `work/model/tiles.bin`, `work/device.reg`, `work/request.ids` and `work/pin` containing the previously checked pin to the same relative paths. Compile the device binary there. Always use a fresh output path.
+
+```sh
+./device/build.sh cuda
+pin=$(cat work/pin)
+(
+    cd build/plan
+    ./author ../../work/model ../../work/device.reg "$pin" 1 1 1 single \
+        ../../work/request.ids ../../work/answer.proof
+)
+```
+
+Return `work/answer.proof` to the reader. The synthetic [one-token example](examples/one.json) predicts token 14582 from token 1.
+
+```sh
+target/release/qwen3-proof check work/device.reg "$pin" work/request.json work/answer.proof
+```
+
+## Request and replay
+
+```json
+{"prompt":[1],"response":[14582],"policy":"greedy","limit":1}
+```
+
+Both arrays are nonempty. IDs range from 0 to 151935. The author arguments after the pin are `T R K single|split`, followed by one or more `input.ids output.proof` pairs with the same shape.
+
+- `R` is the response length. `R ≤ limit ≤ 1024`. The boundary requires no earlier stop. The final token must be a stop (151643 or 151645) unless the response reached the declared length.
+- `T = len(prompt) + R − 1 ≤ 1024`. The last response token is included in the statement. Input rows exclude it. Every prediction uses the supplied preceding tokens even after a mismatch.
+- `K=1` selects greedy. `K=20` selects a public tape such as `"policy":{"sample":{"seed":2979,"key":996}}`. Both parameters are unsigned 32-bit integers. [policy.rs](src/policy.rs) uses a 0.7 temperature and 0.8 mass cutoff on the top 20. The verifier reconstructs the choice. Seed fairness is outside this claim.
+- `single` and `split` choose one modular word or two 32-bit chunks per accumulator coordinate. They produce identical packets on matched runs.
+
+[The input codec](src/device.rs) writes six little-endian u32 words (prompt length, R, limit, policy number, seed, key), then both ID arrays, padded with zero to an eight-byte boundary. Greedy uses three zero policy words. Sampling uses number 1. For repeated service append more pairs to one invocation. Check each replay status and the process exit code. A rejected device request yields zero bytes. A file or preparation error terminates the command.
+
+## What the reader checks
+
+The source of truth is the [integer reference](src/forward.rs), [arithmetic rules](src/arithmetic.rs) and [reader](src/protocol.rs). This is the once24 profile of Qwen3-0.6B. It is a quantized model, so verification does not imply BF16 equivalence.
+
+1. Load the tied embedding with 10 fractional bits and initialize the residual with its code times 2²⁴. Use signed nearest rounding with ties toward positive infinity, `rn(x,d) = floor((x + floor(d/2))/d)` for positive `d`. At each of 57 direction boundaries take the first grid point `d` for which `h = rn(x,d)` gives `2d〈x,h〉 − d²(‖h‖² + R²) + 4295·2⁴⁶ ≤ 0`. Check the predecessor. The grid starts at 65536. Radii alternate between 32768 and 8192.
+2. Each of 28 blocks uses registered column shifts and rounded Q, K and V projections. The 16 query heads share eight KV heads. Use the registered rotary codes and all causal keys. Choose the first attention shift giving total integer mass at most 4096, then put the remaining mass on the diagonal. Accumulate through the original Q12 output weights, including the −2432 code.
+3. For the FFN split Q12 Up and Down codes as `8u + u₁` and `8d + d₁`, with remainders in [−4, 3]. For the two registered SiLU labels `f₅, f₈`, add `d((uh)f₈ + (u₁h)f₅) + d₁((uh)f₅)` across the three blocks of 1024 channels. Multiplication by a label is elementwise. Retain the three exact wide-code corrections in the registration.
+4. The tied output projects the last normalized rows times the registered gain and rounds by 2²⁰. Rank all 151936 entries by descending score then ascending ID. The reader checks the top candidates, reconstructs the policy and compares every supplied target.
+5. The device transcript `Q3cuda01` binds the expected public statement. Range products, joint lookups, moment checks and matrix reductions lead to three signed Akita openings. The 200 histogram planes, 451 trace planes and 737 model planes are separately padded to powers of two and evaluated with 8, 9 and 10 fresh high coordinates after the claimed vectors are fixed. [DeviceAuthor.lean](../research/Akita/DeviceAuthor.lean) covers the conditional projection argument. It does not prove the implementation or the whole Fiat–Shamir protocol.
+
+[Conversion](prepare.py) checks bounds for each integer layer in `bounds.csv`. Q, K and V envelopes stay below 2²¹, Gate and Up below 2³⁴, the FFN products before Down below 2⁵⁴ and the separate attention and FFN contributions below 2⁶¹. The residual execution checks a tighter live bound of |x| < 2⁵⁵. The CUDA author uses split operands on the wide path. These guards can reject a request. Additional limits include bounded corrections and work searches, a 160 MiB advice buffer and a 192 MiB packet cap.
+
+## Measurement
+
+On a prepared H100, the timer in [main.cu](device/main.cu) starts with the ID upload and ends after one synchronization when the framed proof and status are in host-visible memory. Inference, all Fiat–Shamir computations, graph work, native openings and serialization run on the GPU. Parsing, tokenization, setup, loading, host file I/O and independent verification are separate. The host submits a fixed sequence of work with no intermediate result-dependent decisions. The CPU prepares the public model registration once.
+
+The [range experiment](../research/observations/O0290-pole-axis.md) used CUDA 13.2 on an H100 80 GB. The 1024-source, 1001-target greedy evaluation took 1.150 and 1.148 seconds with split counters, with a 17,787,448-byte proof and about 59 GiB reserved after graph preparation. Its history agreed at 976 targets. Strict checking failed at zero-based position 39. The 244-source, 151-target sampled case took 0.523 and 0.522 seconds and passed strict checking. See [per-request timings](../bench/akita-opening-chain/results/qwen3-device/run51/replay.csv), [setup and workspace](../bench/akita-opening-chain/results/qwen3-device/run51/setup.csv) and [independent checks](../bench/akita-opening-chain/results/qwen3-device/run51/verified.csv). These are measurements of one version on fixed histories. They are neither a general speed claim nor a quality evaluation.
+
+For repeated measurements encode each history once, supply repeated input/output pairs with fresh paths, record `loaded`, `ready`, `replay` and `phase` lines, and verify all complete packets. The [bench worker](../bench/akita-opening-chain/research/qwen3-device/h100.py) compares repeated packets by SHA-256. Run `cargo +1.99.1 test --locked --workspace -- --include-ignored` after the host build for the local tests.

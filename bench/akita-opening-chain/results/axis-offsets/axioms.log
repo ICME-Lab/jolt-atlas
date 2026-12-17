@@ -1,0 +1,5 @@
+'Akita.AxisOffsets.columns' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisOffsets.along' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisOffsets.criterion' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisOffsets.rectangle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.AxisOffsets.projected' depends on axioms: [propext, Quot.sound]

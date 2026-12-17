@@ -1716,5 +1716,33 @@
     "retained": true,
     "storage_usd": 3.221,
     "upper_usd": 36.36192361
+  },
+  {
+    "outcome": "Ranked the complete CUDA stages with optional external events in a staging copy and checked all eight histories",
+    "previous_usd": 33.14092361,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T12:24:09Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 125.253,
+    "end": "2026-12-17T12:26:14Z",
+    "guarded_usd": 33.35655211,
+    "reconciled_usd": 33.35655278,
+    "compute_usd": 33.35655278,
+    "retained": true,
+    "storage_usd": 3.221,
+    "upper_usd": 36.57755278
   }
 ]

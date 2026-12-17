@@ -29,3 +29,5 @@ Apply the matrix norms and the half-radix correction bound to P₀,P₁. With no
 No generation cutoff is used in this comparison. Each inference variant must be compared against the original checkpoint, and any apparent gain over once24 still needs a matched proof and a capability test.
 
 [F3764–F3769](../Akita/GridPrefix.lean) and the [axiom audit](../../bench/akita-opening-chain/results/grid-prefix/axioms.log) connect the odd label corrections to coarse rounding, the two integer Down inputs to the coefficient projection, and a bounded update and previous prefix to the next normalization energy. The latter uses the genuine nearest output, which has to be recovered independently before applying the score.
+
+[O0260](../observations/O0260-grid-prefix.md) covers all five full trajectories. The smaller radius removes every observed signed byte adjustment. All four odd-radix screens passed the conditional budgets, but all five arms lost conditional fit against once24. Check the common mass change independently before assigning this loss to the grid.

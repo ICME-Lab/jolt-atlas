@@ -517,3 +517,4 @@ import Akita.TiedScale
 import Akita.RationalRuns
 import Akita.SelectedChannels
 import Akita.LowerCeiling
+import Akita.DyadicHead

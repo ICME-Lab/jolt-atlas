@@ -455,3 +455,4 @@ import Akita.ConnectedClaim
 import Akita.PolicyPrefix
 import Akita.HeadDirectory
 import Akita.MassIsolation
+import Akita.VocabularyBlocks

@@ -16,10 +16,10 @@ template<class T> void scan(Program& p,T* data,int n){
     });
 }
 
-G void source_words(U* a,Shape h,Trace x){
-    for(int i=gid();i<512*h.m;i+=stride()){
+G void source_words(void* a,Shape h,Trace x){
+    for(int i=gid();i<(h.narrow?PLANES:512)*h.m;i+=stride()){
         int id=i/h.m,j=i%h.m;
-        a[i]=id<PLANES && j<h.t*K?mod(x.signed_plane(id,j,h.m)):0;
+        write_root_word(a,h.narrow,i,id<PLANES && j<h.t*K?x.signed_plane(id,j,h.m):0);
     }
 }
 G void range_hist(Shape h,const W* word,unsigned* hist){

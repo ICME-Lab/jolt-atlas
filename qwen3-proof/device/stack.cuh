@@ -65,7 +65,9 @@ struct Capture {
 struct Stack {
     unsigned n{};
     OpeningLayout layout{};
-    uint64_t *setup{}, *preamble{}, *binding{}, *source{};
+    uint64_t *setup{}, *preamble{}, *binding{};
+    void* source{};
+    size_t signed_words{};
     Ext* point{};
     CommitmentPlan* root{};
     CommitmentView image{};
@@ -73,7 +75,7 @@ struct Stack {
     const AkitaOpeningPlan* graph{};
     std::vector<uint8_t> prefix;
     std::vector<uint64_t> header;
-    void build(unsigned bits, uint64_t* values, cudaStream_t s) {
+    void build(unsigned bits, void* values, cudaStream_t s, size_t words=0) {
         n = bits;
         const auto stem = std::to_string(bits);
         std::ifstream desc(stem+".layout"), f(stem+".setup", std::ios::binary);
@@ -90,15 +92,16 @@ struct Stack {
         need(f.peek()==EOF, "setup trailing data");
         point = alloc<Ext>(n+1);
         source = values;
+        signed_words = words;
         GPU(prepare_root_commitment(&root,layout,setup,h[2],s));
         image = commitment_view(root);
         need(image.public_coefficients*8==h[6], "unexpected image");
         OpeningInput in{setup,h[2],image,source,point,point+n,header.data(),unsigned(header.size()),
-                        false,nullptr,prefix.data(),unsigned(prefix.size()),preamble};
+                        false,nullptr,prefix.data(),unsigned(prefix.size()),preamble,signed_words};
         GPU(build_opening(&plan,layout,in,s));
         graph = opening_graph(plan);
     }
-    void commit(cudaStream_t s) const { GPU(record_commitment(root,source,size_t(1)<<n,s)); }
+    void commit(cudaStream_t s) const { GPU(record_commitment(root,source,size_t(1)<<n,s,nullptr,signed_words)); }
     void open(cudaStream_t s) const { GPU(launch_opening_graph(graph,s)); }
     void diagnose() const {
         for (unsigned i=0;i<layout.levels.size();i++) {

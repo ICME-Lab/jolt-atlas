@@ -36,6 +36,10 @@ inline int blocks(size_t n,int t=256){return int(std::min<size_t>(32768,(n+t-1)/
 inline int bits(int n){return 31-__builtin_clz(n);}
 inline int ceil2(int n){return n<=1?1:2<<bits(n-1);}
 D U mod(I x){return x<0?modulus+U(x):U(x);}
+D void write_root_word(void* data,bool narrow,int i,int centered){
+    if(narrow)static_cast<S*>(data)[i]=S(centered);
+    else static_cast<U*>(data)[i]=mod(centered);
+}
 D E num(I x){return {mod(x),0};}
 D E neg(E x){return E{}-x;}
 D E times(E a,I k){U t=mod(k);return {reduce(wide(a.c0,t)),reduce(wide(a.c1,t))};}
@@ -139,7 +143,7 @@ struct Scope {
 
 struct Shape{
     int t,r,k,n,b,m,core;
-    bool grid=true,fuse=true,rebuild=true,compact=true,thin=true;
+    bool grid=true,fuse=true,rebuild=true,compact=true,thin=true,narrow=true;
     Shape(int live,int targets,int keep):t(live),r(targets),k(keep){
         need(t>=r&&r>=1&&t<=1024&&(k==1||k==20),"public shape");
         n=ceil2(std::max(t,16)); b=bits(n); m=n*K;

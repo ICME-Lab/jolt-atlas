@@ -1688,5 +1688,33 @@
     "retained": true,
     "storage_usd": 3.221,
     "upper_usd": 36.00925139
+  },
+  {
+    "outcome": "Signed 16-bit prefixes and implicit root padding against the full canonical root control on all 16 histories",
+    "previous_usd": 32.78825139,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T12:16:00Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 223.924,
+    "end": "2026-12-17T12:19:44Z",
+    "guarded_usd": 33.14092312,
+    "reconciled_usd": 33.14092361,
+    "compute_usd": 33.14092361,
+    "retained": true,
+    "storage_usd": 3.221,
+    "upper_usd": 36.36192361
   }
 ]

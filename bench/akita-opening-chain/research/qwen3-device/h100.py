@@ -128,6 +128,8 @@ if (root/'bench.json').is_file():
         args=[exe,str(folder),str(root/'device.reg'),pin]+[str(x) for x in case['shape']]+[case['method']]
         for i,req in enumerate(case['requests']):
             args.extend([str(root/(req+'.ids')),str(out/f'{label}-{i}.proof')])
+        os.environ.pop('Q3_CANONICAL',None)
+        if case.get('canonical'):os.environ['Q3_CANONICAL']='1'
         os.environ.pop('Q3_MOMENT_PAIRS',None)
         if case.get('dense'):os.environ['Q3_MOMENT_PAIRS']='1'
         os.environ.pop('Q3_DUPLICATE',None)

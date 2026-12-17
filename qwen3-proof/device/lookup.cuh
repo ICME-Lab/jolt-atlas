@@ -224,7 +224,7 @@ G void att_hist(Shape h,Trace x,Test a,Bins bin){
 }
 
 constexpr int CELLS=DB*DICT;
-G void pack_hist(Shape h,Trace x,Test a,const Constants* c,Bins bin,Alphabet d,U* raw,E* sums_out){
+G void pack_hist(Shape h,Trace x,Test a,const Constants* c,Bins bin,Alphabet d,void* raw,E* sums_out){
     E total{};
     for(int i=gid();i<CELLS;i+=stride()){
         E v=bin.at(i);
@@ -236,7 +236,7 @@ G void pack_hist(Shape h,Trace x,Test a,const Constants* c,Bins bin,Alphabet d,U
         int start=(i/DICT)*8*DICT+i%DICT;
         #pragma unroll
         for(int j=0;j<8;j++)
-            raw[start+j*DICT]=mod(I(W((j<4?v.c0:v.c1)>>(16*(j%4))))-32768);
+            write_root_word(raw,h.narrow,start+j*DICT,int(W((j<4?v.c0:v.c1)>>(16*(j%4))))-32768);
     }
     total=all(total);
     if(!threadIdx.x)sums_out[blockIdx.x]=total;
@@ -251,7 +251,7 @@ inline Alphabet bind_table(Program& p,Test a,const device::Stack& late,bool sing
     int n=blocks(CELLS);
     auto sums_out=p.a.get<E>(n);
     pack_hist<<<n,256,0,s>>>(h,p.x,a,p.model.c,bin,d,late.source,sums_out);
-    GPU(cudaMemsetAsync(late.source+8*CELLS,0,((1<<26)-8*CELLS)*sizeof(U),s));
+    if(!h.narrow)GPU(cudaMemsetAsync(static_cast<U*>(late.source)+8*CELLS,0,((1<<26)-8*CELLS)*sizeof(U),s));
     late.commit(s);
     copy(p,p.emit(16),reinterpret_cast<const E*>(late.image.public_payload),16);
     p.total<1>(p.emit(),sums_out,n);
@@ -337,12 +337,16 @@ G void table_pairs(E* v,Shape h,Trace x,const Constants* c,Test a,Alphabet d,Pol
         v[2*i]=d.hist[i];v[2*i+1]=b;
     }
 }
-G void signed_values(E* y,const U* data,const E* eq,int n,int groups){
+G void signed_values(E* y,const void* data,bool narrow,const E* eq,int n,int groups){
     int b=blockIdx.x/groups,i=blockIdx.x%groups;
     E s{};
-    auto src=data+size_t(n)*b;
     for(int j=i*blockDim.x+threadIdx.x;j<n;j+=blockDim.x*groups){
-        auto v=src[j];addto(s,times(eq[j],v>modulus/2?I(v-modulus):I(v)));
+        int k=b*n+j;
+        if(narrow)addto(s,times(eq[j],static_cast<const S*>(data)[k]));
+        else{
+            U v=static_cast<const U*>(data)[k];
+            addto(s,times(eq[j],v>modulus/2?I(v-modulus):I(v)));
+        }
     }
     s=all(s);
     if(!threadIdx.x)y[blockIdx.x]=s;
@@ -353,12 +357,12 @@ G void reduce_values(E* y,const E* src,int n){
     v=all(v);
     if(!threadIdx.x)y[blockIdx.x]=v;
 }
-inline void signed_eval(Program& p,const U* data,int cols,int depth,const E* point,E* out){
+inline void signed_eval(Program& p,const void* data,int cols,int depth,const E* point,E* out){
     Scope tmp(p.a);
     int groups=128;
     auto weights=p.eq(point,depth);
     auto partial=p.a.get<E>(cols*groups);
-    signed_values<<<cols*groups,256,0,p.s>>>(partial,data,weights,1<<depth,groups);
+    signed_values<<<cols*groups,256,0,p.s>>>(partial,data,p.h.narrow,weights,1<<depth,groups);
     reduce_values<<<cols,256,0,p.s>>>(out,partial,groups);
 }
 inline Query dictionary_end(Program& p,Test a,Alphabet d,Poles z,const device::Stack& late){

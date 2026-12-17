@@ -19,7 +19,7 @@ std::vector<B> file(const std::string& path,size_t n){
     need(f.peek()==EOF,"unexpected file size");return b;
 }
 Model prepare(const std::string& folder,const std::string& reg,const std::string& pin,
-              device::Stack& model,cudaStream_t s){
+              device::Stack& model,cudaStream_t s,bool narrow){
     constexpr int tag=15+64;
     constexpr int rad=tag+sizeof(Constants),commit=rad+EMB*K*2;
     auto record=file(reg,commit+256);
@@ -39,8 +39,9 @@ Model prepare(const std::string& folder,const std::string& reg,const std::string
     GPU(cudaMemcpy(id,pin.data(),64,cudaMemcpyHostToDevice));
     auto mat=device::alloc<double>(size_t(M)*TILE);
     Model m{w,c,radii,mat,id};
-    auto source=device::alloc<U>(1<<30);
-    model.build(30,source,s);
+    U* source=narrow?nullptr:device::alloc<U>(1<<30);
+    if(narrow)model.build(30,w,s,size_t(M)*TILE);
+    else model.build(30,source,s);
     widen<<<32768,256,0,s>>>(m,mat,source);
     model.commit(s);
     GPU(cudaStreamSynchronize(s));
@@ -77,6 +78,7 @@ int run(int argc,char** argv){
     auto t0=Clock::now();
     Shape h(std::stoi(argv[4]),std::stoi(argv[5]),std::stoi(argv[6]));
     h.grid=!std::getenv("Q3_FIXED");
+    h.narrow=!std::getenv("Q3_CANONICAL");
     h.compact=!std::getenv("Q3_DUPLICATE");
     h.fuse=!std::getenv("Q3_SEPARATE");
     h.rebuild=h.fuse&&!std::getenv("Q3_KEEP_PAIRS");
@@ -88,9 +90,14 @@ int run(int argc,char** argv){
     GPU(cudaStreamCreateWithFlags(&s,cudaStreamNonBlocking));
     auto base=device::device_used();
     device::Stack model,trace,late;
-    auto m=prepare(argv[1],argv[2],argv[3],model,s);
-    trace.build(h.b+19,device::alloc<U>(size_t(512)*h.m),s);
-    late.build(26,device::alloc<U>(1<<26),s);
+    auto m=prepare(argv[1],argv[2],argv[3],model,s,h.narrow);
+    if(h.narrow){
+        trace.build(h.b+19,device::alloc<S>(size_t(PLANES)*h.m),s,size_t(PLANES)*h.m);
+        late.build(26,device::alloc<S>(8*CELLS),s,8*CELLS);
+    }else{
+        trace.build(h.b+19,device::alloc<U>(size_t(512)*h.m),s);
+        late.build(26,device::alloc<U>(1<<26),s);
+    }
     device::Stack* groups[]={&late,&trace,&model};
     for(auto g:groups)need(g->image.public_coefficients==32,"commitment width");
     GPU(cudaStreamSynchronize(s));

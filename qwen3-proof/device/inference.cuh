@@ -34,12 +34,12 @@ G void widen(Model m,double* dst,U* raw){
     for(int i=gid();i<(1<<30);i+=stride()){
         if(i<M*TILE){
             int val=m.w[i];
-            raw[i]=mod(val);
+            if(raw)raw[i]=mod(val);
             int v=val*(1<<m.c->shift(i/TILE,i%K));
             #pragma unroll
             for(int j=0;j<3;j++)if(m.c->edits[j].index==unsigned(i))v+=m.c->edits[j].delta;
             dst[i]=double(v);
-        }else raw[i]=0;
+        }else if(raw)raw[i]=0;
     }
 }
 G void check_request(Shape h,const unsigned* input,Mail* m){

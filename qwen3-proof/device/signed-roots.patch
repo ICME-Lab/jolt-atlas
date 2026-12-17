@@ -1,0 +1,89 @@
+--- a/fp64.cuh
++++ b/fp64.cuh
+@@ -2,0 +3 @@
++#include <cstddef>
+@@ -99,0 +101,7 @@
++// The logical root can extend beyond the stored signed prefix. Recursive
++// matrices still supply canonical field elements with signed_words = 0.
++AKITA_HD uint64_t root_coefficient(const void* source, size_t signed_words, size_t i) {
++    if (!signed_words) return static_cast<const uint64_t*>(source)[i];
++    return i < signed_words ? signed_digit(static_cast<const int16_t*>(source)[i]).c0 : 0;
++}
++
+--- a/commitment.cuh
++++ b/commitment.cuh
+@@ -97 +97,2 @@
+-                              cudaStream_t stream, const CommitmentEvents* events = nullptr);
++                              cudaStream_t stream, const CommitmentEvents* events = nullptr,
++                              size_t signed_words = 0);
+--- a/commitment.cu
++++ b/commitment.cu
+@@ -80 +80 @@
+-    const uint64_t* coefficients;
++    const void* coefficients;
+@@ -87,0 +88 @@
++    size_t signed_words{};
+@@ -103 +104 @@
+-                const uint64_t x = i < live_digits ? coefficients[i] : 0;
++                const uint64_t x = i < live_digits ? root_coefficient(coefficients, signed_words, i) : 0;
+@@ -820 +821 @@
+-                              cudaStream_t stream, const CommitmentEvents* events) {
++                              cudaStream_t stream, const CommitmentEvents* events, size_t signed_words) {
+@@ -823 +824,2 @@
+-        (p->onehot_k && coefficients % p->onehot_k))
++        (p->onehot_k && coefficients % p->onehot_k) ||
++        (signed_words && (signed_words > coefficients || p->onehot_k || p->digit_bits)))
+@@ -824,0 +827 @@
++    if (signed_words) coefficients = signed_words;
+@@ -831 +834 @@
+-        const InnerSource source{static_cast<const uint64_t*>(device_source),
++        const InnerSource source{device_source,
+@@ -833 +836 @@
+-                                 p->digit_bits, 0, start, p->inner_digits.count, p->inner_decomposition};
++                                 p->digit_bits, 0, start, p->inner_digits.count, p->inner_decomposition, signed_words};
+--- a/dense_opening.cuh
++++ b/dense_opening.cuh
+@@ -16 +16 @@
+-    const uint64_t* root_polynomial;
++    const void* root_polynomial;
+@@ -28,0 +29 @@
++    size_t signed_words{}; // nonzero for an int16 root prefix with implicit trailing zeros
+--- a/dense_opening.cu
++++ b/dense_opening.cu
+@@ -283,0 +284 @@
++        if (!index) f.responses[i].input.signed_words = input.signed_words;
+@@ -294 +295,2 @@
+-                g.d_a, g.stream.degree, g.positions, g.blocks, digits, !index && input.monomial, ok, onehot_k};
++                g.d_a, g.stream.degree, g.positions, g.blocks, digits, !index && input.monomial, ok, onehot_k,
++                index ? 0 : input.signed_words};
+@@ -385,0 +388 @@
++        (input.signed_words && (layout.onehot_k || input.signed_words > (size_t{1} << layout.variables))) ||
+--- a/coefficient_packing.cuh
++++ b/coefficient_packing.cuh
+@@ -18,0 +19 @@
++    size_t signed_words{};
+--- a/coefficient_packing.cu
++++ b/coefficient_packing.cu
+@@ -84 +84 @@
+-                    else value = i < input.live ? static_cast<const uint64_t*>(input.source)[i] : 0;
++                    else value = i < input.live ? root_coefficient(input.source, input.signed_words, i) : 0;
+@@ -148 +147,0 @@
+-    const auto* source = static_cast<const uint64_t*>(input.source);
+@@ -160 +159 @@
+-                    const uint64_t value = i < input.live ? source[i] : 0;
++                    const uint64_t value = i < input.live ? root_coefficient(input.source, input.signed_words, i) : 0;
+@@ -282,0 +282 @@
++        || (input.signed_words && (input.signed_words > input.live || input.onehot_k || input.digit_bits))
+--- a/fold_response.cuh
++++ b/fold_response.cuh
+@@ -28,0 +29 @@
++    size_t signed_words{};
+--- a/fold_response.cu
++++ b/fold_response.cu
+@@ -85,2 +85,2 @@
+-                    const auto* fields = static_cast<const uint64_t*>(input.source);
+-                    const uint64_t x = at < input.live_coefficients ? fields[at] : 0;
++                    const uint64_t x = at < input.live_coefficients ?
++                        root_coefficient(input.source, input.signed_words, at) : 0;
+@@ -263,0 +264 @@
++        (input.signed_words && (input.signed_words > input.live_coefficients || input.onehot_k || input.packed)) ||

@@ -23,7 +23,8 @@ def patch_source():
         for entry in files:
             if entry.isfile() and "/" not in entry.name:
                 (OUT / entry.name).write_bytes(files.extractfile(entry).read())
-    subprocess.run(["patch", "-s", "-f", "-p1", "-i", HERE / "round-work.patch"], cwd=OUT, check=True)
+    for delta in ("round-work.patch", "signed-roots.patch"):
+        subprocess.run(["patch", "-s", "-f", "-p1", "-i", HERE / delta], cwd=OUT, check=True)
 
 
 def layouts(cargo, dest):

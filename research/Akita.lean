@@ -510,3 +510,4 @@ import Akita.RootBySlacks
 import Akita.BandCode
 import Akita.HeadWitness
 import Akita.QueryRadius
+import Akita.ProjectedBin

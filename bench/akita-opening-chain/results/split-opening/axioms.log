@@ -1,0 +1,7 @@
+'Akita.SplitOpening.halves' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitOpening.lost' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitOpening.digits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitOpening.lookup' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitOpening.mass' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitOpening.twoPlanes' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SplitOpening.extents' depends on axioms: [propext]

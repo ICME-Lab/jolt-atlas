@@ -1190,5 +1190,33 @@
     "retained": true,
     "storage_usd": 3.055,
     "upper_usd": 31.42267136
+  },
+  {
+    "outcome": "H100 device-only native signed singleton controls with full Akita round work and twelve CPU-accepted openings",
+    "previous_usd": 28.36767136,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T09:17:18Z",
+    "guard_hourly": 5,
+    "resume": false,
+    "actual_hourly": 4.39,
+    "host GB": 287,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 189.26,
+    "end": "2026-12-17T09:20:28Z",
+    "guarded_usd": 28.67219899,
+    "reconciled_usd": 28.67219861,
+    "compute_usd": 28.67219899,
+    "retained": true,
+    "storage_usd": 3.12,
+    "upper_usd": 31.79219899
   }
 ]

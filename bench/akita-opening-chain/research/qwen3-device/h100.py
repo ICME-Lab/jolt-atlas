@@ -1,0 +1,90 @@
+"""GPU-only Akita control. The separate trusted reader runs after retrieval."""
+from pathlib import Path
+import glob, hashlib, json, os, shutil, subprocess as sp, sys, time
+if not __debug__ or os.geteuid()==0:
+    raise RuntimeError("use unprivileged worker")
+root=Path.cwd()
+out=root/'results'
+out.mkdir()
+clock=time.monotonic()
+def log(*a):print(round(time.monotonic()-clock,3),*a,flush=True)
+def get(*cmd):return sp.check_output(cmd,text=True).strip()
+def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+def save(name,data):(out/name).write_text(json.dumps(data,sort_keys=True,indent=2)+'\n')
+def run(label,cmd):
+    log('start',label)
+    start=time.monotonic()
+    with (out/(label+'.log')).open('w') as f:
+        a=sp.run(cmd,stdout=f,stderr=sp.STDOUT)
+    log('exit',label,a.returncode,round(time.monotonic()-start,3))
+    data=(out/(label+'.log')).read_text(errors='replace')
+    if a.returncode:log(data[-3000:])
+    return a.returncode==0
+sp.run(['sha256sum','--check','--quiet','inputs.sha256'],check=True)
+os.environ.update(HOME=str(root),CUDA_MODULE_LOADING='EAGER',CUDA_CACHE_PATH=str(root/'cache'))
+mount=Path('/workspace/akita-qwen3-v1')
+assert mount.is_dir()
+setup_cache=mount/'stack-word-v1'
+setup_cache.mkdir(exist_ok=True)
+for p in root.glob('*.setup.sha'):
+    key=p.read_text()
+    assert len(key)==64 and key.isalnum()
+    start=time.monotonic()
+    dest=p.with_suffix('')
+    shutil.copyfile(setup_cache/key,dest)
+    t=time.monotonic()-start
+    assert digest(dest)==key
+    log('setup cached',dest.name,dest.stat().st_size,round(t,6))
+for p in root.glob('*.setup'):
+    key=digest(p)
+    if not (setup_cache/key).is_file():
+        shutil.copyfile(p,setup_cache/key)
+        assert digest(setup_cache/key)==key
+smi=get('nvidia-smi','--query-gpu=name,memory.total,driver_version,compute_cap','--format=csv,noheader')
+assert 'H100' in smi and '9.0' in smi and '\n' not in smi
+log('device',smi)
+quota=Path('/sys/fs/cgroup/cpu.max')
+cpus=quota.read_text().strip() if quota.exists() else 'max'
+threads=min(16,len(os.sched_getaffinity(0)),max(1,int(cpus.split()[0])//int(cpus.split()[1])) if not cpus.startswith('max') else 128)
+nvcc=shutil.which('nvcc') or next(iter(sorted(glob.glob('/usr/local/cuda*/bin/nvcc'))),None)
+info=dict(device=smi,threads=threads,quota=cpus,manifest=digest(root/'inputs.sha256'),
+          python=sys.version.split()[0],compiler=nvcc,make=shutil.which('make'),cxx=shutil.which('g++'))
+save('machine.json',info)
+log('environment',nvcc,threads,info['make'],info['cxx'])
+if not nvcc:
+    assert run('toolkit',[sys.executable,'-m','pip','install','--no-cache-dir','--target','cuda',
+        'nvidia-cuda-nvcc>=13.2,<13.3','nvidia-cuda-runtime>=13.2,<13.3','nvidia-cuda-cccl>=13.2,<13.3'])
+    nvcc=str(next((root/'cuda').glob('**/bin/nvcc')))
+info['nvcc']=get(nvcc,'--version').splitlines()[-1]
+os.environ['PATH']=str(Path(nvcc).parent)+':'+os.environ['PATH']
+log('toolkit',info['nvcc'])
+save('machine.json',info)
+# Separate immutable object cache by exact source and compiler identity.
+def build():
+    lib=Path('build/sm_90/libakita_cuda.a')
+    keys=sorted([q for q in root.glob('*.cu*') if q.name not in ('fixture.cu','stack.cuh')]+[Path('Makefile')])
+    ident=hashlib.sha256((info['nvcc']+'sm90'+''.join(digest(p) for p in keys)).encode()).hexdigest()
+    cache=mount/('signed-lib-'+ident)
+    lib.parent.mkdir(parents=True,exist_ok=True)
+    if (cache/'ready').is_file():
+        shutil.copyfile(cache/lib.name,lib)
+        assert digest(lib)==(cache/'ready').read_text()
+        log('cache hit',lib.stat().st_size)
+    else:
+        assert run('build',['make','-j'+str(threads),'CUDA_ARCH=sm_90','NVCC='+nvcc,str(lib)])
+        cache.mkdir(exist_ok=True)
+        shutil.copyfile(lib,cache/lib.name)
+        (cache/'ready').write_text(digest(lib))
+    info['library']=digest(lib)
+    save('machine.json',info)
+    return str(lib)
+lib=build()
+assert run('fixture',[nvcc,'-arch=sm_90','-std=c++17','-O3','fixture.cu',lib,'-o','fixture'])
+passed=True
+for path in sorted(root.glob('*.layout')):
+    n=path.stem
+    ok=run('test-'+n,['./fixture',n])
+    passed &= ok
+    if ok:log((out/f'test-{n}.log').read_text().strip())
+assert passed
+log('complete')

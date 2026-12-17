@@ -1,6 +1,7 @@
 //! Native, non-interchangeable Akita polynomial groups. The reader derives
 //! their layouts and schedules itself. No catalog is parsed from the proof.
 pub mod signed;
+mod stack;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 fn check(ok: bool, err: &'static str) -> Result<()> {
     if ok {
@@ -31,7 +32,7 @@ pub const P: u64 = u64::MAX - 58;
 const CHUNKS: ChunkedWitnessCfg = ChunkedWitnessCfg::default_non_chunked();
 
 #[derive(Clone, Debug)]
-struct Word;
+pub struct Word;
 impl CommitmentConfig for Word {
     type Field = F;
     type ExtField = E;
@@ -139,7 +140,11 @@ impl Group {
         Ok(data)
     }
     fn schedule(vars: usize, cols: usize) -> Result<ValidatedScheduleCatalog> {
-        let mut bytes = include_bytes!("../schedules.pack").as_slice();
+        let mut bytes = if cols == 1 {
+            include_bytes!("../stacks.pack").as_slice()
+        } else {
+            include_bytes!("../schedules.pack").as_slice()
+        };
         while !bytes.is_empty() {
             let mut word =
                 || u32::from_le_bytes(bytes.split_off(..4).unwrap().try_into().unwrap()) as usize;

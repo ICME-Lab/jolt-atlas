@@ -1,0 +1,129 @@
+--- a/dense_opening.cu
++++ b/dense_opening.cu
+@@ -398,3 +398,3 @@
+-        uint64_t* preamble{};
+-        auto status = allocate(*plan, preamble, input.preamble_words);
+-        if (status == cudaSuccess)
++        uint64_t* preamble = input.live_preamble;
++        auto status = preamble ? cudaSuccess : allocate(*plan, preamble, input.preamble_words);
++        if (status == cudaSuccess && !input.live_preamble)
+--- a/dense_opening.cuh
++++ b/dense_opening.cuh
+@@ -27,0 +28 @@
++    uint64_t* live_preamble{}; // optional persistent device slot with a fresh session binding
+--- a/duplex.cuh
++++ b/duplex.cuh
+@@ -86,0 +87,26 @@
++    // The signed singleton catalog is validated against the Rust grinding
++    // plan before export. A message is absorbed before testing its nonces.
++    template<unsigned Bits>
++    __device__ bool round_challenge(Ext& r, unsigned& nonce) {
++        static_assert(Bits == 2 || Bits == 3);
++        const unsigned lane = threadIdx.x % 32;
++        if (absorb_at == 17) {
++            word = keccak(word, lane);
++            absorb_at = 0;
++        }
++        constexpr unsigned end = 1u << (Bits + 7);
++        constexpr unsigned mask = (1u << Bits) - 1;
++        for (nonce = 0; nonce < end; ++nonce) {
++            // One u64 in the overwrite duplex followed by one check word.
++            const uint64_t trial = keccak(lane == absorb_at ? uint64_t(nonce) : word, lane);
++            if ((lane_word(trial, 0) & mask) == 0) {
++                word = trial;
++                absorb_at = 0;
++                squeeze_at = 1;
++                return challenge(r);
++            }
++        }
++        r = {};
++        return false;
++    }
++
+--- a/eor.cu
++++ b/eor.cu
+@@ -186 +186,2 @@
+-    const bool ok = transcript.challenge(challenge);
++    unsigned nonce;
++    const bool ok = transcript.round_challenge<2>(challenge, nonce);
+@@ -195 +196 @@
+-        out->proof_size += 32;
++        out->proof_size = encode_nonce(out->proof, out->proof_size + 32, nonce);
+--- a/eor.cuh
++++ b/eor.cuh
+@@ -19 +19 @@
+-constexpr unsigned eor_proof_capacity = 32 + 10 + 31 * 32 + 16;
++constexpr unsigned eor_proof_capacity = 32 + 10 + 31 * 34 + 16;
+--- a/fold_prefix.cu
++++ b/fold_prefix.cu
+@@ -151,5 +151,5 @@
+-    const unsigned words = 3 * variables;
+-    for (unsigned j = i; j < words; j += blockDim.x) {
+-        const auto& round = records->rounds[j / 3];
+-        const Ext value = j % 3 == 0 ? round.constant : j % 3 == 1 ? round.quadratic : round.cubic;
+-        encode_extension(records->proof + offset + j * sizeof(Ext), value);
++    for (unsigned j = 0; j < variables; ++j) {
++        const auto& round = records->rounds[j];
++        if (i < 3) encode_extension(records->proof + offset + i * sizeof(Ext),
++                                    i == 0 ? round.constant : i == 1 ? round.quadratic : round.cubic);
++        offset = encode_nonce(records->proof, offset + 3 * sizeof(Ext), round.nonce);
+@@ -158 +158 @@
+-        encode_extension(records->proof + offset + words * sizeof(Ext), records->witness_evaluation);
++        encode_extension(records->proof + offset, records->witness_evaluation);
+@@ -160 +160 @@
+-        records->proof_size = records->success ? offset + (words + 1) * sizeof(Ext) : 0;
++        records->proof_size = records->success ? offset + sizeof(Ext) : 0;
+--- a/fold_prefix.cuh
++++ b/fold_prefix.cuh
+@@ -30 +30 @@
+-constexpr unsigned stage2_proof_capacity = 3 * 10 + (32 * 3 + 1) * 16;
++constexpr unsigned stage2_proof_capacity = 3 * 10 + (32 * 3 + 1) * 16 + 32 * 2;
+--- a/opening.cu
++++ b/opening.cu
+@@ -187,6 +187,7 @@
+-    for (unsigned i = threadIdx.x; i < variables * leaf_terms; i += blockDim.x) {
+-        const unsigned r = i / leaf_terms, term = i % leaf_terms;
+-        const Ext value = norm ? records->norm_rounds[r].terms[term] : records->range[stages][r].terms[term];
+-        encode_extension(proof + offset + i * sizeof(Ext), value);
+-    }
+-    offset += variables * leaf_terms * sizeof(Ext);
++    // Export admits one stage and no interstage products for this profile.
++    for (unsigned r = 0; r < variables; ++r) {
++        const auto* terms = norm ? records->norm_rounds[r].terms : records->range[0][r].terms;
++        append_words(proof, offset, terms, leaf_terms);
++        offset += leaf_terms * sizeof(Ext);
++        offset = encode_nonce(proof, offset, norm ? records->norm_rounds[r].nonce : records->range[0][r].nonce);
++    }
+@@ -312 +313 @@
+-    if (!source || !records || basis < 4 || basis > 64 || (basis & (basis - 1)) ||
++    if (!source || !records || basis != 8 || (basis & (basis - 1)) ||
+--- a/opening.cuh
++++ b/opening.cuh
+@@ -33 +33 @@
+-constexpr unsigned stage1_proof_capacity = 32 * (2 + 4 + 5) * 16 + (2 + 8 + 3) * 16 + 3 * 10;
++constexpr unsigned stage1_proof_capacity = 32 * (2 + 4 + 5) * 16 + (2 + 8 + 3) * 16 + 3 * 10 + 32 * 2;
+--- a/stage1.cu
++++ b/stage1.cu
+@@ -161 +161 @@
+-    const bool valid = transcript.challenge(r);
++    const bool valid = transcript.round_challenge<3>(r, message.nonce);
+@@ -865 +865 @@
+-    const bool accepted = transcript.challenge(challenge);
++    const bool accepted = transcript.round_challenge<3>(challenge, message.nonce);
+--- a/stage2.cu
++++ b/stage2.cu
+@@ -617 +617,2 @@
+-    const bool accepted = transcript.challenge(r);
++    const bool accepted = transcript.round_challenge<2>(r, message.nonce);
++    if (lane == 0) output.messages[round].nonce = message.nonce;
+--- a/sumcheck.cuh
++++ b/sumcheck.cuh
+@@ -19 +19,2 @@
+-    Ext terms[4];              // q1 through q2 or q4, according to the basis
++    Ext terms[4];
++    unsigned nonce{};              // q1 through q2 or q4, according to the basis
+@@ -70 +71 @@
+-struct NormRound { Ext terms[5]; };   // Constant and coefficients of degrees two through five
++struct NormRound { Ext terms[5]; unsigned nonce{}; };   // Constant and coefficients of degrees two through five
+@@ -89,0 +91 @@
++    unsigned nonce{};

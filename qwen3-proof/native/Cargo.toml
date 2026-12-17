@@ -19,3 +19,6 @@ akita-types = { path = "../build/akita/crates/akita-types" }
 akita-verifier = { path = "../build/akita/crates/akita-verifier" }
 akita-transcript = { path = "../build/akita/crates/akita-transcript", features = ["prover"] }
 jolt-field = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699", default-features = false, features = ["asm", "solinas"] }
+akita-serialization = { path = "../build/akita/crates/akita-serialization" }
+jolt-transcript = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699", default-features = false, features = ["solinas"] }
+spongefish = { version = "=0.8.0", default-features = false }

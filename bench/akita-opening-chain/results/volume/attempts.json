@@ -2183,5 +2183,33 @@
     "retained": true,
     "storage_usd": 3.329,
     "upper_usd": 43.76096111
+  },
+  {
+    "outcome": "Measured the full cover and the marked 18-bit vocabulary on the cached 50 GB volume. Both staged verifiers accepted all 36 distinct packets. Fresh inconsistent controls were rejected.",
+    "previous_usd": 40.43196111,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T22:03:34Z",
+    "guard_hourly": 5,
+    "resume": false,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 462.796,
+    "end": "2026-12-17T22:11:17Z",
+    "guarded_usd": 41.1163998,
+    "reconciled_usd": 41.1164,
+    "compute_usd": 41.1164,
+    "retained": true,
+    "storage_usd": 3.341,
+    "upper_usd": 44.4574
   }
 ]

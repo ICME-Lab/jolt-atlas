@@ -28,6 +28,9 @@ if any(r['arm']=='counts' for r in refs):
     hidden=True
     layers=['center','interval','factored','final','box','four','hidden','slack','price']
 if any(r['arm']=='tree' for r in refs):layers.append('gaps')
+if any(r['arm']=='wide' for r in refs):
+    hidden=True
+    layers=['center','interval','factored','final','box','four','hidden','slack','price','gaps','counts']
 for arm in dict.fromkeys(r['arm'] for r in refs):
     if arm!='control':layers.append(arm)
     dest=scratch/arm

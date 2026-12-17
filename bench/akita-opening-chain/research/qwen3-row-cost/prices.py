@@ -16,7 +16,7 @@ def save(stem,rows):
         w.writerows(rows)
 # Preserve the previous ledger labels as event keys even if the lines moved.
 def build(arm):
-    hide=arm in ('hidden','slack','price','gaps','counts','cover','tree')
+    hide=arm in ('hidden','slack','price','gaps','counts','cover','tree','wide')
     extra=hide or arm in ('final','box','four','eight')
     count=dict(four=4,eight=8).get(arm,0)
     f=arm=='factored' or extra
@@ -50,9 +50,9 @@ def build(arm):
         change("'moments.rs:186',394,394","'moments.rs:186',396,396")
         change('- 17 - (9+b+8 if vectors else 0)','- 17 - (9+b+8 if vectors else 0) - (2 if vectors else 11)')
     if hide:
-        change("'moments.rs:166',116+t",f"'moments.rs:166',{4934 if arm in ('slack','price','gaps','counts','cover','tree') else 4820}+t")
+        change("'moments.rs:166',116+t",f"'moments.rs:166',{4934 if arm in ('slack','price','gaps','counts','cover','tree','wide') else 4820}+t")
         change("'moments.rs:186',396,396","'moments.rs:186',410,410")
-    if arm in ('counts','cover','tree'):
+    if arm in ('counts','cover','tree','wide'):
         # The fixed table and the public part are bound before all four coordinates.
         change("    for _ in range(2):\n        draw('range poles','ranges.rs:276')",
                "    draw('range poles','ranges.rs:276',4)")
@@ -71,6 +71,17 @@ def build(arm):
     rp = F(degree**2,q)
     rc.append(min(6,b)+3*(16*min(6,b)+120)+16)""")
         change("'ranges.rs:276':F(costs['range_pair'])","'count vector':min(6,b),'ranges.rs:276':F(costs['range_pair'])")
+    if arm=='wide':
+        # F4321. Use the largest public high mass permitted at the given height.
+        change("degree = 65536*((1<<digits)-1)+(nr if digits<32 else 0)\n    assert degree < 2**48",
+            """degree = 65536*((1<<digits)-1)+(nr if digits<32 else 0)
+    if b>=8:
+        degree += 262144*((1<<24)-1)+((149*1024*n)>>24)*(1<<24)
+        assert 2**48<degree<2**49 and degree**2*2**159<q**2
+    else:assert degree<2**48""")
+        assert s.count("min(6,b)")==4
+        s=s.replace("min(6,b)","(8 if b>=8 else min(6,b))")
+        change("470+min(32,2048>>b)","470+((8192>>b) if b>=8 else min(32,2048>>b))")
     if arm=='tree':
         a='    pending += 16*25*(2+8)'
         block=s[s.index('    for d in fractions:'):s.index("    draw('dictionary','dictionary.rs:187')")]

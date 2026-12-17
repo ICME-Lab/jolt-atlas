@@ -4,7 +4,7 @@
 |---|---|
 | Author(s) | @ClankPan |
 | Created | 2026-12-18 |
-| Status | analyzed |
+| Status | implemented |
 | PR | |
 | Depends on | [Gate cover](qwen3-gate-cover.md), [committed counts](qwen3-count-planes.md) |
 | Supersedes | — |
@@ -34,11 +34,11 @@ No quantization change, model expansion, data-dependent protocol selector, publi
 
 ### Acceptance Criteria
 
-- [ ] Prove the numerical limits, count composition and translated curve identities in Lean. Check dependencies, builds and axioms. Reconcile all 18 archived histories against the prior step and list controls and predict the size including the extra columns.
-- [ ] Stage l and n with independent builds. Check signed arithmetic boundaries, short heights, mixed words, marked padding, repeated public highs, empty and full lists, bad order, key, length and mass. Run rustfmt, warning-denied Clippy and staged tests.
-- [ ] In one guarded H100 lease compare both vector orders, original and pair, all seven padded heights, ordered top twenty, mismatches and short controls. Verify all reports, control digests and cross-domain rejections. Check malformed requests and freshly generated inconsistent certificates for the marked path, including a bad upper or digit and an occurrence inconsistency.
-- [ ] Check every shared, application and native section against the estimate. Reprice the changed degree, terminal, root vector and bulk transcript frames. State the conditions on any numerical assurance.
-- [ ] Record preparation, volume reads, peak memory reservation, transfer-inclusive warm proof time, raw bytes and independent reader time with repeat counts. Retain a reproducible kit for the verified new path. A size or timing regression is a valid result.
+- [x] Prove the numerical limits, count composition and translated curve identities in Lean. Check dependencies, builds and axioms. Reconcile all 18 archived histories against the prior step and list controls and predict the size including the extra columns.
+- [x] Stage l and n with independent builds. Check signed arithmetic boundaries, short heights, mixed words, marked padding, repeated public highs, empty and full lists, bad order, key, length and mass. Run rustfmt, warning-denied Clippy and staged tests.
+- [x] In one guarded H100 lease compare both vector orders, original and pair, all seven padded heights, ordered top twenty, mismatches and short controls. Verify all reports, control digests and cross-domain rejections. Check malformed requests and freshly generated inconsistent certificates for the marked path, including a bad upper or digit and an occurrence inconsistency.
+- [x] Check every shared, application and native section against the estimate. Reprice the changed degree, terminal, root vector and bulk transcript frames. State the conditions on any numerical assurance.
+- [x] Record preparation, volume reads, peak memory reservation, transfer-inclusive warm proof time, raw bytes and independent reader time with repeat counts. Retain a reproducible kit for the verified new path. A size or timing regression is a valid result.
 
 ### Testing Strategy
 
@@ -71,3 +71,5 @@ Check the algebra, then the author and reader, then independent byte and challen
 ## References
 
 See [mixed words](../research/intents/I0635-merged-words.md), [the offline panel](../research/observations/O0341-wide-words.md), [the control](../research/observations/O0340-gate-cover.md) and [conditional work factors](../research/observations/O0312-work-factor.md).
+
+See [the measured result](../research/observations/O0342-merged-words.md).

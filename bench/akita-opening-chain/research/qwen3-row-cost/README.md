@@ -282,3 +282,23 @@ done
 ```
 
 See the [direct reader](gate.md) and the [tree reader](tree.md) for the three profile choices and CUDA instructions. The kits have separate [direct](../../results/qwen3-row-cost/run80/gate.sha256) and [tree](../../results/qwen3-row-cost/run80/tree.sha256) file digests. No model is included.
+
+## One product tree for marked comparison words
+
+For [run 81](../../../../research/observations/O0342-merged-words.md) use a new scratch directory. Stage the cover as above. Add a second stage with one additional patch.
+
+```sh
+layers='center interval factored final box four cached projective hidden slack price gaps counts cover'
+python3 -B "$b/stage.py" "$app" "$work/cover" $layers
+python3 -B "$b/stage.py" "$app" "$work/wide" $layers wide
+```
+
+Use the same serial reader checks for cover and wide. Prepare the job with the following arguments.
+
+```sh
+python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job81" wide
+```
+
+Use the guarded H100 procedure and collection commands with number=81, replacing read.py by [wide_read.py](wide_read.py). The mixed families require the checked-in [prior estimate](../../results/qwen35-transfer/wide-merge.csv) and run 80 control data. The protocol is [specified here](../../../../specs/qwen3-wide-words.md). The third binary is for negative controls only. The two alternative 129-source reductions must reproduce the original receipt digest exactly.
+
+Package with arm=wide and name=wide in the preceding extraction and verification recipe. The [family n kit](wide.md) has a [separate manifest](../../results/qwen3-row-cost/run81/wide.sha256). Match the required profile in advance. No model weights or account configuration belong in the archive.

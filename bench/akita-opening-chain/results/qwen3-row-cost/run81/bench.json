@@ -1,0 +1,931 @@
+[
+  {
+    "label": "cover-vector0",
+    "arm": "cover",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "wide-vector0",
+    "arm": "wide",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "wide-vector1",
+    "arm": "wide",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "cover-vector1",
+    "arm": "cover",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "cover-original",
+    "arm": "cover",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "wide-original",
+    "arm": "wide",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "wide-pair",
+    "arm": "wide",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "cover-pair",
+    "arm": "cover",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "cover-tiny",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "cover-small",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "cover-sample",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "wide-tiny",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "wide-small",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "wide-sample",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "wide-forms",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "direct_forms": true,
+    "half_hist": true
+  },
+  {
+    "label": "wide-short",
+    "arm": "wide",
+    "method": "pair-split",
+    "requests": [
+      "shape257",
+      "shape257"
+    ],
+    "shape": [
+      257,
+      8,
+      1
+    ]
+  },
+  {
+    "label": "wide-cross",
+    "arm": "wide",
+    "method": "pair-split",
+    "requests": [
+      "shape513",
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ]
+  },
+  {
+    "label": "wide-changed",
+    "arm": "wide",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "badlast",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "wide-dupe",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "duplicate": true,
+    "global_hist": true
+  },
+  {
+    "label": "wide-edge",
+    "arm": "wide",
+    "method": "pair-split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "shape": [
+      1024,
+      1024,
+      20
+    ]
+  },
+  {
+    "label": "cover-edge",
+    "arm": "cover",
+    "method": "pair-split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "shape": [
+      1024,
+      1024,
+      20
+    ]
+  },
+  {
+    "label": "cover-short",
+    "arm": "cover",
+    "method": "pair-split",
+    "requests": [
+      "shape257",
+      "shape257"
+    ],
+    "shape": [
+      257,
+      8,
+      1
+    ]
+  },
+  {
+    "label": "cover-cross",
+    "arm": "cover",
+    "method": "pair-split",
+    "requests": [
+      "shape513",
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ]
+  },
+  {
+    "label": "cover-more",
+    "arm": "cover",
+    "method": "pair-split",
+    "requests": [
+      "p1001",
+      "constant",
+      "last"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "cover-pad16",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "shape16"
+    ],
+    "shape": [
+      16,
+      3,
+      20
+    ]
+  },
+  {
+    "label": "cover-pad17",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "shape17"
+    ],
+    "shape": [
+      17,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "cover-pad33",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "shape33"
+    ],
+    "shape": [
+      33,
+      33,
+      20
+    ]
+  },
+  {
+    "label": "cover-pad65",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "shape65"
+    ],
+    "shape": [
+      65,
+      13,
+      1
+    ]
+  },
+  {
+    "label": "cover-pad129",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ]
+  },
+  {
+    "label": "wide-more",
+    "arm": "wide",
+    "method": "pair-split",
+    "requests": [
+      "p1001",
+      "constant",
+      "last"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "wide-pad16",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "shape16"
+    ],
+    "shape": [
+      16,
+      3,
+      20
+    ]
+  },
+  {
+    "label": "wide-pad17",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "shape17"
+    ],
+    "shape": [
+      17,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "wide-pad33",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "shape33"
+    ],
+    "shape": [
+      33,
+      33,
+      20
+    ]
+  },
+  {
+    "label": "wide-pad65",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "shape65"
+    ],
+    "shape": [
+      65,
+      13,
+      1
+    ]
+  },
+  {
+    "label": "wide-pad129",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ]
+  },
+  {
+    "label": "wide-dense",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "dense": true,
+    "canonical": true
+  },
+  {
+    "label": "wide-ragged",
+    "arm": "wide",
+    "method": "pair-split",
+    "requests": [
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ],
+    "direct_forms": true
+  },
+  {
+    "label": "wide-fault1",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 1
+  },
+  {
+    "label": "wide-fault2",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 2
+  },
+  {
+    "label": "wide-fault3",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 3
+  },
+  {
+    "label": "wide-fault4",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 4
+  },
+  {
+    "label": "wide-fault5",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 5
+  },
+  {
+    "label": "wide-fault6",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 6
+  },
+  {
+    "label": "wide-fault7",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 7
+  },
+  {
+    "label": "wide-fault8",
+    "arm": "wide",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "fault": 8
+  },
+  {
+    "label": "wide-fault9",
+    "arm": "wide",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "fault": 9
+  },
+  {
+    "label": "wide-fault10",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 10
+  },
+  {
+    "label": "wide-fault11",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 11
+  },
+  {
+    "label": "wide-fault12",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 12
+  },
+  {
+    "label": "wide-fault13",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 13
+  },
+  {
+    "label": "wide-fault14",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 14
+  },
+  {
+    "label": "wide-fault15",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 15
+  },
+  {
+    "label": "wide-fault16",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 16
+  },
+  {
+    "label": "wide-retained",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "retain": true,
+    "half_hist": true
+  },
+  {
+    "label": "wide-separate",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "separate": true,
+    "global_hist": true
+  },
+  {
+    "label": "wide-fault17",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 17
+  },
+  {
+    "label": "wide-fault18",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 18
+  },
+  {
+    "label": "wide-fault19",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 19
+  },
+  {
+    "label": "wide-fault20",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 20
+  },
+  {
+    "label": "wide-fault21",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 21
+  },
+  {
+    "label": "wide-fault22",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 22
+  },
+  {
+    "label": "wide-fault23",
+    "arm": "wide",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ],
+    "fault": 23
+  }
+]

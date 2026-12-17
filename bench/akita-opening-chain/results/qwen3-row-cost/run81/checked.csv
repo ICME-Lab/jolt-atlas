@@ -1,0 +1,184 @@
+arm,case,test,action,accepted,reason
+cover,vfresh,valid,check-vectors,1,
+wide,vfresh,valid,check-vectors,1,
+cover,basefresh,valid,check,1,
+wide,basefresh,valid,check,1,
+wide,fresh,valid,check-pair,1,
+cover,fresh,valid,check-pair,1,
+cover,demo,valid,check-pair,1,
+cover,mini,valid,verify-pair,1,
+cover,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,other,valid,verify-pair,1,
+cover,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,sample,valid,check-pair,1,
+wide,demo,valid,check-pair,1,
+wide,mini,valid,verify-pair,1,
+wide,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,other,valid,verify-pair,1,
+wide,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,sample,valid,check-pair,1,
+wide,shape257,valid,verify-pair,1,
+wide,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape513,valid,verify-pair,1,
+wide,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape1024,valid,verify-pair,1,
+wide,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape1024,valid,verify-pair,1,
+cover,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape257,valid,verify-pair,1,
+cover,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape513,valid,verify-pair,1,
+cover,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,p1001,valid,verify-pair,1,
+cover,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,constant,valid,check-pair,1,
+cover,last,valid,verify-pair,1,
+cover,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape16,valid,verify-pair,1,
+cover,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape17,valid,verify-pair,1,
+cover,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape33,valid,verify-pair,1,
+cover,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape65,valid,verify-pair,1,
+cover,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape129,valid,verify-pair,1,
+cover,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,p1001,valid,verify-pair,1,
+wide,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,constant,valid,check-pair,1,
+wide,last,valid,verify-pair,1,
+wide,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape16,valid,verify-pair,1,
+wide,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape17,valid,verify-pair,1,
+wide,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape33,valid,verify-pair,1,
+wide,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape65,valid,verify-pair,1,
+wide,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape129,valid,verify-pair,1,
+wide,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,demo,regenerated wide-fault1,check-pair,0,sumcheck terminal
+wide,demo,regenerated wide-fault2,check-pair,0,sumcheck terminal
+wide,demo,regenerated wide-fault3,check-pair,0,sumcheck terminal
+wide,demo,regenerated wide-fault4,check-pair,0,sumcheck terminal
+wide,demo,regenerated wide-fault5,check-pair,0,sumcheck terminal
+wide,demo,regenerated wide-fault6,check-pair,0,sumcheck terminal
+wide,demo,regenerated wide-fault7,check-pair,0,sumcheck terminal
+wide,vfresh,regenerated wide-fault8,check-vectors,0,sumcheck terminal
+wide,vfresh,regenerated wide-fault9,check-vectors,0,sumcheck terminal
+wide,demo,regenerated wide-fault10,check-pair,0,sumcheck terminal
+wide,demo,regenerated wide-fault11,check-pair,0,sumcheck terminal
+wide,demo,regenerated wide-fault12,check-pair,0,range product
+wide,demo,regenerated wide-fault13,check-pair,0,Invalid proof
+wide,demo,regenerated wide-fault14,check-pair,0,range product
+wide,demo,regenerated wide-fault15,check-pair,0,sumcheck terminal
+wide,demo,regenerated wide-fault16,check-pair,0,tree descent
+wide,shape129,regenerated wide-fault17,verify-pair,0,range product
+wide,shape129,regenerated wide-fault18,verify-pair,0,sumcheck terminal
+wide,shape129,regenerated wide-fault19,verify-pair,0,sumcheck terminal
+wide,shape129,regenerated wide-fault20,verify-pair,0,Invalid proof
+wide,shape129,regenerated wide-fault21,verify-pair,0,range product
+wide,shape129,regenerated wide-fault22,verify-pair,0,sumcheck terminal
+wide,shape129,regenerated wide-fault23,verify-pair,0,readout norm
+cover,demo,trace root,check-pair,0,tree descent
+cover,demo,counts,check-pair,0,upper count population
+cover,demo,first sum,check-pair,0,tree descent
+cover,demo,first opening,check-pair,0,Invalid proof
+cover,demo,second sum,check-pair,0,tree descent
+cover,demo,second opening,check-pair,0,Invalid proof
+cover,demo,short,check-pair,0,truncated proof
+cover,demo,trailing,check-pair,0,trailing proof bytes
+cover,demo,wrong input,check-pair,0,direction label
+cover,mini,same shape substitution,verify-pair,0,tree descent
+cover,demo,duplicated lane,check-pair,0,tree descent
+cover,demo,original downgrade,check,0,device proof format
+wide,demo,format from cover,check-pair,0,pair format
+cover,fresh,opening tail,check-pair,0,Invalid proof
+cover,vfresh,opening tail,check-vectors,0,Invalid proof
+cover,basefresh,opening tail,check,0,Invalid proof
+wide,demo,trace root,check-pair,0,tree descent
+wide,demo,counts,check-pair,0,upper count population
+wide,demo,first sum,check-pair,0,tree descent
+wide,demo,first opening,check-pair,0,Invalid proof
+wide,demo,second sum,check-pair,0,tree descent
+wide,demo,second opening,check-pair,0,Invalid proof
+wide,demo,short,check-pair,0,truncated proof
+wide,demo,trailing,check-pair,0,trailing proof bytes
+wide,demo,wrong input,check-pair,0,direction label
+wide,mini,same shape substitution,verify-pair,0,tree descent
+wide,demo,duplicated lane,check-pair,0,tree descent
+wide,demo,original downgrade,check,0,device proof format
+cover,demo,format from wide,check-pair,0,pair format
+wide,fresh,opening tail,check-pair,0,Invalid proof
+wide,vfresh,opening tail,check-vectors,0,Invalid proof
+wide,basefresh,opening tail,check,0,Invalid proof
+cover,demo,core,check-pair,0,Gate cover header
+cover,demo,exponent,check-pair,0,Gate cover header
+cover,demo,empty,check-pair,0,Gate cover header
+cover,demo,capacity,check-pair,0,Gate cover header
+cover,demo,width,check-pair,0,Gate width
+cover,demo,leading,check-pair,0,Gate leading zero
+cover,demo,changed block,check-pair,0,tree descent
+wide,demo,core,check-pair,0,Gate cover header
+wide,demo,exponent,check-pair,0,Gate cover header
+wide,demo,empty,check-pair,0,Gate cover header
+wide,demo,capacity,check-pair,0,Gate cover header
+wide,demo,width,check-pair,0,Gate width
+wide,demo,leading,check-pair,0,Gate leading zero
+wide,demo,changed block,check-pair,0,tree descent
+wide,shape129,illegal key,verify-pair,0,wide count order
+wide,shape129,unsorted,verify-pair,0,wide count order
+wide,shape129,sentinel,verify-pair,0,wide count order
+wide,shape129,oversubscribed,verify-pair,0,wide count mass
+wide,shape129,slab root lane 1,verify-pair,0,tree descent
+wide,shape129,last root lane 1,verify-pair,0,tree descent
+wide,shape129,terminal lane 1,verify-pair,0,tree descent
+wide,shape129,slab root lane 2,verify-pair,0,tree descent
+wide,shape129,last root lane 2,verify-pair,0,tree descent
+wide,shape129,terminal lane 2,verify-pair,0,tree descent
+cover,shape129,wide cross domain,verify-pair,0,pair format
+wide,shape129,cover cross domain,verify-pair,0,pair format
+wide,shape257,illegal key,verify-pair,0,wide count order
+wide,shape257,unsorted,verify-pair,0,wide count order
+wide,shape257,sentinel,verify-pair,0,wide count order
+wide,shape257,oversubscribed,verify-pair,0,wide count mass
+wide,shape257,slab root lane 1,verify-pair,0,tree descent
+wide,shape257,last root lane 1,verify-pair,0,tree descent
+wide,shape257,terminal lane 1,verify-pair,0,tree descent
+wide,shape257,slab root lane 2,verify-pair,0,tree descent
+wide,shape257,last root lane 2,verify-pair,0,tree descent
+wide,shape257,terminal lane 2,verify-pair,0,tree descent
+cover,shape257,wide cross domain,verify-pair,0,pair format
+wide,shape257,cover cross domain,verify-pair,0,pair format
+wide,shape513,illegal key,verify-pair,0,wide count order
+wide,shape513,unsorted,verify-pair,0,wide count order
+wide,shape513,sentinel,verify-pair,0,wide count order
+wide,shape513,slab root lane 1,verify-pair,0,tree descent
+wide,shape513,last root lane 1,verify-pair,0,tree descent
+wide,shape513,terminal lane 1,verify-pair,0,tree descent
+wide,shape513,slab root lane 2,verify-pair,0,tree descent
+wide,shape513,last root lane 2,verify-pair,0,tree descent
+wide,shape513,terminal lane 2,verify-pair,0,tree descent
+cover,shape513,wide cross domain,verify-pair,0,pair format
+wide,shape513,cover cross domain,verify-pair,0,pair format
+wide,vfresh,illegal key,check-vectors,0,wide count order
+wide,vfresh,unsorted,check-vectors,0,wide count order
+wide,vfresh,sentinel,check-vectors,0,wide count order
+wide,vfresh,slab root lane 1,check-vectors,0,tree descent
+wide,vfresh,last root lane 1,check-vectors,0,tree descent
+wide,vfresh,terminal lane 1,check-vectors,0,tree descent
+cover,vfresh,wide cross domain,check-vectors,0,device proof format
+wide,vfresh,cover cross domain,check-vectors,0,device proof format
+wide,fresh,illegal key,check-pair,0,wide count order
+wide,fresh,unsorted,check-pair,0,wide count order
+wide,fresh,sentinel,check-pair,0,wide count order
+wide,fresh,slab root lane 1,check-pair,0,tree descent
+wide,fresh,last root lane 1,check-pair,0,tree descent
+wide,fresh,terminal lane 1,check-pair,0,tree descent
+wide,fresh,slab root lane 2,check-pair,0,tree descent
+wide,fresh,last root lane 2,check-pair,0,tree descent
+wide,fresh,terminal lane 2,check-pair,0,tree descent
+cover,fresh,wide cross domain,check-pair,0,pair format
+wide,fresh,cover cross domain,check-pair,0,pair format

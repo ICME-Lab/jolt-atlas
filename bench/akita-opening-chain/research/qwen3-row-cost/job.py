@@ -7,8 +7,9 @@ here=Path(__file__).resolve().parent
 bench=here.parent/'qwen3-device'
 refs=here.parents[1]/'results/qwen3-soundness/paired/verified.csv'
 dest.mkdir(parents=True)
+widening=sys.argv[5:]==['wide']
 comparison=sys.argv[5:]==['tree']
-counting=comparison or sys.argv[5:]==['counts']
+counting=widening or comparison or sys.argv[5:]==['counts']
 pricing=counting or sys.argv[5:]==['gaps']
 slack=pricing or sys.argv[5:]==['slack']
 hidden=slack or sys.argv[5:]==['hidden']
@@ -19,6 +20,7 @@ if cover:arms=['four','hidden'] if hidden else ['final','box','four','eight']
 if slack:arms=['slack','price','gaps'] if pricing else ['hidden','slack']
 if counting:arms=['gaps','counts']
 if comparison:arms=['counts','cover','tree']
+if widening:arms=['cover','wide']
 cases=[]
 def case(arm,name,method,reqs,shape=(1024,1001,1),**control):
     cases.append(dict(label=arm+'-'+name,arm=arm,method=method,requests=reqs,shape=shape,**control))
@@ -63,6 +65,11 @@ for fault in range(1,12 if hidden else 6 if cover else 4 if extended else 7):
 if counting:
     for fault in range(12,21 if comparison else 17):
         case(last,'fault'+str(fault),'pair-single',['demo'],[1,1,1],fault=fault)
+if widening:
+    case(last,'retained','pair-single',['shape129'],[129,7,20],retain=True,half_hist=True)
+    case(last,'separate','pair-single',['shape129'],[129,7,20],separate=True,global_hist=True)
+    for fault in range(17,24):
+        case(last,'fault'+str(fault),'pair-single',['shape129'],[129,7,20],fault=fault)
 assert len({x['label'] for x in cases})==len(cases)
 meta=dest/'source'
 meta.mkdir()
@@ -162,7 +169,8 @@ if counting:
         path='fault/'+name
         assert files[path].count(old)==1,(name,old)
         files[path]=files[path].replace(old,new)
-    inject('core.cuh',b'    unsigned* counts;',b'    unsigned* counts;\n    int test{};')
+    where=b'    B* top2;' if widening else b'    unsigned* counts;'
+    inject('core.cuh',where,where+b'\n    int test{};')
     inject('main.cu',b'    Blas blas(',b'    if(const char* env=std::getenv("Q3_FAULT"))p.x.test=std::atoi(env);\n    Blas blas(')
     inject('advice.cuh',b'f<=11,"negative control"',b'f<=16,"negative control"')
     inject('advice.cuh',b'inconsistent<<<1,32,0,s>>>(h,x,f);',b'if(f<=11)inconsistent<<<1,32,0,s>>>(h,x,f);')
@@ -184,6 +192,24 @@ if comparison:
         sites[2*i+1]=weight;''')
     # This coefficient multiplies zero. The original total remains correct.
     inject('lookup.cuh',b'v[2*i]=d.hist[i];v[2*i+1]=b;',b'v[2*i]=d.hist[i];v[2*i+1]=(x.test==19&&i==CELLS-1)?b+ONE:b;')
+if widening:
+    inject('advice.cuh',b'f<=16,"negative control"',b'f<=23,"negative control"')
+    # H=2 on shape129. Keep the keys sorted and preserve the total high mass.
+    inject('advice.cuh',b'        out[j]=keys[i];\n    }',b'        out[j]=keys[i];\n    }\n    if(x.test==17)out[1]=1;')
+    # Recount the changed occurrence, so the two table products still agree.
+    inject('advice.cuh',b'if(h.marked()&&!gid())x.counts[65536]+=EMB*h.m-V*h.r;',b'''if(h.marked()&&!gid()){
+        x.counts[65536]+=EMB*h.m-V*h.r;
+        if(x.test==18||x.test==19){
+            int i=x.test==18?0:h.r*K;
+            int k=x.word[OUT*h.m+i]+(int(x.top2[i])<<16);
+            x.counts[65536+k]--;x.counts[65536+(k^65536)]++;
+            x.top2[i]^=1;
+        }
+        if(x.test==23){x.step[0]=256*GRID;x.normq[0]=1803*1803;}
+    }''')
+    inject('advice.cuh',b'x.test==13&&i==1234',b'(x.test==13&&i==1234)||(x.test==20&&i==((33<<16)+7))')
+    inject('core.cuh',b'return int((counts[65536+',b'return (test==21?(j==65543?2:j==327687?-1:0):0)+int((counts[65536+')
+    inject('inference.cuh',b'edit[i]=int8_t(d); x.word[OUT',b'if(x.test==22&&!i)d=d<0?(d==-1?-2:-1):(d==1?2:1);\n        edit[i]=int8_t(d); x.word[OUT')
 files['baseline.json']=json.dumps({r['case']:r['digest'] for r in csv.DictReader(refs.open())},
                                     sort_keys=True).encode()
 edit('h100.py','        def author(name,archive):','        save(\'machine.json\',info)',r'''        from concurrent.futures import ThreadPoolExecutor

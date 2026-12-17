@@ -1,0 +1,791 @@
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -261,7 +261,7 @@
+     }
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudal2"):tag8("Q3cudal1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudan2"):tag8("Q3cudan1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+     if(!w.m->public_len)return;
+@@ -299,10 +299,12 @@
+ }
+ // F4268-F4270. Count only the original range words, after the
+ // coarse writes. Pack every digit, including times past the live prefix.
+-G void reduce_counts(Trace x,const unsigned* hist){
++G void reduce_counts(Trace x,const unsigned* hist,Shape h){
+     unsigned v=0;
+     for(int i=gid();i<65536*256;i+=65536)v+=hist[i];
+     x.counts[gid()]=v;
++    // Padded slots are genuine occurrences of the marked zero key.
++    if(h.marked()&&!gid())x.counts[65536]+=EMB*h.m-V*h.r;
+ }
+ G void count_planes(Shape h,Trace x,void* dst){
+     for(int i=gid();i<65536*h.digits();i+=stride())
+@@ -316,6 +318,28 @@
+     int i=gid(),bit=i+a[i+1];
+     if(unsigned(bit)>=131072){bad(&m->err,29);return;}
+     atomicOr(out+(bit>>5),1u<<(bit&31));
++}
++// F4320. The nine keys include repetitions. Fill the rest with sentinels.
++G void wide_high(unsigned* out,Trace x,Mail* m){
++    __shared__ unsigned count,keys[9];
++    int t=threadIdx.x;
++    if(!t)count=0;
++    if(t<9)keys[t]=262144;
++    __syncthreads();
++    for(int i=t;i<262144;i+=256){
++        unsigned q=x.counts[65536+i]>>24;
++        if(!q)continue;
++        unsigned p=atomicAdd(&count,q);
++        if(p+q>9){bad(&m->err,29);continue;}
++        while(q--)keys[p++]=i;
++    }
++    __syncthreads();
++    if(t)return;
++    for(int i=0;i<9;i++){
++        int j=i;
++        while(j&&keys[i]<out[j-1]){out[j]=out[j-1];--j;}
++        out[j]=keys[i];
++    }
+ }
+ G void write_root(Shape h,Lead w,const U* root,const unsigned* bitmap){
+     if(!w.m->public_len)return;
+@@ -363,7 +387,7 @@
+         Scope local(p.a);
+         auto hist=p.a.get<unsigned>(256*65536);
+         count_range(h,x.word,hist,s,method);
+-        reduce_counts<<<256,256,0,s>>>(x,hist);
++        reduce_counts<<<256,256,0,s>>>(x,hist,h);
+         count_planes<<<blocks(65536*h.digits()),256,0,s>>>(h,x,trace.source);
+     }
+     trace.commit(s);
+@@ -389,6 +413,9 @@
+         scan(p,a,65537);
+         GPU(cudaMemsetAsync(bitmap,0,16384,s));
+         mark_counts<<<256,256,0,s>>>(bitmap,a,p.mail);
++    }else if(h.marked()){
++        bitmap=p.a.get<unsigned>(9);
++        wide_high<<<1,256,0,s>>>(bitmap,x,p.mail);
+     }
+     write_root<<<16,256,0,s>>>(h,w,trace.image.public_payload,bitmap);
+     GPU(cudaGetLastError());
+--- a/device/linear.cuh
++++ b/device/linear.cuh
+@@ -475,7 +475,7 @@
+ G void count_columns(Shape h,Ranges r,int bits,const E* low,const E* high,E* table){
+     E u=fold(r.z[1],r.z[3],r.count[bits]);
+     for(int i=gid();i<65536*h.digits();i+=stride())
+-        table[trace_slot(h,PLANES*h.m+i)]=(*r.tag*low[i%K])*high[i/K]*(u-num(i&65535));
++        table[trace_slot(h,PLANES*h.m+i)]=(*r.tag*low[i%K])*high[i/K]*(u-Trace::count_key(i));
+ }
+ inline Query finish_trace(Program& p,Forms f,const device::Stack& trace){
+     Scope tmp(p.a);
+--- a/device/inference.cuh
++++ b/device/inference.cuh
+@@ -323,7 +323,7 @@
+             // counts independent of the choice do not enter this scan.
+             if(gap<0)continue;
+             I a=gap/GRID;
+-            unsigned r=10*model.radius[id],p=65536+r;
++            unsigned r=10*model.radius[id],p=(h.marked()?262144:65536)+r;
+             if(a>=I(256)*p)continue;
+             unsigned left=unsigned(a)/p;
+             if(left)atomicAdd(hist+left,-5);
+@@ -334,7 +334,8 @@
+         }
+         __syncthreads();
+         if(!threadIdx.x){
+-            int k=total?int(rootfloor(total-1)/(1008*GRID)+1):1;
++            int room=h.marked()?8175-16:1008;
++            int k=total?int(rootfloor(total-1)/(room*GRID)+1):1;
+             if(k>256){bad(&m->err,18);k=256;}
+             int cost=0,best=0;
+             for(int j=k;j<256;j++){
+@@ -356,7 +357,8 @@
+     I err=all(sqerr),normq=all(sqq);
+     if(!threadIdx.x){
+         int e=err?int(rootfloor(err-1)/s+1):0;
+-        if(normq>K*K||e>16)bad(&m->err,18);
++        I bound=h.marked()?min(I(8175),I(((I(1)<<32)-1-514068800)/s)):K;
++        if(normq>bound*bound||e>16)bad(&m->err,18);
+         x.normq[t]=normq;x.error2[t]=err;
+         x.step[t]=int(s);
+         errors[t]=e;
+@@ -387,11 +389,21 @@
+ G void compare_vocab(Shape h,Trace x,Model m,const I* limits,const int* errors,const double* scores,int8_t* edit,Mail* out){
+     for(int i=gid();i<EMB*h.m;i+=stride()){
+         int id=(i/h.m)*K+i%K,t=i%h.m/K;
+-        if(id>=V||t>=h.r){edit[i]=0;continue;}
++        if(id>=V||t>=h.r){
++            edit[i]=0;
++            if(h.marked())x.top2[i]=0;
++            continue;
++        }
+         I z=limits[t]-errors[t]*m.radius[id]-I(scores[i]);
+-        I d=z>>16;
++        I d=z>>(h.marked()?18:16);
+         if(d<-128||d>127)bad(&out->err,18);
+         edit[i]=int8_t(d); x.word[OUT*h.m+i]=W(z);
++        if(h.marked()){
++            unsigned key=unsigned(z)&262143;
++            x.top2[i]=B(key>>16);
++            unsigned votes=__match_any_sync(__activemask(),key);
++            if(lane()+1==__ffs(votes))atomicAdd(x.counts+65536+key,__popc(votes));
++        }
+     }
+ }
+ struct Blas{
+@@ -457,6 +469,7 @@
+     project_readout<<<h.r,512,0,s>>>(h,x,model,top,scores,hv+h.m,errors,limits,p.mail);
+     auto coarse=scores+EMB*h.m;
+     gemm.product(EMB,K,h.n,K,true,model.mat,hv+h.m,coarse,true);
++    if(h.marked())GPU(cudaMemsetAsync(x.counts+65536,0,262144*sizeof(unsigned),s));
+     compare_vocab<<<blocks(EMB*h.m),256,0,s>>>(h,x,model,limits,errors,coarse,edit,p.mail);
+     GPU(cudaGetLastError());
+ }
+--- a/device/core.cuh
++++ b/device/core.cuh
+@@ -151,9 +151,10 @@
+         n=ceil2(std::max(t,16)); b=bits(n); m=n*K;
+         core=1<<std::min(21,b+13);
+     }
+-    __host__ __device__ int digits()const{return n<64?n/2:32;}
++    __host__ __device__ bool marked()const{return n>=256;}
++    __host__ __device__ int digits()const{return n<64?n/2:marked()?128:32;}
+     __host__ __device__ int width()const{return PLANES+65536*digits()/m;}
+-    __host__ __device__ int upper_bytes()const{return n<64?16384:0;}
++    __host__ __device__ int upper_bytes()const{return n<64?16384:marked()?36:0;}
+     int bytes()const{return ((t+8)/2)*8;}
+ };
+ struct Run { int x,v,w; };
+@@ -219,7 +220,16 @@
+     int* nedge;
+     int *slot,*origin;
+     unsigned* counts;
+-    D int digit(int i)const{return int((counts[i&65535]>>(i>>16))&1u);}
++    B* top2;
++    D int digit(int i)const{
++        if(i<(32<<16))return int((counts[i&65535]>>(i>>16))&1u);
++        int j=i-(32<<16);
++        return int((counts[65536+(j&262143)]>>(j>>18))&1u);
++    }
++    // F4322. Low key first, then slab, digit and trial.
++    D static E count_key(int i){
++        return i<(32<<16)?num(i&65535):num(i&262143)+MARK;
++    }
+     D bool selected(int column)const{return slot[column]!=slot[column+1];}
+     D int logical(int plane,int i,int m)const{
+         if(plane>=CARRY)return int(word[(CARRY_WORD+plane-CARRY)*m+i])-32768;
+--- a/device/sumcheck.cuh
++++ b/device/sumcheck.cuh
+@@ -197,6 +197,17 @@
+         cubic(out,a,b,v[0],v[1],v[2],g?g->variance:E{});
+     }
+ }
++// Absolute position relative to the first vocabulary slot. All source
++// groups of eight words are aligned within a single marked or ordinary tile.
++struct WordSlice {
++    const W* low;
++    const B* high;
++    int start,count;
++    D bool marked(int i)const{return unsigned(start+i)<unsigned(count);}
++    D WordSlice operator+(int i)const{return {low+i,high,start+i,count};}
++    D I operator[](int i)const{return low[i]+(marked(i)?int(high[start+i])<<16:0);}
++    D E pole(E z,int i)const{return marked(i)?z-MARK:z;}
++};
+ enum Source {Fields,Words,Sites,Parents};
+ template<int C> D E combined(const E* v){
+     if constexpr(C==1)return v[0]*v[1];
+@@ -204,7 +215,7 @@
+ }
+ // Consume one challenge. Two adjacent folded records, each with both
+ // child lanes, form exactly one item of the following message.
+-template<int C,Source Kind> G void next_pairs(E* dst,E* part,const E* v,const W* word,
++template<int C,Source Kind> G void next_pairs(E* dst,E* part,const E* v,WordSlice word,
+         int n,const E* coin,const E* x,Suffix eq,const E* tag,Poles z,const WordPoles* g){
+     E sum[2]{};
+     E r=*coin,c{},shift{};
+@@ -221,8 +232,8 @@
+                 u[0]=c-key;u[1]=wt+*tag*(shift-key);
+             }else if constexpr(Kind==Parents){
+                 // 2*i+j names an eight-word group below the pole bit.
+-                E pole=(2*i<n)?*z.a:*z.b;
+                 auto p=word+8*((2*i+j)&(n-1));
++                E pole=p.pole((2*i<n)?*z.a:*z.b,0);
+                 #pragma unroll
+                 for(int k=0;k<2;k++){
+                     I lo=p[2*k],hi=p[2*k+1],a=p[2*k+4],b=p[2*k+5];
+@@ -234,7 +245,7 @@
+                 #pragma unroll
+                 for(int k=0;k<2;k++){
+                     I lo=word[off+k],hi=word[off+2+k];
+-                    u[k]=g->v-num(lo)-times(r,hi-lo);
++                    u[k]=word.pole(g->v,off)-num(lo)-times(r,hi-lo);
+                 }
+             }else{
+                 #pragma unroll
+@@ -282,7 +293,7 @@
+ // Round zero is bound before entry. The last draw has no next message.
+ template<int C> inline E* continue_layer(Program& p,Carry* st,E* v,E* part,int n,
+         const E* point,E* eq,const E* tag,const E* sites,Poles z,
+-        const W* word=nullptr,const WordPoles* g=nullptr){
++        WordSlice word={},const WordPoles* g=nullptr){
+     int lo=n/2,hi=n-lo;
+     auto upper=eq+(2<<lo);
+     for(int j=1;j<n;j++){
+@@ -291,14 +302,14 @@
+                             Suffix{upper+m,nullptr,0};
+         auto dst=v-size_t(4*C)*m;
+         auto coin=p.draw();
+-        if(j==1&&word&&!g){
++        if(j==1&&word.low&&!g){
+             next_pairs<1,Parents><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z,nullptr);
+-        }else if(j==1&&word){
++        }else if(j==1&&word.low){
+             next_pairs<1,Words><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z,g);
+         }else if(j==1&&sites){
+-            next_pairs<1,Sites><<<grid,256,0,p.s>>>(dst,part,sites,nullptr,m,coin,point+j,suffix,tag,z,nullptr);
++            next_pairs<1,Sites><<<grid,256,0,p.s>>>(dst,part,sites,{},m,coin,point+j,suffix,tag,z,nullptr);
+         }else{
+-            next_pairs<C,Fields><<<grid,256,0,p.s>>>(dst,part,v,nullptr,m,coin,point+j,suffix,j==1?tag:nullptr,z,nullptr);
++            next_pairs<C,Fields><<<grid,256,0,p.s>>>(dst,part,v,{},m,coin,point+j,suffix,j==1?tag:nullptr,z,nullptr);
+         }
+         carry_round<<<1,grid<32?32:256,0,p.s>>>(p.emit(3),part,grid,point,coin,j,g,st);
+         v=dst;
+@@ -371,31 +382,31 @@
+ }
+ // The copy bit is still present all the way to the last round. Never
+ // write the two 16-byte fields per word at the bottom of the tree.
+-G void word_parents(E* out,const W* word,int n,const E* z,const E* t){
+-    E a=*z,b=*t,aa=a*a,bb=b*b;
+-    for(int i=gid();i<n;i+=stride()){
++G void word_parents(E* out,WordSlice word,int n,const E* z,const E* t){
++    for(int i=gid();i<n;i+=stride()){
++        E a=word.pole(*z,2*i),b=word.pole(*t,2*i),aa=a*a,bb=b*b;
+         I x=word[2*i],y=word[2*i+1];
+         E c=num(x*y);
+         out[i]=aa-times(a,x+y)+c;out[i+n]=bb-times(b,x+y)+c;
+     }
+ }
+ // F3929/F3934. Only a signed product of widened differences remains.
+-G void word_difference(E* out,const W* word,int n,Suffix eq){
++G void word_difference(E* out,WordSlice word,int n,Suffix eq){
+     E sum{};
+     for(int i=gid();i<n;i+=stride()){
+-        const W* q=word+4*i;
++        auto q=word+4*i;
+         I a=q[0],b=q[1],c=q[2],d=q[3];
+         addto(sum,times(eq.at(i),(c-a)*(d-b)));
+     }
+     E total=all(sum);
+     if(!threadIdx.x)out[blockIdx.x]=total;
+ }
+-G void word_fold(E* out,const W* word,int n,const WordPoles* g,const E* r){
++G void word_fold(E* out,WordSlice word,int n,const WordPoles* g,const E* r){
+     for(int i=gid();i<n;i+=stride()){
+         // The child bit is retained. The challenge folds the next bit.
+         int j=4*(i/2)+(i&1);
+         I a=word[j],b=word[j+2];
+-        out[i]=g->v-num(a)-times(*r,b-a);
++        out[i]=word.pole(g->v,j)-num(a)-times(*r,b-a);
+     }
+ }
+ G void restore(E* two,E* part,const E* x,const WordPoles* g,const E* z,const E* t){
+@@ -409,29 +420,35 @@
+ D E pair_product(E z,E square,I a,I b){
+     return square-times(z,a+b)+num(a*b);
+ }
+-G void four_words(E* out,const W* word,int n,const E* z,const E* t){
+-    E l=*z,r=*t,ll=l*l,rr=r*r;
++G void four_words(E* out,WordSlice word,int n,const E* z,const E* t){
+     for(int i=gid();i<n;i+=stride()){
+         auto p=word+4*i;
++        E l=p.pole(*z,0),r=p.pole(*t,0),ll=l*l,rr=r*r;
+         I a=p[0],b=p[1],c=p[2],d=p[3];
+         out[i]=pair_product(l,ll,a,b)*pair_product(l,ll,c,d);
+         out[i+n]=pair_product(r,rr,a,b)*pair_product(r,rr,c,d);
+     }
+ }
+-G void pair_curve(E* out,const W* word,int n,Suffix eq,Poles poles){
++D E marked_product(E x){return {add(x.c1,x.c1),x.c0};}
++G void pair_curve(E* out,WordSlice word,int n,Suffix eq,Poles poles){
+     E part[3]{};
+     for(int i=gid();i<n;i+=stride()){
+         auto p=word+8*i;
+         I a=p[0],b=p[1],c=p[2],d=p[3],f=p[4],g=p[5],h=p[6],j=p[7];
+         I u=f+g-a-b,v=h+j-c-d,l=f*g-a*b,r=h*j-c*d;
+-        // A signed 64-bit product can overflow even when both inputs
+-        // are differences of 16-bit products. Magnitude < 2^64-59.
+-        U mul=U(l<0?-l:l)*U(r<0?-r:r);
++        // F4326-F4328. The magnitude can now require 72 bits.
++        U mul=reduce(wide(U(l<0?-l:l),U(r<0?-r:r)));
+         if((l<0)!=(r<0))mul=sub(0,mul);
+         E w=eq.at(i);
+-        addto(part[0],E{reduce(wide(w.c0,mul)),reduce(wide(w.c1,mul))});
+-        addto(part[1],times(w,l*v+r*u));
+-        addto(part[2],times(w,u*v));
++        E x{reduce(wide(w.c0,mul)),reduce(wide(w.c1,mul))};
++        E y=times(w,l*v+r*u),z=times(w,u*v);
++        if(p.marked(0)){
++            // F4324. A grid-stride block can cross the mark boundary.
++            E k=marked_product(z);
++            addto(x,marked_product(y+k));
++            addto(y,k+k);
++        }
++        addto(part[0],x);addto(part[1],y);addto(part[2],z);
+     }
+     __shared__ E v[3];
+     sums(part,v);
+@@ -441,7 +458,7 @@
+         out[blockIdx.x]=v[0]-poles.c()*v[1]+fold(a*a,b*b,*poles.u)*v[2];
+     }
+ }
+-inline E* parent_layer(Program& p,E* heap,const W* word,const E* point,int n,Poles poles){
++inline E* parent_layer(Program& p,E* heap,WordSlice word,const E* point,int n,Poles poles){
+     Scope tmp(p.a);
+     auto r=p.coins+p.nc;
+     int lo=n/2,hi=n-lo,m=1<<(n-2),grid=blocks(m);
+@@ -460,7 +477,7 @@
+     prepend<<<1,32,0,p.s>>>(next,r,n);
+     return next;
+ }
+-inline E* word_layer(Program& p,const W* word,int depth,const E* z,const E* t){
++inline E* word_layer(Program& p,WordSlice word,int depth,const E* z,const E* t){
+     Scope tmp(p.a);
+     int n=1<<depth,d=depth-1;
+     int count=p.h.rebuild?n:2*n;
+@@ -517,7 +534,7 @@
+         auto pair=z+(i>=n?2:0);
+         E u=pair[1];
+         int bit=x.digit(i&(n-1));
+-        out[i]=pair[0]-u+times(u-num(i&65535),bit);
++        out[i]=pair[0]-u+times(u-Trace::count_key(i&(n-1)),bit);
+     }
+ }
+ inline E* count_layer(Program& p,const E* z){
+@@ -554,8 +571,10 @@
+     auto z=p.draw(4);
+     auto a=z,b=z+2;
+     E* end[8];
+-    for(int i=0;i<1024/group;i++)
+-        end[i]=word_layer(p,p.x.word+i*n,depth-int(h.n==1024&&i==7),a,b);
++    for(int i=0;i<1024/group;i++){
++        WordSlice words{p.x.word+i*n,p.x.top2,i*n-OUT*h.m,h.marked()?EMB*h.m:0};
++        end[i]=word_layer(p,words,depth-int(h.n==1024&&i==7),a,b);
++    }
+     ret.z=z;
+     ret.count=count_layer(p,z);
+     ret.tag=p.draw();
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudal1"):m->first?tag8("Q3twinl2"):tag8("Q3cudal2");
++    U magic=!vectors?tag8("Q3cudan1"):m->first?tag8("Q3twinn2"):tag8("Q3cudan2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+     U h=sponge<9>(head,ids,bytes,6);
+@@ -57,19 +57,19 @@
+     int i=gid()/32,l=lane(),len=int(m->public_len);
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leafl2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafn2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leadl2"):tag8("Q3leadl1");
++    U domain=m->vectors?tag8("Q3leadn2"):tag8("Q3leadn1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+ }
+ D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepl2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepn2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+     if(n<=6)samples(v,4,reinterpret_cast<U*>(coins),2*n);
+@@ -80,7 +80,7 @@
+ G void bulk(Mail* m,E* coins,int n){
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulkl2"):tag8("Q3bulkl1");
++    U domain=m->vectors?tag8("Q3bulkn2"):tag8("Q3bulkn1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
+@@ -171,7 +171,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pairl2"));
++    store64(packet,tag8("Q3pairn2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/device/main.cu
++++ b/device/main.cu
+@@ -55,14 +55,15 @@
+         a.get<int>(F*h.m),a.get<int>(F*h.m),a.get<int>(A*h.n*h.n),a.get<Dir>(ST*h.t),
+         a.get<Row>(A*h.t),a.get<int>(MAX_BLOCKS),a.get<int>(3),
+         a.get<int>(h.r*K),a.get<int>(h.m),a.get<int>(h.r),a.get<I>(h.r),a.get<I>(h.r),
+-        a.get<Edge>(EDGE),a.get<int>(1),a.get<int>(4*L*K+1),a.get<int>(EXTRA*K),a.get<unsigned>(65536)};
++        a.get<Edge>(EDGE),a.get<int>(1),a.get<int>(4*L*K+1),a.get<int>(EXTRA*K),a.get<unsigned>(h.marked()?327680:65536),
++        h.marked()?a.get<B>(EMB*h.m):nullptr};
+ }
+ size_t arena_bytes(Shape h){
+     if(!h.thin||!h.rebuild)
+         return std::max(size_t(12)<<30,2*size_t(h.width())*h.m*sizeof(E)+size_t(7)*h.m*1024+(size_t(4)<<30));
+     // Live integer planes, attention gaps, control buffers and margin
+     // for CUB. Reserve only the largest of the disjoint workspaces.
+-    size_t live=(size_t(1)<<30)+size_t(3712)*h.m+sizeof(int)*A*h.n*h.n;
++    size_t live=(size_t(1)<<30)+size_t(3712+(h.marked()?EMB:0))*h.m+sizeof(int)*A*h.n*h.n;
+     size_t fields=std::max(h.width()*h.m,std::min(1024*h.m,1<<27));
+     for(auto piece:pieces(h))fields=std::max(fields,size_t(6)*piece.n);
+     return live+fields*sizeof(E);
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -11,10 +11,10 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudal1";
+-const VECTOR: &[u8; 8] = b"Q3cudal2";
+-const SECOND: &[u8; 8] = b"Q3twinl2";
+-const PAIR: &[u8; 8] = b"Q3pairl2";
++pub const MAGIC: &[u8; 8] = b"Q3cudan1";
++const VECTOR: &[u8; 8] = b"Q3cudan2";
++const SECOND: &[u8; 8] = b"Q3twinn2";
++const PAIR: &[u8; 8] = b"Q3pairn2";
+
+ #[derive(Clone, Copy, PartialEq)]
+ pub(crate) enum Lane {
+@@ -94,14 +94,14 @@
+             let j = (i * stride).min(bytes.len());
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leafl2");
++                h.update(b"Q3leafn2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+             h.finalize()
+         })
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leadl2" } else { b"Q3leadl1" });
++    h.update(if vectors { b"Q3leadn2" } else { b"Q3leadn1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+         h.update(v)
+@@ -148,7 +148,7 @@
+         data
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepl2" } else { b"" },
++        if vectors { b"Q3stepn2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+         &(msg.len() as u64).to_le_bytes(),
+@@ -160,7 +160,7 @@
+         sample(s, &mut out)
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulkl2" } else { b"Q3bulkl1" };
++            let domain = if vectors { b"Q3bulkn2" } else { b"Q3bulkn1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+         });
+--- a/src/trace.rs
++++ b/src/trace.rs
+@@ -32,7 +32,18 @@
+         self.n * K
+     }
+     pub fn digits(self) -> usize {
+-        (self.n / 2).min(32)
++        if self.n >= 256 {
++            128
++        } else {
++            (self.n / 2).min(32)
++        }
++    }
++    pub fn query_limit(self, step: i64) -> i64 {
++        if self.n >= 256 {
++            8175.min(((1i64 << 32) - 1 - 514068800) / step)
++        } else {
++            1024
++        }
+     }
+     pub fn trace_width(self) -> usize {
+         PLANES + 65536 * self.digits() / self.size()
+@@ -349,7 +360,7 @@
+             let norm = i64::from(io.u32(0)?);
+             let residual = word(io, 0)?;
+             check(
+-                norm <= 1024 * 1024 && (0..=1i64 << 50).contains(&residual),
++                norm <= 8175 * 8175 && (0..=1i64 << 50).contains(&residual),
+                 "coarse energies",
+             )?;
+             readout.push((norm, residual));
+--- a/src/vocab.rs
++++ b/src/vocab.rs
+@@ -77,8 +77,10 @@
+                 *s = (1 + i64::from(byte(io, 0)?)) * 8192;
+             }
+         }
+-        for (t, &(_, residual)) in p.readout.iter().enumerate() {
++        for (t, &(norm, residual)) in p.readout.iter().enumerate() {
+             let step = steps[t];
++            // F4317 and F4329. The second energy lift depends on the actual step.
++            check(norm <= p.shape.query_limit(step).pow(2), "readout norm")?;
+             let e = if residual == 0 {
+                 0
+             } else {
+@@ -113,7 +115,7 @@
+                     "readout displacement",
+                 )?;
+                 last = Some(i);
+-                edits.push((i, d * B));
++                edits.push((i, d * if p.shape.n >= 256 { 4 * B } else { B }));
+                 if d < 0 && !leaders[t][..kept].iter().any(|e| e.0 as usize == id) {
+                     let a = word(io, 0)?;
+                     check(
+--- a/src/ranges.rs
++++ b/src/ranges.rs
+@@ -1,7 +1,8 @@
+-//! One unsigned alphabet for the virtual and explicit short words.
++//! Separate the virtual output keys with a fixed non-base extension mark.
+ use crate::{
+     arithmetic::B,
+     check,
++    dictionary::mark,
+     forward::{Engine, Trace},
+     gkr::{self, End},
+     linear::{masked, scaled, sum, Linear},
+@@ -224,6 +225,31 @@
+ type Upper = (Vec<(usize, u64)>, u64);
+ fn upper_counts(bytes: &[u8], digits: usize, total: u64) -> Result<Upper> {
+     let mut high = vec![];
++    if digits == 128 {
++        // Every output slot, including padding, contributes to the marked table.
++        let n = match total {
++            268435456 => 256u64,
++            536870912 => 512,
++            1006632960 => 1024,
++            _ => return Err("wide count shape".into()),
++        };
++        check(bytes.len() == 36, "wide count size")?;
++        let mut prev = 0;
++        for &a in bytes.as_chunks::<4>().0 {
++            let v = u32::from_le_bytes(a);
++            check(v <= 1 << 18 && v >= prev, "wide count order")?;
++            if v < 1 << 18 {
++                high.push((v as usize, 1))
++            }
++            prev = v;
++        }
++        let h = (high.len() as u64) << 24;
++        check(h <= 149 * 1024 * n, "wide count mass")?;
++        return Ok((
++            high,
++            65536 * ((1u64 << 32) - 1) + 262144 * ((1 << 24) - 1) + h - total,
++        ));
++    }
+     let mut index = 0;
+     let mut start = 0;
+     if digits < 32 {
+@@ -254,7 +280,15 @@
+     roots.iter().rev().fold(E::one(), |x, &y| x * x * y)
+ }
+
+-// F4271 and F4274. All time rows of a count plane carry data.
++// F4323. Interleaving restarts the exponent at column 32.
++fn mixed_roots(roots: &[E]) -> E {
++    let wide = roots[32..]
++        .rchunks_exact(4)
++        .fold(E::one(), |a, r| a * a * (r[0] * r[1]) * (r[2] * r[3]));
++    combine(&roots[..32]) * wide
++}
++
++// F4271 and F4313. All time rows of a count plane carry data.
+ fn count_terminal(f: &mut Linear, shape: Shape, end: End, z: &[E], tag: E) {
+     let (lane, point) = end.x.split_last().unwrap();
+     let pole = line(z[0], z[2], *lane);
+@@ -272,8 +306,13 @@
+             .iter()
+             .enumerate()
+             .map(|(t, &x)| {
+-                let h = (p * shape.n + t) % 64;
+-                x * (dummy - num((h * K) as i64))
++                let slot = p * shape.n + t;
++                let key = if slot < 32 * 64 {
++                    num(((slot % 64) * K) as i64)
++                } else {
++                    mark() + num(((slot % 256) * K) as i64)
++                };
++                x * (dummy - key)
+             })
+             .collect();
+         f.rank(PLANES + p, b, col.clone());
+@@ -305,7 +344,16 @@
+             check(data.len() == words.len(), "range table count")?;
+         }
+         let digits = p.shape.digits();
+-        let bytes = io.fixed(if digits < 32 { 16384 } else { 0 }, &[])?;
++        let bytes = io.fixed(
++            if digits < 32 {
++                16384
++            } else if digits == 128 {
++                36
++            } else {
++                0
++            },
++            &[],
++        )?;
+         let (high, dummy) = upper_counts(bytes, digits, total as u64)?;
+         Ok(Self {
+             words,
+@@ -352,13 +400,18 @@
+             let pole = poles[j];
+             let delta = pole - z[2 * j + 1];
+             check(!product[j].is_zero() && !delta.is_zero(), "range pole")?;
++            let offset = if digits == 128 { mark() } else { E::zero() };
+             let high = self
+                 .high
+                 .par_iter()
+-                .map(|&(i, n)| gkr::pow(pole - num(i as i64), n))
++                .map(|&(i, n)| gkr::pow(pole - offset - num(i as i64), n))
+                 .reduce(E::one, |a, b| a * b);
+-            let table =
+-                combine(&roots[digits * j..digits * (j + 1)]) * gkr::pow(high, 1u64 << digits);
++            let lane = &roots[digits * j..digits * (j + 1)];
++            let table = if digits == 128 {
++                mixed_roots(lane) * gkr::pow(high, 1 << 24)
++            } else {
++                combine(lane) * gkr::pow(high, 1u64 << digits)
++            };
+             check(
+                 product[j] * gkr::pow(delta, self.dummy) == table,
+                 "range product",
+@@ -379,6 +432,10 @@
+             let b = eq(&x[..10]);
+             let a = masked(&x[10..p.shape.vars()], p.shape.live);
+             for (&w, u) in chunk.iter().zip(eq(&x[p.shape.vars()..])) {
++                // F4314. No time or channel mask on the mark, even at padding.
++                if digits == 128 && matches!(w, Word::Out(_)) {
++                    terminal.f.goal -= tag * u * mark();
++                }
+                 terminal.push(w, scaled(&a, u * tag), &b);
+             }
+         }
+@@ -421,6 +478,42 @@
+         assert!(upper_counts(&last, 32, 1 << 26).is_err());
+     }
+     #[test]
++    fn public_wide_keys() {
++        let end = 1u32 << 18;
++        let total = 960u64 << 20;
++        let bytes = |v: [u32; 9]| v.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>();
++        let capacity = 65536 * ((1u64 << 32) - 1) + 262144 * ((1 << 24) - 1);
++        assert_eq!(
++            upper_counts(&bytes([end; 9]), 128, total).unwrap(),
++            (vec![], capacity - total)
++        );
++        let valid = bytes([0, 0, 1, 4, 4, 5, end - 1, end - 1, end - 1]);
++        let (a, d) = upper_counts(&valid, 128, total).unwrap();
++        assert_eq!(
++            (a.len(), a[8], d + total),
++            (9, ((end - 1) as usize, 1), capacity + (9 << 24))
++        );
++        assert!(upper_counts(&valid, 128, 1 << 28).is_err());
++        assert!(upper_counts(&valid[..32], 128, total).is_err());
++        assert!(upper_counts(&bytes([end + 1; 9]), 128, total).is_err());
++        assert!(upper_counts(&bytes([1, 1, 2, 3, end, end, end, end, 7]), 128, total).is_err());
++        assert!(upper_counts(&bytes([0, 2, 1, 2, 2, 2, 3, 3, 3]), 128, total).is_err());
++        assert!(upper_counts(&valid, 128, 1 << 27).is_err());
++        for n in [16, 128, 256, 512, 1024] {
++            let s = Shape { live: n - 1, n };
++            for j in 1..=256 {
++                let step = 8192 * j;
++                let m = s.query_limit(step);
++                assert!((1024..=8175).contains(&m));
++                assert!(step * m + 514068800 < 1i64 << 32);
++                assert!(2 * 2048 * (m + 16) + 128 < 128 * (if n >= 256 { 4 * B } else { B }));
++                if n >= 256 && m < 8175 {
++                    assert!(step * (m + 1) + 514068800 >= 1i64 << 32);
++                }
++            }
++        }
++    }
++    #[test]
+     fn all_digit_shapes() {
+         for n in [16, 32, 64, 128, 256, 512, 1024] {
+             let shape = Shape { n, live: n - 1 };
+@@ -428,6 +521,17 @@
+             assert_eq!((shape.trace_width() - PLANES) * shape.size(), 65536 * b);
+             assert!(shape.trace_width() <= 512);
+             let total = if n == 1024 { 960 << 20 } else { n << 20 };
++            if b == 128 {
++                let roots: Vec<_> = (1..=128)
++                    .map(|x| num(x) + scale(mark(), x * 3 - 5))
++                    .collect();
++                let direct = roots.iter().enumerate().fold(E::one(), |x, (i, &r)| {
++                    let d = if i < 32 { i } else { (i - 32) / 4 };
++                    x * gkr::pow(r, 1u64 << d)
++                });
++                assert_eq!(mixed_roots(&roots), direct);
++                continue;
++            }
+             let bytes = if b == 32 {
+                 vec![]
+             } else {
+--- a/device/counts.cuh
++++ b/device/counts.cuh
+@@ -4,8 +4,9 @@
+ namespace q3 {
+ G void range_hist(Shape h,const W* word,unsigned* hist){
+     unsigned* dst=hist+65536*(blockIdx.x%256);
+-    for(int i=gid();i<(h.n==1024?960:1024)*h.m;i+=stride()){
+-        unsigned k=word[i],votes=__match_any_sync(FULL,k);
++    int skip=h.marked()?EMB*h.m:0;
++    for(int i=gid();i<(h.n==1024?960:1024)*h.m-skip;i+=stride()){
++        unsigned k=word[i+(i>=OUT*h.m?skip:0)],votes=__match_any_sync(FULL,k);
+         if(lane()+1==__ffs(votes))atomicAdd(dst+k,__popc(votes));
+     }
+ }
+@@ -13,14 +14,15 @@
+ // One owner for each stripe of 2^22 words or less. With two sweeps,
+ // only the owner of the key's top bit writes its partial count.
+ // With one sweep, each shared word counts a pair of adjacent keys.
+-template<int Passes> G void count_words(const W* word,int n,unsigned* hist){
++template<int Passes> G void count_words(const W* word,int n,unsigned* hist,Shape h){
+     extern __shared__ unsigned bins[];
+     int t=threadIdx.x,b=blockIdx.x/Passes,half=blockIdx.x%Passes;
+     auto out=hist+65536*b;
+     for(int i=t;i<32768;i+=1024)bins[i]=0;
+     __syncthreads();
+-    for(int i=1024*b+t;i<n;i+=262144){
+-        unsigned k=word[i],votes=__match_any_sync(FULL,k);
++    int skip=h.marked()?EMB*h.m:0;
++    for(int i=1024*b+t;i<n-skip;i+=262144){
++        unsigned k=word[i+(i>=OUT*h.m?skip:0)],votes=__match_any_sync(FULL,k);
+         if(lane()+1!=__ffs(votes))continue;
+         unsigned count=__popc(votes);
+         if constexpr(Passes==2){
+@@ -56,8 +58,8 @@
+ }
+ inline void count_range(Shape h,const W* word,unsigned* hist,cudaStream_t s,int method){
+     if(method!=2)GPU(cudaMemsetAsync(hist,0,256*65536*4,s));
+-    if(method==1)count_words<1><<<256,1024,shared_bytes,s>>>(word,(h.n==1024?960:1024)*h.m,hist);
+-    else if(method==2)count_words<2><<<512,1024,shared_bytes,s>>>(word,(h.n==1024?960:1024)*h.m,hist);
++    if(method==1)count_words<1><<<256,1024,shared_bytes,s>>>(word,(h.n==1024?960:1024)*h.m,hist,h);
++    else if(method==2)count_words<2><<<512,1024,shared_bytes,s>>>(word,(h.n==1024?960:1024)*h.m,hist,h);
+     else range_hist<<<8192,256,0,s>>>(h,word,hist);
+ }
+ } // namespace q3

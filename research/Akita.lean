@@ -519,3 +519,5 @@ import Akita.SelectedChannels
 import Akita.LowerCeiling
 import Akita.DyadicHead
 import Akita.HeadFold
+import Akita.DirectionSlack
+import Akita.SlackFold

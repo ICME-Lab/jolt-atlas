@@ -491,3 +491,5 @@ import Akita.StrictChain
 import Akita.TwoOwners
 import Akita.OnlineRetries
 import Akita.ScalarRetries
+import Akita.CandidateChoice
+import Akita.LaneBudget

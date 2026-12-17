@@ -60,3 +60,20 @@ python3 -B "$src/profile_summary.py" "$out"
 ```
 
 The archived worker used `--cache` for the verified setup files. The initial run under `paired/initial` retains one incorrect shape choice for provenance. Only the corrected run is used for the reported medians. The original capture code still expects the frozen V1 sources from O0304.
+
+## Native channel and verifier completion
+
+Use the recorded `moves.csv`, `duplex.csv` and `streams.csv` with the reader and GPU tables.
+
+```sh
+python3 -B "$src/completion.py" "$dst"
+```
+
+For a fresh trace use a new scratch directory, the [three-format application](../../../../research/observations/O0310-replay-profiles.md), the local copy of the locked spongefish 0.8.0 package, the review JSON with the run66 input paths, and the packet directory matching the verified digests. This stages both diagnostic modifications outside the sources.
+
+```sh
+python3 -B "$src/channel.py" "$app" "$spongefish" "$scratch" "$registration" "$review" "$raw" "$dst/paired" "$dst/native-channel"
+python3 -B "$src/completion.py" "$dst"
+```
+
+See the [native channel observations](../../../../research/observations/O0311-native-channel.md) for what each count covers. The headroom table uses fixed-budget residual probability exponents.

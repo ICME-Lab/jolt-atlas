@@ -29,3 +29,5 @@ At λ=1 sum the innovation charge in raw units. Since s·b=ρDU/B, the estimate 
 The proof below works directly with the weighted recurrence and per-band budgets. The mathematical conversion still requires a genuine causal execution, the specified hard cutoff on exponents, a common raw scale within a band, contractive effective directions and exact decay between bands. The proof does not require a bound on untrusted code entries or an assumption on the empirical distribution of signals.
 
 [F3750–F3754](../Akita/WeightedBand.lean) and the [axiom audit](../../bench/akita-opening-chain/results/weighted-band/axioms.log) give the transformed relation, direct prefix inequality, vector accounting, final discount and numerical conditions. The discount (1/λ²) is applied after the last read. Neither powers of the absolute exponent nor extra states need be computed in the inference.
+
+[O0257](../observations/O0257-live-moment.md) found every nonzero miss of a full V moment on two rapidly advancing clocks. The two deterministic cutoffs cover them. A model with weak alignment and many nearly zero queries at a slow clock remains a reason to test a finer or alternative bound.

@@ -40,3 +40,5 @@ This exceeds the positive signed 63-bit range. Use unsigned canonical residues. 
 Both methods require independent lifts of the earlier operands and all causal hypotheses. An energy congruence alone cannot establish their authenticity. The conversion of the implemented clock into the within-band spending premises, support masks and local drive equations must be checked for each recurrence. This question concerns bounds and sufficient screens. It leaves the final normalization rule, security of the composition and quality of the changed model open.
 
 [F3742–F3749](../Akita/LiveMoment.lean) and the [axiom audit](../../bench/akita-opening-chain/results/live-moment/axioms.log) prove terminal cancellation, live accounting, the gap and query estimate, the two norm conversions and the canonical lift, conditional on the stated local and summed budgets.
+
+[O0257](../observations/O0257-live-moment.md) motivates using one value energy, the [raw clock discount](I0556-weighted-band.md) and a rare zero branch. Neither single moment sufficed on its own in that test. Keep the U approach available for cases with weak feedback and large V.

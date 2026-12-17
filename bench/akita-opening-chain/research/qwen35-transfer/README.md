@@ -66,3 +66,9 @@ python3 -B "$base/tails.py" "$work/ffn" "$local" "$fresh"
 ```
 
 The [comparison](../../../../research/observations/O0328-gap-tails.md) uses one projection per chosen index and a prior exact score product. Each policy chooses its index from the latter alone. No measured auxiliary product influences its own step. Repeated inputs are identified by the exact final direction, steps, leader records and both count arrays.
+
+For [the key-window trade](../../../../research/observations/O0331-key-window.md) run the following on the same synthetic inputs after the earlier controls. The script builds a temporary variant with an independently set lifetime and checks literal expiration and insertion scales separately.
+
+```sh
+VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python3 -B "$base/key_window.py" "$work/key-window"
+```

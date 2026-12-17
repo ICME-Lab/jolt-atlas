@@ -1,0 +1,7 @@
+sampler 1155 336
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.12s
+running 14 tests
+test sample_vectors ... ok
+test probe_identity ... ok
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.02s
+    Finished `release` profile [optimized] target(s) in 2m 16s

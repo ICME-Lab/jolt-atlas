@@ -1993,5 +1993,33 @@
     "retained": true,
     "storage_usd": 3.281,
     "upper_usd": 40.27411111
+  },
+  {
+    "outcome": "H100 four-plane control and hidden Q/K divisors, 31 preparations, 85 successful replays, 7 device rejections and 11 regenerated disagreements. All independent checks returned the expected decisions.",
+    "previous_usd": 36.99311111,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T18:16:46Z",
+    "guard_hourly": 5,
+    "resume": false,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 288.093,
+    "end": "2026-12-17T18:21:34Z",
+    "guarded_usd": 37.43490664,
+    "reconciled_usd": 37.43490694,
+    "compute_usd": 37.43490694,
+    "retained": true,
+    "storage_usd": 3.293,
+    "upper_usd": 40.72790694
   }
 ]

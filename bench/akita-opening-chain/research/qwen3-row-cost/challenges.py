@@ -17,13 +17,15 @@ def index(plan,root):
 paths=dict(index(inputs,old))
 paths.update(index(meta,raw))
 os.environ.update(RAYON_NUM_THREADS='3',CARGO_BUILD_JOBS='3')
-cover=any(r['arm']=='eight' for r in refs)
+hidden=any(r['arm']=='hidden' for r in refs)
+cover=hidden or any(r['arm']=='eight' for r in refs)
 layers=['center','interval','factored'] if cover else [] if any(r["arm"]=="control" for r in refs) else ["center","interval"]
+if hidden:layers+=['final','box']
 for arm in dict.fromkeys(r['arm'] for r in refs):
     if arm!='control':layers.append(arm)
     dest=scratch/arm
     if not dest.is_dir():
-        sp.run([sys.executable,'-B',here/'stage.py',app,dest,*layers,*(['cached','projective'] if cover else [])],check=True)
+        sp.run([sys.executable,'-B',here/'stage.py',app,dest,*([*layers[:6],'cached','projective',*layers[6:]] if hidden else [*layers,*(['cached','projective'] if cover else [])])],check=True)
         p=dest/'src/wire.rs'
         a=p.read_text()
         marker='    pub fn draw(&mut self, n: usize) -> Vec<E> {'

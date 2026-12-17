@@ -56,7 +56,7 @@ def transform(ids,packet=None,split=None):
         else:return np.cumsum(plane(k,'<u4',n),dtype='<u4').view(dtype)
     def edits(group,keys=None,tile=0):
         n=count(group)
-        if group=='qkv' and family in (b'f',b'g'):
+        if group=='qkv' and family in (b'f',b'g',b'h'):
             direct(group,'<u2',n>>21)
             n&=(1<<21)-1
         if not n:return
@@ -90,7 +90,7 @@ def transform(ids,packet=None,split=None):
     magic=hand('rows',8)
     pair=magic[:6]==b'Q3pair'
     family=magic[6:7]
-    assert family in (b'0',b'a',b'b',b'c',b'd',b'e',b'f',b'g')
+    assert family in (b'0',b'a',b'b',b'c',b'd',b'e',b'f',b'g',b'h')
     if pair:hand('rows',16)
     assert hand('rows',1)==b'\x02'
     dt=np.dtype([('d','<u8'),('energy','<u4'),('cross','<i8'),('count','u1')])
@@ -125,7 +125,7 @@ def transform(ids,packet=None,split=None):
     for layer in range(28):
         for b in range(4):
             edits('qkv')
-            if b<3:
+            if b<3 and family!=b'h':
                 cell='<u8' if family in (b'0',b'a') else np.dtype([('cell','<u2'),('band','u1')])
                 direct('energies',cell,8*T,8)
         if family!=b'0':continue
@@ -138,7 +138,7 @@ def transform(ids,packet=None,split=None):
         else:
             a['prior']+=4097
             wire.write(a.tobytes())
-    if family in (b'd',b'e',b'f',b'g'):
+    if family in (b'd',b'e',b'f',b'g',b'h'):
         direct('final',np.dtype([('N','<u4'),('D','<i8')]),R)
     elif enc:
         a=np.frombuffer(wire.read(2048*R),'<i2')

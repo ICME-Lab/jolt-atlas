@@ -1,0 +1,56 @@
+arm,case,test,action,accepted,reason
+four,vfresh,valid,check-vectors,1,
+hidden,vfresh,valid,check-vectors,1,
+four,basefresh,valid,check,1,
+hidden,basefresh,valid,check,1,
+hidden,fresh,valid,check-pair,1,
+four,fresh,valid,check-pair,1,
+hidden,demo,valid,check-pair,1,
+hidden,mini,valid,verify-pair,1,
+hidden,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+hidden,other,valid,verify-pair,1,
+hidden,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+hidden,sample,valid,check-pair,1,
+hidden,shape257,valid,verify-pair,1,
+hidden,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+hidden,shape513,valid,verify-pair,1,
+hidden,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+hidden,shape1024,valid,verify-pair,1,
+hidden,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+four,shape1024,valid,verify-pair,1,
+four,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+hidden,demo,regenerated hidden-fault1,check-pair,0,sumcheck terminal
+hidden,demo,regenerated hidden-fault2,check-pair,0,sumcheck terminal
+hidden,demo,regenerated hidden-fault3,check-pair,0,sumcheck terminal
+hidden,demo,regenerated hidden-fault4,check-pair,0,sumcheck terminal
+hidden,demo,regenerated hidden-fault5,check-pair,0,sumcheck terminal
+hidden,demo,regenerated hidden-fault6,check-pair,0,sumcheck terminal
+hidden,demo,regenerated hidden-fault7,check-pair,0,sumcheck terminal
+hidden,demo,regenerated hidden-fault8,check-pair,0,sumcheck terminal
+hidden,demo,regenerated hidden-fault9,check-pair,0,sumcheck terminal
+hidden,demo,regenerated hidden-fault10,check-pair,0,sumcheck terminal
+hidden,demo,regenerated hidden-fault11,check-pair,0,sumcheck terminal
+hidden,demo,trace root,check-pair,0,tree descent
+hidden,demo,histogram,check-pair,0,range histogram
+hidden,demo,first sum,check-pair,0,tree descent
+hidden,demo,first opening,check-pair,0,Invalid proof
+hidden,demo,second sum,check-pair,0,tree descent
+hidden,demo,second opening,check-pair,0,Invalid proof
+hidden,demo,short,check-pair,0,truncated proof
+hidden,demo,trailing,check-pair,0,trailing proof bytes
+hidden,demo,wrong input,check-pair,0,predecessor direction score
+hidden,mini,same shape substitution,verify-pair,0,tree descent
+hidden,demo,duplicated lane,check-pair,0,tree descent
+hidden,demo,original downgrade,check,0,device proof format
+four,demo,format from hidden,check-pair,0,pair format
+hidden,vfresh,old domain,check-vectors,0,device proof format
+four,vfresh,local count,check-vectors,0,QKV columns
+four,vfresh,duplicate column,check-vectors,0,QKV column order
+four,vfresh,column past K,check-vectors,0,QKV column order
+four,vfresh,column capacity,check-vectors,0,QKV columns
+four,vfresh,column and sparse,check-vectors,0,QKV corrections
+hidden,vfresh,local count,check-vectors,0,QKV columns
+hidden,vfresh,duplicate column,check-vectors,0,QKV column order
+hidden,vfresh,column past K,check-vectors,0,QKV column order
+hidden,vfresh,column capacity,check-vectors,0,QKV columns
+hidden,vfresh,column and sparse,check-vectors,0,QKV corrections

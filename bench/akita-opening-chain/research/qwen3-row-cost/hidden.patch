@@ -1,0 +1,858 @@
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -118,5 +118,5 @@
+     D unsigned dirs(Shape h)const{return 9+sizes[ST*h.t];}
+     D unsigned fix(Shape h,Trace x,int b)const{
+-        return dirs(h)+2*x.slot[b*K]+4*b+5*unsigned(changes[b*h.t])+24*h.t*(b-b/4);
++        return dirs(h)+2*x.slot[b*K]+4*b+5*unsigned(changes[b*h.t]);
+     }
+     D unsigned leaders(Shape h,Trace x)const{return fix(h,x,4*L)+h.r*12+4+4*(*x.ntail);}
+@@ -190,5 +190,5 @@
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudaf2"):tag8("Q3cudaf1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudah2"):tag8("Q3cudah1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+@@ -210,16 +210,4 @@
+ G void write_rows(Shape h,Trace x,Lead w){
+     if(!w.m->public_len)return;
+-    for(int i=gid();i<4*L*h.t*16;i+=stride()){
+-        int b=i/(h.t*16),k=i%(h.t*16);
+-        B* u=w.data+w.fix(h,x,b+1);
+-        if(b%4!=3){
+-            if(k<8*h.t){
+-                auto h0=x.heads[(b-b/4)*8*h.t+k];
+-                B* ptr=u-24*h.t+3*k;
+-                store16(ptr,h0.stride?unsigned(h0.stride/2):unsigned(h0.d/128));
+-                ptr[2]=B(__ffs(h0.upper)-1);
+-            }
+-        }
+-    }
+     B* f=w.data+w.fix(h,x,4*L);
+     for(int i=gid();i<h.r;i+=stride()){
+--- a/device/core.cuh
++++ b/device/core.cuh
+@@ -23,5 +23,7 @@
+ using Z = __int128;
+ constexpr int K=1024, L=28, ST=57, F=84, A=448, V=151936, EMB=149, M=737, TILE=K*K;
+-constexpr int Y=171, ROT=283, HIGH=367, ROWS=451, BINS=ROWS+2, AUX=BINS+2, CARRY=AUX+1, EXTRA=4, PLANES=CARRY+EXTRA, OUT=788, ROW_WORD=OUT+EMB, BIN_WORD=ROW_WORD+2, COARSE_WORD=BIN_WORD+4, CARRY_WORD=COARSE_WORD+1, WORDS=CARRY_WORD+EXTRA;
++constexpr int Y=171, ROT=283, HIGH=367, ROWS=451, BINS=ROWS+2, AUX=BINS+12, CARRY=AUX+1, EXTRA=4, PLANES=CARRY+EXTRA, OUT=788, ROW_WORD=OUT+EMB, BIN_WORD=ROW_WORD+2, COARSE_WORD=BIN_WORD+15, CARRY_WORD=COARSE_WORD+1, WORDS=CARRY_WORD+EXTRA;
++static_assert(BIN_WORD==939&&COARSE_WORD==954&&WORDS==959&&PLANES==470);
++constexpr I HALF_WORD=9223372036854775779LL;
+ constexpr int BITS=18, DICT=1<<BITS, DB=25, GAP=131072, EDGE=1<<18;
+ constexpr int MAX_BYTES=192<<20, MAX_PUBLIC=160<<20, MAX_FIELDS=1<<19;
+@@ -189,5 +191,5 @@
+ };
+ struct Head{
+-    I sq;
++    I root;
+     I d; int stride,upper;
+ };
+@@ -204,5 +206,4 @@
+     int* gap;
+     Dir* dirs;
+-    Head* heads;
+     Row* rows;
+     int* tails;
+--- a/device/inference.cuh
++++ b/device/inference.cuh
+@@ -166,10 +166,21 @@
+ D Head denominator(I norm,Mail* m){
+     I z=rootfloor(32*Z(norm)+4295)*128;
+-    if(z<UNIT)return {norm,z,0,1};
++    if(z<UNIT)return {z/128,z,0,1};
+     if(z>1+65535*32768LL){bad(&m->err,11);z=UNIT;}
+     I q=max(I(1),(z-2)/(UNIT-1));
+     for(int s=1;s<=8;s*=2)q|=q>>s;
+     I c=(z-UNIT+q-1)/(2*q);
+-    return {norm,UNIT+(2*c+1)*q,int(2*c+1),int(q+1)};
++    return {z/128,UNIT+(2*c+1)*q,int(2*c+1),int(q+1)};
++}
++// F4207-F4215. No head label is serialized. The first twelve are physical.
++D void head_words(Head head,I norm,W* out,int pitch){
++    I H=2*head.root,q=head.upper-1,s=q==0,v=32768/head.upper;
++    I b=head.stride/2,r=head.d-64*H,z=s*64*H;
++    I left=32*norm+4295-head.root*head.root,right=H-left;
++    I lower=128*H-((q+1-s)*65535+2*(1-s)),upper=(q+1)*65535+1-s-64*H;
++    I words[15]={left,left>>16,right,right>>16,lower>>16,upper>>16,
++                 b,r,q,v,s,z,lower,upper,2*q-1+s-r};
++    #pragma unroll
++    for(int k=0;k<15;k++)out[k*pitch]=W(words[k]);
+ }
+ G void rotate(Shape h,Trace x,Model model,int l,Mail* m){
+@@ -180,5 +191,5 @@
+     I norm=all(v*v);
+     __shared__ Head head;
+-    if(!j)x.heads[p*h.t*8+row]=head=denominator(norm,m);
++    if(!j)head=denominator(norm,m);
+     __syncthreads();
+     auto g=model.c->heads+128*(l*2+(b==2));
+@@ -194,15 +205,5 @@
+     w[h.m*2]=W(head.d<UNIT?lo+UNIT-head.d:up+UNIT-head.upper);
+     w[h.m*3]=W(lo);
+-    if(!j){
+-        I q=head.upper-1,g=head.upper/2;
+-        I prev=q?max(head.d-2*q,1+65535*g-I(g==1)):head.d-1;
+-        I l=prev/128+1,u=head.d/128+1;
+-        I lower=max(I(0),(l*l-4295+31)/32),end=(u*u-4295+31)/32;
+-        I left=norm-lower,right=end-1-norm;
+-        if(left<0||right<0||end-lower>(1<<29))bad(&m->err,11);
+-        auto dst=x.word+BIN_WORD*h.m+t*K+p*8+row%8;
+-        dst[0]=W(left>>16);dst[h.m]=W(right>>16);
+-        dst[2*h.m]=W(left);dst[3*h.m]=W(right);
+-    }
++    if(!j)head_words(head,norm,x.word+BIN_WORD*h.m+t*K+p*8+row%8,h.m);
+ }
+ G void expand_attention(Shape h,Trace x,int l,double* q,double* key,double* v){
+--- a/device/linear.cuh
++++ b/device/linear.cuh
+@@ -209,4 +209,15 @@
+     return r.coeff(4*s+3,pos,h)+z;
+ }
++struct TurnWeights{E n,low,high;};
++// F4221. The low and guard are in the same 128-plane (or larger) group.
++D TurnWeights turn_weights(Shape h,Forms f,int g,int t,int head){
++    int w=452+4*g;
++    auto r=f.r.time+w*h.n+t;
++    auto m=f.m;
++    auto a=m.tags+2*BIN;
++    E u=r[3*h.n],v=r[2*h.n],z=m.time[t]*m.channels[g*8+head];
++    E y=a[5]*v;
++    return {u+z*y,r[0]-z*(a[7]*u+a[11]*v),r[h.n]+v-z*(y+a[9]*u)};
++}
+ D E qkv_form(Shape h,Trace x,const Constants* c,Forms f,int b,int pos){
+     int l=b/4,j=pos%K,t=pos/K,head=j/128;
+@@ -227,20 +238,16 @@
+     auto ph=c->phases+128*t+j%64;
+     int gain=c->heads[(l*2+(b%4==2))*128+j%128];
+-    int extra=x.heads[g*h.t*8+pos/128].d<UNIT;
+-    for(int word=455+4*g-extra;word<456+4*g;word++){
+-        E z=times(f.r.coeff(word,pos,h),ph[0])
+-            +times(f.r.coeff(word,pos^64,h),j&64?-ph[64]:ph[64]);
+-        addto(y,times(z,gain));
+-    }
++    auto q=f.r.channel+(452+4*g)/f.r.group*K;
++    E z=times(q[j],ph[0])+times(q[j^64],j&64?-ph[64]:ph[64]);
++    addto(y,times(turn_weights(h,f,g,t,head).n*z,gain));
+     return y;
+ }
+ D E rotation_form(Shape h,Trace x,Forms f,int id,int pos){
+     int b=id>=HIGH?id-HIGH:id-ROT,w=452+4*b,j=pos%K,t=pos/K;
+-    auto head=x.heads[b*8*h.t+pos/128];
+-    auto r=f.r;auto m=f.m;
+-    E guard=r.coeff(w+2,pos,h);
+-    E a=r.coeff(w+3,pos,h)+(head.d<UNIT?guard:E{});
+-    if(id>=HIGH)return r.coeff(w+1,pos,h)+(head.d<UNIT?E{}:guard)-times(a,head.stride);
+-    E y=r.coeff(w,pos,h)-times(a,head.d);
++    auto m=f.m;
++    E z=f.r.channel[w/f.r.group*K+j];
++    auto u=turn_weights(h,f,b,t,j/128);
++    if(id>=HIGH)return u.high*z;
++    E y=u.low*z;
+     if(b%3<2)return y+m.tags[2*(HEADS+2*(b/3)+b%3)]*m.time[t]*m.channels[j];
+     int k=(16*(b/3)+2*(j/128))*h.n+t;
+@@ -305,10 +312,8 @@
+             a.test=y[0]*tag;a.turn=y[h.n]*tag;
+         }else{
+-            int g=3*l+b%4,w=452+4*g,k=(g*h.t+t)*8+head;
+-            auto m=f.m;auto d=x.heads[k];
++            int g=3*l+b%4,k=(g*h.t+t)*8+head;
++            auto m=f.m;auto z=turn_weights(h,f,g,t,head);
+             a.test=m.time[t]*(m.tags[2*(ST+g)]+m.tags[2*(ST+g)+1]*m.heads[k]);
+-            a.turn=r[(w+3)*h.n]+(d.d<UNIT?r[(w+2)*h.n]:E{});
+-            a.low=r[w*h.n]-times(a.turn,d.d);
+-            a.high=r[(w+1)*h.n]+(d.d<UNIT?E{}:r[(w+2)*h.n])-times(a.turn,d.stride);
++            a.turn=z.n;a.low=z.low;a.high=z.high;
+             if(b%4<2)a.extra=m.tags[2*(HEADS+2*l+b%4)]*m.time[t];
+             else{
+@@ -378,13 +383,31 @@
+     }
+ }
+-G void bin_columns(Shape h,Ranges r,E* out){
+-    for(int i=gid();i<2*h.m;i+=stride()){
+-        int pos=i%h.m,w=BIN_WORD+i/h.m;
+-        E v{};
+-        if(pos<h.t*K){
+-            v=r.coeff(w,pos,h);
+-            if(pos%K<8*F)v=v-times(r.coeff(w+2,pos,h),UNIT);
+-        }
+-        out[trace_slot(h,BINS*h.m+i)]=v;
++// F4219-F4220. Physical padding in a live row still has word membership.
++G void bin_columns(Shape h,Forms f,E* out){
++    for(int i=gid();i<h.m;i+=stride()){
++        int t=i/K,j=i%K;
++        E z[12]{};
++        if(t<h.t&&j<HID){
++            auto m=f.m;
++            auto a=m.tags+2*BIN;
++            E b=m.time[t]*m.channels[j];
++            auto k=tags_at(m,t,j);
++            auto p=k.p;
++            E l=f.r.coeff(BIN_WORD+12,i,h),u=f.r.coeff(BIN_WORD+13,i,h),w=f.r.coeff(BIN_WORD+14,i,h);
++            E stride_tag=a[8]-a[3]*p[6];
++            E H=times(l,128)-times(u,64)+b*(a[0]+a[1]*p[0]-times(a[5]*p[5],64)+times(a[6],64));
++            z[0]=H+b*a[12];z[1]=times(z[0],65536);
++            z[2]=H;z[3]=times(H,65536);
++            z[4]=times(l,-65536);z[5]=times(u,-65536);
++            z[6]=b*(times(stride_tag,2)+a[5]*p[4]);
++            z[7]=b*a[6]-w;
++            z[8]=b*a[2]+times(u-l,65535)+times(w,2);
++            z[9]=b*a[3]*p[1];
++            z[10]=b*(a[4]+a[3]*p[3]+a[5]*p[2]-stride_tag)+times(l,65537)-u+w;
++            z[11]=b*a[10];
++        }
++        #pragma unroll
++        for(int k=0;k<12;k++)
++            out[trace_slot(h,(BINS+k)*h.m+i)]=z[k]+f.r.coeff(BIN_WORD+k,i,h);
+     }
+ }
+@@ -451,5 +474,5 @@
+         }
+         row_columns<<<blocks(h.m),256,0,s>>>(h,f,coef);
+-        bin_columns<<<blocks(2*h.m),256,0,s>>>(h,f.r,coef);
++        bin_columns<<<blocks(h.m),256,0,s>>>(h,f,coef);
+         final_times<<<blocks(h.r),256,0,s>>>(h,f,w);
+         final_columns<<<blocks(h.m),256,0,s>>>(h,p.x,p.model.c,f,w,coef);
+--- a/device/main.cu
++++ b/device/main.cu
+@@ -54,5 +54,5 @@
+     return {a.get<W>(1024*h.m),a.get<B>(ST*h.m),a.get<int>(4*L*h.m),a.get<int>(F*h.m),
+         a.get<int>(F*h.m),a.get<int>(F*h.m),a.get<int>(A*h.n*h.n),a.get<Dir>(ST*h.t),
+-        a.get<Head>(F*h.t*8),a.get<Row>(A*h.t),a.get<int>(1<<21),a.get<int>(1),
++        a.get<Row>(A*h.t),a.get<int>(1<<21),a.get<int>(1),
+         a.get<int>(h.r*K),a.get<int>(h.m),a.get<int>(h.r),a.get<I>(h.r),a.get<I>(h.r),
+         a.get<Edge>(EDGE),a.get<int>(1),a.get<int>(4*L*K+1),a.get<int>(EXTRA*K)};
+--- a/device/moments.cuh
++++ b/device/moments.cuh
+@@ -99,5 +99,26 @@
+     return o;
+ }
+-constexpr int HEADS=ST+F, OUTPUT=HEADS+2*L, MOM=OUTPUT+1;
++constexpr int HEADS=ST+F, OUTPUT=HEADS+2*L, BIN=OUTPUT+1,MOM=BIN+7;
++constexpr int HID=8*F, DIRS=2*(ST+1), AXES=DIRS+7*HID;
++static_assert(MOM==205&&AXES==4820);
++struct Witness{
++    const W* v;
++    int pitch;
++    D I word(int k)const{return v[k*pitch];}
++    D I A0()const{return word(0)+65536*word(1);}
++    D I H()const{return A0()+word(2)+65536*word(3);}
++    D I left(int k)const{
++        switch(k){
++            case 0:return H();
++            case 1:return word(8)+1;
++            case 2:return word(10);
++            case 3:return 64*H()+word(7);
++            case 4:return 2*word(6)+1-word(10);
++            case 5:return word(11);
++            default:return A0()-4295;
++        }
++    }
++};
++D Witness witness(Shape h,Trace x,int pos){return {x.word+BIN_WORD*h.m+pos,h.m};}
+ // The logical trace carries a bias outside live rows. Moment products
+ // are masked independently and use zero for both operands there.
+@@ -105,4 +126,5 @@
+     if constexpr(Moment){
+         if(pos>=h.t*K)return 0;
++        if(id>=BIN)return pos%K<HID?witness(h,x,pos).left(id-BIN):0;
+         if(id==OUTPUT)return pos<(h.t-h.r)*K?0:x.coarse[pos];
+         if(id<ST)return x.logical(id,pos,h.m);
+@@ -180,5 +202,5 @@
+ }
+ struct Moments {
+-    E *dirs,*heads,*time,*channels,*tags,*keys,*local;
++    E *dirs,*heads,*time,*channels,*tags,*keys,*local,*axes;
+ };
+ G void causal_pairs(Shape h,Trace x,Coeff o,E* v,E* subtotal){
+@@ -257,15 +279,79 @@
+     }
+ }
+-// F4164. The head share and causal share are fixed together.
+-G void head_share(Shape h,Trace x,Ranges r,E* weights,E* sums){
+-    E s{};
+-    for(int i=gid();i<F*8*h.t;i+=stride()){
+-        int pos=(i/8%h.t)*K+(i/8/h.t)*8+i%8;
+-        E w=r.coeff(BIN_WORD+2,pos,h)-r.coeff(BIN_WORD+3,pos,h);
+-        weights[i]=w;
+-        addto(s,times(w,x.heads[i].sq));
+-    }
+-    s=all(s);
+-    if(!threadIdx.x)sums[blockIdx.x]=s;
++// F4217. A warp contracts a head before any multiplier touches a channel.
++struct TurnTerms { E q,flag,d,c,z; };
++G void turn_share(Shape h,Trace x,Ranges r,const Constants* model,TurnTerms* out,E* sums){
++    E total{};
++    for(int i=gid()/32;i<HID*h.t;i+=stride()/32){
++        int t=i/HID,g=i%HID/8,col=i%8,w=452+4*g,first=128*col;
++        auto y=x.y+(4*(g/3)+g%3)*h.m+t*K+first;
++        auto gain=model->heads+128*(2*(g/3)+(g%3==2));
++        auto ph=model->phases+128*t;
++        auto weight=r.channel+w/r.group*K+first;
++        auto digits=x.word+w*h.m+t*K+first;
++        E mass{},input{},high{},output{};
++        #pragma unroll
++        for(int j=lane();j<128;j+=32){
++            E a=weight[j];
++            I n=I(y[j])*gain[j]*ph[j%64]+I(y[j^64])*gain[j^64]*ph[j%64+64]*(j<64?-1:1);
++            addto(mass,a);
++            addto(input,times(a,n));
++            addto(high,times(a,digits[h.m+j]));
++            addto(output,times(a,I(digits[j])-32768));
++        }
++        mass=warp(mass);input=warp(input);high=warp(high);output=warp(output);
++        if(!lane()){
++            auto row=witness(h,x,t*K+i%HID);
++            E u=r.time[(w+3)*h.n+t],v=r.time[(w+2)*h.n+t],half=times(mass,HALF_WORD);
++            TurnTerms z{neg(v*mass),v*(input-high+mass)+u*half,
++                        u*(half-output),neg(u*high),neg(v*(output+half))};
++            out[i]=z;
++            addto(total,times(z.q,row.left(1))+times(z.flag,row.left(2))+times(z.d,row.left(3))
++                        +times(z.c,row.left(4))+times(z.z,row.left(5)));
++        }
++    }
++    total=all(total);
++    if(!threadIdx.x)sums[blockIdx.x]=total;
++}
++G void direction_tags(Shape h,Moments m){
++    for(int i=gid();i<DIRS*h.t;i+=stride()){
++        int t=(i/2)%h.t,k=i/2/h.t*2+i%2;
++        m.dirs[i]=m.axes[k]*m.axes[AXES+t];
++    }
++}
++struct CheckTags{ E p[7]; };
++D CheckTags tags_at(Moments m,int t,int j){
++    CheckTags out;
++    #pragma unroll
++    for(int k=0;k<7;k++)out.p[k]=m.axes[DIRS+7*j+k]*m.axes[AXES+t];
++    return out;
++}
++// F4218. Only the rotation share pre-dates the tags. The input square is
++// charged on Y, never on a separately supplied energy.
++G void turn_pairs(Shape h,Trace x,Moments m,const TurnTerms* terms,E* table){
++    for(int pos=gid();pos<h.m;pos+=stride()){
++        int t=pos/K,j=pos%K;
++        bool active=t<h.t&&j<HID;
++        auto row=witness(h,x,pos);
++        E rhs[7]{};
++        if(active){
++            auto k=tags_at(m,t,j);
++            auto a=k.p;
++            auto z=terms[t*HID+j];
++            rhs[0]=times(a[0],row.H());
++            rhs[1]=times(a[1],row.word(9))-times(a[6],row.left(4))+z.q+times(a[3],row.left(2));
++            rhs[2]=z.flag+times(a[2],row.left(2)-1)-a[3]+times(a[4],row.word(6))
++                     -times(a[5],64*row.H())+times(a[6],65536);
++            rhs[3]=z.d+a[6];rhs[4]=z.c+a[6];rhs[5]=z.z+a[5]-a[6];
++            rhs[6]=times(a[0],4);
++            m.heads[(j/8*h.t+t)*8+j%8]=times(a[0],-128);
++        }
++        #pragma unroll
++        for(int k=0;k<7;k++){
++            int i=(BIN+k)*h.m+pos;
++            if(h.thin)table[coefficient_slot(MOM*h.m,i)]=rhs[k];
++            else{table[2*i]=active?num(row.left(k)):E{};table[2*i+1]=rhs[k];}
++        }
++    }
+ }
+ inline Moments moments(Program& p,Coeff o,Ranges r){
+@@ -277,10 +363,14 @@
+         auto v=p.a.get<E>((h.thin?1:2)*MOM*h.m);
+         constexpr int nb=A*128/256;
+-        int groups=blocks(F*h.t*8);
++        int groups=blocks(HID*h.t*32);
+         auto sums=p.a.get<E>(nb+groups);
++        auto terms=p.a.get<TurnTerms>(HID*h.t);
+         causal_pairs<<<nb,256,0,s>>>(h,p.x,o,v,sums);
+-        head_share<<<groups,256,0,s>>>(h,p.x,r,m.heads,sums+nb);
++        turn_share<<<groups,256,0,s>>>(h,p.x,r,p.model.c,terms,sums+nb);
+         p.total<1>(p.emit(),sums,nb+groups);
+-        m.dirs=factored(p,ST+1,h.t,2);
++        m.axes=p.draw(AXES+h.t);
++        m.dirs=p.grab(DIRS*h.t);
++        direction_tags<<<blocks(DIRS*h.t),256,0,s>>>(h,m);
++        turn_pairs<<<blocks(h.m),256,0,s>>>(h,p.x,m,terms,v);
+         energy_pairs<<<blocks((HEADS+1)*h.m),256,0,s>>>(h,p.x,m,p.model.c,v);
+         point=p.coins+p.nc;
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -48,5 +48,5 @@
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudaf1"):m->first?tag8("Q3twinf2"):tag8("Q3cudaf2");
++    U magic=!vectors?tag8("Q3cudah1"):m->first?tag8("Q3twinh2"):tag8("Q3cudah2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+@@ -58,10 +58,10 @@
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leaff2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafh2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leadf2"):tag8("Q3leadf1");
++    U domain=m->vectors?tag8("Q3leadh2"):tag8("Q3leadh1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+@@ -70,5 +70,5 @@
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepf2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3steph2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+@@ -81,5 +81,5 @@
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulkf2"):tag8("Q3bulkf1");
++    U domain=m->vectors?tag8("Q3bulkh2"):tag8("Q3bulkh1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+@@ -172,5 +172,5 @@
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pairf2"));
++    store64(packet,tag8("Q3pairh2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -12,8 +12,8 @@
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudaf1";
+-const VECTOR: &[u8; 8] = b"Q3cudaf2";
+-const SECOND: &[u8; 8] = b"Q3twinf2";
+-const PAIR: &[u8; 8] = b"Q3pairf2";
++pub const MAGIC: &[u8; 8] = b"Q3cudah1";
++const VECTOR: &[u8; 8] = b"Q3cudah2";
++const SECOND: &[u8; 8] = b"Q3twinh2";
++const PAIR: &[u8; 8] = b"Q3pairh2";
+
+ #[derive(Clone, Copy, PartialEq)]
+@@ -95,5 +95,5 @@
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leaff2");
++                h.update(b"Q3leafh2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+@@ -102,5 +102,5 @@
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leadf2" } else { b"Q3leadf1" });
++    h.update(if vectors { b"Q3leadh2" } else { b"Q3leadh1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+@@ -149,5 +149,5 @@
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepf2" } else { b"" },
++        if vectors { b"Q3steph2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+@@ -161,5 +161,5 @@
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulkf2" } else { b"Q3bulkf1" };
++            let domain = if vectors { b"Q3bulkh2" } else { b"Q3bulkh1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+--- a/src/moments.rs
++++ b/src/moments.rs
+@@ -3,9 +3,9 @@
+ use crate::{
+     batch, check,
+-    linear::{masked, Causal, Linear},
++    linear::{masked, scaled, sum, Causal, Linear},
+     model::*,
+     pcs::E,
+     trace::*,
+-    wire::{eq, scale, Wire},
++    wire::{eq, num, scale, Wire},
+     Result,
+ };
+@@ -14,10 +14,15 @@
+ const INPUTS: usize = STAGES + 3 * L;
+ const OUTPUT: usize = INPUTS + 2 * L;
+-const COUNT: usize = OUTPUT + 1;
++const BIN: usize = OUTPUT + 1;
++const COUNT: usize = BIN + 7;
++const HID: usize = 24 * L;
++const HEAD_AXES: usize = 7 * HID;
++const HALF: i64 = 9223372036854775779;
+
+ struct Products<'a> {
+     p: &'a Advice,
+     dirs: Vec<E>,
+-    heads: Vec<E>,
++    heads: Vec<crate::ranges::Turn>,
++    axes: &'a [E],
+     scores: &'a [Causal],
+     steps: &'a [i64],
+@@ -34,4 +39,7 @@
+             let v = tags[2 * k + 1];
+             f.goal += u * x + v * y;
++            if id >= BIN {
++                continue;
++            }
+             if id < STAGES {
+                 let mut h = vec![E::zero(); a.len()];
+@@ -83,5 +91,6 @@
+                 let mut t = vec![E::zero(); a.len() * 8];
+                 for j in 0..n * 8 {
+-                    t[j] = a[j / 8] * (u + v * self.heads[k * n * 8 + j]);
++                    let tag = self.axes[7 * (k * 8 + j % 8)] * self.axes[HEAD_AXES + j / 8];
++                    t[j] = a[j / 8] * (u - scale(v * tag, 128));
+                 }
+                 f.rank(Y + k / 3 * 4 + k % 3, t, b.to_vec())
+@@ -105,4 +114,88 @@
+             }
+         }
++        self.contracted(f, a, b, &tags[2 * BIN..]);
++    }
++
++    // F4220. Constant and time-tagged coefficients are separate rank-one reads.
++    fn contracted(&self, f: &mut Linear, a: &[E], b: &[E], p: &[E]) {
++        let [a0, e0, a1, e1, a2, e2, a3, e3, a4, e4, a5, e5, a6, e6]: [E; 14] =
++            p.try_into().unwrap();
++        let active = &b[..HID];
++        let mut plain = vec![E::zero(); K];
++        plain[..HID].copy_from_slice(active);
++        let at: Vec<_> = a
++            .iter()
++            .zip(&self.axes[HEAD_AXES..])
++            .map(|(&x, &t)| x * t)
++            .chain(std::iter::repeat(E::zero()))
++            .take(a.len())
++            .collect();
++        let mut row: [Vec<E>; 4] = std::array::from_fn(|_| vec![E::zero(); K]);
++        let mut offset = E::zero();
++        for (i, (&x, v)) in active
++            .iter()
++            .zip(self.axes[..HEAD_AXES].as_chunks::<7>().0.iter())
++            .enumerate()
++        {
++            row[0][i] = x * (e0 * v[0] - scale(e2 * v[5], 64));
++            row[1][i] = x * (e2 * v[4] - scale(e1 * v[6], 2));
++            row[2][i] = x * e1 * v[1];
++            row[3][i] = x * (e1 * (v[3] + v[6]) + e2 * v[2]);
++            offset += x
++                * (-e1 * v[6]
++                    + e2 * (scale(v[6], 65536) - v[2] - v[3])
++                    + (e3 + e4) * v[6]
++                    + e5 * (v[5] - v[6])
++                    + scale(e6 * v[0], 4));
++        }
++        f.goal -= sum(a) * sum(active) * (a1 + a4 - scale(a6, 4295)) + sum(&at) * offset;
++        let h = a0 + scale(a3, 64);
++        for (id, value) in [
++            (0, h + a6),
++            (1, scale(h + a6, 65536)),
++            (2, h),
++            (3, scale(h, 65536)),
++            (6, scale(a4, 2)),
++            (7, a3),
++            (8, a1),
++            (10, a2 - a4),
++            (11, a5),
++        ] {
++            f.rank(BINS + id, a.to_vec(), scaled(&plain, value))
++        }
++        for (id, k, m) in [
++            (0, 0, 1),
++            (1, 0, 65536),
++            (2, 0, 1),
++            (3, 0, 65536),
++            (6, 1, 1),
++            (9, 2, 1),
++            (10, 3, 1),
++        ] {
++            f.rank(BINS + id, at.clone(), scaled(&row[k], num(m)))
++        }
++        // F4221. Transpose into N at the original head before splitting selected Y.
++        for (g, turn) in self.heads.iter().enumerate() {
++            let col: Vec<_> = turn
++                .channel
++                .iter()
++                .enumerate()
++                .map(|(j, &q)| q * b[8 * g + j / 128])
++                .collect();
++            let mut q = vec![E::zero(); a.len()];
++            let mut y = q.clone();
++            let mut o = q.clone();
++            let mut w = E::zero();
++            for (t, (&u, &v)) in turn.low.iter().zip(&turn.guard).enumerate() {
++                q[t] = a[t] * e2 * v;
++                y[t] = -q[t] - a[t] * e4 * u;
++                o[t] = -a[t] * (e3 * u + e5 * v);
++                w += a[t] * ((e2 - e1) * v + scale((e2 + e3) * u - e5 * v, HALF));
++            }
++            f.goal -= w * sum(&col);
++            f.rope(Y + 4 * (g / 3) + g % 3, q, col.clone());
++            f.rank(HIGH + g, y, col.clone());
++            f.rank(ROT + g, o, col);
++        }
+     }
+ }
+@@ -117,5 +210,5 @@
+     scores: &[Causal],
+     gain: &[i16],
+-    heads: Vec<E>,
++    heads: Vec<crate::ranges::Turn>,
+ ) -> Result<()> {
+     check(scores.len() == 16 * L, "causal coefficient count")?;
+@@ -124,18 +217,28 @@
+     f.goal -= q;
+     let rows = 2 * (STAGES + 1);
+-    let axes = io.draw(rows + n);
++    let time = rows + HEAD_AXES;
++    let axes = io.draw(time + n);
+     let u: Vec<_> = (0..rows * n)
+-        .map(|i| axes[(i / 2 / n) * 2 + i % 2] * axes[rows + (i / 2) % n])
++        .map(|i| axes[(i / 2 / n) * 2 + i % 2] * axes[time + (i / 2) % n])
+         .collect();
+-    check(heads.len() == 3 * L * 8 * n, "projected energy count")?;
++    check(heads.len() == 3 * L, "turn groups")?;
+     let products = Products {
+         p,
+         dirs: u,
+         heads,
++        axes: &axes[rows..],
+         scores,
+         steps,
+         gain,
+     };
+-    let mut target = q;
++    // F4218 and F4222. The previous share is fixed before any axes are drawn.
++    let bias = axes[rows..time]
++        .as_chunks::<7>()
++        .0
++        .iter()
++        .fold(E::zero(), |a, v| {
++            a + scale(v[1], 32768) + scale(v[6], 65536)
++        });
++    let mut target = q + bias * sum(&axes[time..]);
+     for (i, d) in p.dirs.iter().take(products.dirs.len() / 2).enumerate() {
+         target += scale(products.dirs[2 * i], d.norm) + scale(products.dirs[2 * i + 1], d.cross);
+--- a/src/ranges.rs
++++ b/src/ranges.rs
+@@ -24,5 +24,5 @@
+     Rotation(usize, bool),
+     High(usize),
+-    Low(bool),
++    Low(usize),
+     Out(usize),
+ }
+@@ -54,13 +54,7 @@
+     v.extend((0..EMB).map(Word::Out));
+     if device {
+-        v.extend([
+-            Word::State(ROWS),
+-            Word::State(ROWS + 1),
+-            Word::State(BINS),
+-            Word::State(BINS + 1),
+-            Word::Low(false),
+-            Word::Low(true),
+-            Word::State(AUX),
+-        ]);
++        v.extend((ROWS..AUX).map(Word::State));
++        v.extend((0..3).map(Word::Low));
++        v.push(Word::State(AUX));
+         v.extend((CARRY..PLANES).map(Word::State));
+     }
+@@ -131,29 +125,12 @@
+ }
+
+-fn head_coeff(p: &Advice, b: usize, a: &[E], f: impl Fn(Root) -> i64) -> Vec<E> {
+-    let mut out = vec![E::zero(); p.shape.n * 8];
+-    for t in 0..p.shape.live {
+-        for h in 0..8 {
+-            out[t * 8 + h] = scale(a[t], f(p.root(b, t, h)))
+-        }
+-    }
+-    out
+-}
+-fn head_constant(coeff: &[E], col: &[E]) -> E {
+-    let mut sums = [E::zero(); 8];
+-    for v in coeff.as_chunks::<8>().0 {
+-        for (s, &x) in sums.iter_mut().zip(v) {
+-            *s += x
+-        }
+-    }
+-    col.as_chunks::<128>()
+-        .0
+-        .iter()
+-        .zip(sums)
+-        .fold(E::zero(), |s, (v, b)| s + b * sum(v))
+-}
+-
++#[derive(Default)]
++pub struct Turn {
++    pub low: Vec<E>,
++    pub guard: Vec<E>,
++    pub channel: Vec<E>,
++}
+ struct Terminal<'a> {
+-    heads: Vec<E>,
++    heads: Vec<Turn>,
+     r: &'a Registration,
+     p: &'a Advice,
+@@ -198,74 +175,43 @@
+                 });
+             }
+-            Word::Low(upper) => {
+-                // F4163. Low words use only the first 672 columns.
+-                let mut cols = vec![E::zero(); K];
+-                cols[..24 * L].copy_from_slice(&b[..24 * L]);
+-                f.rank(BINS + usize::from(upper), scaled(&a, num(-B)), cols);
+-                let n = p.shape.live;
+-                for g in 0..3 * L {
+-                    for (t, &x) in a.iter().take(n).enumerate() {
+-                        for j in 0..8 {
+-                            let i = (g * n + t) * 8 + j;
+-                            let root = p.roots[i];
+-                            let w = x * b[g * 8 + j];
+-                            self.heads[i] += if upper { -w } else { w };
+-                            f.goal += scale(w, if upper { 1 - root.end } else { root.start });
+-                        }
++            Word::Low(which) => {
++                // F4219. Each limb of the two distances contributes to H.
++                let mut col = vec![E::zero(); K];
++                col[..24 * L].copy_from_slice(&b[..24 * L]);
++                let (h, q, s, r, constant) = [
++                    (128, -65535, 65537, 0, -65537),
++                    (-64, 65535, -1, 0, 65536),
++                    (0, 2, 1, -1, -1),
++                ][which];
++                f.goal -= scale(sum(&a) * sum(&col), constant);
++                let mut add = |id, c| {
++                    if c != 0 {
++                        f.rank(BINS + id, scaled(&a, num(c)), col.clone())
+                     }
+-                }
+-            }
+-            Word::High(k) => {
+-                // The fourth word has the usual low projection. The third is
+-                // the only guard. For d<B it participates in the same numerator.
+-                let bias = head_coeff(p, k, &a, |r| {
+-                    if r.d < B {
+-                        B - r.d + r.d / 2
+-                    } else {
+-                        B - r.upper
+-                    }
+-                });
+-                f.goal -= head_constant(&bias, b);
+-                let roots = &p.roots[k * p.shape.live * 8..][..p.shape.live * 8];
+-                if roots.iter().all(|r| r.d >= B) {
+-                    f.rank(HIGH + k, a, b.to_vec());
+-                } else {
+-                    f.rank(
+-                        HIGH + k,
+-                        head_coeff(p, k, &a, |r| i64::from(r.d >= B)),
+-                        b.to_vec(),
+-                    );
+-                    f.rank(
+-                        ROT + k,
+-                        head_coeff(p, k, &a, |r| if r.d < B { -r.d } else { 0 }),
+-                        b.to_vec(),
+-                    );
+-                    for j in 0..8 {
+-                        let mut time = vec![E::zero(); p.shape.n];
+-                        for t in 0..p.shape.live {
+-                            if roots[8 * t + j].d < B {
+-                                time[t] = a[t];
+-                            }
+-                        }
+-                        if time.iter().any(|x| !x.is_zero()) {
+-                            let mut col = vec![E::zero(); K];
+-                            col[128 * j..][..128].copy_from_slice(&b[128 * j..][..128]);
+-                            f.rope(Y + k / 3 * 4 + k % 3, time, col);
+-                        }
+-                    }
+-                }
+-            }
+-            Word::Rotation(k, extra) => {
+-                let bias = head_coeff(p, k, &a, |root| {
+-                    root.d / 2 + if extra { B - root.width() } else { 0 }
+-                });
+-                f.goal -= head_constant(&bias, b);
+-                f.rank(
+-                    HIGH + k,
+-                    head_coeff(p, k, &a, |root| -root.stride),
+-                    b.to_vec(),
+-                );
+-                f.rank(ROT + k, head_coeff(p, k, &a, |root| -root.d), b.to_vec());
+-                f.rope(Y + k / 3 * 4 + k % 3, a, b.to_vec())
++                };
++                for id in [0, 2] {
++                    add(id, h);
++                    add(id + 1, h * B)
++                }
++                if which < 2 {
++                    add(4 + which, -B)
++                }
++                add(8, q);
++                add(10, s);
++                add(7, r);
++            }
++            Word::High(g) => {
++                // Affine part of F4217, present on both divisor branches.
++                f.goal -= scale(sum(&a) * sum(b), B);
++                f.rank(HIGH + g, a.clone(), b.to_vec());
++                self.heads[g].guard = a;
++                self.heads[g].channel = b.to_vec();
++            }
++            Word::Rotation(g, extra) => {
++                assert!(!extra);
++                assert_eq!(b, self.heads[g].channel.as_slice());
++                f.goal += scale(sum(&a) * sum(b), 9223372036854775779);
++                f.rope(Y + g / 3 * 4 + g % 3, a.clone(), b.to_vec());
++                self.heads[g].low = a;
+             }
+             Word::Out(tile) => self.top.direct(self.r, tile, &a, b, f, self.terms),
+@@ -344,5 +290,5 @@
+         f: &mut Linear,
+         terms: &mut Vec<Term>,
+-    ) -> Result<Vec<E>> {
++    ) -> Result<Vec<Turn>> {
+         let poles = [io.coin(), io.coin()];
+         let mut expected = [E::one(); 2];
+@@ -378,5 +324,5 @@
+         check(product == expected, "range product")?;
+         let mut terminal = Terminal {
+-            heads: vec![E::zero(); p.roots.len()],
++            heads: (0..3 * L).map(|_| Turn::default()).collect(),
+             r,
+             p,
+--- a/src/trace.rs
++++ b/src/trace.rs
+@@ -12,5 +12,5 @@
+ pub const ROWS: usize = HIGH + 3 * L;
+ pub const BINS: usize = ROWS + 2;
+-pub const AUX: usize = BINS + 2;
++pub const AUX: usize = BINS + 12;
+ pub const CARRY: usize = AUX + 1;
+ pub const EXTRA: usize = 4;
+@@ -218,5 +218,5 @@
+         let mut extra = vec![vec![]; PLANES];
+         let mut columns = Vec::new();
+-        let mut roots = Vec::with_capacity(t * L * 24);
++        let roots = Vec::new();
+         for s in 0..STAGES {
+             for j in 0..t {
+@@ -313,11 +313,4 @@
+                     dst.push((pos, value * B))
+                 }
+-                if b == 3 {
+-                    continue;
+-                }
+-                for p in io.fixed(24 * t, &[])?.as_chunks::<3>().0 {
+-                    let c = i64::from(u16::from_le_bytes([p[0], p[1]]));
+-                    roots.push(Root::bin(p[2], c)?);
+-                }
+             }
+         }

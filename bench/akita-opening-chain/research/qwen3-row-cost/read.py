@@ -22,10 +22,12 @@ pin=(inputs/'pin').read_text().strip()
 assert sha((inputs/'device.reg').read_bytes())==pin
 digests=load(raw/'digests.json')
 domain=dict(control='0',center='a',interval='b',factored='c')
-extended=any(c['arm']=='final' for c in load(meta/'bench.json'))
+hidden=any(c['arm']=='hidden' for c in load(meta/'bench.json'))
+extended=hidden or any(c['arm']=='final' for c in load(meta/'bench.json'))
 if extended:domain['final']='d'
-cover=any(c['arm']=='eight' for c in load(meta/'bench.json'))
+cover=hidden or any(c['arm']=='eight' for c in load(meta/'bench.json'))
 if cover:domain=dict(final='d',box='e',four='f',eight='g')
+if hidden:domain=dict(four='f',hidden='h')
 energies=[];mapped=[];maps={}
 gain=np.frombuffer((inputs/'device.reg').read_bytes(),'<i2',1024,len(b'Q3once24-reg-G\0')+64).astype('<i8')
 assert np.max(abs(gain))==15680
@@ -57,7 +59,7 @@ def parse(arm,key,n,b,row,vocab):
     assert b[8:s]==source[8:s]
     t=s
     first=None
-    cap=dict(four=4096,eight=8192).get(arm,0)
+    cap=dict(four=4096,eight=8192,hidden=4096).get(arm,0)
     saving=0;parts=[];positions=[]
     pair=np.dtype([('pos','<u4'),('v','i1')])
     for layer in range(28):
@@ -87,7 +89,9 @@ def parse(arm,key,n,b,row,vocab):
             s+=size
             if j==3:break
             if first is None:first=t
-            if arm in ('control','center'):
+            if arm=='hidden':
+                pass
+            elif arm in ('control','center'):
                 assert b[t:t+64*n]==source[s:s+64*n]
                 t+=64*n
             else:
@@ -116,8 +120,8 @@ def parse(arm,key,n,b,row,vocab):
         mapped.append(dict(arm=arm,case=key,slots=cap,threshold=threshold,selected=chosen,
             prior=old_count,sparse=fallback,list_B=448+2*chosen+5*fallback,saving_B=saving,
             indices_sha256=sha(np.flatnonzero(taken).astype('<u4').tobytes())))
-    assert s-t==n*dict(control=0,center=4480).get(arm,7840)+saving
-    if arm in ('final','box','four','eight'):
+    assert s-t==n*dict(control=0,center=4480,hidden=9856).get(arm,7840)+saving
+    if arm in ('final','box','four','eight','hidden'):
         nr=struct.unpack_from('<I',(inputs/(key+'.ids')).read_bytes(),4)[0]
         hidden=np.frombuffer(source,'<i2',nr*1024,s).reshape(nr,1024)
         joint=hidden*gain
@@ -133,10 +137,10 @@ def parse(arm,key,n,b,row,vocab):
                          energy_sha256=sha(claim.tobytes())))
         s+=2048*nr
         t+=12*nr
-        assert s-t==n*7840+nr*2036+saving
+        assert s-t==n*(9856 if arm=='hidden' else 7840)+nr*2036+saving
     end=row+vocab
     assert end>t and b[t:end]==source[s:s+(end-t)]
-    return first
+    return 0 if arm=='hidden' else first
 checks=[]
 def check(arm,key,path,why='valid',want=True,cmd=None,req=None):
     if isinstance(path,bytes):
@@ -205,13 +209,14 @@ for c in load(meta/'bench.json'):
     f=raw/(c['label']+'-0.proof')
     assert sha(f.read_bytes())==digests[c['label']]
     check(c['arm'],'demo',f,'regenerated '+c['label'],False)
-for arm in (('box','four','eight') if cover else ('final',) if extended else ('center','interval','factored')):
+for arm in (('hidden',) if hidden else ('box','four','eight') if cover else ('final',) if extended else ('center','interval','factored')):
     d=paths[arm,'demo'].read_bytes()
     u=next(r for r in verified if r['arm']==arm and r['case']=='demo')
     _,a,b=struct.unpack_from('<8sII',d)
     for label,pos in [('head code',16+u['head_pos']+2),('trace root',16+a-256-4*65536),
                       ('histogram',16+a-1),('first sum',16+a+1),('first opening',16+b-1),
                       ('second sum',16+b+1),('second opening',len(d)-1)]:
+        if arm=='hidden' and label=='head code':continue
         mask=255 if label=='head code' else 1
         check(arm,'demo',d[:pos]+bytes([d[pos]^mask])+d[pos+1:],label,False)
     check(arm,'demo',d[:-1],'short',False)
@@ -234,7 +239,19 @@ if cover:
         if row['arm']=='final':
             assert row['sha256']==next(z['sha256'] for z in csv.DictReader((out.parent/'run72/verified.csv').open())
                if z['arm']=='final' and z['case']==row['case'])
-    for arm,budget in [('four',4),('eight',8)]:
+    if hidden:
+        old4={r['case']:r for r in csv.DictReader((out.parent/'run73/verified.csv').open()) if r['arm']=='four'}
+        for row in verified:
+            key=row['case']
+            if row['arm']=='four':
+                assert row['sha256']==old4[key]['sha256']
+                if key=='vfresh':check('hidden',key,paths['four',key],'old domain',False)
+            elif key in old4:
+                prior4=old4[key]
+                assert int(prior4['prefix'])-row['prefix']==2016*row['sources']
+                assert row['first_app']-int(prior4['first_app'])==544
+                assert row['predictions']==prior4['predictions']
+    for arm,budget in ([('four',4),('hidden',4)] if hidden else [('four',4),('eight',8)]):
         # Use a single lane so malformed lengths reach the column parser.
         key='vfresh'
         raw_packet=paths[arm,key].read_bytes()
@@ -255,6 +272,6 @@ if cover:
         data=raw_packet[:i]+struct.pack('<I',(len(cols)<<21)+1)+raw_packet[i+4:k]+struct.pack('<Ib',cols[0],1)+raw_packet[j:]
         reject('column and sparse',data,'QKV corrections')
     assert any(q['sparse'] for q in mapped if q['arm']=='four')
-assert len(digests)==len(paths)+(5 if cover else 3 if extended else 6)
+assert len(digests)==len(paths)+(11 if hidden else 5 if cover else 3 if extended else 6)
 write('checked',checks)
 print('distinct',len(paths),'checks',len(checks),flush=True)

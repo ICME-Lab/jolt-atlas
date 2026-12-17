@@ -5,7 +5,7 @@ See [the experiment](../../../../specs/qwen3-row-cost.md), [the equations](../..
 ```sh
 base=bench/akita-opening-chain
 b=$base/research/qwen3-row-cost
-for run in run70 run72 run73
+for run in run70 run72 run73 run74
 do
   python3 -B "$b/summary.py" "$base/results/qwen3-row-cost/$run"
 done
@@ -105,3 +105,30 @@ python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job73" columns
 ```
 
 Follow the guarded device and collection procedure above with number=73. The control matches the three common final digests from run 72. The five regenerated disagreements in the eight-plane test use [the test-only author hook](job.py). Cases 1–3 alter the coarse value, a selected high and its low word before the stack source is populated. Cases 4–5 alter only the histogram input after populating the stack source. Compare [the measured outcomes](../../../../research/observations/O0325-selected-channels.md), including strict rejection and sparse fallback. The direct one-position example exercises the short opening path. None of the 18 baseline tapes uses a direct small Q/K divisor.
+
+## Run 74
+
+Use another fresh work directory. Use the four-plane control with its two reader optimizations. The next patch uses the [complementary factors](../../../../research/Akita/DyadicHead.lean) and the [contracted equations](../../../../research/Akita/HeadFold.lean).
+
+```sh
+set -- center interval factored final box four cached projective
+for arm in four hidden
+do
+  if [ "$arm" = hidden ]; then set -- "$@" hidden; fi
+  python3 -B "$b/stage.py" "$app" "$work/$arm" "$@"
+  (
+    cd "$work/$arm"
+    touch src/lib.rs
+    cargo +1.99.1 fmt --all --check
+    RUSTFLAGS="-D warnings" cargo +1.99.1 clippy --locked --workspace --all-targets
+    cargo +1.99.1 nextest run --locked --workspace --test-threads 2
+    cargo +1.99.1 build --release --locked --bin qwen3-proof
+    cp "$CARGO_TARGET_DIR/release/qwen3-proof" "$work/$arm.reader"
+  )
+done
+python3 -B "$b/endpoints.py" "$work/hidden" "$work"
+cmp "$work/endpoints.csv" "$base/results/qwen3-row-cost/run74/endpoints.csv"
+python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job74" hidden
+```
+
+Follow the collection procedure with number=74. Include the [endpoint check](endpoints.py) since the 18 reference histories do not use small direct head divisors. The host program compiles the integer routines from the staged device source under Clang with undefined behavior checks. The two observations are separate. One exercises the complete interval table. The [other](../../../../research/observations/O0326-hidden-heads.md) tests the device proofs with fresh independent readers. Eleven regenerated proofs with inconsistent values use the short history and the test-only hook in job.py.

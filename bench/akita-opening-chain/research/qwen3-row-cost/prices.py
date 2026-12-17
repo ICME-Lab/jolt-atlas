@@ -16,12 +16,13 @@ def save(stem,rows):
         w.writerows(rows)
 # Preserve the previous ledger labels as event keys even if the lines moved.
 def build(arm):
-    extra=arm in ('final','box','four','eight')
+    hide=arm=='hidden'
+    extra=hide or arm in ('final','box','four','eight')
     count=dict(four=4,eight=8).get(arm,0)
     f=arm=='factored' or extra
     reduced=arm in ('interval','factored') or extra
-    planes=456+count if extra else 455 if reduced else 453 if arm=='center' else 451
-    words=944+count if extra and arm!='final' else 943 if reduced else 1023 if arm=='center' else 1021
+    planes=470 if hide else 456+count if extra else 455 if reduced else 453 if arm=='center' else 451
+    words=959 if hide else 944+count if extra and arm!='final' else 943 if reduced else 1023 if arm=='center' else 1021
     s=cost[cost.index('p = 2**64'):cost.index('calls = defaultdict')]
     s+=owner[owner.index('def prices'):owner.index('profiles = []')]
     def change(a,b):
@@ -48,6 +49,9 @@ def build(arm):
         change("'moments.rs:166',114+t","'moments.rs:166',116+t")
         change("'moments.rs:186',394,394","'moments.rs:186',396,396")
         change('- 17 - (9+b+8 if vectors else 0)','- 17 - (9+b+8 if vectors else 0) - (2 if vectors else 11)')
+    if hide:
+        change("'moments.rs:166',116+t","'moments.rs:166',4820+t")
+        change("'moments.rs:186',396,396","'moments.rs:186',410,410")
     env=dict(math=math,F=F,defaultdict=defaultdict)
     exec(s,env)
     return env

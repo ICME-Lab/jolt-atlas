@@ -24,3 +24,9 @@ python3 -B bench/akita-opening-chain/research/qwen3-packet/carries.py "$raw" "$i
 ```
 
 The first pass counts signed high digits per channel and time. The tile sweep ranks disjoint consecutive groups by total count, assigning complete groups to fixed slot budgets. The static channel experiment includes unoccupied zero-count columns if needed to complete the training budget. The selection digest covers the sorted active part of the case-specific choice as little-endian 32-bit indices.
+
+For the [direction-slack comparison](../../../../research/intents/I0620-direction-slack.md), use the same three inputs from run 69. The script checks both score signs and the exact 14-word encoding against all previously accepted direction records. It records [one row per request](../../results/qwen3-packet/direction-slack.csv), including repeated requests in other formats. The proposed length concerns only the public direction records.
+
+```sh
+python3 -B "$base/slacks.py" "$raw" "$inputs" "$verify"
+```

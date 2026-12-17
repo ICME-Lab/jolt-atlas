@@ -1,0 +1,495 @@
+[
+  {
+    "label": "four-vector0",
+    "arm": "four",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "hidden-vector0",
+    "arm": "hidden",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "hidden-vector1",
+    "arm": "hidden",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "four-vector1",
+    "arm": "four",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "four-original",
+    "arm": "four",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "hidden-original",
+    "arm": "hidden",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "hidden-pair",
+    "arm": "hidden",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "four-pair",
+    "arm": "four",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "hidden-tiny",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "hidden-small",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "hidden-sample",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "hidden-forms",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "direct_forms": true,
+    "half_hist": true
+  },
+  {
+    "label": "hidden-short",
+    "arm": "hidden",
+    "method": "pair-split",
+    "requests": [
+      "shape257",
+      "shape257"
+    ],
+    "shape": [
+      257,
+      8,
+      1
+    ]
+  },
+  {
+    "label": "hidden-cross",
+    "arm": "hidden",
+    "method": "pair-split",
+    "requests": [
+      "shape513",
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ]
+  },
+  {
+    "label": "hidden-changed",
+    "arm": "hidden",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "badlast",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "hidden-dupe",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "duplicate": true,
+    "global_hist": true
+  },
+  {
+    "label": "hidden-edge",
+    "arm": "hidden",
+    "method": "pair-split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "shape": [
+      1024,
+      1024,
+      20
+    ]
+  },
+  {
+    "label": "four-edge",
+    "arm": "four",
+    "method": "pair-split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "shape": [
+      1024,
+      1024,
+      20
+    ]
+  },
+  {
+    "label": "hidden-dense",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "dense": true,
+    "canonical": true
+  },
+  {
+    "label": "hidden-ragged",
+    "arm": "hidden",
+    "method": "pair-split",
+    "requests": [
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ],
+    "direct_forms": true
+  },
+  {
+    "label": "hidden-fault1",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 1
+  },
+  {
+    "label": "hidden-fault2",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 2
+  },
+  {
+    "label": "hidden-fault3",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 3
+  },
+  {
+    "label": "hidden-fault4",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 4
+  },
+  {
+    "label": "hidden-fault5",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 5
+  },
+  {
+    "label": "hidden-fault6",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 6
+  },
+  {
+    "label": "hidden-fault7",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 7
+  },
+  {
+    "label": "hidden-fault8",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 8
+  },
+  {
+    "label": "hidden-fault9",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 9
+  },
+  {
+    "label": "hidden-fault10",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 10
+  },
+  {
+    "label": "hidden-fault11",
+    "arm": "hidden",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 11
+  }
+]

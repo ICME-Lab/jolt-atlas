@@ -479,3 +479,4 @@ import Akita.DeviceEndpoints
 import Akita.TraceBias
 import Akita.ReadoutGrid
 import Akita.FoldCarry
+import Akita.PairCurve

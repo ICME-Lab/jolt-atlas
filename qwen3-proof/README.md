@@ -99,4 +99,6 @@ With [integer trace decoding](../research/observations/O0293-integer-trace.md) a
 
 [Folding directly into the next GKR message](../research/observations/O0295-fold-carry.md) lowered the large greedy median to 861.3 ms between same-device controls of 942.7 and 941.5 ms. All thirteen packets stayed byte-identical. Set `Q3_SEPARATE=1` to keep the scan and fold separate.
 
+[Regenerating the first product level](../research/observations/O0296-pair-curve.md) brought the 1001-target median to 858.2 ms, with unchanged proof bytes. Use `Q3_KEEP_PAIRS=1` to retain the pair table in the fused version.
+
 For repeated measurements encode each history once, supply repeated input/output pairs with fresh paths, record `loaded`, `ready`, `replay` and `phase` lines, and verify all complete packets. The [bench worker](../bench/akita-opening-chain/research/qwen3-device/h100.py) compares repeated packets by SHA-256. Run `cargo +1.99.1 test --locked --workspace -- --include-ignored` after the host build for the local tests.

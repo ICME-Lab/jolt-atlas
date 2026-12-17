@@ -197,7 +197,7 @@ G void gkr_round(E* out,const E* in,int n,const E* original,const E* point,int k
         cubic(out,a,b,v[0],v[1],v[2],g?g->variance:E{});
     }
 }
-enum Source {Fields,Words,Sites};
+enum Source {Fields,Words,Sites,Parents};
 template<int C> D E combined(const E* v){
     if constexpr(C==1)return v[0]*v[1];
     else return v[0]*v[3]+v[1]*v[2];
@@ -219,6 +219,17 @@ template<int C,Source Kind> G void next_pairs(E* dst,E* part,const E* v,const W*
             if constexpr(Kind==Sites){
                 E key=fold(v[off],v[off+2],r),wt=fold(v[off+1],v[off+3],r);
                 u[0]=c-key;u[1]=wt+*tag*(shift-key);
+            }else if constexpr(Kind==Parents){
+                // 2*i+j names an eight-word group below the pole bit.
+                E pole=(2*i<n)?*z.a:*z.b;
+                auto p=word+8*((2*i+j)&(n-1));
+                #pragma unroll
+                for(int k=0;k<2;k++){
+                    I lo=p[2*k],hi=p[2*k+1],a=p[2*k+4],b=p[2*k+5];
+                    E base=pole*pole-times(pole,lo+hi)+num(lo*hi);
+                    E delta=num(a*b-lo*hi)-times(pole,a+b-lo-hi);
+                    u[k]=base+r*delta;
+                }
             }else if constexpr(Kind==Words){
                 #pragma unroll
                 for(int k=0;k<2;k++){
@@ -280,7 +291,9 @@ template<int C> inline E* continue_layer(Program& p,Carry* st,E* v,E* part,int n
                             Suffix{upper+m,nullptr,0};
         auto dst=v-size_t(4*C)*m;
         auto coin=p.draw();
-        if(j==1&&word){
+        if(j==1&&word&&!g){
+            next_pairs<1,Parents><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z,nullptr);
+        }else if(j==1&&word){
             next_pairs<1,Words><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z,g);
         }else if(j==1&&sites){
             next_pairs<1,Sites><<<grid,256,0,p.s>>>(dst,part,sites,nullptr,m,coin,point+j,suffix,tag,z,nullptr);
@@ -384,17 +397,81 @@ G void word_fold(E* out,const W* word,int n,const WordPoles* g,const E* r){
     }
 }
 G void restore(E* two,E* part,const E* x,const WordPoles* g,const E* z,const E* t){
-    E l=*z-g->v,r=*t-g->v;
-    two[0]=x[0]+l;two[1]=x[1]+l;
-    two[2]=x[0]+r;two[3]=x[1]+r;
+    E l=*z-g->v,r=*t-g->v,a=x[0],b=x[1];
+    two[0]=a+l;two[1]=b+l;
+    two[2]=a+r;two[3]=b+r;
     part[0]=two[0]*two[1];part[1]=two[2]*two[3];part[2]=(r-l)*(r-l);
+}
+// Fold the pole coordinate out of the first message only (F3966-F3972).
+// The next fold regenerates both actual slices from the packed words.
+D E pair_product(E z,E square,I a,I b){
+    return square-times(z,a+b)+num(a*b);
+}
+G void four_words(E* out,const W* word,int n,const E* z,const E* t){
+    E l=*z,r=*t,ll=l*l,rr=r*r;
+    for(int i=gid();i<n;i+=stride()){
+        auto p=word+4*i;
+        I a=p[0],b=p[1],c=p[2],d=p[3];
+        out[i]=pair_product(l,ll,a,b)*pair_product(l,ll,c,d);
+        out[i+n]=pair_product(r,rr,a,b)*pair_product(r,rr,c,d);
+    }
+}
+G void pair_curve(E* out,const W* word,int n,Suffix eq,Poles poles){
+    E part[3]{};
+    for(int i=gid();i<n;i+=stride()){
+        auto p=word+8*i;
+        I a=p[0],b=p[1],c=p[2],d=p[3],f=p[4],g=p[5],h=p[6],j=p[7];
+        I u=f+g-a-b,v=h+j-c-d,l=f*g-a*b,r=h*j-c*d;
+        // A signed 64-bit product can overflow even when both inputs
+        // are differences of 16-bit products. Magnitude < 2^64-59.
+        U mul=U(l<0?-l:l)*U(r<0?-r:r);
+        if((l<0)!=(r<0))mul=sub(0,mul);
+        E w=eq.at(i);
+        addto(part[0],E{reduce(wide(w.c0,mul)),reduce(wide(w.c1,mul))});
+        addto(part[1],times(w,l*v+r*u));
+        addto(part[2],times(w,u*v));
+    }
+    __shared__ E v[3];
+    sums(part,v);
+    __syncthreads();
+    if(!threadIdx.x){
+        E a=*poles.a,b=*poles.b;
+        out[blockIdx.x]=v[0]-poles.c()*v[1]+fold(a*a,b*b,*poles.u)*v[2];
+    }
+}
+inline E* parent_layer(Program& p,E* heap,const W* word,const E* point,int n,Poles poles){
+    Scope tmp(p.a);
+    auto r=p.coins+p.nc;
+    int lo=n/2,hi=n-lo,m=1<<(n-2),grid=blocks(m);
+    auto eq=p.a.get<E>((2<<lo)+(2<<hi));
+    auto st=p.a.get<Carry>(1);
+    suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi,st,p.mail);
+    auto part=p.a.get<E>(2*32768);
+    // Omit point[0] (current round) and point[n-1] (pole).
+    Suffix short_eq{p.eq(point+1,lo-1),p.eq(point+lo,hi-1),lo-1};
+    pair_curve<<<grid,256,0,p.s>>>(part,word,m,short_eq,poles);
+    first<1>(p,part,grid,point,nullptr,{},st);
+    auto v=continue_layer<1>(p,st,heap+(2<<n),part,n,point,eq,nullptr,nullptr,poles,word);
+    copy(p,p.emit(2),v,2);
+    p.draw();
+    auto next=p.grab(n+1);
+    prepend<<<1,32,0,p.s>>>(next,r,n);
+    return next;
 }
 inline E* word_layer(Program& p,const W* word,int depth,const E* z,const E* t){
     Scope tmp(p.a);
     int n=1<<depth,d=depth-1;
-    auto heap=p.a.get<E>(2*n);
-    word_parents<<<blocks(n/2),256,0,p.s>>>(heap+n,word,n/2,z,t);
-    auto point=descend<1>(p,heap,d);
+    int count=p.h.rebuild?n:2*n;
+    auto heap=p.a.get<E>(count);
+    E* point;
+    if(p.h.rebuild){
+        four_words<<<blocks(n/4),256,0,p.s>>>(heap+n/2,word,n/4,z,t);
+        auto prev=descend<1>(p,heap,d-1);
+        point=parent_layer(p,heap,word,prev,d,Poles{z,t,prev+d-1});
+    }else{
+        word_parents<<<blocks(n/2),256,0,p.s>>>(heap+n,word,n/2,z,t);
+        point=descend<1>(p,heap,d);
+    }
     auto g=p.a.get<WordPoles>(1);
     interpolate<<<1,1,0,p.s>>>(g,z,t,point+d);
     auto r=p.coins+p.nc;
@@ -403,7 +480,7 @@ inline E* word_layer(Program& p,const W* word,int depth,const E* z,const E* t){
     auto st=p.h.fuse?p.a.get<Carry>(1):nullptr;
     suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi,st,p.mail);
     auto part=p.a.get<E>(3*32768);
-    auto v=heap+2*n;
+    auto v=heap+count;
     for(int j=0;j<d;j++){
         int m=1<<(d-j-1),grid=blocks(m);
         Suffix suffix=j+1<lo?Suffix{eq+(1<<(lo-j-1)),upper+(1<<hi),lo-j-1}:

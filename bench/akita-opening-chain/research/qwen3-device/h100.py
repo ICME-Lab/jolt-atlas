@@ -97,6 +97,8 @@ if (root/'bench.json').is_file():
             args.extend([req+'.ids',str(out/f'{label}-{i}.proof')])
         os.environ.pop('Q3_SEPARATE',None)
         if case.get('separate'):os.environ['Q3_SEPARATE']='1'
+        os.environ.pop('Q3_KEEP_PAIRS',None)
+        if case.get('retain'):os.environ['Q3_KEEP_PAIRS']='1'
         os.environ.pop('Q3_SERIAL',None)
         if not case.get('overlap',True):os.environ['Q3_SERIAL']='1'
         ok=run(label,args)

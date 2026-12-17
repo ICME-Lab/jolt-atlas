@@ -68,6 +68,7 @@ int run(int argc,char** argv){
     Shape h(std::stoi(argv[4]),std::stoi(argv[5]),std::stoi(argv[6]));
     h.grid=!std::getenv("Q3_FIXED");
     h.fuse=!std::getenv("Q3_SEPARATE");
+    h.rebuild=h.fuse&&!std::getenv("Q3_KEEP_PAIRS");
     bool single=std::string(argv[7])=="single";
     need(single||std::string(argv[7])=="split","unknown bins");
     printf("shape %d %d %d %d %s\n",h.t,h.n,h.r,h.k,argv[7]);

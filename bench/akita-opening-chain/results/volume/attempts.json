@@ -1548,5 +1548,33 @@
     "retained": true,
     "storage_usd": 3.209,
     "upper_usd": 34.57077145
+  },
+  {
+    "outcome": "H100 omitted parent layer versus retained, paired curvature, thirteen matching packets",
+    "previous_usd": 31.36177145,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T11:33:37Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 199.7,
+    "end": "2026-12-17T11:36:56Z",
+    "guarded_usd": 31.68079907,
+    "reconciled_usd": 31.68079861,
+    "compute_usd": 31.68079907,
+    "retained": true,
+    "storage_usd": 3.209,
+    "upper_usd": 34.88979907
   }
 ]

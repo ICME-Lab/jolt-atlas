@@ -6,10 +6,11 @@ here=Path(__file__).resolve().parent
 root=here.parents[3]
 app=root/'qwen3-proof'
 arm=sys.argv[6] if len(sys.argv)==7 else 'gaps'
-assert len(sys.argv) in (6,7) and arm in ('counts','gaps')
-counts=arm=='counts'
-kit='counts' if counts else 'compact'
-receipts=here.parents[1]/'results/qwen3-row-cost'/('run79' if counts else 'run78')
+assert len(sys.argv) in (6,7) and arm in ('counts','gaps','cover','tree')
+counts=arm!='gaps'
+wide=arm in ('cover','tree')
+kit={'counts':'counts','gaps':'compact','cover':'gate','tree':'tree'}[arm]
+receipts=here.parents[1]/'results/qwen3-row-cost'/('run80' if wide else 'run79' if counts else 'run78')
 history,reg,raw,reader,dest=map(lambda x:Path(x).resolve(),sys.argv[1:6])
 def sha(data):return hashlib.sha256(data).hexdigest()
 pin='230f4dcab02aade2c47d3e1c1ee207a33b20beba2b9504293439e0b59998109c'
@@ -31,6 +32,8 @@ def git(*args):return sp.check_output(['git','-C',root,*args])
 tree=git('rev-parse','HEAD:qwen3-proof').decode().strip()
 layers='center interval factored final box four cached projective hidden slack price gaps'.split()
 if counts:layers.append('counts')
+if wide:layers.append('cover')
+if arm=='tree':layers.append('tree')
 with tempfile.TemporaryDirectory() as tmp:
     src=Path(tmp)/'source'
     stage=Path(tmp)/'stage'

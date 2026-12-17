@@ -57,7 +57,9 @@ pricing=any(c['arm']=='price' for c in cases)
 hidden=pricing or any(c['arm']=='hidden' for c in cases)
 cover=any(c['arm']=='eight' for c in cases)
 extended=any(c['arm']=='final' for c in cases)
-if any(c['arm']=='counts' for c in cases):
+if any(c['arm']=='tree' for c in cases):
+    assert len(setup)==len(cases) and len(faults)==20 and len(errors)==19
+elif any(c['arm']=='counts' for c in cases):
     assert len(setup)==len(cases) and len(faults)==16 and len(errors)==13
 else:
     assert len(setup)==len(cases) and len(faults)==(11 if hidden else 5 if cover else 3 if extended else 6) and len(errors)==(19 if pricing else 7 if hidden or (extended and not cover) else 19)

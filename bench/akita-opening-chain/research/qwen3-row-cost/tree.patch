@@ -1,0 +1,340 @@
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -261,7 +261,7 @@
+     }
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudal2"):tag8("Q3cudal1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudam2"):tag8("Q3cudam1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+     if(!w.m->public_len)return;
+--- a/device/lookup.cuh
++++ b/device/lookup.cuh
+@@ -388,14 +388,42 @@
+     signed_values<<<cols*groups,256,0,p.s>>>(partial,data,p.h.narrow,weights,1<<depth,groups);
+     reduce_values<<<cols,256,0,p.s>>>(out,partial,groups);
+ }
++// F4294-F4298. Every component is bound before the shared public reduction.
++G void dictionary_sites(E* sites,int n,Shape h,Trace x,const E* tag,const E* chi){
++    int len=Alphabet::count(h,x);
++    for(int i=gid();i<n;i+=stride()){
++        E key{},weight{};
++        if(i<len){
++            key=i<GAP?MARK+num(i):num(Alphabet::key(h,x,i-GAP));
++            weight=tag[i>>BITS]*chi[i&(DICT-1)];
++        }
++        sites[2*i]=key;
++        sites[2*i+1]=weight;
++    }
++}
+ inline Query dictionary_end(Program& p,Test a,Alphabet d,Poles z,const device::Stack& late){
+-    Scope tmp(p.a);
+-    auto pairs=p.a.get<E>(2*CELLS);
+-    auto eta=p.draw();
+-    table_pairs<<<blocks(CELLS),256,0,p.s>>>(pairs,p.h,p.x,p.model.c,a,d,z,eta,p.mail);
+-    auto last=batch<2>(p,pairs,DB,BITS);
++    Last last{};
++    {
++        Scope tmp(p.a);
++        auto pairs=p.a.get<E>(2*CELLS);
++        auto eta=p.draw();
++        table_pairs<<<blocks(CELLS),256,0,p.s>>>(pairs,p.h,p.x,p.model.c,a,d,z,eta,p.mail);
++        last=batch<2>(p,pairs,DB,BITS);
++    }
+     auto y=p.emit(8*DB);
+     signed_eval(p,late.source,8*DB,BITS,last.point,y);
++    {
++        Scope tmp(p.a);
++        constexpr int depth=BITS+5,n=1<<depth;
++        auto tag=p.draw(DB);
++        auto chi=p.eq(last.point,BITS);
++        auto sites=p.a.get<E>(2*n),heap=p.a.get<E>(4*n);
++        dictionary_sites<<<blocks(n),256,0,p.s>>>(sites,n,p.h,p.x,tag,chi);
++        fractions<<<blocks(n),256,0,p.s>>>(heap+2*n,n,sites,z);
++        auto r=descend<2>(p,heap,depth);
++        auto mix=p.draw();
++        descend_layer<1>(p,heap,r,depth,mix,false,sites,z);
++    }
+     return {last.point,y};
+ }
+ } // namespace q3
+--- a/device/main.cu
++++ b/device/main.cu
+@@ -65,6 +65,7 @@
+     size_t live=(size_t(1)<<30)+size_t(3712)*h.m+sizeof(int)*A*h.n*h.n;
+     size_t fields=std::max(h.width()*h.m,std::min(1024*h.m,1<<27));
+     for(auto piece:pieces(h))fields=std::max(fields,size_t(6)*piece.n);
++    fields=std::max(fields,size_t(6)*(1<<23)+DICT);
+     return live+fields*sizeof(E);
+ }
+ struct Graphs {
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudal1"):m->first?tag8("Q3twinl2"):tag8("Q3cudal2");
++    U magic=!vectors?tag8("Q3cudam1"):m->first?tag8("Q3twinm2"):tag8("Q3cudam2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+     U h=sponge<9>(head,ids,bytes,6);
+@@ -57,19 +57,19 @@
+     int i=gid()/32,l=lane(),len=int(m->public_len);
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leafl2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafm2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leadl2"):tag8("Q3leadl1");
++    U domain=m->vectors?tag8("Q3leadm2"):tag8("Q3leadm1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+ }
+ D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepl2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepm2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+     if(n<=6)samples(v,4,reinterpret_cast<U*>(coins),2*n);
+@@ -80,7 +80,7 @@
+ G void bulk(Mail* m,E* coins,int n){
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulkl2"):tag8("Q3bulkl1");
++    U domain=m->vectors?tag8("Q3bulkm2"):tag8("Q3bulkm1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
+@@ -171,7 +171,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pairl2"));
++    store64(packet,tag8("Q3pairm2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -11,10 +11,10 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudal1";
+-const VECTOR: &[u8; 8] = b"Q3cudal2";
+-const SECOND: &[u8; 8] = b"Q3twinl2";
+-const PAIR: &[u8; 8] = b"Q3pairl2";
++pub const MAGIC: &[u8; 8] = b"Q3cudam1";
++const VECTOR: &[u8; 8] = b"Q3cudam2";
++const SECOND: &[u8; 8] = b"Q3twinm2";
++const PAIR: &[u8; 8] = b"Q3pairm2";
+
+ #[derive(Clone, Copy, PartialEq)]
+ pub(crate) enum Lane {
+@@ -94,14 +94,14 @@
+             let j = (i * stride).min(bytes.len());
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leafl2");
++                h.update(b"Q3leafm2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+             h.finalize()
+         })
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leadl2" } else { b"Q3leadl1" });
++    h.update(if vectors { b"Q3leadm2" } else { b"Q3leadm1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+         h.update(v)
+@@ -148,7 +148,7 @@
+         data
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepl2" } else { b"" },
++        if vectors { b"Q3stepm2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+         &(msg.len() as u64).to_le_bytes(),
+@@ -160,7 +160,7 @@
+         sample(s, &mut out)
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulkl2" } else { b"Q3bulkl1" };
++            let domain = if vectors { b"Q3bulkm2" } else { b"Q3bulkm1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+         });
+--- a/src/dictionary.rs
++++ b/src/dictionary.rs
+@@ -286,6 +286,74 @@
+             }
+         });
+         l
++    }
++    // F4294-F4298. A position outside the live prefix contributes zero
++    // to both public reads. Zero is already a live key in the dense core.
++    fn public_reads(&self, c: &Constants, z: E, chi: &[E], tags: &[E], point: &[E]) -> [E; 3] {
++        let low = eq(&point[..BITS]);
++        let high = eq(&point[BITS..]);
++        let mut old = Vec::with_capacity(SIZE + 1);
++        let mut new = Vec::with_capacity(SIZE + 1);
++        let mut acc = E::zero();
++        let mut row = [E::zero(); 3];
++        old.push(acc);
++        new.push(row);
++        for (i, (&x, &y)) in chi.iter().zip(&low).enumerate() {
++            acc += x;
++            row[0] += y;
++            row[1] += scale(y, i as i64);
++            row[2] += x * y;
++            old.push(acc);
++            new.push(row);
++        }
++        tags.par_iter()
++            .enumerate()
++            .map(|(block, &t)| {
++                let start = block * SIZE;
++                if start >= self.len() {
++                    return [E::zero(); 3];
++                }
++                let end = (start + SIZE).min(self.len());
++                let label = self.labels(c, z, start, end, chi, &old);
++                let mut key = E::zero();
++                if start < GAP {
++                    let r = &new[GAP - start];
++                    key = r[0] * (mark() + num(start as i64)) + r[1];
++                }
++                self.gate_runs(start, end, |a, b, x| {
++                    let i = a - start;
++                    let j = b - start;
++                    key += scale(new[j][0] - new[i][0], i64::from(x) - i as i64) + new[j][1]
++                        - new[i][1];
++                });
++                [
++                    t * label,
++                    high[block] * key,
++                    high[block] * t * new[end - start][2],
++                ]
++            })
++            .reduce(|| [E::zero(); 3], add)
++    }
++    fn public_tree(
++        &self,
++        io: &mut Wire,
++        c: &Constants,
++        z: E,
++        chi: &[E],
++        claims: &batch::Last<2>,
++        probe: (Poles, E),
++    ) -> Result<()> {
++        let tags = io.draw(self.blocks);
++        let (sum, leaf) = crate::gkr::fraction_tree(io, probe.0, BITS + 5, &[])?;
++        let [label, key, weight] = self.public_reads(c, z, chi, &tags, &leaf.x);
++        check(key == leaf.key, "public Gate key")?;
++        check(weight == leaf.weight, "public Gate weight")?;
++        let total = claims
++            .values
++            .iter()
++            .zip(tags)
++            .fold(E::zero(), |s, (v, t)| s + t * v[1]);
++        check(total - label == probe.1 * sum, "public Gate fraction")
+     }
+     fn verify_column(
+         &self,
+@@ -465,7 +533,9 @@
+             }
+         }
+         io.fields(&mut values)?;
+-        if !io.author {
++        if io.device {
++            d.public_tree(io, c, z, &chi, &last, (p, eta))?;
++        } else if !io.author {
+             d.verify_column(c, z, p, eta, &chi, &last.values)?;
+         }
+         for ((i, v), &[a, b]) in values
+@@ -650,6 +720,76 @@
+         }
+     }
+     #[test]
++    fn truncated_public_terminal() {
++        let t = 1 << 22;
++        let c = Constants {
++            gain: vec![],
++            shifts: vec![],
++            heads: vec![],
++            phases: vec![],
++            mass: vec![17; GAP],
++            corrections: vec![],
++            runs: vec![
++                (-t, 5, -6),
++                (-1, 8, -13),
++                (0, 12, 1),
++                (t - 1, 456, 90),
++                (t, 512, 45),
++            ],
++        };
++        let z = mark() + num(3);
++        let chi = eq(&(0..BITS)
++            .map(|i| scale(z, 7 + i as i64))
++            .collect::<Vec<_>>());
++        let tags: Vec<_> = (0..25).map(|i| mark() + num(i)).collect();
++        let point: Vec<_> = (0..BITS + 5).map(|i| num(7 + i as i64) + mark()).collect();
++        let low = eq(&point[..BITS]);
++        let high = eq(&point[BITS..]);
++        for j in [0, 4, 11, 17] {
++            let core = 1 << 17;
++            let tails = vec![
++                -(1 << 30),
++                -t - core,
++                -t,
++                -2 * core,
++                core,
++                t - core,
++                t,
++                t + core,
++                (1 << 30) - core,
++                1 << 30,
++            ];
++            let d = Alphabet {
++                core,
++                expanded: cover_len(core, j, &tails).unwrap(),
++                shift: j,
++                tails,
++                blocks: 25,
++            };
++            let mut expected = [E::zero(); 3];
++            for i in 0..d.len() {
++                let (x, l) = d.pair(i, &c, z);
++                let u = tags[i / SIZE] * chi[i % SIZE];
++                let v = high[i / SIZE] * low[i % SIZE];
++                expected = add(expected, [u * l, v * x, v * u]);
++            }
++            assert_eq!(d.public_reads(&c, z, &chi, &tags, &point), expected);
++        }
++    }
++    #[test]
++    fn zero_weight_poles() {
++        for pole in [E::zero(), mark()] {
++            let p = Poles {
++                a: num(43),
++                b: pole,
++                c: num(9),
++            };
++            let mut io = Wire::new("tree", b"request", None).unwrap();
++            let sites = [[pole, E::zero()]; 4];
++            assert!(crate::gkr::fraction_tree(&mut io, p, 2, &sites).is_err());
++        }
++    }
++    #[test]
+     fn progression_and_live_poles() {
+         for offset in [E::zero(), mark()] {
+             let x = offset + num(-41);

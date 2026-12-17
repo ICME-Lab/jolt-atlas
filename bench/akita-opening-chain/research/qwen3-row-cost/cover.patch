@@ -1,0 +1,677 @@
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -80,14 +80,51 @@
+     }
+     if(!gid())work[F*h.m]=INT_MAX;
+ }
+-G void copy_tail(const int* a,Trace x,Mail* m,const int* count){
++// F4287-F4292. Keep the exact signed inputs in the occurrence proof.
++// One quotient announces a block of registered keys with honest zero bins in holes.
++D int gate_rank(Shape h,int x){return int(I(x)+(1<<30)-(x>=h.core?2*h.core:0));}
++constexpr int MAX_BLOCKS=1<<21;
++G void block_heads(Shape h,const int* a,const int* count,int* hist){
++    __shared__ int bins[18];
++    if(threadIdx.x<18)bins[threadIdx.x]=0;
++    __syncthreads();
+     int n=*count-1;
+-    if(n<0||n>(1<<21)){
+-        if(!gid()){bad(&m->err,19);*x.ntail=0;}
+-        return;
+-    }
+-    if(!gid())*x.ntail=n;
+-    for(int i=gid();i<n;i+=stride())x.tails[i]=a[i];
++    for(int i=gid();i<n&&n<=MAX_BLOCKS;i+=stride()){
++        unsigned diff=i?unsigned(gate_rank(h,a[i])^gate_rank(h,a[i-1])):~0u;
++        if(diff)atomicAdd(bins+min(17,31-__clz(diff)),1);
++    }
++    __syncthreads();
++    if(threadIdx.x<18)atomicAdd(hist+threadIdx.x,bins[threadIdx.x]);
++}
++G void cover_size(Shape h,const int* a,const int* count,const int* hist,Trace x,Mail* m){
++    int n=*count-1;
++    x.ntail[0]=x.ntail[1]=x.ntail[2]=0;
++    if(!n)return;
++    if(n<0||n>MAX_BLOCKS||a[0]<-(1<<30)||a[n-1]>(1<<30)){bad(&m->err,19);return;}
++    int slots=DB*DICT-GAP-2*h.core,b=0;
++    for(int j=17;j>=0;j--){
++        b+=hist[j];
++        I expanded=(I(b)<<j)-(a[n-1]==(1<<30)?(1<<j)-1:0);
++        if(expanded<=slots){
++            x.ntail[0]=b;
++            x.ntail[1]=j;
++            x.ntail[2]=int(expanded);
++            return;
++        }
++    }
++    bad(&m->err,19);
++}
++G void cover_mark(Shape h,const int* a,const int* count,Trace x,int* scan){
++    int j=x.ntail[1],n=x.ntail[0]?*count-1:0;
++    for(int i=gid();i<MAX_BLOCKS;i+=stride())
++        scan[i]=int(i<n&&(!i||(gate_rank(h,a[i])>>j)!=(gate_rank(h,a[i-1])>>j)));
++    if(!gid())scan[MAX_BLOCKS]=0;
++}
++G void cover_copy(Shape h,const int* a,const int* offsets,Trace x,Mail* m){
++    int n=offsets[MAX_BLOCKS];
++    if(n!=*x.ntail){if(!gid())bad(&m->err,19);return;}
++    for(int i=gid();i<MAX_BLOCKS;i+=stride())if(offsets[i]!=offsets[i+1])
++        x.tails[offsets[i]]=gate_rank(h,a[i])>>x.ntail[1];
+ }
+ inline void dictionary(Program& p){
+     Scope tmp(p.a);
+@@ -98,7 +135,13 @@
+         b,z,src,dst,n,0,32,p.s);});
+     temporary(p,[&](void* b,size_t& z){return cub::DeviceSelect::Unique(
+         b,z,dst,src,count,n,p.s);});
+-    copy_tail<<<4096,256,0,p.s>>>(src,p.x,p.mail,count);
++    auto hist=p.a.get<int>(18),offsets=p.a.get<int>(MAX_BLOCKS+1);
++    GPU(cudaMemsetAsync(hist,0,18*sizeof(int),p.s));
++    block_heads<<<256,256,0,p.s>>>(p.h,src,count,hist);
++    cover_size<<<1,1,0,p.s>>>(p.h,src,count,hist,p.x,p.mail);
++    cover_mark<<<4096,256,0,p.s>>>(p.h,src,count,p.x,offsets);
++    scan(p,offsets,MAX_BLOCKS+1);
++    cover_copy<<<4096,256,0,p.s>>>(p.h,src,offsets,p.x,p.mail);
+ }
+ G void dir_lengths(int n,const Dir* a,unsigned* d){
+     for(int i=gid();i<n;i+=stride()){
+@@ -129,23 +172,22 @@
+ };
+ // F4247-F4252. Delete the dense interval before taking signed
+ // differences. The predecessor of the first rank is -1.
+-D I gate_rank(Shape h,int x){return I(x)+(1<<30)-(x>=h.core?2*h.core:0);}
+-D unsigned gate_gap(Shape h,Trace x,int i,int n){
++D unsigned gate_gap(Trace x,int i,int n){
+     if(i>=n)return 0;
+-    I prior=i?gate_rank(h,x.tails[i-1]):-1;
+-    return unsigned(gate_rank(h,x.tails[i])-prior-1);
+-}
+-G void gap_lengths(Shape h,Trace x,Lead w){
++    I prior=i?x.tails[i-1]:-1;
++    return unsigned(x.tails[i]-prior-1);
++}
++G void gap_lengths(Trace x,Lead w){
+     int i=gid(),g=i>>5,n=*x.ntail;
+     if(!i)w.offsets[GATE_WARPS]=0;
+-    unsigned delta=gate_gap(h,x,i,n);
++    unsigned delta=gate_gap(x,i,n);
+     unsigned bits=32-__clz(__reduce_or_sync(FULL,delta));
+     if(!lane())w.offsets[g]=i<n?1+4*bits:0;
+ }
+ G void write_gaps(Shape h,Trace x,Lead w){
+     int i=gid(),g=i>>5,n=*x.ntail;
+     if(32*g>=n||!w.m->public_len)return;
+-    unsigned delta=gate_gap(h,x,i,n);
++    unsigned delta=gate_gap(x,i,n);
+     unsigned start=w.offsets[g];
+     int bits=int(w.offsets[g+1]-start-1)/4;
+     B* dest=w.data+w.fix(h,x,4*L)+12*h.r+4+start;
+@@ -219,7 +261,7 @@
+     }
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudak2"):tag8("Q3cudak1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudal2"):tag8("Q3cudal1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+     if(!w.m->public_len)return;
+@@ -245,7 +287,7 @@
+         store64(f+12*i+4,U(x.error2[i]));
+     }
+     f+=12*h.r;
+-    if(!gid())store32(f,*x.ntail);
++    if(!gid())store32(f,(unsigned(x.ntail[1])<<27)|(unsigned(h.core/GAP)<<22)|unsigned(*x.ntail));
+     B* a=w.data+w.leaders(h,x);
+     if(h.grid){
+         for(int i=gid();i<h.r;i+=stride())a[i]=B(x.step[i]/GRID-1);
+@@ -328,7 +370,7 @@
+     dictionary(p);
+     int a=ST*h.t,b=4*L*h.t+EMB*h.r;
+     Lead w{top,edits,logits,p.a.get<unsigned>(a+1),p.a.get<U>(b+1),p.a.get<unsigned>(GATE_WARPS+1),p.head,p.mail};
+-    gap_lengths<<<GATE_WARPS/8,256,0,s>>>(h,x,w);
++    gap_lengths<<<GATE_WARPS/8,256,0,s>>>(x,w);
+     scan(p,w.offsets,GATE_WARPS+1);
+     dir_lengths<<<blocks(a),256,0,s>>>(a,x.dirs,w.sizes);
+     scan(p,w.sizes,a+1);
+--- a/device/lookup.cuh
++++ b/device/lookup.cuh
+@@ -204,23 +204,30 @@
+ }
+ struct Alphabet {
+     E* hist;
+-    D static int count(Shape h,Trace x){return GAP+2*h.core+*x.ntail;}
++    D static int count(Shape h,Trace x){return GAP+2*h.core+x.ntail[2];}
+     D static int index(Shape h,Trace x,int g,unsigned* err){
+         if(-h.core<=g && g<h.core)return GAP+h.core+g;
++        int j=x.ntail[1],r=gate_rank(h,g),q=r>>j;
+         int lo=0,hi=*x.ntail;
+         while(lo<hi){
+             int mid=(lo+hi)/2;
+-            if(x.tails[mid]<g)lo=mid+1;else hi=mid;
+-        }
+-        if(lo>=*x.ntail||x.tails[lo]!=g){bad(err,21);return 0;}
+-        return GAP+2*h.core+lo;
++            if(x.tails[mid]<q)lo=mid+1;else hi=mid;
++        }
++        if(lo>=*x.ntail||x.tails[lo]!=q){bad(err,21);return 0;}
++        return GAP+2*h.core+(lo<<j)+(r&((1<<j)-1));
++    }
++    D static int key(Shape h,Trace x,int j){
++        if(j<2*h.core)return j-h.core;
++        int k=j-2*h.core,b=x.ntail[1];
++        int r=(x.tails[k>>b]<<b)+(k&((1<<b)-1));
++        return r-(1<<30)+(r>=(1<<30)-h.core?2*h.core:0);
+     }
+     D static E label(Shape h,Trace x,const Constants* c,E z,int i,E& key){
+         if(i<GAP){
+             key=MARK+num(i);
+             return num(mass(c,i-1))+times(z,c->mass[i]);
+         }
+-        int j=i-GAP,g=j<2*h.core?j-h.core:x.tails[j-2*h.core];
++        int g=Alphabet::key(h,x,i-GAP);
+         key=num(g);
+         int2 v=c->label(g);
+         return num(v.x)+times(z,v.y);
+--- a/device/main.cu
++++ b/device/main.cu
+@@ -53,7 +53,7 @@
+ Trace allocate(Shape h,Arena& a){
+     return {a.get<W>(1024*h.m),a.get<B>(ST*h.m),a.get<int>(4*L*h.m),a.get<int>(F*h.m),
+         a.get<int>(F*h.m),a.get<int>(F*h.m),a.get<int>(A*h.n*h.n),a.get<Dir>(ST*h.t),
+-        a.get<Row>(A*h.t),a.get<int>(1<<21),a.get<int>(1),
++        a.get<Row>(A*h.t),a.get<int>(MAX_BLOCKS),a.get<int>(3),
+         a.get<int>(h.r*K),a.get<int>(h.m),a.get<int>(h.r),a.get<I>(h.r),a.get<I>(h.r),
+         a.get<Edge>(EDGE),a.get<int>(1),a.get<int>(4*L*K+1),a.get<int>(EXTRA*K),a.get<unsigned>(65536)};
+ }
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudak1"):m->first?tag8("Q3twink2"):tag8("Q3cudak2");
++    U magic=!vectors?tag8("Q3cudal1"):m->first?tag8("Q3twinl2"):tag8("Q3cudal2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+     U h=sponge<9>(head,ids,bytes,6);
+@@ -57,19 +57,19 @@
+     int i=gid()/32,l=lane(),len=int(m->public_len);
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leafk2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafl2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leadk2"):tag8("Q3leadk1");
++    U domain=m->vectors?tag8("Q3leadl2"):tag8("Q3leadl1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+ }
+ D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepk2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepl2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+     if(n<=6)samples(v,4,reinterpret_cast<U*>(coins),2*n);
+@@ -80,7 +80,7 @@
+ G void bulk(Mail* m,E* coins,int n){
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulkk2"):tag8("Q3bulkk1");
++    U domain=m->vectors?tag8("Q3bulkl2"):tag8("Q3bulkl1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
+@@ -171,7 +171,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pairk2"));
++    store64(packet,tag8("Q3pairl2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -11,10 +11,10 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudak1";
+-const VECTOR: &[u8; 8] = b"Q3cudak2";
+-const SECOND: &[u8; 8] = b"Q3twink2";
+-const PAIR: &[u8; 8] = b"Q3pairk2";
++pub const MAGIC: &[u8; 8] = b"Q3cudal1";
++const VECTOR: &[u8; 8] = b"Q3cudal2";
++const SECOND: &[u8; 8] = b"Q3twinl2";
++const PAIR: &[u8; 8] = b"Q3pairl2";
+
+ #[derive(Clone, Copy, PartialEq)]
+ pub(crate) enum Lane {
+@@ -94,14 +94,14 @@
+             let j = (i * stride).min(bytes.len());
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leafk2");
++                h.update(b"Q3leafl2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+             h.finalize()
+         })
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leadk2" } else { b"Q3leadk1" });
++    h.update(if vectors { b"Q3leadl2" } else { b"Q3leadl1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+         h.update(v)
+@@ -148,7 +148,7 @@
+         data
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepk2" } else { b"" },
++        if vectors { b"Q3stepl2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+         &(msg.len() as u64).to_le_bytes(),
+@@ -160,7 +160,7 @@
+         sample(s, &mut out)
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulkk2" } else { b"Q3bulkk1" };
++            let domain = if vectors { b"Q3bulkl2" } else { b"Q3bulkl1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+         });
+--- a/src/dictionary.rs
++++ b/src/dictionary.rs
+@@ -23,10 +23,41 @@
+ pub struct Alphabet {
+     core: i32,
+     tails: Vec<i32>,
++    shift: usize,
++    expanded: usize,
+     blocks: usize,
+ }
+ // The signed rank is bounded even when the first gap crosses the core.
+-fn read_tail(io: &mut Wire, core: i32, tails: &mut [i32]) -> Result<()> {
++// The 22-bit count is a number of blocks. The last signed key is inclusive.
++fn cover_header(header: u32, core: i32, live: usize) -> Result<(usize, usize)> {
++    let n = (header & 0x3fffff) as usize;
++    let shift = (header >> 27) as usize;
++    check(
++        (header >> 22) & 31 == core as u32 / GAP as u32
++            && shift <= 17
++            && (n > 0 || shift == 0)
++            && n <= 1 << 21
++            && n <= live * 84 * 1024
++            && ((n.saturating_sub(1) as u64) << shift) + u64::from(n > 0)
++                <= (25 * SIZE - GAP - 2 * core as usize) as u64,
++        "Gate cover header",
++    )?;
++    Ok((n, shift))
++}
++fn cover_len(core: i32, shift: usize, tails: &[i32]) -> Result<usize> {
++    let used = ((tails.len() as u64) << shift)
++        - if tails.last() == Some(&(1 << 30)) {
++            (1u64 << shift) - 1
++        } else {
++            0
++        };
++    check(
++        used <= (25 * SIZE - GAP - 2 * core as usize) as u64,
++        "Gate cover size",
++    )?;
++    Ok(used as usize)
++}
++fn read_tail(io: &mut Wire, core: i32, shift: usize, tails: &mut [i32]) -> Result<()> {
+     let midpoint = (1i64 << 30) - i64::from(core);
+     let mut rank = -1i64;
+     for group in tails.chunks_mut(32) {
+@@ -45,9 +76,10 @@
+         }
+         for (x, d) in group.iter_mut().zip(gaps) {
+             rank += i64::from(d) + 1;
+-            check(rank <= 2 * midpoint, "Gate rank")?;
+-            *x = (rank - (1i64 << 30)
+-                + if rank >= midpoint {
++            check(rank <= (2 * midpoint) >> shift, "Gate rank")?;
++            let raw = rank << shift;
++            *x = (raw - (1i64 << 30)
++                + if raw >= midpoint {
+                     2 * i64::from(core)
+                 } else {
+                     0
+@@ -74,7 +106,12 @@
+             tails.par_sort_unstable();
+             tails.dedup()
+         }
+-        let n = io.u32(tails.len().try_into()?)? as usize;
++        let header = io.u32(tails.len().try_into()?)?;
++        let (n, shift) = if io.device {
++            cover_header(header, core, shape.live)?
++        } else {
++            (header as usize, 0)
++        };
+         check(
+             n <= 1 << 21 && n <= shape.live * 84 * 1024,
+             "Gate tail budget",
+@@ -84,7 +121,7 @@
+         }
+         if io.device {
+             check(!io.author, "Gate direction")?;
+-            read_tail(io, core, &mut tails)?;
++            read_tail(io, core, shift, &mut tails)?;
+         } else {
+             for x in &mut tails {
+                 *x = io.u32(*x as u32)? as i32
+@@ -104,7 +141,9 @@
+         };
+         Ok(Self {
+             core,
++            expanded: cover_len(core, shift, &tails)?,
+             tails,
++            shift,
+             blocks,
+         })
+     }
+@@ -112,14 +151,19 @@
+         GAP + if (-self.core..self.core).contains(&x) {
+             (self.core + x) as usize
+         } else {
+-            2 * self.core as usize + self.tails.binary_search(&x).unwrap()
++            {
++                let start = (x >> self.shift) << self.shift;
++                2 * self.core as usize
++                    + (self.tails.binary_search(&start).unwrap() << self.shift)
++                    + (x - start) as usize
++            }
+         }
+     }
+     pub fn size(&self) -> usize {
+         self.blocks * SIZE
+     }
+     fn len(&self) -> usize {
+-        GAP + 2 * self.core as usize + self.tails.len()
++        GAP + 2 * self.core as usize + self.expanded
+     }
+     fn pair(&self, i: usize, c: &Constants, z: E) -> (E, E) {
+         if i < GAP {
+@@ -137,7 +181,7 @@
+             let x = if j < 2 * self.core as usize {
+                 j as i32 - self.core
+             } else {
+-                self.tails[j - 2 * self.core as usize]
++                self.tail_key(j - 2 * self.core as usize)
+             };
+             let (a, b) = c.label(x);
+             (
+@@ -191,6 +235,58 @@
+     }
+ }
+ impl Alphabet {
++    fn tail_key(&self, i: usize) -> i32 {
++        self.tails[i >> self.shift] + (i & ((1 << self.shift) - 1)) as i32
++    }
++    // Both endpoints are half-open global table coordinates.
++    fn gate_runs(&self, start: usize, end: usize, mut visit: impl FnMut(usize, usize, i32)) {
++        let tail = GAP + 2 * self.core as usize;
++        let mut i = start.max(GAP);
++        if i < end.min(tail) {
++            visit(i, end.min(tail), (i - GAP) as i32 - self.core);
++            i = end.min(tail);
++        }
++        while i < end {
++            let j = end.min(tail + (((i - tail) >> self.shift) + 1) * (1 << self.shift));
++            visit(i, j, self.tail_key(i - tail));
++            i = j;
++        }
++    }
++    // F4191. Interior run boundaries are registered. Above the last
++    // signed key the two positive labels change at shifted multiples.
++    fn labels(&self, c: &Constants, z: E, start: usize, end: usize, chi: &[E], prefix: &[E]) -> E {
++        let mut l = E::zero();
++        for i in start..end.min(GAP) {
++            l += chi[i - start] * self.pair(i, c, z).1;
++        }
++        self.gate_runs(start, end, |lo, hi, g| {
++            const T: i32 = 16 << 18;
++            let stop = g + (hi - lo) as i32;
++            let mut key = g.max(-T);
++            if key >= stop {
++                return;
++            }
++            let mut u = c.runs.partition_point(|r| r.0 <= key) - 1;
++            loop {
++                let (next, a, b) = if key <= T {
++                    let (_, a, b) = c.runs[u];
++                    u += 1;
++                    (c.runs.get(u).map_or(T + 1, |r| r.0).min(T + 1), a, b)
++                } else {
++                    let (a, b) = c.label(key);
++                    ((8192 * a + 4096).min(1024 * b + 512), a, b)
++                };
++                let next = stop.min(next);
++                let at = |x: i32| prefix[lo - start + (x - g) as usize];
++                l += (at(next) - at(key)) * (num(i64::from(a)) + scale(z, i64::from(b)));
++                if next == stop {
++                    break;
++                }
++                key = next;
++            }
++        });
++        l
++    }
+     fn verify_column(
+         &self,
+         c: &Constants,
+@@ -206,52 +302,27 @@
+         for &w in chi {
+             prefix.push(*prefix.last().unwrap() + w);
+         }
+-        let tail = GAP + 2 * self.core as usize;
+         claims
+             .par_iter()
+             .enumerate()
+             .try_for_each(|(chunk, &[_, b])| {
+                 let start = chunk * SIZE;
+                 let end = (start + SIZE).min(self.len());
+-                let mut l = E::zero();
+                 let mut sum = Ratio(E::zero(), F::one());
+                 if start < GAP {
+-                    let stop = end.min(GAP);
+-                    sum.progression(p, mark() + num(start as i64), &chi[..stop - start]);
+-                    for (i, &w) in chi[..stop - start].iter().enumerate() {
+-                        l += w * self.pair(start + i, c, z).1;
++                    sum.progression(p, mark() + num(start as i64), &chi[..end.min(GAP) - start]);
++                }
++                let l = self.labels(c, z, start, end, chi, &prefix);
++                self.gate_runs(start, end, |i, j, g| {
++                    let weights = &chi[i - start..j - start];
++                    if weights.len() < 8 {
++                        for (k, &w) in weights.iter().enumerate() {
++                            sum.add(w, Ratio::at(p, num(i64::from(g) + k as i64)));
++                        }
++                    } else {
++                        sum.progression(p, num(i64::from(g)), weights);
+                     }
+-                }
+-                let left = start.max(GAP);
+-                let right = end.min(tail);
+-                if left < right {
+-                    // The dense core lies strictly inside the registered run table.
+-                    let key = |i: usize| (i - GAP) as i32 - self.core;
+-                    sum.progression(
+-                        p,
+-                        num(i64::from(key(left))),
+-                        &chi[left - start..right - start],
+-                    );
+-                    let mut i = left;
+-                    let mut u = c.runs.partition_point(|r| r.0 <= key(i)) - 1;
+-                    while i < right {
+-                        let (_, a, g) = c.runs[u];
+-                        let j = match c.runs.get(u + 1) {
+-                            Some(r) if r.0 < key(right) => GAP + (r.0 + self.core) as usize,
+-                            _ => right,
+-                        };
+-                        l += (prefix[j - start] - prefix[i - start])
+-                            * (num(i64::from(a)) + scale(z, i64::from(g)));
+-                        i = j;
+-                        u += 1;
+-                    }
+-                }
+-                for i in start.max(tail)..end {
+-                    let (x, label) = self.pair(i, c, z);
+-                    let w = chi[i - start];
+-                    sum.add(w, Ratio::at(p, x));
+-                    l += w * label;
+-                }
++                });
+                 sum.check(b - l, eta)
+             })
+     }
+@@ -432,7 +503,7 @@
+         let decode = |code: &[u8], n: usize| -> Result<Vec<i32>> {
+             let mut wire = Wire::new("", &[], Some([crate::wire::MAGIC, code].concat()))?;
+             let mut out = vec![0; n];
+-            read_tail(&mut wire, core, &mut out)?;
++            read_tail(&mut wire, core, 0, &mut out)?;
+             wire.finish()?;
+             Ok(out)
+         };
+@@ -461,6 +532,123 @@
+         assert_eq!(decode(&[1, 0, 0, 0, 128], 32).unwrap()[31], -m + 32);
+     }
+
++    #[test]
++    fn covered_tail() {
++        let core = 1 << 21;
++        let tag = |n: u32, j: u32| n | (16 << 22) | (j << 27);
++        assert_eq!(cover_header(tag(0, 0), core, 1).unwrap(), (0, 0));
++        assert_eq!(
++            cover_header(tag(1 << 21, 0), core, 1024).unwrap(),
++            (1 << 21, 0)
++        );
++        for h in [
++            0,
++            tag(2, 18),
++            tag(0, 1),
++            tag(131073, 17),
++            tag((1 << 21) + 1, 0),
++        ] {
++            assert!(cover_header(h, core, 1024).is_err());
++        }
++        assert!(cover_header(tag(84 * 1024 + 1, 0), core, 1).is_err());
++        let slots = 25 * SIZE - GAP - 2 * core as usize;
++        assert_eq!(cover_len(core, 17, &[0; 17]).unwrap(), slots);
++        assert!(cover_len(core, 17, &[0; 18]).is_err());
++        for j in 0..=17 {
++            let m = 1 << 30;
++            let decode = |q: u32| -> Result<i32> {
++                let mut code = vec![31 - q.leading_zeros() as u8 + 1];
++                for l in 0..code[0] {
++                    code.extend_from_slice(&((q >> l) & 1).to_le_bytes());
++                }
++                let mut wire = Wire::new("", &[], Some([crate::wire::MAGIC, &code].concat()))?;
++                let mut tail = [0];
++                read_tail(&mut wire, core, j, &mut tail)?;
++                wire.finish()?;
++                Ok(tail[0])
++            };
++            let edge = (2 * (m - core) as u32) >> j;
++            assert_eq!(decode(edge).unwrap(), m);
++            assert!(decode(edge + 1).is_err());
++            let w = 1 << j;
++            let tails = vec![-m, -core - w, core, m - w, m];
++            let used = cover_len(core, j, &tails).unwrap();
++            let d = Alphabet {
++                core,
++                tails,
++                blocks: 25,
++                shift: j,
++                expanded: used,
++            };
++            assert_eq!(used, 4 * w as usize + 1);
++            for a in [
++                -m,
++                -m + w - 1,
++                -core - w,
++                -core - 1,
++                core,
++                core + w - 1,
++                m - w,
++                m - 1,
++                m,
++            ] {
++                assert_eq!(d.tail_key(d.index(a) - GAP - 2 * core as usize), a);
++            }
++        }
++    }
++    #[test]
++    fn cover_labels() {
++        let core = 1 << 17;
++        let t = 1 << 22;
++        let tails = vec![
++            -(1 << 30),
++            -t - core,
++            -t,
++            -2 * core,
++            core,
++            t - core,
++            t,
++            t + core,
++            (1 << 30) - core,
++            1 << 30,
++        ];
++        let d = Alphabet {
++            core,
++            expanded: cover_len(core, 17, &tails).unwrap(),
++            shift: 17,
++            tails,
++            blocks: 25,
++        };
++        let c = Constants {
++            gain: vec![],
++            shifts: vec![],
++            heads: vec![],
++            phases: vec![],
++            mass: vec![17; GAP],
++            corrections: vec![],
++            runs: vec![
++                (-t, 5, -6),
++                (-1, 8, -13),
++                (0, 12, 1),
++                (t - 1, 456, 90),
++                (t, 512, 45),
++            ],
++        };
++        let z = mark() + num(3);
++        let chi: Vec<_> = (0..SIZE).map(|i| num(i as i64) + z).collect();
++        let mut prefix = vec![E::zero()];
++        for &v in &chi {
++            prefix.push(*prefix.last().unwrap() + v)
++        }
++        for start in (0..d.size()).step_by(SIZE) {
++            let end = (start + SIZE).min(d.len());
++            let mut expected = E::zero();
++            for i in start..end {
++                expected += chi[i - start] * d.pair(i, &c, z).1;
++            }
++            assert_eq!(d.labels(&c, z, start, end, &chi, &prefix), expected);
++        }
++    }
+     #[test]
+     fn progression_and_live_poles() {
+         for offset in [E::zero(), mark()] {
+@@ -494,6 +682,8 @@
+             core: 8192,
+             tails: vec![-5_000_000, 16384, 5_000_000],
+             blocks: 2,
++            shift: 0,
++            expanded: 3,
+         };
+         let c = Constants {
+             gain: vec![],

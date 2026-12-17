@@ -239,3 +239,46 @@ tar -xzf "$kit.tar.gz" -C "$app/build"
     ./demo.sh check
 )
 ```
+
+## Run 80 and two Gate kits
+
+The [Gate comparison](../../../../research/observations/O0340-gate-cover.md) uses the same input directory, original request review, run 69 proofs and public example. Preserve the verified k digests from run 79 and the [offline block prices](../../results/qwen3-packet/cover-prices.csv). In the reader loop above start with the following and run the same body including the cumulative stage, rustfmt, Clippy, nextest and release build.
+
+```sh
+set -- center interval factored final box four cached projective hidden slack price gaps
+for arm in counts cover tree
+do
+  set -- "$@" "$arm"
+  python3 -B "$b/stage.py" "$app" "$work/$arm" "$@"
+  (
+    cd "$work/$arm"
+    touch src/lib.rs
+    cargo +1.99.1 fmt --all --check
+    RUSTFLAGS="-D warnings" cargo +1.99.1 clippy --locked --workspace --all-targets
+    cargo +1.99.1 nextest run --locked --workspace --test-threads 2
+    cargo +1.99.1 build --release --locked --bin qwen3-proof
+    cp "$CARGO_TARGET_DIR/release/qwen3-proof" "$work/$arm.reader"
+  )
+done
+python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job80" tree
+```
+
+Run the guarded H100 procedure and the seven collection commands above with number=80. Substitute [cover_read.py](cover_read.py) for read.py. The three timed programs have no fault hook. The fourth author supplies the 20 disagreement cases. The reader independently re-encodes the dictionary and checks the complete frame with the actual native suffix sizes. The two new families each have their own packet and challenge domains.
+
+```sh
+for arm in cover tree
+do
+    name=gate
+    if [ "$arm" = tree ]; then name=tree; fi
+    kit="$app/build/qwen3-$name"
+    python3 -B "$b/kit.py" "$request" "$inputs/device.reg" "$raw" "$work/$arm.reader" "$kit.tar.gz" "$arm"
+    tar -xzf "$kit.tar.gz" -C "$app/build"
+    (
+        cd "$kit"
+        shasum -a 256 -c SHA256SUMS
+        ./demo.sh check "$work/$arm.reader"
+    )
+done
+```
+
+See the [direct reader](gate.md) and the [tree reader](tree.md) for the three profile choices and CUDA instructions. The kits have separate [direct](../../results/qwen3-row-cost/run80/gate.sha256) and [tree](../../results/qwen3-row-cost/run80/tree.sha256) file digests. No model is included.

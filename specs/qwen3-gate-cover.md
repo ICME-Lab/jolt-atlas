@@ -4,7 +4,7 @@
 |---|---|
 | Author(s) | @ClankPan |
 | Created | 2026-12-18 |
-| Status | proposed |
+| Status | implemented |
 | PR | |
 | Depends on | [Committed counts](qwen3-count-planes.md) |
 | Supersedes | — |
@@ -34,11 +34,11 @@ No quantization change, replacement of the released protocol, new trust assumpti
 
 ### Acceptance Criteria
 
-- [ ] Formalize the exact cover, unused-key property, conditional projection bound, terminal contraction and pole checks. Build in Lean, inspect dependencies and audit axioms. Check the independent offline readback on all 18 archived requests.
-- [ ] Stage k, l and m independently. Check both signed endpoints, the last singleton, holes, empty and truncated tails, bad tags, padding and capacity. Check direct against tree formulas on small examples including zero weights, partial blocks, both plateaus and nontrivial masks. Run the staged Rust checks.
-- [ ] On one guarded H100 session compare both vector orders, original and paired lanes, all seven heights, mismatches, changed schedules, malformed requests and freshly generated inconsistent certificates. Check control digests, lane agreement, rejection across domains and the full byte equation allowing for native openings.
-- [ ] Reconcile emitted elements, challenge frames, root and terminal price changes against independent logs for all profiles. State the remaining assumptions. Include the extra live keys and the independent tree obligation.
-- [ ] Record hardware, volume reads, preparation, peak reservation, warm transfer-inclusive proof time, raw length and independent reader time. Retain runnable artifacts with instructions for the verified alternative. A negative performance result is valid evidence.
+- [x] Formalize the exact cover, unused-key property, conditional projection bound, terminal contraction and pole checks. Build in Lean, inspect dependencies and audit axioms. Check the independent offline readback on all 18 archived requests.
+- [x] Stage k, l and m independently. Check both signed endpoints, the last singleton, holes, empty and truncated tails, bad tags, padding and capacity. Check direct against tree formulas on small examples including zero weights, partial blocks, both plateaus and nontrivial masks. Run the staged Rust checks.
+- [x] On one guarded H100 session compare both vector orders, original and paired lanes, all seven heights, mismatches, changed schedules, malformed requests and freshly generated inconsistent certificates. Check control digests, lane agreement, rejection across domains and the full byte equation allowing for native openings.
+- [x] Reconcile emitted elements, challenge frames, root and terminal price changes against independent logs for all profiles. State the remaining assumptions. Include the extra live keys and the independent tree obligation.
+- [x] Record hardware, volume reads, preparation, peak reservation, warm transfer-inclusive proof time, raw length and independent reader time. Retain runnable artifacts with instructions for the verified alternative. A negative performance result is valid evidence.
 
 ### Testing Strategy
 
@@ -71,3 +71,5 @@ First check the arithmetic, then stage the codec and optional terminal in separa
 ## References
 
 See [O0334](../research/observations/O0334-count-planes.md), [the cover](../research/intents/I0630-gate-cover.md), [the public terminal](../research/intents/I0631-public-fractions.md), [the earlier scalar check](../research/intents/I0220-direct-bins.md) and [the active work assumptions](../research/observations/O0312-work-factor.md).
+
+See [the measured comparison and limits](../research/observations/O0340-gate-cover.md).

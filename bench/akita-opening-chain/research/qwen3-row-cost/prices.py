@@ -16,7 +16,7 @@ def save(stem,rows):
         w.writerows(rows)
 # Preserve the previous ledger labels as event keys even if the lines moved.
 def build(arm):
-    hide=arm in ('hidden','slack','price','gaps','counts')
+    hide=arm in ('hidden','slack','price','gaps','counts','cover','tree')
     extra=hide or arm in ('final','box','four','eight')
     count=dict(four=4,eight=8).get(arm,0)
     f=arm=='factored' or extra
@@ -50,9 +50,9 @@ def build(arm):
         change("'moments.rs:186',394,394","'moments.rs:186',396,396")
         change('- 17 - (9+b+8 if vectors else 0)','- 17 - (9+b+8 if vectors else 0) - (2 if vectors else 11)')
     if hide:
-        change("'moments.rs:166',116+t",f"'moments.rs:166',{4934 if arm in ('slack','price','gaps','counts') else 4820}+t")
+        change("'moments.rs:166',116+t",f"'moments.rs:166',{4934 if arm in ('slack','price','gaps','counts','cover','tree') else 4820}+t")
         change("'moments.rs:186',396,396","'moments.rs:186',410,410")
-    if arm=='counts':
+    if arm in ('counts','cover','tree'):
         # The fixed table and the public part are bound before all four coordinates.
         change("    for _ in range(2):\n        draw('range poles','ranges.rs:276')",
                "    draw('range poles','ranges.rs:276',4)")
@@ -71,6 +71,13 @@ def build(arm):
     rp = F(degree**2,q)
     rc.append(min(6,b)+3*(16*min(6,b)+120)+16)""")
         change("'ranges.rs:276':F(costs['range_pair'])","'count vector':min(6,b),'ranges.rs:276':F(costs['range_pair'])")
+    if arm=='tree':
+        a='    pending += 16*25*(2+8)'
+        block=s[s.index('    for d in fractions:'):s.index("    draw('dictionary','dictionary.rs:187')")]
+        change(a,a+"\n    draw('public dictionary','public projection',25)\n"+block.replace('in fractions:', 'in [23]:').rstrip())
+        # 1 projection unit and 3*276 + 2*23 + 1 for the independent tree.
+        change("dictionary=1+2*18","dictionary=1+2*18+1+875")
+        change("'count vector':min(6,b)","'public projection':1,'count vector':min(6,b)")
     env=dict(math=math,F=F,defaultdict=defaultdict)
     exec(s,env)
     return env

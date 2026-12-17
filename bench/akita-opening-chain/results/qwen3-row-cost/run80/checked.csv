@@ -1,0 +1,197 @@
+arm,case,test,action,accepted,reason
+counts,vfresh,valid,check-vectors,1,
+cover,vfresh,valid,check-vectors,1,
+tree,vfresh,valid,check-vectors,1,
+counts,basefresh,valid,check,1,
+cover,basefresh,valid,check,1,
+tree,basefresh,valid,check,1,
+tree,fresh,valid,check-pair,1,
+cover,fresh,valid,check-pair,1,
+counts,fresh,valid,check-pair,1,
+counts,demo,valid,check-pair,1,
+counts,mini,valid,verify-pair,1,
+counts,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,other,valid,verify-pair,1,
+counts,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,sample,valid,check-pair,1,
+cover,demo,valid,check-pair,1,
+cover,mini,valid,verify-pair,1,
+cover,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,other,valid,verify-pair,1,
+cover,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,sample,valid,check-pair,1,
+tree,demo,valid,check-pair,1,
+tree,mini,valid,verify-pair,1,
+tree,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tree,other,valid,verify-pair,1,
+tree,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tree,sample,valid,check-pair,1,
+tree,shape257,valid,verify-pair,1,
+tree,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tree,shape513,valid,verify-pair,1,
+tree,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tree,shape1024,valid,verify-pair,1,
+tree,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape1024,valid,verify-pair,1,
+counts,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape1024,valid,verify-pair,1,
+cover,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape257,valid,verify-pair,1,
+counts,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape513,valid,verify-pair,1,
+counts,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape257,valid,verify-pair,1,
+cover,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape513,valid,verify-pair,1,
+cover,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,p1001,valid,verify-pair,1,
+counts,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,constant,valid,check-pair,1,
+counts,last,valid,verify-pair,1,
+counts,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape16,valid,verify-pair,1,
+counts,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape17,valid,verify-pair,1,
+counts,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape33,valid,verify-pair,1,
+counts,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape65,valid,verify-pair,1,
+counts,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+counts,shape129,valid,verify-pair,1,
+counts,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,p1001,valid,verify-pair,1,
+cover,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,constant,valid,check-pair,1,
+cover,last,valid,verify-pair,1,
+cover,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape16,valid,verify-pair,1,
+cover,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape17,valid,verify-pair,1,
+cover,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape33,valid,verify-pair,1,
+cover,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape65,valid,verify-pair,1,
+cover,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+cover,shape129,valid,verify-pair,1,
+cover,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tree,p1001,valid,verify-pair,1,
+tree,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tree,constant,valid,check-pair,1,
+tree,last,valid,verify-pair,1,
+tree,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tree,shape16,valid,verify-pair,1,
+tree,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tree,shape17,valid,verify-pair,1,
+tree,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tree,shape33,valid,verify-pair,1,
+tree,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tree,shape65,valid,verify-pair,1,
+tree,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tree,shape129,valid,verify-pair,1,
+tree,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tree,demo,regenerated tree-fault1,check-pair,0,sumcheck terminal
+tree,demo,regenerated tree-fault2,check-pair,0,sumcheck terminal
+tree,demo,regenerated tree-fault3,check-pair,0,sumcheck terminal
+tree,demo,regenerated tree-fault4,check-pair,0,sumcheck terminal
+tree,demo,regenerated tree-fault5,check-pair,0,sumcheck terminal
+tree,demo,regenerated tree-fault6,check-pair,0,sumcheck terminal
+tree,demo,regenerated tree-fault7,check-pair,0,sumcheck terminal
+tree,vfresh,regenerated tree-fault8,check-vectors,0,sumcheck terminal
+tree,vfresh,regenerated tree-fault9,check-vectors,0,sumcheck terminal
+tree,demo,regenerated tree-fault10,check-pair,0,sumcheck terminal
+tree,demo,regenerated tree-fault11,check-pair,0,sumcheck terminal
+tree,demo,regenerated tree-fault12,check-pair,0,range product
+tree,demo,regenerated tree-fault13,check-pair,0,Invalid proof
+tree,demo,regenerated tree-fault14,check-pair,0,range product
+tree,demo,regenerated tree-fault15,check-pair,0,sumcheck terminal
+tree,demo,regenerated tree-fault16,check-pair,0,tree descent
+tree,demo,regenerated tree-fault17,check-pair,0,public Gate key
+tree,demo,regenerated tree-fault18,check-pair,0,public Gate weight
+tree,demo,regenerated tree-fault19,check-pair,0,public Gate fraction
+tree,demo,regenerated tree-fault20,check-pair,0,public Gate key
+counts,demo,trace root,check-pair,0,tree descent
+counts,demo,counts,check-pair,0,upper count population
+counts,demo,first sum,check-pair,0,tree descent
+counts,demo,first opening,check-pair,0,Invalid proof
+counts,demo,second sum,check-pair,0,tree descent
+counts,demo,second opening,check-pair,0,Invalid proof
+counts,demo,short,check-pair,0,truncated proof
+counts,demo,trailing,check-pair,0,trailing proof bytes
+counts,demo,wrong input,check-pair,0,direction label
+counts,mini,same shape substitution,verify-pair,0,tree descent
+counts,demo,duplicated lane,check-pair,0,tree descent
+counts,demo,original downgrade,check,0,device proof format
+cover,demo,format from counts,check-pair,0,pair format
+tree,demo,format from counts,check-pair,0,pair format
+counts,fresh,opening tail,check-pair,0,Invalid proof
+counts,vfresh,opening tail,check-vectors,0,Invalid proof
+counts,basefresh,opening tail,check,0,Invalid proof
+cover,demo,trace root,check-pair,0,tree descent
+cover,demo,counts,check-pair,0,upper count population
+cover,demo,first sum,check-pair,0,tree descent
+cover,demo,first opening,check-pair,0,Invalid proof
+cover,demo,second sum,check-pair,0,tree descent
+cover,demo,second opening,check-pair,0,Invalid proof
+cover,demo,short,check-pair,0,truncated proof
+cover,demo,trailing,check-pair,0,trailing proof bytes
+cover,demo,wrong input,check-pair,0,direction label
+cover,mini,same shape substitution,verify-pair,0,tree descent
+cover,demo,duplicated lane,check-pair,0,tree descent
+cover,demo,original downgrade,check,0,device proof format
+counts,demo,format from cover,check-pair,0,pair format
+tree,demo,format from cover,check-pair,0,pair format
+cover,fresh,opening tail,check-pair,0,Invalid proof
+cover,vfresh,opening tail,check-vectors,0,Invalid proof
+cover,basefresh,opening tail,check,0,Invalid proof
+tree,demo,trace root,check-pair,0,tree descent
+tree,demo,counts,check-pair,0,upper count population
+tree,demo,first sum,check-pair,0,tree descent
+tree,demo,first opening,check-pair,0,Invalid proof
+tree,demo,second sum,check-pair,0,tree descent
+tree,demo,second opening,check-pair,0,Invalid proof
+tree,demo,short,check-pair,0,truncated proof
+tree,demo,trailing,check-pair,0,trailing proof bytes
+tree,demo,wrong input,check-pair,0,direction label
+tree,mini,same shape substitution,verify-pair,0,tree descent
+tree,demo,duplicated lane,check-pair,0,tree descent
+tree,demo,original downgrade,check,0,device proof format
+counts,demo,format from tree,check-pair,0,pair format
+cover,demo,format from tree,check-pair,0,pair format
+tree,fresh,opening tail,check-pair,0,Invalid proof
+tree,vfresh,opening tail,check-vectors,0,Invalid proof
+tree,basefresh,opening tail,check,0,Invalid proof
+cover,demo,core,check-pair,0,Gate cover header
+cover,demo,exponent,check-pair,0,Gate cover header
+cover,demo,empty,check-pair,0,Gate cover header
+cover,demo,capacity,check-pair,0,Gate cover header
+cover,demo,width,check-pair,0,Gate width
+cover,demo,leading,check-pair,0,Gate leading zero
+cover,demo,changed block,check-pair,0,tree descent
+tree,demo,core,check-pair,0,Gate cover header
+tree,demo,exponent,check-pair,0,Gate cover header
+tree,demo,empty,check-pair,0,Gate cover header
+tree,demo,capacity,check-pair,0,Gate cover header
+tree,demo,width,check-pair,0,Gate width
+tree,demo,leading,check-pair,0,Gate leading zero
+tree,demo,changed block,check-pair,0,tree descent
+tree,demo,public claims lane 1,check-pair,0,sumcheck terminal
+tree,demo,public root lane 1,check-pair,0,tree descent
+tree,demo,public leaf lane 1,check-pair,0,tree descent
+tree,demo,public claims lane 2,check-pair,0,sumcheck terminal
+tree,demo,public root lane 2,check-pair,0,tree descent
+tree,demo,public leaf lane 2,check-pair,0,tree descent
+tree,shape33,public claims lane 1,verify-pair,0,sumcheck terminal
+tree,shape33,public root lane 1,verify-pair,0,tree descent
+tree,shape33,public leaf lane 1,verify-pair,0,tree descent
+tree,shape33,public claims lane 2,verify-pair,0,sumcheck terminal
+tree,shape33,public root lane 2,verify-pair,0,tree descent
+tree,shape33,public leaf lane 2,verify-pair,0,tree descent
+tree,vfresh,public claims lane 1,check-vectors,0,sumcheck terminal
+tree,vfresh,public root lane 1,check-vectors,0,tree descent
+tree,vfresh,public leaf lane 1,check-vectors,0,tree descent
+tree,fresh,public claims lane 1,check-pair,0,sumcheck terminal
+tree,fresh,public root lane 1,check-pair,0,tree descent
+tree,fresh,public leaf lane 1,check-pair,0,tree descent
+tree,fresh,public claims lane 2,check-pair,0,sumcheck terminal
+tree,fresh,public root lane 2,check-pair,0,tree descent
+tree,fresh,public leaf lane 2,check-pair,0,tree descent

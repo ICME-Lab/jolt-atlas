@@ -1,0 +1,1109 @@
+[
+  {
+    "label": "counts-vector0",
+    "arm": "counts",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "cover-vector0",
+    "arm": "cover",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "tree-vector0",
+    "arm": "tree",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "tree-vector1",
+    "arm": "tree",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "cover-vector1",
+    "arm": "cover",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "counts-vector1",
+    "arm": "counts",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh",
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "counts-original",
+    "arm": "counts",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "cover-original",
+    "arm": "cover",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "tree-original",
+    "arm": "tree",
+    "method": "split",
+    "requests": [
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh",
+      "basefresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "tree-pair",
+    "arm": "tree",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "cover-pair",
+    "arm": "cover",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "counts-pair",
+    "arm": "counts",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "counts-tiny",
+    "arm": "counts",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "counts-small",
+    "arm": "counts",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "counts-sample",
+    "arm": "counts",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "cover-tiny",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "cover-small",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "cover-sample",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "tree-tiny",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "tree-small",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "other",
+      "mini"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ]
+  },
+  {
+    "label": "tree-sample",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "shape": [
+      244,
+      151,
+      20
+    ]
+  },
+  {
+    "label": "tree-forms",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "direct_forms": true,
+    "half_hist": true
+  },
+  {
+    "label": "tree-short",
+    "arm": "tree",
+    "method": "pair-split",
+    "requests": [
+      "shape257",
+      "shape257"
+    ],
+    "shape": [
+      257,
+      8,
+      1
+    ]
+  },
+  {
+    "label": "tree-cross",
+    "arm": "tree",
+    "method": "pair-split",
+    "requests": [
+      "shape513",
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ]
+  },
+  {
+    "label": "tree-changed",
+    "arm": "tree",
+    "method": "pair-split",
+    "requests": [
+      "fresh",
+      "badlast",
+      "fresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "tree-dupe",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "duplicate": true,
+    "global_hist": true
+  },
+  {
+    "label": "tree-edge",
+    "arm": "tree",
+    "method": "pair-split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "shape": [
+      1024,
+      1024,
+      20
+    ]
+  },
+  {
+    "label": "counts-edge",
+    "arm": "counts",
+    "method": "pair-split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "shape": [
+      1024,
+      1024,
+      20
+    ]
+  },
+  {
+    "label": "cover-edge",
+    "arm": "cover",
+    "method": "pair-split",
+    "requests": [
+      "shape1024",
+      "shape1024"
+    ],
+    "shape": [
+      1024,
+      1024,
+      20
+    ]
+  },
+  {
+    "label": "counts-short",
+    "arm": "counts",
+    "method": "pair-split",
+    "requests": [
+      "shape257",
+      "shape257"
+    ],
+    "shape": [
+      257,
+      8,
+      1
+    ]
+  },
+  {
+    "label": "counts-cross",
+    "arm": "counts",
+    "method": "pair-split",
+    "requests": [
+      "shape513",
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ]
+  },
+  {
+    "label": "cover-short",
+    "arm": "cover",
+    "method": "pair-split",
+    "requests": [
+      "shape257",
+      "shape257"
+    ],
+    "shape": [
+      257,
+      8,
+      1
+    ]
+  },
+  {
+    "label": "cover-cross",
+    "arm": "cover",
+    "method": "pair-split",
+    "requests": [
+      "shape513",
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ]
+  },
+  {
+    "label": "counts-more",
+    "arm": "counts",
+    "method": "pair-split",
+    "requests": [
+      "p1001",
+      "constant",
+      "last"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "counts-pad16",
+    "arm": "counts",
+    "method": "pair-single",
+    "requests": [
+      "shape16"
+    ],
+    "shape": [
+      16,
+      3,
+      20
+    ]
+  },
+  {
+    "label": "counts-pad17",
+    "arm": "counts",
+    "method": "pair-single",
+    "requests": [
+      "shape17"
+    ],
+    "shape": [
+      17,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "counts-pad33",
+    "arm": "counts",
+    "method": "pair-single",
+    "requests": [
+      "shape33"
+    ],
+    "shape": [
+      33,
+      33,
+      20
+    ]
+  },
+  {
+    "label": "counts-pad65",
+    "arm": "counts",
+    "method": "pair-single",
+    "requests": [
+      "shape65"
+    ],
+    "shape": [
+      65,
+      13,
+      1
+    ]
+  },
+  {
+    "label": "counts-pad129",
+    "arm": "counts",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ]
+  },
+  {
+    "label": "cover-more",
+    "arm": "cover",
+    "method": "pair-split",
+    "requests": [
+      "p1001",
+      "constant",
+      "last"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "cover-pad16",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "shape16"
+    ],
+    "shape": [
+      16,
+      3,
+      20
+    ]
+  },
+  {
+    "label": "cover-pad17",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "shape17"
+    ],
+    "shape": [
+      17,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "cover-pad33",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "shape33"
+    ],
+    "shape": [
+      33,
+      33,
+      20
+    ]
+  },
+  {
+    "label": "cover-pad65",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "shape65"
+    ],
+    "shape": [
+      65,
+      13,
+      1
+    ]
+  },
+  {
+    "label": "cover-pad129",
+    "arm": "cover",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ]
+  },
+  {
+    "label": "tree-more",
+    "arm": "tree",
+    "method": "pair-split",
+    "requests": [
+      "p1001",
+      "constant",
+      "last"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ]
+  },
+  {
+    "label": "tree-pad16",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "shape16"
+    ],
+    "shape": [
+      16,
+      3,
+      20
+    ]
+  },
+  {
+    "label": "tree-pad17",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "shape17"
+    ],
+    "shape": [
+      17,
+      1,
+      1
+    ]
+  },
+  {
+    "label": "tree-pad33",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "shape33"
+    ],
+    "shape": [
+      33,
+      33,
+      20
+    ]
+  },
+  {
+    "label": "tree-pad65",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "shape65"
+    ],
+    "shape": [
+      65,
+      13,
+      1
+    ]
+  },
+  {
+    "label": "tree-pad129",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "shape129"
+    ],
+    "shape": [
+      129,
+      7,
+      20
+    ]
+  },
+  {
+    "label": "tree-dense",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "mini",
+      "other"
+    ],
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "dense": true,
+    "canonical": true
+  },
+  {
+    "label": "tree-ragged",
+    "arm": "tree",
+    "method": "pair-split",
+    "requests": [
+      "shape513"
+    ],
+    "shape": [
+      513,
+      17,
+      20
+    ],
+    "direct_forms": true
+  },
+  {
+    "label": "tree-fault1",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 1
+  },
+  {
+    "label": "tree-fault2",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 2
+  },
+  {
+    "label": "tree-fault3",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 3
+  },
+  {
+    "label": "tree-fault4",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 4
+  },
+  {
+    "label": "tree-fault5",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 5
+  },
+  {
+    "label": "tree-fault6",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 6
+  },
+  {
+    "label": "tree-fault7",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 7
+  },
+  {
+    "label": "tree-fault8",
+    "arm": "tree",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "fault": 8
+  },
+  {
+    "label": "tree-fault9",
+    "arm": "tree",
+    "method": "vectors-split",
+    "requests": [
+      "vfresh"
+    ],
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "fault": 9
+  },
+  {
+    "label": "tree-fault10",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 10
+  },
+  {
+    "label": "tree-fault11",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 11
+  },
+  {
+    "label": "tree-fault12",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 12
+  },
+  {
+    "label": "tree-fault13",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 13
+  },
+  {
+    "label": "tree-fault14",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 14
+  },
+  {
+    "label": "tree-fault15",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 15
+  },
+  {
+    "label": "tree-fault16",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 16
+  },
+  {
+    "label": "tree-fault17",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 17
+  },
+  {
+    "label": "tree-fault18",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 18
+  },
+  {
+    "label": "tree-fault19",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 19
+  },
+  {
+    "label": "tree-fault20",
+    "arm": "tree",
+    "method": "pair-single",
+    "requests": [
+      "demo"
+    ],
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "fault": 20
+  }
+]

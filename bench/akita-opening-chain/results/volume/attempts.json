@@ -2155,5 +2155,33 @@
     "retained": true,
     "storage_usd": 3.317,
     "upper_usd": 42.90678472
+  },
+  {
+    "outcome": "Gate cover, optional public fraction tree and committed counts, three authors and separate inconsistency controls",
+    "previous_usd": 39.58978472,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T21:24:58Z",
+    "guard_hourly": 5,
+    "resume": false,
+    "actual_hourly": 4.39,
+    "host GB": 287,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 576.367,
+    "end": "2026-12-17T21:34:35Z",
+    "guarded_usd": 40.4319611,
+    "reconciled_usd": 40.43196111,
+    "compute_usd": 40.43196111,
+    "retained": true,
+    "storage_usd": 3.329,
+    "upper_usd": 43.76096111
   }
 ]

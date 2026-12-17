@@ -7,7 +7,8 @@ here=Path(__file__).resolve().parent
 bench=here.parent/'qwen3-device'
 refs=here.parents[1]/'results/qwen3-soundness/paired/verified.csv'
 dest.mkdir(parents=True)
-counting=sys.argv[5:]==['counts']
+comparison=sys.argv[5:]==['tree']
+counting=comparison or sys.argv[5:]==['counts']
 pricing=counting or sys.argv[5:]==['gaps']
 slack=pricing or sys.argv[5:]==['slack']
 hidden=slack or sys.argv[5:]==['hidden']
@@ -17,6 +18,7 @@ arms=['factored','final'] if extended else ['control','center','interval','facto
 if cover:arms=['four','hidden'] if hidden else ['final','box','four','eight']
 if slack:arms=['slack','price','gaps'] if pricing else ['hidden','slack']
 if counting:arms=['gaps','counts']
+if comparison:arms=['counts','cover','tree']
 cases=[]
 def case(arm,name,method,reqs,shape=(1024,1001,1),**control):
     cases.append(dict(label=arm+'-'+name,arm=arm,method=method,requests=reqs,shape=shape,**control))
@@ -41,6 +43,7 @@ if cover:
     case(last,'dupe','pair-single',['mini','other'],[13,3,1],duplicate=True,global_hist=True)
     case(last,'edge','pair-split',['shape1024']*2,[1024,1024,20])
     case(arms[0] if slack else 'four','edge','pair-split',['shape1024']*2,[1024,1024,20])
+if comparison:case('cover','edge','pair-split',['shape1024']*2,[1024,1024,20])
 if pricing:
     for arm in arms[:-1]:
         case(arm,'short','pair-split',['shape257']*2,[257,8,1])
@@ -58,7 +61,7 @@ for fault in range(1,12 if hidden else 6 if cover else 4 if extended else 7):
         case(last,'fault'+str(fault),'vectors-split',['vfresh'],fault=fault)
     else:case(last,'fault'+str(fault),'pair-single',['demo'],[1,1,1],fault=fault)
 if counting:
-    for fault in range(12,17):
+    for fault in range(12,21 if comparison else 17):
         case(last,'fault'+str(fault),'pair-single',['demo'],[1,1,1],fault=fault)
 assert len({x['label'] for x in cases})==len(cases)
 meta=dest/'source'
@@ -82,7 +85,7 @@ def edit(path,start,end,body):
     files[path]=(old[:a]+body+old[b:]).encode()
 if counting:
     # The measured binaries are the exact implementations from each kit.
-    # Only the third executable accepts deliberate disagreement controls.
+    # Only the extra executable accepts deliberate disagreement controls.
     for name in list(files):
         if name.startswith(last+'/'):files['fault/'+name.split('/',1)[1]]=files[name]
     last='fault'
@@ -171,6 +174,16 @@ if counting:
     # Keep the weighted product invariant while falsifying the root vector.
     inject('sumcheck.cuh',b'inline E* count_layer(',b'G void alter_roots(E* roots){if(!gid()){roots[0]=times(roots[0],4);roots[1]=times(roots[1],HALF_WORD);}}\ninline E* count_layer(')
     inject('sumcheck.cuh',b'    auto point=p.draw(r);',b'    if(p.x.test==16)alter_roots<<<1,32,0,p.s>>>(p.fields+p.nf-(1<<r));\n    auto point=p.draw(r);')
+if comparison:
+    inject('advice.cuh',b'f<=16,"negative control"',b'f<=20,"negative control"')
+    # Leave all reduction routines and the binding of the altered sites intact.
+    inject('lookup.cuh',b'        sites[2*i]=key;\n        sites[2*i+1]=weight;',b'''        if(x.test==17&&i==0)key=key+ONE;
+        if(x.test==18&&i==0)weight=weight+ONE;
+        if(x.test==20&&i==n-1)key=key+ONE;
+        sites[2*i]=key;
+        sites[2*i+1]=weight;''')
+    # This coefficient multiplies zero. The original total remains correct.
+    inject('lookup.cuh',b'v[2*i]=d.hist[i];v[2*i+1]=b;',b'v[2*i]=d.hist[i];v[2*i+1]=(x.test==19&&i==CELLS-1)?b+ONE:b;')
 files['baseline.json']=json.dumps({r['case']:r['digest'] for r in csv.DictReader(refs.open())},
                                     sort_keys=True).encode()
 edit('h100.py','        def author(name,archive):','        save(\'machine.json\',info)',r'''        from concurrent.futures import ThreadPoolExecutor

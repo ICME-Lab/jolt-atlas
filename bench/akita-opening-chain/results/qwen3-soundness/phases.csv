@@ -1,0 +1,321 @@
+control,case,phase,draws,incoming,fields,bulk
+run66,fresh,prescribed,3,18867495,59379,7424
+run66,fresh,range poles,2,0,2,0
+run66,fresh,range,3248,152320,3248,0
+run66,fresh,range terminals,8,0,8,0
+run66,fresh,scores,12,320,262155,32768
+run66,fresh,update,5,64,917582,114700
+run66,fresh,lookup poles,3,272,3,0
+run66,fresh,fraction,2576,118224,2576,0
+run66,fresh,dictionary,19,608,19,0
+run66,fresh,fraction terminals,15,4000,15,0
+run66,fresh,moments,23,6960,805278,100658
+run66,fresh,row,11,38080,1576,196
+run66,fresh,column,11,53888,877,109
+run66,fresh,trace,20,640,20,0
+run66,fresh,high,1,14432,27,4
+run66,fresh,session,1,0,6,0
+run66,constant,prescribed,3,17875927,59379,7424
+run66,constant,range poles,2,0,2,0
+run66,constant,range,3248,152320,3248,0
+run66,constant,range terminals,8,0,8,0
+run66,constant,scores,12,320,262155,32768
+run66,constant,update,5,64,917582,114700
+run66,constant,lookup poles,3,272,3,0
+run66,constant,fraction,2576,118224,2576,0
+run66,constant,dictionary,19,608,19,0
+run66,constant,fraction terminals,15,4000,15,0
+run66,constant,moments,23,6960,805278,100658
+run66,constant,row,11,38080,1576,196
+run66,constant,column,11,53888,877,109
+run66,constant,trace,20,640,20,0
+run66,constant,high,1,14432,27,4
+run66,constant,session,1,0,6,0
+run66,last,prescribed,3,18867495,59379,7424
+run66,last,range poles,2,0,2,0
+run66,last,range,3248,152320,3248,0
+run66,last,range terminals,8,0,8,0
+run66,last,scores,12,320,262155,32768
+run66,last,update,5,64,917582,114700
+run66,last,lookup poles,3,272,3,0
+run66,last,fraction,2576,118224,2576,0
+run66,last,dictionary,19,608,19,0
+run66,last,fraction terminals,15,4000,15,0
+run66,last,moments,23,6960,805278,100658
+run66,last,row,11,38080,1576,196
+run66,last,column,11,53888,877,109
+run66,last,trace,20,640,20,0
+run66,last,high,1,14432,27,4
+run66,last,session,1,0,6,0
+run66,demo,prescribed,3,346373,68,10
+run66,demo,range poles,2,0,2,0
+run66,demo,range,325,15200,325,0
+run66,demo,range terminals,1,0,1,0
+run66,demo,scores,2,0,262145,32768
+run66,demo,update,5,64,968,122
+run66,demo,lookup poles,3,272,3,0
+run66,demo,fraction,546,24656,546,0
+run66,demo,dictionary,19,608,19,0
+run66,demo,fraction terminals,7,4000,7,0
+run66,demo,moments,17,6768,1194,149
+run66,demo,row,11,38080,1576,196
+run66,demo,column,11,53888,877,109
+run66,demo,trace,14,448,14,0
+run66,demo,high,1,14432,27,4
+run66,demo,session,1,0,6,0
+run66,mini,prescribed,3,2815853,754,95
+run66,mini,range poles,2,0,2,0
+run66,mini,range,325,15200,325,0
+run66,mini,range terminals,1,0,1,0
+run66,mini,scores,4,64,262147,32768
+run66,mini,update,5,64,11720,1466
+run66,mini,lookup poles,3,272,3,0
+run66,mini,fraction,546,24656,546,0
+run66,mini,dictionary,19,608,19,0
+run66,mini,fraction terminals,7,4000,7,0
+run66,mini,moments,17,6768,10626,1328
+run66,mini,row,11,38080,1576,196
+run66,mini,column,11,53888,877,109
+run66,mini,trace,14,448,14,0
+run66,mini,high,1,14432,27,4
+run66,mini,session,1,0,6,0
+run66,other,prescribed,3,2795645,754,95
+run66,other,range poles,2,0,2,0
+run66,other,range,325,15200,325,0
+run66,other,range terminals,1,0,1,0
+run66,other,scores,4,64,262147,32768
+run66,other,update,5,64,11720,1466
+run66,other,lookup poles,3,272,3,0
+run66,other,fraction,546,24656,546,0
+run66,other,dictionary,19,608,19,0
+run66,other,fraction terminals,7,4000,7,0
+run66,other,moments,17,6768,10626,1328
+run66,other,row,11,38080,1576,196
+run66,other,column,11,53888,877,109
+run66,other,trace,14,448,14,0
+run66,other,high,1,14432,27,4
+run66,other,session,1,0,6,0
+run66,p1001,prescribed,3,17952277,59379,7424
+run66,p1001,range poles,2,0,2,0
+run66,p1001,range,3248,152320,3248,0
+run66,p1001,range terminals,8,0,8,0
+run66,p1001,scores,12,320,262155,32768
+run66,p1001,update,5,64,917582,114700
+run66,p1001,lookup poles,3,272,3,0
+run66,p1001,fraction,2576,118224,2576,0
+run66,p1001,dictionary,19,608,19,0
+run66,p1001,fraction terminals,15,4000,15,0
+run66,p1001,moments,23,6960,805278,100658
+run66,p1001,row,11,38080,1576,196
+run66,p1001,column,11,53888,877,109
+run66,p1001,trace,20,640,20,0
+run66,p1001,high,1,14432,27,4
+run66,p1001,session,1,0,6,0
+run66,sample,prescribed,3,4623123,14069,1760
+run66,sample,range poles,2,0,2,0
+run66,sample,range,812,38080,812,0
+run66,sample,range terminals,2,0,2,0
+run66,sample,scores,10,256,262153,32768
+run66,sample,update,5,64,218700,27339
+run66,sample,lookup poles,3,272,3,0
+run66,sample,fraction,894,40848,894,0
+run66,sample,dictionary,19,608,19,0
+run66,sample,fraction terminals,7,4000,7,0
+run66,sample,moments,21,6896,192196,24023
+run66,sample,row,11,38080,1576,196
+run66,sample,column,11,53888,877,109
+run66,sample,trace,18,576,18,0
+run66,sample,high,1,14432,27,4
+run66,sample,session,1,0,6,0
+run66,shape1024,prescribed,3,20319436,59402,7426
+run66,shape1024,range poles,2,0,2,0
+run66,shape1024,range,3248,152320,3248,0
+run66,shape1024,range terminals,8,0,8,0
+run66,shape1024,scores,12,320,262155,32768
+run66,shape1024,update,5,64,917582,114700
+run66,shape1024,lookup poles,3,272,3,0
+run66,shape1024,fraction,2576,118224,2576,0
+run66,shape1024,dictionary,19,608,19,0
+run66,shape1024,fraction terminals,15,4000,15,0
+run66,shape1024,moments,23,6960,805278,100658
+run66,shape1024,row,11,38080,1576,196
+run66,shape1024,column,11,53888,877,109
+run66,shape1024,trace,20,640,20,0
+run66,shape1024,high,1,14432,27,4
+run66,shape1024,session,1,0,6,0
+run66,shape129,prescribed,3,2256657,7370,923
+run66,shape129,range poles,2,0,2,0
+run66,shape129,range,812,38080,812,0
+run66,shape129,range terminals,2,0,2,0
+run66,shape129,scores,5,96,262148,32768
+run66,shape129,update,5,64,115660,14459
+run66,shape129,lookup poles,3,272,3,0
+run66,shape129,fraction,894,40848,894,0
+run66,shape129,dictionary,19,608,19,0
+run66,shape129,fraction terminals,7,4000,7,0
+run66,shape129,moments,21,6896,101806,12725
+run66,shape129,row,11,38080,1576,196
+run66,shape129,column,11,53888,877,109
+run66,shape129,trace,18,576,18,0
+run66,shape129,high,1,14432,27,4
+run66,shape129,session,1,0,6,0
+run66,shape16,prescribed,3,3109815,925,116
+run66,shape16,range poles,2,0,2,0
+run66,shape16,range,325,15200,325,0
+run66,shape16,range terminals,1,0,1,0
+run66,shape16,scores,4,64,262147,32768
+run66,shape16,update,5,64,14408,1802
+run66,shape16,lookup poles,3,272,3,0
+run66,shape16,fraction,546,24656,546,0
+run66,shape16,dictionary,19,608,19,0
+run66,shape16,fraction terminals,7,4000,7,0
+run66,shape16,moments,17,6768,12984,1622
+run66,shape16,row,11,38080,1576,196
+run66,shape16,column,11,53888,877,109
+run66,shape16,trace,14,448,14,0
+run66,shape16,high,1,14432,27,4
+run66,shape16,session,1,0,6,0
+run66,shape17,prescribed,3,2437453,980,124
+run66,shape17,range poles,2,0,2,0
+run66,shape17,range,351,16432,351,0
+run66,shape17,range terminals,1,0,1,0
+run66,shape17,scores,2,0,262145,32768
+run66,shape17,update,5,64,15305,1914
+run66,shape17,lookup poles,3,272,3,0
+run66,shape17,fraction,624,28272,624,0
+run66,shape17,dictionary,19,608,19,0
+run66,shape17,fraction terminals,7,4000,7,0
+run66,shape17,moments,18,6800,13771,1721
+run66,shape17,row,11,38080,1576,196
+run66,shape17,column,11,53888,877,109
+run66,shape17,trace,15,480,15,0
+run66,shape17,high,1,14432,27,4
+run66,shape17,session,1,0,6,0
+run66,shape257,prescribed,3,4092611,14667,1835
+run66,shape257,range poles,2,0,2,0
+run66,shape257,range,1624,76160,1624,0
+run66,shape257,range terminals,4,0,4,0
+run66,shape257,scores,5,96,262148,32768
+run66,shape257,update,5,64,230349,28796
+run66,shape257,lookup poles,3,272,3,0
+run66,shape257,fraction,996,45616,996,0
+run66,shape257,dictionary,19,608,19,0
+run66,shape257,fraction terminals,7,4000,7,0
+run66,shape257,moments,22,6928,202415,25301
+run66,shape257,row,11,38080,1576,196
+run66,shape257,column,11,53888,877,109
+run66,shape257,trace,19,608,19,0
+run66,shape257,high,1,14432,27,4
+run66,shape257,session,1,0,6,0
+run66,shape33,prescribed,3,2534325,1924,243
+run66,shape33,range poles,2,0,2,0
+run66,shape33,range,378,17712,378,0
+run66,shape33,range terminals,1,0,1,0
+run66,shape33,scores,8,192,262151,32768
+run66,shape33,update,5,64,29642,3706
+run66,shape33,lookup poles,3,272,3,0
+run66,shape33,fraction,708,32176,708,0
+run66,shape33,dictionary,19,608,19,0
+run66,shape33,fraction terminals,7,4000,7,0
+run66,shape33,moments,19,6832,26348,3293
+run66,shape33,row,11,38080,1576,196
+run66,shape33,column,11,53888,877,109
+run66,shape33,trace,16,512,16,0
+run66,shape33,high,1,14432,27,4
+run66,shape33,session,1,0,6,0
+run66,shape513,prescribed,3,7893972,29268,3661
+run66,shape513,range poles,2,0,2,0
+run66,shape513,range,3248,152320,3248,0
+run66,shape513,range terminals,8,0,8,0
+run66,shape513,scores,7,160,262150,32768
+run66,shape513,update,5,64,459726,57468
+run66,shape513,lookup poles,3,272,3,0
+run66,shape513,fraction,2576,118224,2576,0
+run66,shape513,dictionary,19,608,19,0
+run66,shape513,fraction terminals,15,4000,15,0
+run66,shape513,moments,23,6960,403632,50453
+run66,shape513,row,11,38080,1576,196
+run66,shape513,column,11,53888,877,109
+run66,shape513,trace,20,640,20,0
+run66,shape513,high,1,14432,27,4
+run66,shape513,session,1,0,6,0
+run66,shape65,prescribed,3,1837930,3728,468
+run66,shape65,range poles,2,0,2,0
+run66,shape65,range,406,19040,406,0
+run66,shape65,range terminals,1,0,1,0
+run66,shape65,scores,6,128,262149,32768
+run66,shape65,update,5,64,58315,7291
+run66,shape65,lookup poles,3,272,3,0
+run66,shape65,fraction,798,36368,798,0
+run66,shape65,dictionary,19,608,19,0
+run66,shape65,fraction terminals,7,4000,7,0
+run66,shape65,moments,20,6864,51501,6437
+run66,shape65,row,11,38080,1576,196
+run66,shape65,column,11,53888,877,109
+run66,shape65,trace,17,544,17,0
+run66,shape65,high,1,14432,27,4
+run66,shape65,session,1,0,6,0
+run48,mini,prescribed,3,2848471,754,95
+run48,mini,range poles,2,0,2,0
+run48,mini,range,325,15200,325,0
+run48,mini,range terminals,1,0,1,0
+run48,mini,scores,4,64,262147,32768
+run48,mini,update,5,64,11720,1466
+run48,mini,lookup poles,3,272,3,0
+run48,mini,fraction,546,24656,546,0
+run48,mini,dictionary,19,608,19,0
+run48,mini,fraction terminals,7,4000,7,0
+run48,mini,moments,17,6768,10626,1328
+run48,mini,row,11,38080,1576,196
+run48,mini,column,11,53888,877,109
+run48,mini,trace,14,448,14,0
+run48,mini,high,1,14432,27,4
+run48,mini,session,1,0,6,0
+run48,other,prescribed,3,2855783,754,95
+run48,other,range poles,2,0,2,0
+run48,other,range,325,15200,325,0
+run48,other,range terminals,1,0,1,0
+run48,other,scores,4,64,262147,32768
+run48,other,update,5,64,11720,1466
+run48,other,lookup poles,3,272,3,0
+run48,other,fraction,546,24656,546,0
+run48,other,dictionary,19,608,19,0
+run48,other,fraction terminals,7,4000,7,0
+run48,other,moments,17,6768,10626,1328
+run48,other,row,11,38080,1576,196
+run48,other,column,11,53888,877,109
+run48,other,trace,14,448,14,0
+run48,other,high,1,14432,27,4
+run48,other,session,1,0,6,0
+run48,p1001,prescribed,3,17173120,59379,7424
+run48,p1001,range poles,2,0,2,0
+run48,p1001,range,3248,152320,3248,0
+run48,p1001,range terminals,8,0,8,0
+run48,p1001,scores,12,320,262155,32768
+run48,p1001,update,5,64,917582,114700
+run48,p1001,lookup poles,3,272,3,0
+run48,p1001,fraction,2576,118224,2576,0
+run48,p1001,dictionary,19,608,19,0
+run48,p1001,fraction terminals,15,4000,15,0
+run48,p1001,moments,23,6960,805278,100658
+run48,p1001,row,11,38080,1576,196
+run48,p1001,column,11,53888,877,109
+run48,p1001,trace,20,640,20,0
+run48,p1001,high,1,14432,27,4
+run48,p1001,session,1,0,6,0
+run48,sample,prescribed,3,6145200,14069,1760
+run48,sample,range poles,2,0,2,0
+run48,sample,range,812,38080,812,0
+run48,sample,range terminals,2,0,2,0
+run48,sample,scores,10,256,262153,32768
+run48,sample,update,5,64,218700,27339
+run48,sample,lookup poles,3,272,3,0
+run48,sample,fraction,894,40848,894,0
+run48,sample,dictionary,19,608,19,0
+run48,sample,fraction terminals,7,4000,7,0
+run48,sample,moments,21,6896,192196,24023
+run48,sample,row,11,38080,1576,196
+run48,sample,column,11,53888,877,109
+run48,sample,trace,18,576,18,0
+run48,sample,high,1,14432,27,4
+run48,sample,session,1,0,6,0

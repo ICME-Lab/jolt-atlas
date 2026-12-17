@@ -485,3 +485,4 @@ import Akita.TraceLayout
 import Akita.ShortRoots
 import Akita.WordHistogram
 import Akita.TraceForms
+import Akita.FirstFault

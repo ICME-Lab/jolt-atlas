@@ -1,0 +1,75 @@
+[
+  {
+    "label": "demo",
+    "method": "single",
+    "shape": [
+      1,
+      1,
+      1
+    ],
+    "requests": [
+      "demo",
+      "demo"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "small",
+    "shape": [
+      13,
+      3,
+      1
+    ],
+    "method": "single",
+    "requests": [
+      "mini",
+      "other",
+      "mini",
+      "badid",
+      "badtarget",
+      "badseed",
+      "badlimit",
+      "badsplit",
+      "badpolicy",
+      "mini"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "sample",
+    "shape": [
+      244,
+      151,
+      20
+    ],
+    "method": "single",
+    "requests": [
+      "sample",
+      "sample"
+    ],
+    "overlap": true
+  },
+  {
+    "label": "large",
+    "shape": [
+      1024,
+      1001,
+      1
+    ],
+    "method": "split",
+    "requests": [
+      "p1001",
+      "fresh",
+      "constant",
+      "last",
+      "badlast",
+      "constant",
+      "fresh",
+      "p1001",
+      "fresh",
+      "p1001",
+      "constant",
+      "last"
+    ]
+  }
+]

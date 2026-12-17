@@ -78,7 +78,8 @@ def build():
     info['library']=digest(lib)
     save('machine.json',info)
     return str(lib)
-lib=build()
+release=(root/'app/build.sh').is_file()
+if not release:lib=build()
 if (root/'bench.json').is_file():
     cases=json.loads((root/'bench.json').read_bytes())
     reg=(root/'device.reg').read_bytes()
@@ -86,15 +87,35 @@ if (root/'bench.json').is_file():
     assert hashlib.sha256(reg).hexdigest()==pin
     folder=mount/('once24-'+reg[15:79].decode())
     assert folder.is_dir() and not folder.is_symlink()
-    assert run('compile',[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-constexpr',
-                           '-I.','app/main.cu',lib,'-lcublas','-l:libcrypto.so.3','-o','author'])
+    if release:
+        # Invoke the actual documented build with no cached native object.
+        folder_gpu=root/'build/akita-cuda'
+        folder_gpu.mkdir(parents=True)
+        plan=root/'build/plan'
+        plan.mkdir()
+        for p in [*root.glob('*.cu*'),root/'Makefile']:
+            if p.name not in ('fixture.cu','stack.cuh'):shutil.copyfile(p,folder_gpu/p.name)
+        (root/'app').rename(root/'device')
+        script=root/'device/build.sh'
+        script.chmod(0o700)
+        os.environ['JOBS']=str(threads)
+        assert run('compile',['./device/build.sh','cuda'])
+        info.update(build_script=digest(script),binary=digest(plan/'author'),
+                    library=digest(folder_gpu/'build/sm_90/libakita_cuda.a'))
+        save('machine.json',info)
+        for p in [*root.glob('*.layout'),*root.glob('*.setup')]:
+            (plan/p.name).symlink_to(p)
+        os.chdir(plan)
+    else:
+        assert run('compile',[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-constexpr',
+                              '-I.','app/main.cu',lib,'-lcublas','-l:libcrypto.so.3','-o','author'])
     passed=True
     fingerprints={}
     for case in cases:
         label=case['label']
-        args=['./author',str(folder),'device.reg',pin]+[str(x) for x in case['shape']]+[case['method']]
+        args=['./author',str(folder),str(root/'device.reg'),pin]+[str(x) for x in case['shape']]+[case['method']]
         for i,req in enumerate(case['requests']):
-            args.extend([req+'.ids',str(out/f'{label}-{i}.proof')])
+            args.extend([str(root/(req+'.ids')),str(out/f'{label}-{i}.proof')])
         os.environ.pop('Q3_SEPARATE',None)
         if case.get('separate'):os.environ['Q3_SEPARATE']='1'
         os.environ.pop('Q3_KEEP_PAIRS',None)

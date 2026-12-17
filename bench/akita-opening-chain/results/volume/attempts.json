@@ -1576,5 +1576,33 @@
     "retained": true,
     "storage_usd": 3.209,
     "upper_usd": 34.88979907
+  },
+  {
+    "outcome": "H100 direct release build and independent strict checks on two complete 1001-target continuations",
+    "previous_usd": 31.68079907,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T11:44:54Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 155.347,
+    "end": "2026-12-17T11:47:29Z",
+    "guarded_usd": 31.93822559,
+    "reconciled_usd": 31.938225,
+    "compute_usd": 31.93822559,
+    "retained": true,
+    "storage_usd": 3.209,
+    "upper_usd": 35.14722559
   }
 ]

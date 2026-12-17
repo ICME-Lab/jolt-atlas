@@ -533,3 +533,4 @@ import Akita.AbsoluteQuery
 import Akita.WideWords
 import Akita.MergedWords
 import Akita.HiddenStride
+import Akita.ScaleCovariance

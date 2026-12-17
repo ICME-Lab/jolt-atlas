@@ -163,3 +163,18 @@ python3 -B "$base/wide_merge.py"
 ```
 
 The first script also prices a second independent product descent. The second checks the steps and prices [one mixed table](../../../../research/intents/I0635-merged-words.md) with the old native opening lengths. Zero padding enters the marked count in the mixed table.
+
+After tie_price.py and direction_price.py, keep the exact eight histories and the step grid. For [the precision comparison](../../../../research/observations/O0344-scale-covariance.md) use Python with assertions and the same BLAS settings. Each compressed CSV holds 212784 rows with both positive and outsider counts.
+
+```sh
+for tag in 4 08
+do
+    for b in 12 11 10
+    do
+        python3 -B "$base/wide_price.py" "$work" "$tag" "$b" "$packet"
+    done
+done
+python3 -B "$base/scale_price.py"
+```
+
+The aligned comparison chooses the original rule for h16 and the extended rule for larger h. The fixed comparison holds h across precisions. The table charge is an estimate for the additional count messages under the layout assumptions in the observation.

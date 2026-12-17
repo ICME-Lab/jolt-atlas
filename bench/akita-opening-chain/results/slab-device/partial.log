@@ -1,0 +1,4 @@
+{'device': 'NVIDIA H100 80GB HBM3, 81559 MiB, 595.112.07, 9.0', 'numpy': '2.5.4', 'python': '3.12.3', 'threads': 4, 'cpu': 'Intel(R) Xeon(R) Platinum 8462Y+', 'quota': '1360000 100000', 'affinity': 128, 'executable': '35700599a8b3877babe65b47ac7bd1236254db9aa4877dc5f2002c070204bdea', 'ptx': '13dcb26cc19e8a2758e7c9e2338a8097b42b906f00b0144e2e80d87da19745a1', 'bundle_manifest': 'f94430c0f2441ba55a0d37af50489133b119d14ed09a12ce11da62ae9d6483ee'}
+BLAS libscipy_openblas64_-f48b354e.so scipy_cblas_sgemm64_
+pass cpu 1245 direct 0 0 None 3.476965389 3.049735707 8.450771331999999
+pass meter 1245 direct 0 0 None 0.182006824 0.821418372 2.014771328

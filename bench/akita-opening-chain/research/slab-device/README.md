@@ -1,0 +1,15 @@
+# Stopped comparison of CPU and CUDA proving
+
+Research ended during rotation zero at the user's request. The [controller log](../../results/slab-device/partial.log) contains the machine description, selected BLAS symbol and two completed cases. It is the only returned timing source for this run. [Machine metadata](../../results/slab-device/machine.json) combines its CPU name with the executable hashes from the [launch manifest](../../results/slab-device/inputs.sha256). No complete CSV export was received. The current worker was stopped and removed. The existing network volume remains separate.
+
+A pass line gives the executable, request, score layout, rotation, detail flag, optional slab variant, product seconds, opening seconds and warm author seconds. The CPU executable uses stock batch operations with four Rayon workers and a four-thread OpenBLAS setting. The meter uses the existing split CUDA producer with both callbacks and four Rayon workers. The comparison uses the same H100 host. Both author paths used native CPU recursion and public transcript work. Each pass required the original full packet length and SHA-256, an independent reader in a directory without a private model, and agreement on the predicted and proposed tapes. The log contains one pass per producer. No fresh device kernel breakdown or cap comparison was received.
+
+## Files for a future resumption
+
+- [Build](build.sh) uses the original [split-opening](../split-opening/README.md) scratch source, PTX and readout, the [instrumented application](../opening-transcript/README.md) and the [CPU slab reference](../product-slabs/README.md). Use the same absolute WORK root, LLVM, Rust, Zig and Linux target settings. The workspace itself is unchanged by these scratch builds.
+- [Profile](profile.py) adds host intervals to private copies of Akita and Spongefish. [The BLAS shim](blas.c) resolves the installed CBLAS integer ABI. The two reader callbacks are timed within the opening. The inclusive intervals can overlap.
+- [Greedy layout](greedy.py) applies F2990 to the old padded width. The resulting GPU variant was built but has no collected device results.
+- [Pack](pack.py) combines the non-seeding I0567 archive, the new executables, fixed sources and expected digests. [Worker](worker.py) contains the intended rotation. The generated script is for an independently guarded worker on the original volume. It expects the pinned W there.
+- [Reconciliation](verify.py) expects all 51 records. It has not been run on complete data. Retain the CPU model from the initial log because the worker later uses the same cpu key for an executable digest. At resumption, save each trial's counters off the worker before submitting the next case. Do not fill the missing rows from the earlier runs.
+
+The first outstanding comparison is the uninstrumented 1245 direct control. Keep the new and earlier rotations separate. See [the interpretation](../../../../research/observations/O0274-prover-bottlenecks.md) and [the research handoff](../../../../research/intents/I0559-connected-claim.md#where-to-resume).

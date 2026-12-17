@@ -1,0 +1,4 @@
+'Akita.TiedTerminal.lift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TiedTerminal.localError' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TiedTerminal.projected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.TiedTerminal.tagged' depends on axioms: [propext, Classical.choice, Quot.sound]

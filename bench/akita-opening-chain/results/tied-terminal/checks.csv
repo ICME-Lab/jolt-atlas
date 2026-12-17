@@ -1,0 +1,29 @@
+item,mode,arm,case,op,reason
+525,direct,stars,switch,verify,product terminal
+525,direct,stars,stop,verify,stop
+525,direct,stars,truncated,verify,terminal size
+525,direct,stars,trailing,verify,terminal size
+525,direct,stars,divisor,verify,ladder step
+525,direct,stars,lift,verify,input lift
+525,direct,stars,order,verify,product terminal
+525,direct,stars,last_update,verify,product terminal
+525,direct,stars,state,verify,state bound
+525,direct,stars,reduction,verify,joint model
+525,direct,stars,opening,verify,InvalidProof
+525,direct,stars,fresh_order,prove,joint model
+525,direct,stars,fresh_update,prove,joint model
+525,direct,stars,fresh_last,prove,joint model
+525,dyadic,edges,switch,verify,product terminal
+525,dyadic,edges,stop,verify,stop
+525,dyadic,edges,truncated,verify,terminal size
+525,dyadic,edges,trailing,verify,terminal size
+525,dyadic,edges,divisor,verify,ladder step
+525,dyadic,edges,lift,verify,input lift
+525,dyadic,edges,order,verify,product terminal
+525,dyadic,edges,last_update,verify,product terminal
+525,dyadic,edges,state,verify,state bound
+525,dyadic,edges,reduction,verify,joint model
+525,dyadic,edges,opening,verify,InvalidProof
+525,dyadic,edges,fresh_order,prove,joint model
+525,dyadic,edges,fresh_update,prove,joint model
+525,dyadic,edges,fresh_last,prove,joint model

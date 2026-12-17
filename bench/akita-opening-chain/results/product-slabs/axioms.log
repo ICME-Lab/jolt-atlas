@@ -1,0 +1,5 @@
+'Akita.ProductSlabs.cover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductSlabs.repack' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductSlabs.tile' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductSlabs.twice' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ProductSlabs.counts' depends on axioms: [propext, Classical.choice, Quot.sound]

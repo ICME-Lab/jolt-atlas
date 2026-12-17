@@ -1,0 +1,48 @@
+{
+  "pin": "230f4dcab02aade2c47d3e1c1ee207a33b20beba2b9504293439e0b59998109c",
+  "weight_digest": "1abed92325f49c66acfde605328f5688033afe4f70b7a2b3bf543a16d41c93ca",
+  "positions_checked": 772800512,
+  "labels": 4769,
+  "mass_count": 131072,
+  "first_zero_mass": 17230,
+  "gain": 15680,
+  "heads": 4668,
+  "phases": 256,
+  "max_shift": 6,
+  "corrections": [
+    [
+      761805825,
+      -65536
+    ],
+    [
+      762304513,
+      -65536
+    ],
+    [
+      762881025,
+      -65536
+    ]
+  ],
+  "embedding": 326,
+  "radius": 1414,
+  "raw_score_cap": 726915454720,
+  "largest_divisor": 1099494850561,
+  "largest_magnitude": 36028797010608128,
+  "state_margin": 8355840,
+  "layer_caps": {
+    "q": 1406602,
+    "k": 913671,
+    "v": 881305,
+    "attention": 878552870522880,
+    "gate": 840664306,
+    "u0": 309739901,
+    "u1": 654561,
+    "high": 65455557570327,
+    "low": 8176645284732,
+    "ffn": 151552775838070622,
+    "same_row_ffn": 151362410174018111,
+    "qkv_raw": 92183063184,
+    "o": 2432,
+    "d": 362
+  }
+}

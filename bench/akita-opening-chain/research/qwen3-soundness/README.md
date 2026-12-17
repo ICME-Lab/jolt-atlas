@@ -21,3 +21,11 @@ python3 -B "$src/ledger.py" "$out" "$scratch/draws.csv"
 ```
 
 Use new scratch and output directories. Supply the trusted device registration and packet and request directories. The local plan is a JSON array in `replays.csv` order. Each record has the fields `control` and `name` matching the control and case, plus `file` and `input` giving paths relative to the respective directories. Full binary histories are kept outside Git. Recapture requires those separate inputs. Checking the arithmetic of the committed trace does not.
+
+## Model envelopes
+
+Use the registered integer model directory from [preparation](../../../../qwen3-proof/README.md), NumPy and the separate public registration. The [model report](../../../../research/observations/O0306-integer-envelope.md) uses no response or proof packet. When the converter's bounds file is present, the last step checks every one of its rows against the independent computation.
+
+```sh
+python3 -B "$src/integers.py" "$model" "$registration" "$dst"
+```

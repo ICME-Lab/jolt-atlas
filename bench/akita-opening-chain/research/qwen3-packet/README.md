@@ -42,3 +42,9 @@ For [the interval cover](../../../../research/observations/O0338-gate-cover.md) 
 ```sh
 python3 -B "$base/cover_blocks.py" "$raw" "$inputs" "$verify"
 ```
+
+For [the stride bounds](../../../../research/observations/O0343-hidden-stride.md) use the same run 69 receipts after generating direction-slack.csv. Run with assertions enabled. The program also checks the public bounds over every eligible integer stride independently of the histories.
+
+```sh
+python3 -B "$base/stride.py" "$raw" "$inputs" "$verify"
+```

@@ -33,3 +33,5 @@ Compare full twenty, the shortest decision under the ranking-only cap, and the s
 [F3802–F3807](../Akita/VocabularyBlocks.lean) and the [axiom audit](../../bench/akita-opening-chain/results/vocabulary-blocks/axioms.log) establish the conditional gained-row bound, residual lift, small projection bound, grouped implication and honest refinement, and join direct and grouped checks to the ordered ceiling. F3807 keeps every ID in the statement, even for a one-entry prefix. Supply the actual signed intervals and prefix binding before invoking these implications.
 
 The [full screen](../observations/O0264-vocabulary-blocks.md) favors a shorter prefix with a derived cap on this sample. Adaptive moments reduce word tests but keep essentially all square sites. A viable replacement should exploit the layout of the moment and the sparse corrections together.
+
+[Local affine repair](../observations/O0265-vocabulary-repair.md) keeps one moment per aligned block with a public correction list. A reduction benchmark must also account for the adaptive alternative's irregular occurrence weights.

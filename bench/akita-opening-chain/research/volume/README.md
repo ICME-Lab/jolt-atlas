@@ -1,6 +1,12 @@
-# Persistent Maverick source
+# Active Qwen network volume
 
-[I0238](../../../../research/intents/I0238-volume.md) separates one-time acquisition, worker startup and online work. Keep one 300 GB high-performance network volume at the same data center as each worker. Use the existing project expense limit including storage. Arm an independent monitor before provisioning. Stop the Pod after collecting outputs and delete it only after 1,200 unused seconds. Keep the volume. A replacement worker must use the same volume and a separate /workspace mount. Check the attached ID, mount and non-root write access first. Only one worker writes.
+The active mount is the 50 GB Qwen volume in US-CA-2. Keep it across Pod deletions. Use the private current volume receipt and compare its exact ID, region and size with the API before starting a worker. Run at most one writer. Confirm the mount and unprivileged write access. Arm the stop and idle monitor before provisioning. The [migration manifest](../../results/volume/migration.json) covers all twelve files under `/workspace/akita-qwen3-v1` at the changeover, including five matching setups and the CUDA library. Check local trusted digests when loading data. Store only the artifacts for this model and the current experiments.
+
+[O0289](../../../../research/observations/O0289-volume-move.md) records the move and read tests. [survey.py](survey.py) inventoried the old worker. [migration.py](migration.py) restored the objects and checked their bytes on the new one. Run [storage.py](storage.py) with the private ledger directory and public result directory, then [budget.py](budget.py) with the result directory. Charge both allocations during overlap. The former volume's retirement bounds its last reserved hour. Include new storage even during worker downtime.
+
+## Historical Maverick setup
+
+[I0238](../../../../research/intents/I0238-volume.md) separates one-time acquisition, worker startup and online work. The following procedures used the former 300 GB allocation. Do not run the Maverick population or registration on the current 50 GB mount. Reacquiring the public shards will require separately sized storage.
 
 ## Initial population
 
@@ -34,11 +40,11 @@ Use pilot.py and fresh.py only as additional experiments in an extracted worker 
 
 The initial full reader used fresh NumPy arrays. It was stopped early. The revised reader fills anonymous shared mappings with at most 4 MiB per call. See [O0088](../../../../research/observations/O0088-volume.md) for the full read and initial fill. Treat raw delivered bytes per wall second as an application measurement. It does not isolate network traffic from filesystem caching and conversion.
 
-## Retained source and cost accounting
+## Storage accounting
 
-The high-performance 300 GB volume for this project is named `akita-maverick-gguf` in US-CA-2. The accounting window began at `2026-12-15T10:15:09Z`. Confirm its identity against the private provisioning record, capacity and data center before each use. The local [receipt](../../results/maverick-products/h100/reuse.json) and [range catalog](../../results/volume/ranges.txt) came from the independently checked run. Copy them to the build directory for the next worker. Check the manifest before running. If a valid volume is unavailable, defer the device job.
+The former 300 GB volume was provisioned at `2026-12-15T10:15:09Z`. The local [receipt](../../results/maverick-products/h100/reuse.json) and [range catalog](../../results/volume/ranges.txt) are historical references for that model.
 
-[Attempt accounting](../../results/volume/attempts.json) carries the cumulative compute guard into each run. For each project Pod count the larger of the posted cost and the sum of run durations through confirmed stop or deletion with 30 s extra per start at USD 5/hour. The compute guard includes earlier project work. For each UTC hour touched, add the larger of the posted volume charge and USD 0.065. Include hours with no Pod. The [billing export](../../results/volume/storage.json) identifies the high-performance tier. Use the latest matching volume billing rows and run `python3 -B budget.py ../../results/volume` to include unposted hours. Early attempt records retain their original, superseded storage estimates. The compute guard remains cumulative. The authorization is USD 50 for the whole study. Recheck the guard and the storage horizon before another job. Only the study Pod is eligible for idle deletion. Release the volume once research no longer needs the source or before further retention would exhaust the allowance. Retention is billed continuously.
+[Attempt accounting](../../results/volume/attempts.json) carries the cumulative compute guard into each run. For each project Pod count the larger of the posted cost and the sum of run durations through confirmed stop or deletion with 30 s extra per start at USD 5/hour. For every touched UTC hour include the larger of the posted charge and the reserve for each volume. Reserve USD 0.065 for the [former volume](../../results/volume/storage.json) and USD 0.012 for the [current volume](../../results/volume/storage-50.json) even with no active worker. Use the latest matching billing rows and run `python3 -B budget.py ../../results/volume` to include unposted hours. Early attempts preserve their original estimates. The authorization is USD 50 for the whole study. Recheck the guard and the storage horizon before another job. Only the study Pod is eligible for idle deletion. Release the active volume once research no longer needs it or before retention would exhaust the allowance.
 
 ## Automatic idle detection
 

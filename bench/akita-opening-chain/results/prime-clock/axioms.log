@@ -1,0 +1,8 @@
+'Akita.PrimeClock.cover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrimeClock.effective' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrimeClock.allowance' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrimeClock.before' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrimeClock.honest' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrimeClock.digits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrimeClock.aligned' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.PrimeClock.recover' depends on axioms: [propext, Classical.choice, Quot.sound]

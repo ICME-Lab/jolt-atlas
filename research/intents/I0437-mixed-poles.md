@@ -34,3 +34,5 @@ The [short-gap alternative](../events.md) can tabulate the honest denominator ov
 [Lean identities and conditional risk](../Akita/MixedPoles.lean) and [axioms](../../bench/akita-opening-chain/results/mixed-poles/axioms.log).
 
 The [cubic comparison](I0540-cubic-probe.md) changes both the degree and the field needed for the honest denominator tree. It keeps the two terminal reads and incurs a different conditional error. Use the cached quadratic as one control.
+
+The [independent mixture experiment](../observations/O0251-probe-cost.md) reduced the average occurrence time by 6.29 percent and warm proof time by 2.56 percent, at a small verification cost. Include the additional conditional error before adopting it.

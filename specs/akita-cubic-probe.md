@@ -34,11 +34,11 @@ The experiment does not verify adjacent stages or the complete language model. I
 
 ### Acceptance criteria
 
-- [ ] Prove the ideal conditional comparisons, upper bound for the constrained pair, coefficient and folding identities. Audit Lean axioms.
-- [ ] Check arithmetic against direct sums and endpoint projections with signed keys, an incomplete suffix, dense padding, zero coordinates, rejected poles and changed messages. Check sampling against independent polynomial arithmetic.
-- [ ] Independently verify the 137-position fixture in every mode. Reject an altered probe choice, root, high coefficients, terminal read, opening and trailing data in each new protocol.
-- [ ] Reproduce the reference packet for each shared proof. Match the side bytes, both commitments and range transcript across all arms. Check the communication prediction and independent reader acceptance on every request.
-- [ ] Rotate the four arms over all requests and report paired effects on the tree, warm author, full wall time, reader, peak RSS and bytes. Include construction of the challenges. Preserve rejected trials and explain any fallback.
+- [x] Prove the ideal conditional comparisons, upper bound for the constrained pair, coefficient and folding identities. Audit Lean axioms.
+- [x] Check arithmetic against direct sums and endpoint projections with signed keys, an incomplete suffix, dense padding, zero coordinates, rejected poles and changed messages. Check sampling against independent polynomial arithmetic.
+- [x] Independently verify the 137-position fixture in every mode. Reject an altered probe choice, root, high coefficients, terminal read, opening and trailing data in each new protocol.
+- [x] Reproduce the reference packet for each shared proof. Match the side bytes, both commitments and range transcript across all arms. Check the communication prediction and independent reader acceptance on every request.
+- [x] Rotate the four arms over all requests and report paired effects on the tree, warm author, full wall time, reader, peak RSS and bytes. Include construction of the challenges. Preserve rejected trials and explain any fallback.
 
 ### Testing strategy
 

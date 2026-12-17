@@ -31,3 +31,5 @@ This handles x=0,1 and does not divide by an equality prefix. On the quadratic p
 At depth b≥2 with four scalar interior edges, a block of 2ᵇ leaves takes b²+4b+2 extension elements with either quadratic alternative or the shared control. Cubic adds b elements. These counts exclude statements, commitments, range checks and the rest of the reduction.
 
 [F3643–F3650](../Akita/ProbeRound.lean) and [axiom audit](../../bench/akita-opening-chain/results/probe-round/axioms.log). The [comparison plan](../../specs/akita-cubic-probe.md) covers an isolated public stage. It cannot bound the speed of all inference or establish a production security parameter.
+
+The [rotated comparison](../observations/O0251-probe-cost.md) favors the independent mixture when the extra 1/q fits. The constrained pair gives no clear further gain. Return to the cubic if a cheaper high-degree projection removes enough of the leaf cost.

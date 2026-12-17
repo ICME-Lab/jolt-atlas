@@ -41,3 +41,5 @@ The last sumcheck needs at most degree three in the folded inputs, with the equa
 [F3626–F3634](../Akita/CubicProbe.lean) and [axiom report](../../bench/akita-opening-chain/results/cubic-probe/axioms.log) cover the projected gate, moments, finite counting and histogram conditional on the stated root and sampling assumptions. No speed claim follows from reducing the tree count.
 
 The [finite-field construction](I0541-cubic-sampler.md) now instantiates the family for every prime p with coefficients in the bottom subfield. Check the implementation cost of this comparison against the original and mixed schedules.
+
+The [public FFN test](../observations/O0251-probe-cost.md) found a slower warm prover in every comparison with shared and higher communication. Retain the algebraic result for situations where the prime-field denominator serves another purpose.

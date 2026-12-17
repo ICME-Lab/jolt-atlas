@@ -28,3 +28,5 @@ Instead of a mixed root and two children, send just the two fraction children. T
 Check the three policies on identical inputs. The two cached variants should be byte-for-byte interchangeable. Keep domain separation for the original two-pole construction. Record construction of the caches, warm proof time, peak memory, reader time and actual wire bytes. A lower product count may lose once indexing, table generation and conversion are included.
 
 [Lean proofs](../Akita/PoleCache.lean) and [axioms](../../bench/akita-opening-chain/results/pole-cache/axioms.log).
+
+[O0251](../observations/O0251-probe-cost.md) now gives a measured uncached baseline for the independent mixture. The virtual signed raw keys need a separate support analysis before a dense key cache is attractive.

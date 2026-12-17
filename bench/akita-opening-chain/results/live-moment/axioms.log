@@ -1,0 +1,8 @@
+'Akita.LiveMoment.incoming' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LiveMoment.live' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LiveMoment.gap' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LiveMoment.query' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LiveMoment.drive' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LiveMoment.numerators' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LiveMoment.whole' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.LiveMoment.recover' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -1632,5 +1632,33 @@
     "retained": true,
     "storage_usd": 3.209,
     "upper_usd": 35.4423852
+  },
+  {
+    "outcome": "In-place quartet trace folding with dense controls and independent checks across all 16 histories",
+    "previous_usd": 32.2333852,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T12:00:57Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 169.495,
+    "end": "2026-12-17T12:03:46Z",
+    "guarded_usd": 32.51046142,
+    "reconciled_usd": 32.51046111,
+    "compute_usd": 32.51046142,
+    "retained": true,
+    "storage_usd": 3.221,
+    "upper_usd": 35.73146142
   }
 ]

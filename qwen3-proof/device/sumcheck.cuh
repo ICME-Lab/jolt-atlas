@@ -32,10 +32,10 @@ template<int C> G void product_message(E* dst,const E* table,int n){
 struct Last {E *point,*values;};
 // Every rectangular column has the same number of variables. Hence no
 // adjacent pair crosses a column boundary until the last round is over.
-template<int C> Last batch(Program& p,E* data,int cols,int bits,bool send=true){
+template<int C> Last batch(Program& p,E* data,int cols,int bits,bool send=true,E* scratch=nullptr){
     Scope temp(p.a);
     int n=cols<<bits;
-    E* buf=p.a.get<E>(size_t(n/2)*C);
+    E* buf=scratch?scratch:p.a.get<E>(size_t(n/2)*C);
     E* partial=p.a.get<E>(32768*C);
     E* point=p.coins+p.nc;
     for(;n>cols;n/=2){

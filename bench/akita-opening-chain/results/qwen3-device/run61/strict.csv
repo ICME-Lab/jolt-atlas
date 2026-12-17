@@ -1,0 +1,35 @@
+case,operation,packet,accepted,reason
+demo,check,demo-0,1,
+mini,verify,small-0,1,
+mini,check,small-0,0,response does not reproduce under this policy and limit
+other,verify,small-1,1,
+other,check,small-1,0,response does not reproduce under this policy and limit
+sample,check,sample-0,1,
+fresh,check,pre-0,1,
+p1001,verify,large-0,1,
+p1001,check,large-0,0,response does not reproduce under this policy and limit
+constant,check,large-2,1,
+last,verify,large-3,1,
+last,check,large-3,0,response does not reproduce under this policy and limit
+shape16,verify,shape16-0,1,
+shape16,check,shape16-0,0,response does not reproduce under this policy and limit
+shape17,verify,shape17-0,1,
+shape17,check,shape17-0,0,response does not reproduce under this policy and limit
+shape33,verify,shape33-0,1,
+shape33,check,shape33-0,0,response does not reproduce under this policy and limit
+shape65,verify,shape65-0,1,
+shape65,check,shape65-0,0,response does not reproduce under this policy and limit
+shape129,verify,shape129-0,1,
+shape129,check,shape129-0,0,response does not reproduce under this policy and limit
+shape257,verify,shape257-0,1,
+shape257,check,shape257-0,0,response does not reproduce under this policy and limit
+shape513,verify,shape513-0,1,
+shape513,check,shape513-0,0,response does not reproduce under this policy and limit
+shape1024,verify,shape1024-0,1,
+shape1024,check,shape1024-0,0,response does not reproduce under this policy and limit
+fresh,verify,large-3,0,tree descent
+last,verify,pre-0,0,tree descent
+p1001,verify,pre-0,0,tree descent
+fresh,verify,large-0,0,tree descent
+fresh,verify,large-2,0,tree descent
+constant,verify,pre-0,0,tree descent

@@ -40,6 +40,14 @@ raw,verified,out=map(Path,sys.argv[5:8])
 verified.mkdir(exist_ok=True,parents=True)
 out.mkdir(exist_ok=True,parents=True)
 pin=(root/'pin').read_text().strip()
+reference={}
+if len(sys.argv)==9:
+    directory=Path(sys.argv[8])
+    for line in (directory/'references.jsonl').read_text().splitlines():
+        row=json.loads(line)
+        name=row['name']
+        reference[name]=row['report']
+        samples[name]=directory/(name+'.json')
 seen={}
 table=[]
 def run(name,op,tag,ok):
@@ -57,10 +65,12 @@ for case in load(grid):
         tag=case['label']+'-'+str(i)
         seen[name]=tag
         strict=name in ('fresh','constant','sample','demo')
+        if name in reference:strict=reference[name]['generated']
         actual=run(name,'check' if strict else 'verify',tag,True)
         data=json.loads(actual)
         report=data['report']
         assert report['generated']==strict
+        if name in reference:assert report==reference[name],name
         if name in ('fresh','constant','last'):
             expected=load(requests/((name if strict else 'fresh')+'.infer'))['report']
             if not strict:

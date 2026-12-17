@@ -250,6 +250,9 @@ D I trace_integer(Shape h,Trace x,int id,int pos){
     if(pos<h.t*K)return I(x.logical(id,pos,h.m));
     return (id>=ST&&id<Y)||id>=HIGH?32768:0;
 }
+D int trace_slot(Shape h,int i){
+    return h.compact?2*(i/4)+(i&1)+((i&2)?PLANES*h.m/2:0):i;
+}
 G void trace_coefficients(Shape h,Trace x,Forms f,const Constants* c,const E* w,E* table){
     for(int i=gid();i<PLANES*h.m;i+=stride()){
         int id=i/h.m,pos=i%h.m;
@@ -257,7 +260,7 @@ G void trace_coefficients(Shape h,Trace x,Forms f,const Constants* c,const E* w,
         if(pos<h.t*K)
             y=id<Y?state_form(h,x,f,w,id,pos):id<ROT?qkv_form(h,c,f,id-Y,pos):
                                                              rotation_form(h,x,f,id,pos);
-        table[i]=y;
+        table[trace_slot(h,i)]=y;
     }
 }
 G void jumps(Shape h,Trace x,Prescribed f,E* v){
@@ -266,16 +269,17 @@ G void jumps(Shape h,Trace x,Prescribed f,E* v){
     if(j>=d.nj)return;
     int k=i/h.t*h.m+i%h.t*K+d.j[j];
     E z=times(f.tags[i],2*d.v[j]);
-    addto(v[k],times(z,d.d-d.a));
-    addto(v[ST*h.m+k],times(z,d.c));
-    addto(v[2*ST*h.m+k],z);
+    addto(v[trace_slot(h,k)],times(z,d.d-d.a));
+    addto(v[trace_slot(h,ST*h.m+k)],times(z,d.c));
+    addto(v[trace_slot(h,2*ST*h.m+k)],z);
 }
 template<bool Fold> G void trace_start(Shape h,Trace x,const E* weight,E* out,const E* r){
     E sum[2]{};
     for(int i=gid();i<PLANES*h.m/2;i+=stride()){
         int j=2*i,id=j/h.m,pos=j%h.m;
         I a=trace_integer(h,x,id,pos),b=trace_integer(h,x,id,pos+1);
-        E l=weight[j],q=weight[j+1];
+        int k=trace_slot(h,j);
+        E l=weight[k],q=weight[k+1];
         if constexpr(Fold){
             out[j]=num(a)+times(*r,b-a);out[j+1]=fold(l,q,*r);
         }else{
@@ -284,6 +288,30 @@ template<bool Fold> G void trace_start(Shape h,Trace x,const E* weight,E* out,co
     }
     if constexpr(!Fold)sums(sum,out+2*blockIdx.x);
 }
+// F3979-F3984. Each thread owns logical quartet i. It replaces both
+// coefficient pairs only after reading them and forms the next message.
+G void quartet_fold(Shape h,Trace x,E* table,E* partial,const E* r){
+    int half=PLANES*h.m/2;
+    E sum[2]{};
+    for(int i=gid();i<half/2;i+=stride()){
+        int j=4*i,id=j/h.m,pos=j%h.m;
+        E v[4];
+        #pragma unroll
+        for(int b=0;b<2;b++){
+            int k=2*i+b*half;
+            I l=trace_integer(h,x,id,pos+2*b),u=trace_integer(h,x,id,pos+2*b+1);
+            v[2*b]=num(l)+times(*r,u-l);
+            v[2*b+1]=fold(table[k],table[k+1],*r);
+            table[k]=v[2*b];table[k+1]=v[2*b+1];
+        }
+        addto(sum[0],v[0]*v[1]);
+        addto(sum[1],(v[2]-v[0])*(v[3]-v[1]));
+    }
+    sums(sum,partial+2*blockIdx.x);
+}
+G void trace_compact(E* table,int n,const E* r){
+    for(int i=gid();i<n;i+=stride())table[i]=fold(table[i],table[i+n],*r);
+}
 inline Query finish_trace(Program& p,Forms f,const device::Stack& trace){
     Scope tmp(p.a);
     auto h=p.h;auto s=p.s;
@@ -291,7 +319,7 @@ inline Query finish_trace(Program& p,Forms f,const device::Stack& trace){
     auto table=p.a.get<E>(size_t(PLANES)*h.m);
     {
         Scope first(p.a);
-        auto w=p.a.get<E>(ST*h.n),coef=p.a.get<E>(size_t(PLANES)*h.m);
+        auto w=p.a.get<E>(ST*h.n),coef=h.compact?table:p.a.get<E>(size_t(PLANES)*h.m);
         normal_times<<<blocks(ST*h.n),256,0,s>>>(h,f,w);
         trace_coefficients<<<blocks(PLANES*h.m),256,0,s>>>(h,p.x,f,p.model.c,w,coef);
         jumps<<<ST*h.t,64,0,s>>>(h,p.x,f.fixed,coef);
@@ -299,9 +327,16 @@ inline Query finish_trace(Program& p,Forms f,const device::Stack& trace){
         auto part=p.a.get<E>(2*grid);
         trace_start<false><<<grid,256,0,s>>>(h,p.x,coef,part,nullptr);
         p.total<2>(p.emit(2),part,grid);
-        trace_start<true><<<grid,256,0,s>>>(h,p.x,coef,table,p.draw());
+        if(h.compact){
+            int n=PLANES*h.m/2;
+            int g=blocks(n/2);
+            quartet_fold<<<g,256,0,s>>>(h,p.x,table,part,p.draw());
+            p.total<2>(p.emit(2),part,g);
+            trace_compact<<<grid,256,0,s>>>(table,n,p.draw());
+        }else trace_start<true><<<grid,256,0,s>>>(h,p.x,coef,table,p.draw());
     }
-    batch<2>(p,table,PLANES,h.b+9);
+    if(h.compact)batch<2>(p,table,PLANES,h.b+8,true,table+PLANES*h.m/2);
+    else batch<2>(p,table,PLANES,h.b+9);
     auto y=p.grab(PLANES);
     signed_eval(p,trace.source,PLANES,h.b+10,point,y);
     GPU(cudaGetLastError());

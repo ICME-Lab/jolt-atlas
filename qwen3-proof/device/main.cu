@@ -67,6 +67,7 @@ int run(int argc,char** argv){
     auto t0=Clock::now();
     Shape h(std::stoi(argv[4]),std::stoi(argv[5]),std::stoi(argv[6]));
     h.grid=!std::getenv("Q3_FIXED");
+    h.compact=!std::getenv("Q3_DUPLICATE");
     h.fuse=!std::getenv("Q3_SEPARATE");
     h.rebuild=h.fuse&&!std::getenv("Q3_KEEP_PAIRS");
     bool single=std::string(argv[7])=="single";

@@ -1,7 +1,7 @@
 ---
 id: I0543
 from: [I0001, I0406, I0432, I0435, I0519, I0521, I0522, I0523, I0525, I0532, I0533, F3039, F3498, F3499, F3500, F3504, F3505, F3514, O0213, O0238, O0243, O0248, E03813, E03814, E03816]
-keywords: [Qwen3-0.6B, integer residual, discrete divisor, propagation, multiple precision, greedy generation, model capability, fixed histories]
+keywords: [Qwen3-0.6B, integer residual, discrete divisor, propagation, multiple precision, sampled generation, model capability, fixed histories]
 ---
 
 # Does the shorter exact prefix preserve the ability to solve tasks?

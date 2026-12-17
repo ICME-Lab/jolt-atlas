@@ -13,3 +13,5 @@ If a local score is wrong despite the direct equality, there is a discrepancy in
 Price the repeated direct products, the unchanged selector support, and the costs of disclosing X and D. This replacement may be unavailable with hidden intermediate values. Check [the original cover](I0568-star-opening.md) as the control.
 
 [O0271](../observations/O0271-tied-terminal.md) checks the certificate reduction. [I0573](I0573-product-slabs.md) charges the local score checks in both processes alongside a fixed-cap control. Their usefulness depends on exposing the candidate rows.
+
+[The H100 comparison](../observations/O0275-slab-device.md) found no consistent additional application gain in the three cases where the padded sizes stayed fixed. Look first for crossings of those thresholds.

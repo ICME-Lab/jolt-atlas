@@ -16,7 +16,7 @@ lib,fn=blas()
 info.update(blas=Path(lib).name,sgemm=fn,blas_threads=4)
 os.environ.update(CPU_BLAS=lib,CPU_SGEMM=fn,LD_LIBRARY_PATH=str(libs)+':'+os.environ['LD_LIBRARY_PATH'])
 for name in ['meter','slabs','cpu']:
-    info[name]=sha(Path(name).read_bytes())
+    info[name+"_binary_sha256"]=sha(Path(name).read_bytes())
 save('machine.json',info)
 case=Path('tied')
 for name in ['private','catalog','grid.ptx']:(case/name).symlink_to(root/name)
@@ -52,6 +52,25 @@ def command(folder,exe,args,op,detail):
             result.update(zip(['centers','slots','plan','form','fold'],re.search('^join,(.*)$',p.stderr,re.M)[1].split(','),strict=True))
     result['wall']=wall
     return result,p.stderr
+# Keep a private rolling snapshot of the completed counters on the separate mount.
+# The guarded controller already retrieves and removes this job-specific archive.
+import io,tarfile
+assert re.fullmatch('grid-[0-9a-f]{12}',root.name)
+checkpoint=folder/('.'+root.name+'.tar.gz')
+assert not checkpoint.exists()
+def snapshot():
+    buf=io.BytesIO()
+    with tarfile.open(fileobj=buf,mode='w:gz',compresslevel=1) as f:
+        for p in sorted(out.iterdir()):
+            assert p.is_file() and p.suffix in ('.csv','.json')
+            f.add(p,arcname=str(p))
+    tmp=checkpoint.with_suffix('.part')
+    with tmp.open('xb') as f:
+        f.write(buf.getvalue())
+        f.flush()
+        os.fsync(f.fileno())
+    tmp.replace(checkpoint)
+    return sha(buf.getvalue())
 def trial(i,j,rep,detail,variant=None,cpu=False):
     mode=data['modes'][j]
     args=[catalog,pin,str(j),i];base=root
@@ -65,7 +84,7 @@ def trial(i,j,rep,detail,variant=None,cpu=False):
     (base/'packet').replace(path)
     packet=path.read_bytes()
     assert len(packet)==int(r['wire']) and sha(packet)==r['packet_sha256'],(i,j,variant,len(packet),sha(packet))
-    v,_=command(base/'reader','slabs' if variant else 'readout',args,'verify',0)
+    v,reader_log=command(base/'reader','slabs' if variant else 'readout',args,'verify',0)
     for k in cols[14:]:assert a[k]==v[k]==r[k],(k,a[k],v[k],r[k])
     k=4+struct.unpack_from('<I',packet)[0]
     f=packet[k+4:k+4+struct.unpack_from('<I',packet,k)[0]]
@@ -73,11 +92,15 @@ def trial(i,j,rep,detail,variant=None,cpu=False):
     for k in ['decisions_sha256','proposal_sha256']:assert policy[k]==data['samples'][i][k]
     for k in ['mismatch','first_or_end']:assert str(policy[k])==r[k]
     row=dict(exe=exe,item=i,mode=mode,rep=rep,detail=detail,wire=len(packet),packet_sha256=sha(packet),
-             reader_s=v['warm'],**a)
+             reader_s=v['warm'],reader_edges=v['edges'],reader_wall=v['wall'],
+             reader_opening=v['opening'],mismatch=policy['mismatch'],decisions_sha256=policy['decisions_sha256'],**a)
     if variant:
-        for k in ['centers','slots','local']:assert a[k]==r[k]
+        for k in ['centers','slots']:assert a[k]==r[k]
+        assert a['local']==r['author_local']==r['reader_local']
+        assert int(a['local'])+int(a['remaining'])==int(a['original'])
         assert a['readbacks']==r['device_rounds']
         row.update(arm=arm,cap=cap,draws=r['draws'],tree_bytes=r['tree_bytes'])
+        row['reader_local_s']=re.search('^local,.*?,.*?,(.*)$',reader_log,re.M)[1]
         note('slabs',row)
     else:
         if detail==-2:
@@ -98,25 +121,27 @@ def trial(i,j,rep,detail,variant=None,cpu=False):
             assert stats['sumcheck_calls']==353
             note('times',dict(exe=exe,**stats))
         note('control',row)
-    print('pass',exe,i,mode,rep,detail,variant,a['product'],a['opening'],a['warm'],flush=True)
+    digest=snapshot()
+    print('pass',exe,i,mode,rep,detail,variant,a['product'],a['opening'],a['warm'],digest,flush=True)
 
 focus=[('1245',0),('525',1),('1245',1),('525',0)]
 print('BLAS',info['blas'],fn,flush=True)
 for rep in range(3):
-    for i,j in focus[rep:]+focus[:rep]:
+    for i,j in ([] if resume_controls and rep==0 else focus[rep:]+focus[:rep]):
         k=(rep+focus.index((i,j)))%3
-        order=['cpu','meter','readout']
+        order=['readout','cpu','meter']
         for exe in order[k:]+order[:k]:
-            if exe=='cpu' and not fn:continue
+            assert fn
             trial(i,j,rep,-1 if exe=='readout' else 0,cpu=exe=='cpu')
-    if rep==0:
+    if rep==0 and not resume_controls:
         for i,j in focus:
             trial(i,j,rep,1)
             if i=='1245':trial(i,j,rep,-2)
         trial('1007',3,rep,0)
-    for cap in (['21','24'] if rep%2==0 else ['24','21']):
-        trial('1245',0,rep,-1,('stars',cap))
-    if rep==0:
-        trial('1245',0,rep,-1,('local','24'))
-        trial('1245',1,rep,-1,('local','24'))
+    # Rotate the three direct arms through all three positions for each size.
+    # The two long dyadic caps provide a control with identical slab widths.
+    for b,(i,j) in enumerate([('1245',0),('525',0),('1245',1)]):
+        variants=[('stars','21'),('stars','24'),('local','24')]
+        k=(rep+b)%3
+        for v in variants[k:]+variants[:k]:trial(i,j,rep,-1,v)
 print('complete',flush=True)

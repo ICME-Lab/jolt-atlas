@@ -28,6 +28,8 @@ meas=(here.parent/'opening-transcript/measure.py').read_text()
 decode=meas[meas.index('    stats={}'):meas.index('    print(name,data')]
 decode=decode.replace("['stage1_sumcheck',", "['prepare_fold','opening_rows','grind','ring_finalize','stage2_prepare','stage1_sumcheck',")
 script=header+'def decode(item,mode,rep,detail,r,text):\n'+decode+'    return data\n'+(here/'worker.py').read_text()
+assert sys.argv[2:] in ([],['resume'])
+script='resume_controls='+str(len(sys.argv)==3)+'\n'+script
 compile(script,'h100.py','exec')
 files['h100.py']=script.encode()
 (h/'h100.py').write_text(script)

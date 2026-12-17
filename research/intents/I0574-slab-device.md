@@ -12,4 +12,4 @@ Separately compare capped layouts on the public terminal statement. Given a fixe
 
 Compare application sizes and GPU cost only within the same statement. Keep the catalog, arithmetic, workload and acceptance assumptions unchanged. None of these host timings estimates the cost of a warp running the original protocol entirely on device.
 
-[O0274](../observations/O0274-prover-bottlenecks.md) separates the earlier repeated records from the two same-host passes received before termination. There is no new device breakdown or matched cap result. The research is paused.
+[O0274](../observations/O0274-prover-bottlenecks.md) distinguishes the first interruption from earlier repeated records. [O0275](../observations/O0275-slab-device.md) supplies all 70 comparisons on resumption. The product and reader savings in the long direct case survive the device test. Total warm ordering still needs more evidence. For the shared model, prioritize the native sumchecks and formation of the folded data.

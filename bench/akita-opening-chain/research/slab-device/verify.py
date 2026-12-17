@@ -2,7 +2,7 @@
 import csv,hashlib,json,shutil,statistics,sys
 from collections import Counter
 from pathlib import Path
-h,remote,out=map(Path,sys.argv[1:])
+h,remote,out=map(Path,sys.argv[1:4])
 def records(p):
     with p.open() as f:return list(csv.DictReader(f))
 def save(name,rows):
@@ -12,22 +12,45 @@ def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
 info=json.loads((remote/'machine.json').read_text())
 assert 'H100' in info['device'] and info['threads']==4 and info['sgemm']
 for k,n in [('executable','readout'),('ptx','grid.ptx'),('cpu','cpu'),('meter','meter'),('slabs','slabs'),('bundle_manifest','inputs.sha256')]:
-    assert info[k]==sha(h/n)
+    assert info[k+'_binary_sha256' if k in ('cpu','slabs','meter') else k]==sha(h/n)
 vol,=records(remote/'volume.csv')
 assert vol['first_fill']=='0' and vol['sha256']==records(out.parent/'vocabulary-blocks/weights.csv')[0]['embedding']
 prior={(r['item'],r['mode']):r for r in records(out.parent/'split-opening/trials.csv')}
 reference={(r['item'],r['mode']):r for r in records(out.parent/'opening-transcript/times.csv')}
 caps={(r['item'],r['mode'],r['arm'],r['cap']):r for r in records(out.parent/'product-slabs/panel.csv')}
 trials=records(remote/'control.csv');timed=records(remote/'times.csv')
-slabs=records(remote/'slabs.csv');kernels=records(remote/'kernels.csv')
-assert len(trials)==43 and len(timed)==29 and len(slabs)==8
+slabs=records(remote/'slabs.csv')
+if len(sys.argv)==5:
+    first=Path(sys.argv[4])
+    head=json.loads((first/'machine.json').read_text())
+    assert head['bundle_manifest']==sha(out/'first.sha256')
+    for k in ('executable','ptx','meter_binary_sha256','cpu_binary_sha256','slabs_binary_sha256','threads'):
+        assert head[k]==info[k]
+    assert 'H100' in head['device'] and head['sgemm']
+    oldvol,=records(first/'volume.csv')
+    assert oldvol['sha256']==vol['sha256'] and oldvol['first_fill']=='0'
+    prefix=records(first/'control.csv')
+    assert len(prefix)==19 and len(trials)==24
+    assert all(t['rep']=='0' for t in prefix) and all(t['rep']!='0' for t in trials)
+    trials=prefix+trials
+    timed=records(first/'times.csv')+timed
+    kernels=records(first/'kernels.csv')
+else:kernels=records(remote/'kernels.csv')
+assert len(trials)==43 and len(timed)==29 and len(slabs)==27
 def key(r):return r['item'],r['mode']
 def check(x,y,fields):
     for k in fields.split():assert x[k]==y[k],(key(x),k,x[k],y[k])
 for r in trials:
-    check(r,prior[key(r)],'packet_sha256 wire live padded groups changes negative original')
+    check(r,prior[key(r)],'packet_sha256 wire live padded groups changes negative original mismatch')
+    check(r,caps[(*key(r),'stars','24')] if r['item'] in ('525','1245') else next(
+        t for t in records(out.parent/'vocabulary-proof/sources.csv') if t['item']==r['item']), 'decisions_sha256')
+assert Counter((r['item'],r['mode'],r['arm'],r['cap'],r['rep']) for r in slabs)==Counter(
+    (i,m,a,c,str(b)) for i,m in [('1245','direct'),('525','direct'),('1245','dyadic')]
+    for a,c in [('stars','21'),('stars','24'),('local','24')] for b in range(3))
 for r in slabs:
-    check(r,caps[(*key(r),r['arm'],r['cap'])],'packet_sha256 wire local slots centers draws tree_bytes')
+    check(r,caps[(*key(r),r['arm'],r['cap'])],'decisions_sha256 mismatch live padded original negative')
+    check(r,caps[(*key(r),r['arm'],r['cap'])],'packet_sha256 wire slots centers draws tree_bytes')
+    assert r['local']==caps[(*key(r),r['arm'],r['cap'])]['author_local']
     assert r['readbacks']==caps[(*key(r),r['arm'],r['cap'])]['device_rounds']
 def identify(r):return (r['exe'],*key(r),r['rep'],r['detail'])
 by={identify(r):r for r in trials}
@@ -67,8 +90,42 @@ for item in ['525','1245']:
             d['warm_max']=max(float(x['warm']) for x in group)
             rows.append(d)
 for f in ['machine.json','volume.csv','slabs.csv','times.csv','messages.csv','control.csv','kernels.csv','work.csv']:
-    shutil.copyfile(remote/f,out/f)
+    if len(sys.argv)==4 or f=='slabs.csv':
+        shutil.copyfile(remote/f,out/f)
+    elif f in ('machine.json','volume.csv'):
+        shutil.copyfile(first/f,out/('first-'+f))
+        shutil.copyfile(remote/f,out/f)
+    else:
+        x=records(first/f)
+        if (remote/f).is_file():x.extend(records(remote/f))
+        save(f,x)
 save('summary.csv',rows)
 print('verified',len(trials)+len(slabs),'measurements')
 for x in rows:
     print(x['item'],x['mode'],x['exe'],*(round(x[k]*1000,2) for k in ['model','warm','product','sumcheck','opening','packing','sparse']))
+
+cap_summary=[]
+for item,mode in [('1245','direct'),('525','direct'),('1245','dyadic')]:
+    arms=[]
+    for arm,cap in [('stars','21'),('stars','24'),('local','24')]:
+        g=sorted((r for r in slabs if (r['item'],r['mode'],r['arm'],r['cap'])==(item,mode,arm,cap)),key=lambda x:x['rep'])
+        assert len({z['packet_sha256'] for z in g})==1
+        for z in g:z['application']=float(z['warm'])-float(z['opening'])
+        arms.append(g)
+        base=arms[1] if arm=='local' else arms[0]
+        for z,prev in zip(g,base):
+            for t in ('warm','application','product','coefficients','edges','reader_s'):
+                z[t+'_ratio']=float(z[t])/float(prev[t])
+        d=dict(item=item,mode=mode,arm=arm,cap=cap)
+        for k in 'slots centers local draws tree_bytes readbacks launches h2d d2h wire'.split():
+            assert len({a[k] for a in g})==1
+            d[k]=int(g[0][k])
+        d['peak']=max(int(a['peak']) for a in g)
+        for k in ('model wall warm application project layout product edges coefficients sumcheck rows opening plan form fold local_s reader_s reader_edges reader_local_s warm_ratio application_ratio product_ratio coefficients_ratio edges_ratio reader_s_ratio').split():
+            d[k]=med(g,k)
+        for k in ('product','application','warm'):
+            vals=[float(a[k]) for a in g]
+            d[k+'_min']=min(vals);d[k+'_max']=max(vals)
+        cap_summary.append(d)
+save('paired.csv',cap_summary)
+print('paired slab receipts',len(cap_summary))

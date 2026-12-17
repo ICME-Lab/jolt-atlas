@@ -11,3 +11,5 @@ A sumcheck round may require a nonce before the next challenge. Even with zero w
 Preserve both public and proof bytes. Record native work by site, including preview trials. Count absorb and squeeze calls, bytes, and actual permutations, also recording the subset inside work. Time the calls and whole work on the host separately from the two callbacks. Distinguish a full GPU path using a different work policy from a hybrid application on an H100. Use prior device measurements only for the intervals they cover.
 
 [O0272](../observations/O0272-opening-transcript.md) records replay counters and the archival device evidence. The controlled host comparison is [I0574](I0574-slab-device.md).
+
+[The measured split path](../observations/O0275-slab-device.md) places the public calls and searches beside native algebra on the same author. The 32-byte public outputs were a small part of the measured cost.

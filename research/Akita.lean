@@ -522,3 +522,4 @@ import Akita.HeadFold
 import Akita.DirectionSlack
 import Akita.SlackFold
 import Akita.GapTails
+import Akita.GateGaps

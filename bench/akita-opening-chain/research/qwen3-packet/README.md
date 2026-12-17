@@ -30,3 +30,9 @@ For the [direction-slack comparison](../../../../research/intents/I0620-directio
 ```sh
 python3 -B "$base/slacks.py" "$raw" "$inputs" "$verify"
 ```
+
+For the [Gate tail counts](../../../../research/observations/O0329-gate-gaps.md), run the following after disclosure.py. A width includes every live lane in its block, with zero gaps in unused lanes. The readback also covers empty lists, both signed endpoints and the jump over the dense interval.
+
+```sh
+python3 -B "$base/gaps.py" "$raw" "$inputs" "$verify"
+```

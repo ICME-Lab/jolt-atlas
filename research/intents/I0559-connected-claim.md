@@ -48,3 +48,5 @@ Treat a path as a complete candidate only after every edge above has its numeric
 [F3770–F3775](../Akita/ConnectedClaim.lean) and the [axiom audit](../../bench/akita-opening-chain/results/connected-claim/axioms.log) establish the conditional propagation, offset-dependent replay, boundary equivalence and first-disagreement result. Every numerical and authentication premise above is still required.
 
 [The policy replay](../observations/O0261-connected-claim.md) checked the full readout at every target. A public ceiling greatly shortened the list needed to determine the decision. The residual cost of checking every outsider must be compared before selecting the disclosure.
+
+The [vocabulary screen](../observations/O0264-vocabulary-blocks.md) supplies an integer comparison candidate under the same policy. The residual lift and the exact-read fallback are explicit. The square reduction, dense model query and sparse exceptions still need a common opening and price.

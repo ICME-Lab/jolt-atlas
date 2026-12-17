@@ -1,0 +1,5 @@
+'Akita.ShortSource.low' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortSource.cells' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortSource.retain' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortSource.rotation' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.ShortSource.lane' depends on axioms: [propext, Classical.choice, Quot.sound]

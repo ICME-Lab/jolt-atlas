@@ -1,0 +1,10 @@
+'Akita.DirectionKey.typeAlias' does not depend on any axioms
+'Akita.DirectionKey.separate' depends on axioms: [propext, Quot.sound]
+'Akita.DirectionKey.recover' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionKey.filtered' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionKey.digits' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionKey.lift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionKey.seam' does not depend on any axioms
+'Akita.DirectionKey.sameCode' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionKey.sameLevel' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionKey.bottom' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -441,3 +441,4 @@ import Akita.DirectionCover
 import Akita.DirectionGrid
 import Akita.CausalKnots
 import Akita.RectangularStride
+import Akita.PrimeKeys

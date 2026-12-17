@@ -1,0 +1,5 @@
+arm,n,identical,first_changed_median,same_answer_changed_stream,paired,same_answer,right_right,wrong_wrong,gain,loss,paired_sign_p
+base,1063,143,43.5,558,962,699,574,324,79,86,0.6405622342031336
+clip,1063,280,64,482,967,753,604,330,73,56,0.15865371419232255
+omit,1063,277,65.0,492,970,757,592,336,67,68,1
+zero,1063,283,62.5,469,968,741,586,340,63,74,0.3929875546202084

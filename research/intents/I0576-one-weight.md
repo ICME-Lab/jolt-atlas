@@ -39,3 +39,5 @@ For a supplied sequence retain the perturbation vector at all positions after th
 [F3860–F3867](../Akita/OneWeight.lean) and the [axiom audit](../../bench/akita-opening-chain/results/one-weight/axioms.log) establish the per-coordinate change, exact recentering, score and direction tests and propagation under equal direction arrays. They give no distributional guarantee after those arrays differ.
 
 [All fixed requests](../observations/O0278-one-weight.md) showed many changed internal entries alongside a small net change in target matches. [Joint offsets](../observations/O0277-axis-offsets.md) preserve the entire O grid within 12 bits. The corresponding 11-bit obstruction in the affected block survives even the clipping operation.
+
+[O0287](../observations/O0287-one-weight-tasks.md) completes the paired generations. Individual answers often change even at the smallest perturbation. Keep the original value in the registered author. Any case for clipping should include a measured cost saving after accounting for the existing exact correction.

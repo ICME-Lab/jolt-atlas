@@ -531,3 +531,4 @@ import Akita.GateCover
 import Akita.PublicFractions
 import Akita.AbsoluteQuery
 import Akita.WideWords
+import Akita.MergedWords

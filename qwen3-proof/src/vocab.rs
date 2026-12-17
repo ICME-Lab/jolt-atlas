@@ -61,6 +61,7 @@ impl Top {
         p: &Advice,
         policy: crate::policy::Policy,
         source: Option<(&dyn Engine, &Trace)>,
+        grid: bool,
     ) -> Result<(Self, Vec<Vec<u16>>)> {
         let n = p.final_h.len() / K;
         let kept = if policy == crate::policy::Policy::Greedy {
@@ -75,17 +76,26 @@ impl Top {
         let mut leaders = vec![];
         let mut edges = vec![];
         let mut corrections = vec![vec![]; EMB];
+        // Only the step is supplied by the device. The public reader
+        // recomputes both integer guards for every possible byte (F3954).
+        let mut steps = vec![STEP; n];
+        if grid {
+            for s in &mut steps {
+                *s = (1 + i64::from(byte(io, 0)?)) * 8192;
+            }
+        }
         for (t, h) in p.final_h.as_chunks::<K>().0.iter().enumerate() {
+            let step = steps[t];
             let mut norm = 0;
             let mut residual = 0;
             let mut norm_q = 0;
             for (&x, &g) in h.iter().zip(&r.c.gain) {
                 let y = i64::from(x) * i64::from(g);
-                let q = rn(y, STEP);
+                let q = rn(y, step);
                 raw.push(y as i32);
                 coarse.push(q as i32);
                 norm += i64::from(x).pow(2);
-                residual += (y - q * STEP).pow(2);
+                residual += (y - q * step).pow(2);
                 norm_q += q * q;
             }
             check(
@@ -95,9 +105,9 @@ impl Top {
             let e = if residual == 0 {
                 0
             } else {
-                (residual - 1).isqrt() / STEP + 1
+                (residual - 1).isqrt() / step + 1
             };
-            check(e <= 16 && residual <= (STEP * e).pow(2), "readout error")?;
+            check(e <= 16 && residual <= (step * e).pow(2), "readout error")?;
             error.push(e);
             let mut list = [(0, 0); 20];
             for (j, v) in list[..kept].iter_mut().enumerate() {
@@ -114,7 +124,7 @@ impl Top {
                 edges.push((t, id as usize, a));
             }
             validate(&list[..kept])?;
-            limit.push((i64::from(list[kept - 1].1) * UNIT - UNIT / 2 - 1).div_euclid(STEP));
+            limit.push((i64::from(list[kept - 1].1) * UNIT - UNIT / 2 - 1).div_euclid(step));
             leaders.push(list);
         }
         let q = if io.author {

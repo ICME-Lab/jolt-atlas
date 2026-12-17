@@ -1492,5 +1492,33 @@
     "retained": true,
     "storage_usd": 3.197,
     "upper_usd": 33.99036806
+  },
+  {
+    "outcome": "H100 per-target readout grid on 50 GB, thirteen verified packets and six device rejections",
+    "previous_usd": 30.79336806,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 50,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T11:13:30Z",
+    "guard_hourly": 5,
+    "resume": true,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 160.746,
+    "end": "2026-12-17T11:16:11Z",
+    "guarded_usd": 31.05829247,
+    "reconciled_usd": 31.05829306,
+    "compute_usd": 31.05829306,
+    "retained": true,
+    "storage_usd": 3.209,
+    "upper_usd": 34.26729306
   }
 ]

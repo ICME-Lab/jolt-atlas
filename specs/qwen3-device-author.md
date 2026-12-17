@@ -54,6 +54,8 @@ Compile a graph for a public shape. Give it an input slot, a result slot, precom
 
 Test stacking signed planes as high variables to turn each vector claim at one point into one native opening. Bind all evaluations before sampling the extra coordinates. A false vector differs by a nonzero multilinear polynomial of degree at most the number of high variables, assuming binding of each committed polynomial. Include padded zero evaluations. Append native proof bytes on the device in canonical order.
 
+The auxiliary comparison resolution may vary by target. Bind it before sampling any comparison challenge and reconstruct the integer direction independently from authenticated outputs. Exact leader scores, the model registration and inference remain unchanged. [The projection bounds](../research/Akita/ReadoutGrid.lean) permit a byte per row without widening the signed high digit. An exhausted edge or byte budget still invalidates a request.
+
 ### Alternatives considered
 
 The existing application is a useful reader and integer oracle. Its host sequencing would force intermediate traffic. The user's CUDA opening runs complete recursive folds but its reference build changes the per-round work policy. Check singleton compatibility and restore the scheduled work. Revisit the ordered group representation if padded singletons are too large or incompatible.

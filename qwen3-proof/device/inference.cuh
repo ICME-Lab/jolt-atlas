@@ -274,19 +274,65 @@ template<int Count, bool Split> G void update(I* x,const double* y,int size){
         x[i]=z;
     }
 }
-G void readout_input(Shape h,Trace x,const Constants* c,double* in,int* errors){
-    int t=blockIdx.x;
-    I sqerr=0;
-    for(int j=threadIdx.x;j<K;j+=256){
-        int a=x.logical(ST-1,(h.t-h.r+t)*K+j,h.m)*int(c->gain[j]);
-        int q=int(rd(a,STEP));
-        int i=t*K+j;
-        x.raw[i]=a;x.coarse[i]=q;
-        in[i]=a;in[h.m+i]=q;
-        I rest=I(a)-STEP*q;sqerr+=rest*rest;
+constexpr int GRID=8192;
+G void readout_input(Shape h,Trace x,const Constants* c,double* in){
+    for(int i=gid();i<h.r*K;i+=stride()){
+        int a=x.logical(ST-1,(h.t-h.r)*K+i,h.m)*int(c->gain[i%K]);
+        x.raw[i]=a;
+        in[i]=a;
     }
-    I total=all(sqerr);
-    if(!threadIdx.x)errors[t]=total?int(rootfloor(total-1)/STEP+1):0;
+}
+D I threshold(Shape h,const Top* top,int t){
+    return I(top[(t+1)*h.k-1].rounded)*(1<<20)-(1<<19)-1;
+}
+// Only the short comparison vector uses this step. The exact leaders are
+// already fixed. F3951-F3954 separate the cost estimate from the norm guard.
+G void project_readout(Shape h,Trace x,Model model,const Top* top,const double* scores,
+                       double* in,int* errors,I* limits,Mail* m){
+    int t=blockIdx.x;
+    I cut=threshold(h,top,t);
+    __shared__ int hist[256],scale;
+    if(h.grid){
+        if(threadIdx.x<256)hist[threadIdx.x]=0;
+        I norm=0;
+        for(int j=threadIdx.x;j<K;j+=blockDim.x){
+            I v=x.raw[t*K+j];norm+=v*v;
+        }
+        I total=all(norm);
+        for(int id=threadIdx.x;id<V;id+=blockDim.x){
+            I gap=cut-I(scores[(id/K)*h.m+t*K+id%K]);
+            int a=gap>0?int((gap/GRID)/(65536+10*model.radius[id])):0;
+            atomicAdd(hist+min(255,a),1);
+        }
+        __syncthreads();
+        if(!threadIdx.x){
+            int k=total?int(rootfloor(total-1)/(1008*GRID)+1):1;
+            int tail=0;
+            for(int j=255;j>=0;j--){
+                tail+=hist[j];
+                if(tail>256){k=max(k,j+1);break;}
+            }
+            if(k>256){bad(&m->err,18);k=256;}
+            scale=k*GRID;
+        }
+    }else if(!threadIdx.x)scale=int(STEP);
+    __syncthreads();
+    I s=scale,sqerr=0,sqq=0;
+    for(int j=threadIdx.x;j<K;j+=blockDim.x){
+        int i=t*K+j;
+        I a=x.raw[i],q=rd(a,s),d=a-q*s;
+        x.coarse[i]=int(q);
+        in[i]=double(q);
+        sqerr+=d*d;sqq+=q*q;
+    }
+    I err=all(sqerr),normq=all(sqq);
+    if(!threadIdx.x){
+        int e=err?int(rootfloor(err-1)/s+1):0;
+        if(normq>K*K||e>16)bad(&m->err,18);
+        x.step[t]=int(s);
+        errors[t]=e;
+        limits[t]=cut>=0?cut/s:-1-((-1-cut)/s);
+    }
 }
 G void leaders(Shape h,const double* scores,Top* top,Edge* edges,Mail* m){
     int t=blockIdx.x;
@@ -294,7 +340,7 @@ G void leaders(Shape h,const double* scores,Top* top,Edge* edges,Mail* m){
     for(int j=0;j<h.k;j++){
         I best=INT64_MIN;
         for(int id=threadIdx.x;id<V;id+=blockDim.x){
-            I s=I(scores[(id/K)*h.m*2+t*K+id%K]);
+            I s=I(scores[(id/K)*h.m+t*K+id%K]);
             I z=(s+(1<<19))>>20;
             I key=z*(1<<20)-id;
             if(key<last)best=max(best,key);
@@ -303,19 +349,17 @@ G void leaders(Shape h,const double* scores,Top* top,Edge* edges,Mail* m){
         if(!threadIdx.x){
             int id=int((-last)&((1<<20)-1));
             if(id>=V){bad(&m->err,17);id=0;}
-            I s=I(scores[(id/K)*h.m*2+t*K+id%K]);
+            I s=I(scores[(id/K)*h.m+t*K+id%K]);
             top[t*h.k+j]={s,id,int((s+(1<<19))>>20)};
             edges[t*h.k+j]={t,id};
         }
     }
 }
-G void compare_vocab(Shape h,Trace x,Model m,const Top* top,const int* errors,const double* scores,int8_t* edit,Mail* out){
+G void compare_vocab(Shape h,Trace x,Model m,const I* limits,const int* errors,const double* scores,int8_t* edit,Mail* out){
     for(int i=gid();i<EMB*h.m;i+=stride()){
         int id=(i/h.m)*K+i%K,t=i%h.m/K;
         if(id>=V||t>=h.r){edit[i]=0;continue;}
-        I limit=(I(top[(t+1)*h.k-1].rounded)*(1<<20)-(1<<19)-1);
-        limit=limit>=0?limit/STEP:-1-((-1-limit)/STEP);
-        I z=limit-errors[t]*m.radius[id]-I(scores[(i/h.m)*2*h.m+h.m+i%h.m]);
+        I z=limits[t]-errors[t]*m.radius[id]-I(scores[i]);
         I d=z>>16;
         if(d<-128||d>127)bad(&out->err,18);
         edit[i]=int8_t(d); x.word[OUT*h.m+i]=W(z);
@@ -350,6 +394,7 @@ inline void infer(Program& p,const Blas& gemm,Top* top,int8_t* edit,const double
     auto out=p.a.get<double>(12*h.m);
     auto mat=p.a.get<double>(16*h.n*h.n);
     auto errors=p.a.get<int>(h.r);
+    auto limits=p.a.get<I>(h.r);
     GPU(cudaMemsetAsync(x.word,0,size_t(1024)*h.m*sizeof(W),s));
     GPU(cudaMemsetAsync(x.upper,0,size_t(ST)*h.m,s));
     GPU(cudaMemsetAsync(x.y,0,size_t(4*L)*h.m*sizeof(int),s));
@@ -376,10 +421,13 @@ inline void infer(Program& p,const Blas& gemm,Top* top,int8_t* edit,const double
         direction<<<h.n,256,0,s>>>(h,l*2+2,x,state,hv,p.mail);
     }
     GPU(cudaMemsetAsync(hv,0,size_t(2)*h.m*sizeof(double),s));
-    readout_input<<<h.r,256,0,s>>>(h,x,model.c,hv,errors);
-    gemm.product(EMB,K,h.n*2,K,true,model.mat,hv,scores,true);
+    readout_input<<<blocks(h.r*K),256,0,s>>>(h,x,model.c,hv);
+    gemm.product(EMB,K,h.n,K,true,model.mat,hv,scores,true);
     leaders<<<h.r,512,0,s>>>(h,scores,top,x.edges,p.mail);
-    compare_vocab<<<blocks(EMB*h.m),256,0,s>>>(h,x,model,top,errors,scores,edit,p.mail);
+    project_readout<<<h.r,512,0,s>>>(h,x,model,top,scores,hv+h.m,errors,limits,p.mail);
+    auto coarse=scores+EMB*h.m;
+    gemm.product(EMB,K,h.n,K,true,model.mat,hv+h.m,coarse,true);
+    compare_vocab<<<blocks(EMB*h.m),256,0,s>>>(h,x,model,limits,errors,coarse,edit,p.mail);
     GPU(cudaGetLastError());
 }
 } // namespace q3

@@ -1,0 +1,34 @@
+name,operation,accepted,reason
+original,verify,1,
+exact_sample,check,1,
+evaluation_only,check,0,response does not reproduce under this policy and limit
+wrong_pin,verify,0,untrusted registration
+row_advice,verify,0,Gate dictionary
+projection_step,verify,0,tree descent
+fixed_layout,verify,0,tree descent
+small_step,verify,0,readout direction bound
+vocabulary,verify,0,readout displacement
+trace_commitment,verify,0,tree descent
+range_inputs,verify,0,range histogram
+range_products,verify,0,tree descent
+exact_scores,verify,0,tree descent
+weighted_lookup,verify,0,tree descent
+moments,verify,0,sumcheck terminal
+weight_reduction,verify,0,sumcheck terminal
+trace_reduction,verify,0,sumcheck terminal
+histogram_length,verify,0,Invalid proof
+histogram_body,verify,0,Invalid proof
+trace_length,verify,0,Invalid proof
+trace_body,verify,0,Invalid proof
+weights_length,verify,0,truncated proof
+weights_body,verify,0,Invalid proof
+frame_order,verify,0,Invalid proof
+route,verify,0,unknown residual route
+truncated,verify,0,truncated proof
+trailing,verify,0,trailing proof bytes
+prompt,verify,0,tree descent
+response,verify,0,tree descent
+limit,verify,0,tree descent
+boundary,verify,0,Gate tail budget
+key,verify,0,tree descent
+seed,verify,0,tree descent

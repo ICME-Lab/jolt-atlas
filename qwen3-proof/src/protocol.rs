@@ -125,14 +125,14 @@ fn run(
         },
     )?;
     check(
-        route <= 1 && (!io.device || route == 0),
+        route == 0 || route == if io.device { 2 } else { 1 },
         "unknown residual route",
     )?;
     let implicit = route == 1;
     let advice = Advice::exchange(&mut io, req, t)?;
     let alphabet = Alphabet::exchange(&mut io, advice.shape, t)?;
     timer.tick("row_advice", &io);
-    let (top, output) = Top::exchange(&mut io, r, &advice, req.policy, w)?;
+    let (top, output) = Top::exchange(&mut io, r, &advice, req.policy, w, route == 2)?;
     let report = forward::decide(req, &top.leaders)?;
     timer.tick("vocabulary", &io);
     let ids: Vec<_> = (0..PLANES)

@@ -78,7 +78,7 @@ struct Lead {
     D unsigned leaders(Shape h,Trace x)const{return fix(h,4*L)+h.r*K*2+4+4*(*x.ntail);}
     D unsigned vocab(Shape h,Trace x,int b)const{
         U v=changes[4*L*h.t+b*h.r]-changes[4*L*h.t];
-        return leaders(h,x)+12*h.r*h.k+4*b+5*unsigned(v)+8*unsigned(v>>32);
+        return leaders(h,x)+(h.grid?h.r:0)+12*h.r*h.k+4*b+5*unsigned(v)+8*unsigned(v>>32);
     }
 };
 // The low and high words count all edits and additional exact scores.
@@ -123,7 +123,7 @@ template<bool Write> G void changes(Shape h,Trace x,Lead w){
         if(marks[j]>>32){
             int edge=h.r*h.k+int(prev>>32);
             x.edges[edge]={t,b*K+k};
-            store64(dst+5,I(w.logits[2*b*h.m+pos]));
+            store64(dst+5,I(w.logits[b*h.m+pos]));
         }
     }
 }
@@ -139,7 +139,7 @@ G void lead_length(Shape h,Trace x,Lead w){
     }
     *x.nedge=edges;
     w.m->public_len=unsigned(n);
-    store64(w.data,tag8("Q3cuda01"));w.data[8]=0;
+    store64(w.data,tag8("Q3cuda01"));w.data[8]=h.grid?2:0;
 }
 G void write_dir(Shape h,Trace x,Lead w){
     if(!w.m->public_len)return;
@@ -176,6 +176,10 @@ G void write_rows(Shape h,Trace x,Lead w){
     if(!gid())store32(f,*x.ntail);
     for(int i=gid();i<*x.ntail;i+=stride())store32(f+4+4*i,x.tails[i]);
     B* a=w.data+w.leaders(h,x);
+    if(h.grid){
+        for(int i=gid();i<h.r;i+=stride())a[i]=B(x.step[i]/GRID-1);
+        a+=h.r;
+    }
     for(int i=gid();i<h.r*h.k;i+=stride()){
         store32(a+12*i,w.top[i].id);store64(a+12*i+4,w.top[i].score);
     }

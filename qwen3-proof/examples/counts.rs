@@ -17,7 +17,7 @@ fn main() -> Result<()> {
     let a = io.position();
     let alpha = Alphabet::exchange(&mut io, p.shape, Some(&tr))?;
     let b = io.position();
-    let (top, words) = Top::exchange(&mut io, &r, &p, req.policy, Some((&host, &tr)))?;
+    let (top, words) = Top::exchange(&mut io, &r, &p, req.policy, Some((&host, &tr)), false)?;
     let m = io.position();
     let n = p.shape.n;
     let t = p.shape.live;

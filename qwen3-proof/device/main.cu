@@ -53,7 +53,7 @@ Trace allocate(Shape h,Arena& a){
     return {a.get<W>(1024*h.m),a.get<B>(ST*h.m),a.get<int>(4*L*h.m),a.get<int>(F*h.m),
         a.get<int>(F*h.m),a.get<int>(F*h.m),a.get<int>(A*h.n*h.n),a.get<Dir>(ST*h.t),
         a.get<Head>(F*h.t*8),a.get<Row>(A*h.t),a.get<int>(1<<21),a.get<int>(1),
-        a.get<int>(h.r*K),a.get<int>(h.r*K),a.get<Edge>(EDGE),a.get<int>(1)};
+        a.get<int>(h.r*K),a.get<int>(h.r*K),a.get<int>(h.r),a.get<Edge>(EDGE),a.get<int>(1)};
 }
 struct Graphs {
     device::Capture lead,range,scores,lookup,moments,mat,trace,pack,send;
@@ -66,6 +66,7 @@ int run(int argc,char** argv){
         "author MODEL_DIR REG PIN LIVE RESP KEEP single|split INPUT OUTPUT [INPUT OUTPUT ...]");
     auto t0=Clock::now();
     Shape h(std::stoi(argv[4]),std::stoi(argv[5]),std::stoi(argv[6]));
+    h.grid=!std::getenv("Q3_FIXED");
     bool single=std::string(argv[7])=="single";
     need(single||std::string(argv[7])=="split","unknown bins");
     printf("shape %d %d %d %d %s\n",h.t,h.n,h.r,h.k,argv[7]);

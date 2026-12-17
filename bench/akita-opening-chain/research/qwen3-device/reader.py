@@ -33,6 +33,10 @@ with tempfile.TemporaryDirectory() as temp:
     pos=0
     for phase in x['profile']:
         if phase['phase']=='stacked_openings':break
+        if phase['phase']=='vocabulary' and packet[8]==2:
+            flip('projection_step',pos)
+            trial('fixed_layout',packet[:8]+b'\0'+packet[9:pos]+packet[pos+int(x['targets']):])
+            trial('small_step',packet[:pos]+b'\0'+packet[pos+1:])
         flip(phase['phase'],pos+phase['bytes']//2)
         pos+=phase['bytes']
     frames=[]

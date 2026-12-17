@@ -133,3 +133,21 @@ python3 -B "$base/tie_control.py" "$work"
 ```
 
 The inputs files record per-depth hidden norms, errors, prefix controls and versions. For each arm the metrics include the reference-to-candidate KL and recorded-token NLL. An input-only arm rounds the selected embedding but retains continuous scoring. An output-only arm uses the original input, Q10 direction and gain, b fractional bits in the tied weights and a final Q10 score. Each paired difference uses 20,000 resamples of the eight full histories at seed 346611. The control script recomputes a different sampled position per history with direct int64 projections and one stable log normalization over all rows.
+
+## Comparison prices at the recorded positions
+
+Use the [same histories and measured hidden states](../../../../research/observations/O0337-tied-quality.md) at each precision. Let packet be the original unmodified run 69 vector0-0.proof. Supply the same work directory as for the tied comparison.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+for tag in 4 08
+do
+    for b in 10 11 12
+    do
+        python3 -B "$base/tie_price.py" "$work" "$tag" "$b" "$packet"
+    done
+done
+python3 -B "$base/direction_price.py"
+```
+
+The [price and capacity comparison](../../../../research/observations/O0339-directed-price.md) uses one unsigned 16-bit low word and a sparse high byte. Each price file in [the results](../../results/qwen35-transfer) has its per-position rows in a separate .csv.xz file. The relaxation is for cost estimation only. The directional check reconciles every pooled list and the translated ceiling. It charges one bit per window or position in the two mixed estimates.

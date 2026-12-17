@@ -108,13 +108,26 @@ fn run(
     let t = source.map(|(_, tr)| tr);
     let w = source.map(|(u, tr)| (u.engine, tr));
     let matrix_source = source.map(|(u, tr)| (u.engine.model(), tr));
+    let route = trace::byte(
+        &mut io,
+        if std::env::var_os("Q3_IMPLICIT").is_some() {
+            1
+        } else {
+            0
+        },
+    )?;
+    check(route <= 1, "unknown residual route")?;
+    let implicit = route == 1;
     let advice = Advice::exchange(&mut io, req, t)?;
     let alphabet = Alphabet::exchange(&mut io, advice.shape, t)?;
     timer.tick("row_advice", &io);
     let (top, output) = Top::exchange(&mut io, r, &advice, req.policy, w)?;
     let report = forward::decide(req, &top.leaders)?;
     timer.tick("vocabulary", &io);
-    let early = Group::new(advice.shape.vars(), PLANES)?;
+    let ids: Vec<_> = (0..PLANES)
+        .filter(|i| !implicit || !(trace::LO..trace::Y).contains(i))
+        .collect();
+    let early = Group::new(advice.shape.vars(), ids.len())?;
     let mut planes = None;
     let mut trace_key = None;
     let mut trace_root = vec![];
@@ -123,7 +136,7 @@ fn run(
             .into_iter()
             .map(Tile::new)
             .collect();
-        let key = early.commit_shared(z.clone())?;
+        let key = early.commit_shared(ids.iter().map(|&i| z[i].clone()).collect())?;
         trace_root = key.bytes();
         trace_key = Some(key);
         planes = Some(z);
@@ -140,7 +153,20 @@ fn run(
     timer.tick("range_products", &io);
     top.exact(&mut io, w.map(|(e, _)| e.model()), &mut f, &mut terms)?;
     timer.tick("exact_scores", &io);
+    let prefix = if implicit {
+        let x = f.prefix(&mut io, &r.c, &advice, planes.as_deref())?;
+        if let Some(z) = &mut planes {
+            for u in &mut z[trace::LO..trace::Y] {
+                *u = Tile::default()
+            }
+        }
+        timer.tick("prefix", &io);
+        Some(x)
+    } else {
+        None
+    };
     let inst = Instance {
+        prefix,
         c: &r.c,
         request: req,
         advice: &advice,
@@ -148,14 +174,14 @@ fn run(
     };
     let lookup = joint::run(&mut io, &inst, &alphabet, &mut f, &mut terms)?;
     timer.tick("weighted_lookup", &io);
-    moments::run(&mut io, &mut f, &advice, t, &lookup.scores)?;
+    moments::run(&mut io, &mut f, &advice, t, &lookup.scores, implicit)?;
     timer.tick("moments", &io);
     let mq = matrix::finish(&mut io, &mut f, &r.c, &terms, matrix_source)?;
     timer.tick("weight_reduction", &io);
     drop(terms);
     let author = source.map(|(u, _)| u);
     drop(owned);
-    let tq = f.finish(&mut io, &r.c, &advice, planes.as_deref())?;
+    let tq = f.finish(&mut io, &r.c, &advice, planes.as_deref(), &ids)?;
     timer.tick("trace_reduction", &io);
     drop(planes);
     drop(f);

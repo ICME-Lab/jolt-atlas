@@ -79,9 +79,10 @@ impl Products<'_> {
     }
     fn terminal(&self, f: &mut Linear, last: &batch::Last<2>, a: &[E], b: &[E], tags: &[E]) {
         let n = self.p.shape.live;
-        for (id, &[x, y]) in last.values.iter().enumerate() {
-            let u = tags[2 * id];
-            let v = tags[2 * id + 1];
+        for (k, &[x, y]) in last.values.iter().enumerate() {
+            let id = COUNT - last.values.len() + k;
+            let u = tags[2 * k];
+            let v = tags[2 * k + 1];
             f.goal += u * x + v * y;
             if id < STAGES {
                 let mut h = vec![E::zero(); a.len()];
@@ -137,6 +138,7 @@ pub fn run(
     p: &Advice,
     tr: Option<&Trace>,
     scores: &[Causal],
+    implicit: bool,
 ) -> Result<()> {
     check(scores.len() == 16 * L, "causal coefficient count")?;
     let n = p.shape.live;
@@ -160,7 +162,8 @@ pub fn run(
         E::zero()
     })?;
     f.goal -= q;
-    let u = io.draw(2 * STAGES * n);
+    let start = if implicit { STAGES } else { 0 };
+    let u = io.draw(2 * (STAGES - start) * n);
     let heads = io.draw(3 * L * 8 * n);
     let products = Products {
         p,
@@ -169,17 +172,17 @@ pub fn run(
         scores,
     };
     let mut target = q;
-    for (i, d) in p.dirs.iter().enumerate() {
+    for (i, d) in p.dirs.iter().take(products.dirs.len() / 2).enumerate() {
         target += scale(products.dirs[2 * i], d.norm) + scale(products.dirs[2 * i + 1], d.cross);
     }
     for (r, &tag) in p.roots.iter().zip(&products.heads) {
         target += scale(tag, r.norm)
     }
-    let last = batch::streamed(io, COUNT, p.shape.vars(), target, |id| {
-        products.data(id, tr.unwrap())
+    let last = batch::streamed(io, COUNT - start, p.shape.vars(), target, |id| {
+        products.data(start + id, tr.unwrap())
     })?;
     let a = masked(&last.point[10..], n);
     let b = eq(&last.point[..10]);
-    products.terminal(f, &last, &a, &b, &io.draw(COUNT * 2));
+    products.terminal(f, &last, &a, &b, &io.draw((COUNT - start) * 2));
     Ok(())
 }

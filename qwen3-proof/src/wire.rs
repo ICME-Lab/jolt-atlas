@@ -10,7 +10,7 @@ use jolt_field::{One, Ring, Zero};
 use sha3::digest::{ExtendableOutput, XofReader};
 use sha3::{Digest, Sha3_256};
 use shake::Shake256;
-pub const MAGIC: &[u8] = b"Q3once24-proof-1\0";
+pub const MAGIC: &[u8] = b"Q3once24-proof-2\0";
 pub const MAX_PACKET: usize = 192 << 20;
 
 pub fn hash(parts: &[&[u8]]) -> [u8; 32] {

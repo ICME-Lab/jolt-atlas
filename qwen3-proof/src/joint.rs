@@ -27,12 +27,17 @@ struct Test {
     c: Vec<E>,
     stage: Vec<E>,
     masses: Vec<E>,
+    lo: Vec<E>,
 }
 impl Test {
-    fn new(io: &mut Wire, p: &Advice) -> Self {
+    fn new(io: &mut Wire, p: &Advice, prefix: Option<&crate::linear::Prefix>) -> Self {
         Self {
-            p: masked(&io.draw(p.shape.n.ilog2() as usize), p.shape.live),
-            c: eq(&io.draw(10)),
+            p: prefix.map_or_else(
+                || masked(&io.draw(p.shape.n.ilog2() as usize), p.shape.live),
+                |q| q.p.clone(),
+            ),
+            c: prefix.map_or_else(|| eq(&io.draw(10)), |q| q.c.clone()),
+            lo: prefix.map(|q| q.lo.clone()).unwrap_or_default(),
             stage: io.draw(STAGES),
             masses: io.draw(HEADS * p.shape.live * 2),
         }
@@ -413,7 +418,13 @@ impl Sink<'_> {
         let eta = eta * z * z;
         for s in 0..STAGES {
             let delta = a.stage[s] - a.stage.get(s + 1).copied().unwrap_or_default();
-            self.f.state(self.p, s, &scaled(&a.p, eta * delta), &a.c);
+            self.f.state(
+                self.p,
+                s,
+                &scaled(&a.p, eta * delta),
+                &a.c,
+                a.lo.get(s).map(|x| *x * eta * delta),
+            );
         }
         let mut input = vec![E::zero(); EMB * K];
         for (i, id) in req.ids().enumerate() {
@@ -452,6 +463,7 @@ impl Sink<'_> {
 }
 
 pub struct Instance<'a> {
+    pub prefix: Option<crate::linear::Prefix>,
     pub c: &'a Constants,
     pub request: &'a Request,
     pub advice: &'a Advice,
@@ -466,7 +478,7 @@ pub fn run(
 ) -> Result<Lookup> {
     let c = instance.c;
     let p = instance.advice;
-    let a = Test::new(io, p);
+    let a = Test::new(io, p, instance.prefix.as_ref());
     let mut other = [E::zero(); 4];
     let mut data = None;
     if let Some((e, tr)) = instance.source {

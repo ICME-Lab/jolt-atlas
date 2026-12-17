@@ -54,7 +54,7 @@ impl Linear {
         self.planes[id].sparse.push((index, v))
     }
     /// Add sum a[t] b[i] X[s,t,i] on the right of the running equality.
-    pub fn state(&mut self, p: &Advice, s: usize, a: &[E], b: &[E]) {
+    pub fn state(&mut self, p: &Advice, s: usize, a: &[E], b: &[E], lo: Option<E>) {
         let mut h = vec![E::zero(); p.shape.n];
         let mut u = h.clone();
         let mut bias = E::zero();
@@ -67,7 +67,11 @@ impl Linear {
         self.goal += bias * sum(b);
         self.rank(H + s, h, b.to_vec());
         self.rank(U + s, u, b.to_vec());
-        self.rank(LO + s, a.to_vec(), b.to_vec());
+        if let Some(x) = lo {
+            self.goal -= x
+        } else {
+            self.rank(LO + s, a.to_vec(), b.to_vec());
+        }
     }
     pub fn prescribed(&mut self, io: &mut Wire, p: &Advice) {
         // At a failed predecessor test the public sparse vector provides a
@@ -106,8 +110,10 @@ impl Linear {
         c: &Constants,
         p: &Advice,
         w: Option<&[Tile]>,
+        ids: &[usize],
     ) -> Result<Query> {
-        let last = batch::streamed(io, PLANES, p.shape.vars(), self.goal, |id| {
+        let last = batch::streamed(io, ids.len(), p.shape.vars(), self.goal, |i| {
+            let id = ids[i];
             let w = w.unwrap();
             let cov = self.planes[id].dense(c, p.shape, id);
             let mut row: Vec<_> = w[id]
@@ -122,10 +128,11 @@ impl Linear {
         })?;
         let b = eq(&last.point[..10]);
         let a = eq(&last.point[10..]);
-        let values = (0..PLANES)
-            .into_par_iter()
-            .map(|id| {
-                let [v, g] = last.values[id];
+        let values = ids
+            .par_iter()
+            .enumerate()
+            .map(|(i, &id)| {
+                let [v, g] = last.values[i];
                 check(
                     self.planes[id].eval(c, id, &a, &b) == g,
                     "trace coefficient",
@@ -309,5 +316,127 @@ mod tests {
             assert_eq!(u, z)
         }
         assert_eq!(y, a.suffix(&x))
+    }
+}
+
+// The low residue has no early commitment in this route. On the
+// Boolean grid it is defined by the physical prefix and the bound H,U.
+// Its only remaining reads leave this function at one common point.
+pub struct Prefix {
+    pub p: Vec<E>,
+    pub c: Vec<E>,
+    pub lo: Vec<E>,
+}
+impl Linear {
+    pub fn prefix(
+        &mut self,
+        io: &mut Wire,
+        c: &Constants,
+        p: &Advice,
+        w: Option<&[Tile]>,
+    ) -> Result<Prefix> {
+        use crate::wire::num;
+        let live = p.shape.live;
+        let n = p.shape.n;
+        let limit = live * K;
+        let lo: Vec<_> = (LO..Y)
+            .map(|id| std::mem::take(&mut self.planes[id]))
+            .collect();
+        let q = io.field(if let Some(w) = w {
+            (0..STAGES)
+                .into_par_iter()
+                .map(|s| {
+                    let vals: Vec<_> = w[LO + s][..limit]
+                        .iter()
+                        .map(|&v| i32::from(v) + 32768)
+                        .collect();
+                    lo[s].rank.iter().fold(E::zero(), |sum, (t, b)| {
+                        sum + dot(&crate::matrix::transpose_sum(&vals, &t[..live]), b)
+                    }) + lo[s]
+                        .sparse
+                        .iter()
+                        .fold(E::zero(), |sum, &(j, z)| sum + scale(z, i64::from(vals[j])))
+                })
+                .reduce(E::zero, |x, y| x + y)
+        } else {
+            E::zero()
+        })?;
+        self.goal -= q;
+        check(
+            lo.iter()
+                .all(|z| z.rope.is_empty() && z.rank.iter().all(|(r, _)| r.len() == n)),
+            "prefix read layout",
+        )?;
+        // A and B are sampled strictly after q.
+        let tags = io.draw(2 * STAGES * live);
+        let mut target = q;
+        for (z, row) in tags.chunks_exact(2).zip(&p.dirs) {
+            target += scale(z[0], row.norm) + scale(z[1], row.cross);
+        }
+        let last = batch::streamed(io, 2 * STAGES, p.shape.vars(), target, |id| {
+            let w = w.unwrap();
+            let s = id / 2;
+            let mut data = vec![[E::zero(); 2]; n * K];
+            let lhs = id % 2 == 0;
+            let weights = if lhs {
+                lo[s].dense(c, p.shape, LO + s)
+            } else {
+                vec![]
+            };
+            for t in 0..live {
+                let i = (s * live + t) * 2;
+                let a = tags[i];
+                let b = tags[i + 1];
+                let d = p.dir(s, t).p;
+                for j in t * K..t * K + K {
+                    let h = i64::from(w[H + s][j]);
+                    data[j] = if lhs {
+                        [
+                            num(i64::from(w[LO + s][j]) + 32768),
+                            weights[j] + scale(b, h),
+                        ]
+                    } else {
+                        let u = i64::from(w[U + s][j]) + 32768;
+                        [num(h), scale(a, h) + scale(b, d.c * u - d.d / 2)]
+                    };
+                }
+            }
+            if !lhs {
+                for &(j, v) in &p.extra[U + s] {
+                    let t = j / K;
+                    data[j][1] += scale(tags[(s * live + t) * 2 + 1], p.dir(s, t).p.c * v)
+                }
+            }
+            data
+        })?;
+        let time = masked(&last.point[10..], live);
+        let col = eq(&last.point[..10]);
+        let mut ends = vec![];
+        let checks = io.draw(3 * STAGES);
+        for s in 0..STAGES {
+            let [x, y] = last.values[2 * s];
+            let [h, z] = last.values[2 * s + 1];
+            ends.push(x);
+            let u = checks[3 * s];
+            let v = checks[3 * s + 1];
+            let r = checks[3 * s + 2];
+            self.goal += u * (y - lo[s].eval(c, LO + s, &time, &col)) + v * h + r * z;
+            let mut a = vec![E::zero(); n];
+            let mut b = a.clone();
+            for t in 0..live {
+                let i = (s * live + t) * 2;
+                let d = p.dir(s, t).p;
+                a[t] = time[t] * (u * tags[i + 1] + v + r * tags[i]);
+                b[t] = scale(time[t] * r * tags[i + 1], d.c);
+                self.goal += scale(time[t] * r * tags[i + 1], d.d / 2);
+            }
+            self.rank(H + s, a, col.clone());
+            self.rank(U + s, b, col.clone());
+        }
+        Ok(Prefix {
+            p: time,
+            c: col,
+            lo: ends,
+        })
     }
 }

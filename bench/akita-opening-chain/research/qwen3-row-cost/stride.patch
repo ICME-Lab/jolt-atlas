@@ -1,0 +1,989 @@
+--- a/device/advice.cuh
++++ b/device/advice.cuh
+@@ -146,7 +146,7 @@
+ G void dir_lengths(int n,const Dir* a,unsigned* d){
+     for(int i=gid();i<n;i+=stride()){
+         auto& x=a[i];
+-        d[i]=3+(x.nj?9+3*x.nj:0)+(x.k>16?K:0);
++        d[i]=x.band>=0?1:3+(x.nj?9+3*x.nj:0)+(x.k>16?(x.k-16)*(K/8):0);
+     }
+     if(!gid())d[n]=0;
+ }
+@@ -261,14 +261,15 @@
+     }
+     *x.nedge=edges;
+     w.m->public_len=unsigned(n);
+-    store64(w.data,h.vectors?tag8("Q3cudan2"):tag8("Q3cudan1"));w.data[8]=h.grid?2:0;
++    store64(w.data,h.vectors?tag8("Q3cudao2"):tag8("Q3cudao1"));w.data[8]=h.grid?2:0;
+ }
+ G void write_dir(Shape h,Trace x,Lead w){
+     if(!w.m->public_len)return;
+     int i=blockIdx.x;
+     auto& d=x.dirs[i];B* u=w.data+9+w.sizes[i];
+     if(!threadIdx.x){
+-        store16(u,d.k?unsigned(d.c-1):0);u[2]=B(d.k+(d.nj?32:0));
++        u[0]=B(d.band>=0?64+d.band:d.k+(d.nj?32:0));
++        if(d.band<0)store16(u+1,d.k?unsigned(d.c-1):0);
+         if(d.nj){u[3]=B(d.nj);store64(u+4,d.imp);}
+     }
+     int j=threadIdx.x;
+@@ -276,7 +277,14 @@
+     if(d.k>16){
+         int base=i/h.t*h.m+i%h.t*K;
+         u+=3+(d.nj?9+3*d.nj:0);
+-        for(;j<K;j+=blockDim.x)u[j]=x.upper[base+j];
++        for(;j<K/8;j+=blockDim.x){
++            for(int k=0;k<d.k-16;k++){
++                unsigned bits=0;
++                #pragma unroll
++                for(int l=0;l<8;l++)bits|=((x.upper[base+8*j+l]>>k)&1)<<l;
++                u[k*(K/8)+j]=B(bits);
++            }
++        }
+     }
+ }
+ G void write_rows(Shape h,Trace x,Lead w){
+@@ -352,13 +360,230 @@
+ D void four_words(W* out,int pitch,I y){
+     out[0]=W(y);out[pitch]=W(y>>16);out[2*pitch]=W((y>>32)&4095);out[3*pitch]=W(y>>44);
+ }
+-D bool direction_words(const Dir& row,int stage,W* out,int pitch){
++// F4333-F4334. Rows of stride-bands.csv for affine6 in label order.
++// Store both affine cuts at the left endpoint, followed by the slopes.
++struct Interval { int lo,w; I pass,prior; int r,v; };
++__device__ __constant__ Interval intervals[192]={
++    {2,5460,4611580400219LL,4586286165159LL,60315211,60316920},
++    {21848,3639,2305719837070LL,2293097327057LL,45235619,45237542},
++    {28090,3119,1152833536073LL,1146527529091LL,26386496,26387804},
++    {30586,2911,576423363029LL,573271471180LL,14135969,14136720},
++    {31714,2817,288206734477LL,286631231853LL,7303387,7303788},
++    {32250,2773,144107078695LL,143318974118LL,3710633,3710840},
++    {32512,2751,72053744909LL,71659748442LL,1870067,1870172},
++    {32642,2740,36026331536LL,35829373364LL,938699,938752},
++    {32706,2735,18013370880LL,17914864190LL,470271,470297},
++    {32738,2732,9006711683LL,8957468174LL,235371,235384},
++    {32754,2731,4503358331LL,4478732791LL,117741,117748},
++    {32762,2730,2251679952LL,2239368352LL,58886,58889},
++    {32766,2730,1125839756LL,1119683966LL,29446,29448},
++    {32768,2729,562922291LL,559842253LL,14725,14725},
++    {32770,2729,281451353LL,279911862LL,7362,7362},
++    {32770,2729,140727824LL,139957624LL,3681,3681},
++    {3,5460,4611510037834LL,4586216877287LL,60313502,60315211},
++    {21849,3639,2305667069705LL,2293045362083LL,45233697,45235619},
++    {28089,3119,1152864316095LL,1146557843146LL,26387804,26389113},
++    {30587,2911,576406873091LL,573255232832LL,14135218,14135969},
++    {31713,2817,288215254481LL,286639621974LL,7303788,7304189},
++    {32251,2772,144102749543LL,143315220634LL,3710617,3710824},
++    {32513,2751,72051563572LL,71657600589LL,1869962,1870067},
++    {32643,2740,36025236452LL,35828295009LL,938646,938699},
++    {32707,2734,18012822527LL,17914388635LL,470269,470295},
++    {32739,2732,9006435493LL,8957198648LL,235357,235371},
++    {32755,2730,4503220766LL,4478612419LL,117740,117747},
++    {32763,2730,2251613096LL,2239301590LL,58883,58886},
++    {32767,2729,1125805911LL,1119654518LL,29446,29448},
++    {32769,2729,562904211LL,559827528LL,14724,14725},
++    {32769,2729,281459942LL,279921849LL,7362,7363},
++    {32771,2729,140723687LL,139953943LL,3681,3681},
++    {10924,5460,3952834900646LL,3936405311045LL,45237296,45238405},
++    {29128,3640,1976417450323LL,1968215429793LL,33927972,33929220},
++    {34330,3120,988189338724LL,984091747282LL,19790589,19791438},
++    {36410,2912,494099515509LL,492051463138LL,10602296,10602784},
++    {37350,2818,247046930604LL,246023178079LL,5477751,5478011},
++    {37798,2773,123521548105LL,123009833835LL,2783004,2783138},
++    {38016,2751,61761429747LL,61505605454LL,1402584,1402652},
++    {38124,2740,30880651769LL,30752763175LL,704057,704092},
++    {38178,2735,15440183281LL,15376224168LL,352707,352724},
++    {38204,2732,7720241035LL,7688268326LL,176535,176544},
++    {38218,2731,3860057872LL,3844066061LL,88307,88311},
++    {38224,2730,1930061442LL,1922067205LL,44166,44168},
++    {38228,2730,965015454LL,961017066LL,22085,22086},
++    {38228,2730,482528804LL,480527802LL,11044,11044},
++    {38230,2730,241257960LL,240257014LL,5522,5522},
++    {38230,2730,120629786LL,120129546LL,2761,2761},
++    {10925,5460,3952783199842LL,3936354220070LL,45236186,45237296},
++    {29129,3640,1976378677447LL,1968177110035LL,33926724,33927972},
++    {34329,3120,988211955451LL,984114102667LL,19791438,19792288},
++    {36411,2912,494087401071LL,492039486951LL,10601809,10602296},
++    {37349,2818,247053190810LL,246029367181LL,5478011,5478272},
++    {37797,2773,123524727421LL,123012978907LL,2783138,2783273},
++    {38017,2751,61759828092LL,61504022007LL,1402516,1402584},
++    {38125,2740,30879848755LL,30751966399LL,704023,704057},
++    {38177,2735,15440585406LL,15376621844LL,352724,352741},
++    {38205,2732,7720039299LL,7688068019LL,176526,176535},
++    {38217,2731,3860156994LL,3844164933LL,88311,88315},
++    {38225,2730,1930010992LL,1922017760LL,44164,44166},
++    {38227,2730,965040240LL,961041791LL,22086,22087},
++    {38229,2730,482515377LL,480516758LL,11043,11044},
++    {38229,2730,241262948LL,240262536LL,5522,5522},
++    {38231,2730,120627370LL,120126785LL,2761,2761},
++    {21846,5461,3458764467038LL,3447492153741LL,35184372,35185132},
++    {36410,3640,1729362440310LL,1723738170909LL,26388245,26389101},
++    {40572,3120,864661433004LL,861851928947LL,15392478,15393060},
++    {42236,2912,432333188728LL,430929026568LL,8246059,8246393},
++    {42988,2818,216164740787LL,215462858181LL,4260406,4260584},
++    {43346,2773,108082139954LL,107731301572LL,2164576,2164668},
++    {43520,2751,54041960251LL,53866559269LL,1090919,1090965},
++    {43606,2741,27021186665LL,26933442348LL,547597,547621},
++    {43650,2735,13510260283LL,13466409989LL,274330,274342},
++    {43670,2733,6755346982LL,6733409209LL,137304,137310},
++    {43682,2731,3377570500LL,3366607331LL,68683,68686},
++    {43686,2731,1688836907LL,1683353865LL,34351,34353},
++    {43690,2730,844392706LL,841652463LL,17177,17178},
++    {43690,2730,422211862LL,420838946LL,8590,8590},
++    {43692,2730,211100205LL,210413399LL,4295,4295},
++    {43692,2730,105549894LL,105206002LL,2147,2147},
++    {21847,5460,3458724882448LL,3447456730142LL,35184327,35185087},
++    {36411,3640,1729332758458LL,1723708758095LL,26387390,26388245},
++    {40571,3120,864678747565LL,861869084697LL,15393060,15393642},
++    {42237,2911,432323914893LL,430920726494LL,8246040,8246374},
++    {42987,2818,216169531971LL,215467608431LL,4260584,4260763},
++    {43345,2773,108084574380LL,107733713894LL,2164668,2164760},
++    {43521,2751,54040731922LL,53865345504LL,1090872,1090919},
++    {43607,2740,27020571590LL,26932889409LL,547596,547619},
++    {43649,2735,13510569788LL,13466713536LL,274342,274353},
++    {43671,2732,6755190221LL,6733269247LL,137303,137309},
++    {43681,2731,3377647767LL,3366683971LL,68686,68689},
++    {43687,2730,1688798273LL,1683316862LL,34351,34352},
++    {43689,2730,844412800LL,841672290LL,17178,17179},
++    {43691,2730,422199575LL,420830356LL,8589,8590},
++    {43691,2730,211104023LL,210417694LL,4295,4295},
++    {43693,2729,105547478LL,105203855LL,2147,2147},
++    {32770,5460,3074418206855LL,3066357018973LL,28147311,28147855},
++    {43692,3640,1537209103428LL,1533186268608LL,21110483,21111095},
++    {46814,3119,768585005984LL,766576874574LL,12314248,12314665},
++    {48062,2911,384293482249LL,383289935391LL,6596966,6597205},
++    {48626,2817,192145519759LL,191643907031LL,3408403,3408530},
++    {48894,2773,96073553302LL,95822652105LL,1731671,1731737},
++    {49024,2751,48037784483LL,47912348606LL,872747,872781},
++    {49090,2740,24018285255LL,23955582801LL,438074,438091},
++    {49122,2735,12009187483LL,11977829537LL,219465,219474},
++    {49138,2732,6004599229LL,5988924138LL,109841,109846},
++    {49146,2731,3002300738LL,2994460442LL,54947,54949},
++    {49150,2730,1501152909LL,1497232392LL,27481,27482},
++    {49152,2730,750576406LL,748614403LL,13742,13742},
++    {49152,2730,375297787LL,374315617LL,6872,6872},
++    {49154,2729,187643053LL,187152376LL,3436,3436},
++    {49154,2729,93821784LL,93576547LL,1718,1718},
++    {32769,5460,3074449481136LL,3066388059141LL,28147855,28148399},
++    {43693,3639,1537185648314LL,1533165044131LL,21110451,21111063},
++    {46813,3119,768598689613LL,766590452801LL,12314665,12315081},
++    {48061,2912,384300809896LL,383296566620LL,6596978,6597217},
++    {48625,2817,192149305488LL,191647666712LL,3408530,3408658},
++    {48893,2773,96075477342LL,95824562075LL,1731737,1731803},
++    {49025,2751,48036815762LL,47911384770LL,872714,872747},
++    {49089,2740,24018772676LL,23956066254LL,438091,438108},
++    {49121,2735,12009433472LL,11978070319LL,219474,219482},
++    {49137,2732,6004722990LL,5989044627LL,109846,109850},
++    {49145,2731,3002361322LL,2994520710LL,54949,54951},
++    {49149,2730,1501183104LL,1497262532LL,27482,27483},
++    {49151,2730,750590381LL,748630803LL,13742,13743},
++    {49153,2729,375290228LL,374308745LL,6872,6872},
++    {49153,2729,187646145LL,187155812LL,3436,3436},
++    {49153,2730,93823674LL,93578265LL,1718,1718},
++    {43692,5460,2766998907669LL,2761034365054LL,23029921,23030323},
++    {50974,3640,1383486788792LL,1380510887534LL,17272139,17272591},
++    {53054,3120,691746559376LL,690260163720LL,10075502,10075810},
++    {53886,2912,345874071318LL,345131262734LL,5397614,5397791},
++    {54262,2818,172936443123LL,172565154914LL,2788755,2788849},
++    {54442,2773,86466589341LL,86281014827LL,1416829,1416878},
++    {54528,2751,43234357869LL,43141580760LL,714074,714099},
++    {54572,2740,21616851759LL,21570471827LL,358435,358447},
++    {54594,2735,10808318123LL,10785125441LL,179563,179570},
++    {54604,2732,5404229771LL,5392633755LL,89873,89876},
++    {54610,2731,2702082674LL,2696282013LL,44957,44958},
++    {54612,2730,1351059145LL,1348157392LL,22485,22485},
++    {54614,2730,675520351LL,674071544LL,11243,11244},
++    {54614,2730,337764299LL,337038606LL,5622,5622},
++    {54614,2730,168883180LL,168520011LL,2811,2811},
++    {54614,2730,84443993LL,84261514LL,1406,1406},
++    {43691,5460,2767024236161LL,2761059543550LL,23030323,23030726},
++    {50973,3640,1383505784913LL,1380529769998LL,17272591,17273044},
++    {53053,3120,691757642343LL,690271180802LL,10075810,10076119},
++    {53887,2911,345868136267LL,345125842210LL,5397606,5397783},
++    {54261,2818,172939509543LL,172568205144LL,2788849,2788944},
++    {54441,2773,86468149189LL,86282561664LL,1416878,1416926},
++    {54529,2751,43233572433LL,43140799537LL,714049,714074},
++    {54571,2740,21617245420LL,21570865053LL,358447,358460},
++    {54593,2735,10808518112LL,10785321033LL,179570,179576},
++    {54603,2732,5404327871LL,5392731633LL,89876,89879},
++    {54609,2731,2702130770LL,2696332304LL,44958,44960},
++    {54611,2730,1351081916LL,1348182543LL,22485,22486},
++    {54613,2730,675534360LL,674082788LL,11244,11244},
++    {54613,2730,337770483LL,337044228LL,5622,5622},
++    {54613,2730,168886272LL,168522822LL,2811,2811},
++    {54615,2729,84442459LL,84260108LL,1406,1406},
++    {54614,5461,2515470297488LL,2510932523960LL,19191515,19191821},
++    {58256,3640,1257714213680LL,1255451423920LL,14393397,14393741},
++    {59296,3120,628857106505LL,627727015468LL,8396148,8396383},
++    {59712,2912,314428555968LL,313863832328LL,4497937,4498071},
++    {59900,2818,157213949512LL,156931684782LL,2323929,2324001},
++    {59990,2773,78606279645LL,78465198290LL,1180695,1180733},
++    {60032,2752,39304223399LL,39233640366LL,595049,595068},
++    {60054,2741,19651976250LL,19616693449LL,298694,298704},
++    {60066,2735,9825782230LL,9808146375LL,149637,149641},
++    {60070,2733,4913000292LL,4904180267LL,74893,74896},
++    {60074,2731,2456445800LL,2452036850LL,37464,37465},
++    {60074,2731,1228250163LL,1226045891LL,18737,18738},
++    {60076,2730,614111455LL,613010070LL,9369,9370},
++    {60076,2730,307057431LL,306505833LL,4685,4685},
++    {60076,2730,153531340LL,153254450LL,2343,2343},
++    {60076,2730,76764678LL,76625938LL,1171,1171},
++    {54613,5461,2515491233744LL,2510953356000LL,19191821,19192128},
++    {58255,3640,1257729914745LL,1255467046327LL,14393741,14394086},
++    {59295,3120,628866268423LL,627736126173LL,8396383,8396617},
++    {59711,2912,314433460060LL,313868715038LL,4498071,4498206},
++    {59899,2818,157216485428LL,156934207303LL,2324001,2324073},
++    {59989,2773,78607570295LL,78466479412LL,1180733,1180770},
++    {60033,2751,39303576432LL,39233042606LL,595049,595067},
++    {60053,2741,19652304819LL,19617016290LL,298704,298713},
++    {60065,2735,9825943721LL,9808309396LL,149641,149646},
++    {60069,2733,4913084110LL,4904260511LL,74896,74898},
++    {60073,2731,2456486669LL,2452076987LL,37465,37466},
++    {60073,2731,1228272613LL,1226064629LL,18738,18738},
++    {60075,2730,614123030LL,613019440LL,9370,9370},
++    {60075,2730,307062542LL,306510518LL,4685,4685},
++    {60075,2730,153533488LL,153256793LL,2343,2343},
++    {60075,2730,76765955LL,76627109LL,1171,1171},
++};
++D int interval(const Dir& row){
++    if(row.k==0||row.k>16||row.nj)return -1;
++    int start=row.k-1+16*(row.c&1);
++    int lo=intervals[start].lo;
++    if(row.c<lo)return -1;
++    int count=(65536-lo)/2+1;
++    return start+32*((6*((row.c-lo)/2+1)-1)/count);
++}
++D bool direction_words(Dir& row,int stage,W* out,int pitch){
+     I d=row.d,a=row.a,n=row.norm,z=row.imp;
+     I r=(stage&1)?8192:32768,c=r+16+(r+16383)/16384;
+     int u=margin_radix(d);
+     I q=c*c-n;
+     Z v=Z(d)*(r*r-n)-2*Z(row.cross)-I(EPS-1)/d-1;
+     Z w=a?Z(2*d-a)*n+2*Z(row.cross)-Z(a)*(r*r)+I(EPS-1)/a+z:0;
++    row.band=-1;
++    int b=interval(row),ix=0,rest=0;
++    if(b>=0){
++        auto h=intervals[b];
++        int i=(row.c-h.lo)/2;
++        Z value=Z(d)*(r*r-n)-2*Z(row.cross)-h.pass+2*I(i)*h.r;
++        Z prior=Z(2*d-a)*n+2*Z(row.cross)-Z(a)*(r*r)+h.prior-2*I(i)*h.v;
++        if(value>=0&&prior>=0){
++            row.band=b;ix=i;rest=h.w-i;v=value;w=prior;
++        }
++    }
++    out[10*pitch]=W(ix);out[11*pitch]=W(rest);
+     Z j=z?z-1-w:0;
+     if(q<0||q>=UNIT*u||v<0||w<0||j<0||((v|w|j)>>60))return false;
+     out[0]=W(q%u);out[pitch]=W(q/u);
+--- a/device/linear.cuh
++++ b/device/linear.cuh
+@@ -169,7 +169,58 @@
+     Coeff o;
+     Moments m;
+     Projection q;
++    E *index_tags,*cell;
+ };
++// F4339. Contract the two distinct channel forms first. The low
++// coordinate is time. Explicit and padded cells have both factors zero.
++G void stride_pairs(Shape h,Trace x,Forms f,E* table,E* parts){
++    int pos=blockIdx.x,s=pos/h.n,t=pos%h.n,i=s*h.t+t;
++    if(s>=ST||t>=h.t||x.dirs[i].band<0){
++        if(!threadIdx.x){table[2*pos]=table[2*pos+1]=parts[pos]=E{};}
++        return;
++    }
++    auto& d=x.dirs[i];
++    I q=d.d-d.a;
++    E a{},b{};
++    #pragma unroll
++    for(int k=0;k<4;k++){
++        int j=k*256+threadIdx.x,w=t*K+j;
++        I v=2*I(x.logical(ST+s,w,h.m))-q;
++        addto(a,times(f.a.c[j],2*q*x.logical(s,w,h.m)+v));
++        addto(b,times(f.m.channels[j],v));
++    }
++    a=all(a);b=all(b);
++    if(!threadIdx.x){
++        auto m=f.m;auto y=f.a;
++        E state=*f.o.eta*(y.stage[s]-(s+1<ST?y.stage[s+1]:E{}))*y.p[t];
++        E tail=m.time[t]*m.tags[2*s+1]*m.dirs[2*i+1];
++        E g=state*a+tail*b;
++        I v=witness(h,x,t*K+HID+s).word(10);
++        table[2*pos]=num(v);table[2*pos+1]=g;parts[pos]=times(g,v);
++    }
++}
++inline void stride_product(Program& p,Forms& f){
++    auto h=p.h;
++    int n=64*h.n;
++    E* point{};
++    {
++        Scope local(p.a);
++        auto v=p.a.get<E>(2*n),parts=p.a.get<E>(n);
++        stride_pairs<<<n,256,0,p.s>>>(h,p.x,f,v,parts);
++        p.total<1>(p.emit(),parts,n);
++        point=batch<2>(p,v,1,h.b+6).point;
++    }
++    f.index_tags=p.draw(2);
++    f.cell=p.eq(point,h.b+6);
++}
++D E stride_c(Forms f,const Dir& d,int pos){
++    if(d.band<0)return num(d.c);
++    return num(intervals[d.band].lo)+times(f.index_tags[1]*f.cell[pos],2);
++}
++D E stride_d(const Dir& d,E c){
++    return d.band<0?num(d.d):num(65536)+times(c,d.d-d.a);
++}
++
+ G void normal_times(Shape h,Forms f,E* v){
+     for(int i=gid();i<ST*h.n;i+=stride()){
+         int s=i/h.n,t=i%h.n;
+@@ -198,14 +249,15 @@
+     E step=*f.o.eta*(a.stage[s]-(s+1<ST?a.stage[s+1]:E{}))*a.p[t]*a.c[j];
+     E moment=m.time[t]*m.channels[j];
+     E v=moment*m.tags[2*s+1];
++    E c=stride_c(f,d,s*h.n+t);
+     if(id<ST){
+-        E y=r.coeff(4*s,pos,h)+times(step,d.d)+moment*m.tags[2*s]+v*m.dirs[2*i]
++        E y=r.coeff(4*s,pos,h)+step*stride_d(d,c)+moment*m.tags[2*s]+v*m.dirs[2*i]
+              +w[s*h.n+t]*f.q.col[j];
+
+         return y;
+     }
+     E z=step+v*m.dirs[2*i+1];
+-    if(id<2*ST)return r.coeff(4*s+1,pos,h)+r.coeff(4*s+2,pos,h)+times(z,d.c);
++    if(id<2*ST)return r.coeff(4*s+1,pos,h)+r.coeff(4*s+2,pos,h)+z*c;
+     return r.coeff(4*s+3,pos,h)+z;
+ }
+ struct TurnWeights{E n,low,high;};
+@@ -265,15 +317,17 @@
+ }
+ // F4000-F4007. A direction row has 1024 channels. The three output
+ // planes share two tests, each with a single time coefficient.
+-struct StateRow { E step,scaled,energy,tail; };
++struct StateRow { E step,scaled,energy,tail,c; };
+ G void prepare_states(Shape h,Trace x,Forms f,StateRow* rows){
+     for(int i=gid();i<ST*h.t;i+=stride()){
+         int s=i/h.t,t=i%h.t;
+         auto a=f.a;auto m=f.m;
+         E step=*f.o.eta*(a.stage[s]-(s+1<ST?a.stage[s+1]:E{}))*a.p[t];
+         E p=m.tags[2*s],q=m.tags[2*s+1];
+-        rows[i]={step,times(step,x.dirs[i].d),
+-            m.time[t]*(p+q*m.dirs[2*i]),m.time[t]*q*m.dirs[2*i+1]};
++        auto& d=x.dirs[i];
++        E c=stride_c(f,d,s*h.n+t);
++        rows[i]={step,step*stride_d(d,c),
++            m.time[t]*(p+q*m.dirs[2*i]),m.time[t]*q*m.dirs[2*i+1],c};
+     }
+ }
+ G void state_columns(Shape h,Trace x,Forms f,const E* w,const StateRow* rows,E* out){
+@@ -288,7 +342,7 @@
+             auto r=f.r.time+4*s*h.n+t;
+             value=r[0]*channel+z.scaled*a+z.energy*m+w[s*h.n+t]*f.q.col[j];
+
+-            high=(r[h.n]+r[2*h.n])*channel+times(u,x.dirs[b].c);
++            high=(r[h.n]+r[2*h.n])*channel+u*z.c;
+             low=r[3*h.n]*channel+u;
+         }
+         out[trace_slot(h,i)]=value;
+@@ -411,7 +465,14 @@
+             auto a=m.tags+2*BIN;
+             if(j<HID+ST){
+                 E b=m.time[t]*m.channels[j];
+-                z[0]=b*a[0];z[1]=times(z[0],margin_radix(x.dirs[(j-HID)*h.t+t].d));
++                int s=j-HID,id=s*h.t+t;
++                auto& d=x.dirs[id];
++                z[0]=b*a[0];z[1]=times(z[0],margin_radix(d.d));
++                z[10]=b*a[8];z[11]=b*a[10];
++                if(d.band>=0){
++                    addto(z[10],f.index_tags[0]*f.cell[s*h.n+t]
++                        -times(b*a[1]*m.dirs[2*id+1],d.d-d.a));
++                }
+                 #pragma unroll
+                 for(int k=0;k<2;k++){
+                     E e=b*a[2+2*k];
+@@ -480,6 +541,7 @@
+ inline Query finish_trace(Program& p,Forms f,const device::Stack& trace){
+     Scope tmp(p.a);
+     auto h=p.h;auto s=p.s;
++    stride_product(p,f);
+     auto point=p.coins+p.nc;
+     auto table=p.a.get<E>(size_t(h.width())*h.m);
+     {
+--- a/device/core.cuh
++++ b/device/core.cuh
+@@ -189,7 +189,7 @@
+ };
+ struct Dir{
+     I d,a,norm,cross,imp;
+-    int c,k,nj;
++    int c,k,nj,band;
+     W j[64]; int8_t v[64];
+     D int limit() const{return 1<<min(16,k);}
+ };
+--- a/device/transcript.cuh
++++ b/device/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes,bool vectors){
+     int l=lane();
+-    U magic=!vectors?tag8("Q3cudan1"):m->first?tag8("Q3twinn2"):tag8("Q3cudan2");
++    U magic=!vectors?tag8("Q3cudao1"):m->first?tag8("Q3twino2"):tag8("Q3cudao2");
+     if(!l)m->vectors=vectors;
+     U head=l==0?magic:l<9?pin[l-1]:0;
+     U h=sponge<9>(head,ids,bytes,6);
+@@ -57,19 +57,19 @@
+     int i=gid()/32,l=lane(),len=int(m->public_len);
+     int step=8*((len+8191)/8192);
+     int j=min(i*step,len);
+-    U v=m->vectors?sponge<1>(tag8("Q3leafn2"),head+j,min(step,len-j),6)
++    U v=m->vectors?sponge<1>(tag8("Q3leafo2"),head+j,min(step,len-j),6)
+                   :sponge<0>(0,head+j,min(step,len-j),6);
+     if(l<4)hashes[i*4+l]=v;
+ }
+ G void seal_lead(const Mail* m,const U* leaves,U* digest){
+-    U domain=m->vectors?tag8("Q3leadn2"):tag8("Q3leadn1");
++    U domain=m->vectors?tag8("Q3leado2"):tag8("Q3leado1");
+     U x=sponge<2>(lane()==0?domain:U(m->public_len),leaves,32768,6);
+     if(lane()<4)digest[lane()]=x;
+ }
+ D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
+     int l=lane();
+     int j=l-int(m->vectors);
+-    U header=j<0?tag8("Q3stepn2"):j<4?m->seed[j]:U(j==4?n:bytes);
++    U header=j<0?tag8("Q3stepo2"):j<4?m->seed[j]:U(j==4?n:bytes);
+     U v=m->vectors?sponge<7>(header,data,bytes,31):sponge<6>(header,data,bytes,31);
+     if(l<4)m->seed[l]=v;
+     if(n<=6)samples(v,4,reinterpret_cast<U*>(coins),2*n);
+@@ -80,7 +80,7 @@
+ G void bulk(Mail* m,E* coins,int n){
+     int i=gid()>>5;
+     if(i*8>=n)return;
+-    U domain=m->vectors?tag8("Q3bulkn2"):tag8("Q3bulkn1");
++    U domain=m->vectors?tag8("Q3bulko2"):tag8("Q3bulko1");
+     U head=lane()==0?domain:lane()<5?m->seed[lane()-1]:U(i+m->vectors);
+     U v=sponge<6>(head,nullptr,0,31);
+     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
+@@ -171,7 +171,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q3pairn2"));
++    store64(packet,tag8("Q3pairo2"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/src/device.rs
++++ b/src/device.rs
+@@ -11,10 +11,10 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q3cudan1";
+-const VECTOR: &[u8; 8] = b"Q3cudan2";
+-const SECOND: &[u8; 8] = b"Q3twinn2";
+-const PAIR: &[u8; 8] = b"Q3pairn2";
++pub const MAGIC: &[u8; 8] = b"Q3cudao1";
++const VECTOR: &[u8; 8] = b"Q3cudao2";
++const SECOND: &[u8; 8] = b"Q3twino2";
++const PAIR: &[u8; 8] = b"Q3pairo2";
+
+ #[derive(Clone, Copy, PartialEq)]
+ pub(crate) enum Lane {
+@@ -94,14 +94,14 @@
+             let j = (i * stride).min(bytes.len());
+             let mut h = Sha3_256::new();
+             if vectors {
+-                h.update(b"Q3leafn2");
++                h.update(b"Q3leafo2");
+             }
+             h.update(&bytes[j..(j + stride).min(bytes.len())]);
+             h.finalize()
+         })
+         .collect();
+     let mut h = Sha3_256::new();
+-    h.update(if vectors { b"Q3leadn2" } else { b"Q3leadn1" });
++    h.update(if vectors { b"Q3leado2" } else { b"Q3leado1" });
+     h.update((bytes.len() as u64).to_le_bytes());
+     for v in leaves {
+         h.update(v)
+@@ -148,7 +148,7 @@
+         data
+     };
+     let mut s = expand(&[
+-        if vectors { b"Q3stepn2" } else { b"" },
++        if vectors { b"Q3stepo2" } else { b"" },
+         seed,
+         &(count as u64).to_le_bytes(),
+         &(msg.len() as u64).to_le_bytes(),
+@@ -160,7 +160,7 @@
+         sample(s, &mut out)
+     } else {
+         out.par_chunks_mut(8).enumerate().for_each(|(i, o)| {
+-            let domain = if vectors { b"Q3bulkn2" } else { b"Q3bulkn1" };
++            let domain = if vectors { b"Q3bulko2" } else { b"Q3bulko1" };
+             let index = i as u64 + u64::from(vectors);
+             sample(expand(&[domain, seed, &index.to_le_bytes()]), o)
+         });
+--- a/src/trace.rs
++++ b/src/trace.rs
+@@ -53,8 +53,72 @@
+     }
+ }
+
++// F4330-F4337. The 192 public intervals are independent of the history.
++// A zero slope q marks an explicit row. Width w counts pairs of strides.
++#[derive(Clone, Copy, Debug)]
++pub struct Cuts {
++    pub q: i64,
++    pub lo: i64,
++    pub w: i64,
++    pub pass: i64,
++    pub prior: i64,
++    pub r: i64,
++    pub v: i64,
++}
++impl Cuts {
++    fn regular(label: u8) -> Self {
++        let k = 1 + (label & 15);
++        let parity = i64::from((label >> 4) & 1);
++        let part = i64::from((label - 64) / 32);
++        let q = (1i64 << k) - 1;
++        let first = ladder((B << k) / 2 + 1).c;
++        let start = first + 1 + (((first + 1) ^ parity) & 1);
++        let count = (B - start) / 2 + 1;
++        let lo = start + 2 * (part * count / 6);
++        let hi = start + 2 * ((part + 1) * count / 6 - 1);
++        let low = i128::from(B + q * lo);
++        let high = i128::from(B + q * hi);
++        let step = i128::from(q);
++        let near = |a: i128, b: i128| (a + b / 2) / b;
++        let r = near(step * EPS, low * high);
++        let v = near(step * (EPS - 1), (low - step) * (high - step));
++        let pass = 1 + ((EPS - 1) / low).max((EPS - 1) / high + r * i128::from(hi - lo));
++        let prior = ((4 * step * v * (EPS - 1)).isqrt() - v * (low - step)) / step;
++        Self {
++            q,
++            lo,
++            w: (hi - lo) / 2,
++            pass: pass as i64,
++            prior: prior as i64,
++            r: r as i64,
++            v: v as i64,
++        }
++    }
++    fn explicit(p: Ladder) -> Self {
++        let e = (EPS - 1) as i64;
++        Self {
++            q: 0,
++            lo: p.c,
++            w: 0,
++            pass: e / p.d + 1,
++            prior: if p.a != 0 { e / p.a } else { 0 },
++            r: 0,
++            v: 0,
++        }
++    }
++}
++fn unpack_high(bytes: &[u8]) -> [u8; K] {
++    let mut high = [0; K];
++    for (bit, plane) in bytes.as_chunks::<{ K / 8 }>().0.iter().enumerate() {
++        for (j, z) in high.iter_mut().enumerate() {
++            *z |= ((plane[j / 8] >> (j % 8)) & 1) << bit;
++        }
++    }
++    high
++}
+ #[derive(Clone, Debug)]
+ pub struct Dir {
++    pub cuts: Cuts,
+     pub p: Ladder,
+     pub norm: i64,
+     pub cross: i64,
+@@ -91,6 +155,7 @@
+         }
+         Self {
+             p,
++            cuts: Cuts::explicit(p),
+             norm,
+             cross,
+             improvement,
+@@ -233,6 +298,7 @@
+         let shape = Shape::new(req);
+         let t = shape.live;
+         let mut dirs = Vec::with_capacity(t * STAGES);
++        let bands: [Cuts; 192] = std::array::from_fn(|i| Cuts::regular(64 + i as u8));
+         let mut extra = vec![vec![]; shape.trace_width()];
+         let mut columns = Vec::new();
+         let roots = Vec::new();
+@@ -242,22 +308,28 @@
+                     let a = &tr.stages[s];
+                     Dir::from_row(s, a.d[j], &a.h[j * K..][..K], &a.x[j * K..][..K])
+                 });
+-                let low = i64::from(short(io, 0)?);
+                 let label = byte(io, 0)?;
+-                let band = (label & 31) as u32;
+-                let marked = label & 32 != 0;
+-                check(
+-                    label < 64 && band <= 24 && (band > 0 || (low == 0 && !marked)),
+-                    "direction label",
+-                )?;
+-                let stride = if band == 0 { 0 } else { low + 1 };
+-                let d = B + ((1_i64 << band) - 1) * stride;
+-                check((B..1 << 40).contains(&d), "direction denominator")?;
+-                let p = ladder(d);
+-                check(
+-                    p.d == d && p.c == stride && p.k == band,
+-                    "between ladder points",
+-                )?;
++                let marked = label < 64 && label & 32 != 0;
++                let (p, cuts) = if label >= 64 {
++                    let cuts = bands[usize::from(label - 64)];
++                    (ladder(B + cuts.q * cuts.lo), cuts)
++                } else {
++                    let band = (label & 31) as u32;
++                    let low = i64::from(short(io, 0)?);
++                    check(
++                        band <= 24 && (band > 0 || (low == 0 && !marked)),
++                        "direction label",
++                    )?;
++                    let stride = if band == 0 { 0 } else { low + 1 };
++                    let d = B + ((1_i64 << band) - 1) * stride;
++                    check((B..1 << 40).contains(&d), "direction denominator")?;
++                    let p = ladder(d);
++                    check(
++                        p.d == d && p.c == stride && p.k == band,
++                        "between ladder points",
++                    )?;
++                    (p, Cuts::explicit(p))
++                };
+                 let count = if marked { usize::from(byte(io, 0)?) } else { 0 };
+                 check(
+                     count <= 64 && marked == (count > 0),
+@@ -287,22 +359,16 @@
+                 // F4231 tests the two private moments in the joint reduction.
+                 let row = Dir {
+                     p,
++                    cuts,
+                     norm: 0,
+                     cross: 0,
+                     improvement,
+                     jumps,
+                 };
+                 if row.p.k > 16 {
+-                    let mut high = [0u8; K];
+-                    if let Some(tr) = tr {
+-                        let a = &tr.stages[s];
+-                        for (i, z) in high.iter_mut().enumerate() {
+-                            let pos = j * K + i;
+-                            *z = (row.digits(a.x[pos], a.h[pos]).0 >> 16).try_into()?;
+-                        }
+-                    }
+-                    for (i, &v) in io.fixed(K, &high)?.iter().enumerate() {
+-                        check(i64::from(v) < 1 << (row.p.k - 16), "wide direction digit")?;
++                    let size = (row.p.k as usize - 16) * (K / 8);
++                    let high = unpack_high(io.fixed(size, &[])?);
++                    for (i, &v) in high.iter().enumerate() {
+                         if v > 0 {
+                             extra[U + s].push((j * K + i, i64::from(v) * B));
+                         }
+@@ -447,6 +513,48 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    #[test]
++    fn hidden_stride_envelopes() {
++        let mut seen = vec![false; 16 * B as usize];
++        let mut n = 0;
++        for label in 64..=255 {
++            let h = Cuts::regular(label);
++            let k = 1 + (label & 15);
++            assert!(h.w >= 0 && h.w < B);
++            for i in 0..=h.w {
++                let c = h.lo + 2 * i;
++                assert_eq!(c & 1, i64::from((label >> 4) & 1));
++                assert!((1..=B).contains(&c));
++                let addr = (k as usize - 1) * (B as usize) + (c - 1) as usize;
++                assert!(!std::mem::replace(&mut seen[addr], true));
++                let d = B + h.q * c;
++                let p = ladder(d);
++                assert_eq!((p.d, p.a, p.c, p.k), (d, d - h.q, c, u32::from(k)));
++                assert!(p.c > ladder((B << k) / 2 + 1).c);
++                let x = h.pass - 2 * i * h.r;
++                let y = h.prior - 2 * i * h.v;
++                assert!((1..=1 << 43).contains(&x) && (0..=1 << 43).contains(&y));
++                assert!(
++                    i128::from(x) * i128::from(d) >= EPS && i128::from(y) * i128::from(p.a) < EPS
++                );
++                assert_eq!(d / 2, (B + h.q * h.lo) / 2 + h.q * i);
++                n += 1;
++            }
++        }
++        assert_eq!(n, 576917);
++        for bits in 1..=8 {
++            let v: Vec<_> = (0..bits * K / 8)
++                .map(|i| (i * 199 + i / 32) as u8)
++                .collect();
++            let z = unpack_high(&v);
++            for (j, &u) in z.iter().enumerate() {
++                assert!(usize::from(u) < 1 << bits);
++                for b in 0..bits {
++                    assert_eq!((u >> b) & 1, (v[b * K / 8 + j / 8] >> (j % 8)) & 1);
++                }
++            }
++        }
++    }
+     #[test]
+     fn all_intervals() {
+         let mut next = 0;
+--- a/src/linear.rs
++++ b/src/linear.rs
+@@ -17,7 +17,14 @@
+     rope: Vec<(Vec<E>, Vec<E>)>,
+     sparse: Vec<(usize, E)>,
+ }
++struct Read {
++    s: usize,
++    state: bool,
++    time: Vec<E>,
++    col: Vec<E>,
++}
+ pub struct Linear {
++    reads: Vec<Read>,
+     pub goal: E,
+     planes: Vec<Coeff>,
+     pub low_only: Vec<(usize, Vec<E>, Vec<E>)>,
+@@ -39,6 +46,7 @@
+     pub fn new(width: usize) -> Self {
+         Self {
+             goal: E::zero(),
++            reads: vec![],
+             low_only: vec![],
+             planes: (0..width).map(|_| Coeff::default()).collect(),
+         }
+@@ -55,20 +63,71 @@
+     pub fn sparse(&mut self, id: usize, index: usize, v: E) {
+         self.planes[id].sparse.push((index, v))
+     }
++    // F4339-F4340. All channel forms are fixed before the new claim.
++    pub fn strides(&mut self, io: &mut Wire, p: &Advice) -> Result<()> {
++        const HID: usize = 24 * L;
++        let n = p.shape.n;
++        let mu = io.field(E::zero())?;
++        let last = batch::reduce::<2>(io, 1, 6 + n.ilog2() as usize, mu, vec![])?;
++        let z = io.draw(2);
++        let [index, mix] = last.values[0];
++        self.goal += z[0] * index + z[1] * mix - mu;
++        let point = eq(&last.point);
++        for s in 0..STAGES {
++            for t in 0..p.shape.live {
++                if p.dir(s, t).cuts.q != 0 {
++                    self.sparse(BINS + 10, t * K + HID + s, z[0] * point[s * n + t]);
++                }
++            }
++        }
++        for Read {
++            s,
++            state,
++            time,
++            col,
++        } in std::mem::take(&mut self.reads)
++        {
++            let mut h = vec![E::zero(); n];
++            let mut u = h.clone();
++            let mut bias = E::zero();
++            for t in 0..p.shape.live {
++                let row = p.dir(s, t);
++                let q = row.cuts.q;
++                let a = time[t];
++                if state {
++                    h[t] = scale(a, row.p.d);
++                }
++                u[t] = scale(a, row.p.c);
++                bias += scale(a, row.p.d / 2);
++                if q != 0 {
++                    let j = z[1] * point[s * n + t] * a;
++                    if state {
++                        h[t] += scale(j, 2 * q);
++                    }
++                    u[t] += j + j;
++                    bias += scale(j, q);
++                }
++            }
++            self.goal += bias * sum(&col);
++            if state {
++                self.rank(H + s, h, col.clone());
++            }
++            self.rank(U + s, u, col);
++        }
++        Ok(())
++    }
++    pub fn channel_read(&mut self, s: usize, state: bool, a: &[E], b: &[E]) {
++        self.reads.push(Read {
++            s,
++            state,
++            time: a.to_vec(),
++            col: b.to_vec(),
++        });
++    }
+     /// Add sum a[t] b[i] X[s,t,i] on the right of the running equality.
+     pub fn state(&mut self, p: &Advice, s: usize, a: &[E], b: &[E], lo: Option<E>) {
+-        let mut h = vec![E::zero(); p.shape.n];
+-        let mut u = h.clone();
+-        let mut bias = E::zero();
+-        for t in 0..p.shape.live {
+-            let d = p.dir(s, t).p;
+-            h[t] = scale(a[t], d.d);
+-            u[t] = scale(a[t], d.c);
+-            bias += scale(a[t], d.d / 2)
+-        }
+-        self.goal += bias * sum(b);
+-        self.rank(H + s, h, b.to_vec());
+-        self.rank(U + s, u, b.to_vec());
++        debug_assert!(a.len() >= p.shape.live);
++        self.channel_read(s, true, a, b);
+         if let Some(x) = lo {
+             self.goal -= x
+         } else {
+--- a/device/moments.cuh
++++ b/device/moments.cuh
+@@ -99,8 +99,8 @@
+     return o;
+ }
+ constexpr int HEADS=ST+F, OUTPUT=HEADS+2*L, BIN=OUTPUT+1,MOM=BIN+7;
+-constexpr int HID=8*F, DIRS=2*(ST+1), SLACK_AXIS=DIRS+7*HID, AXES=SLACK_AXIS+2*ST;
+-static_assert(MOM==205&&AXES==4934&&HID==672);
++constexpr int HID=8*F, DIRS=2*(ST+1), SLACK_AXIS=DIRS+7*HID, INTERVAL_AXIS=SLACK_AXIS+2*ST, AXES=INTERVAL_AXIS+ST;
++static_assert(MOM==205&&AXES==4991&&HID==672);
+ struct Witness{
+     const W* v;
+     int pitch;
+@@ -115,6 +115,7 @@
+         if(k==1)return wide_digit(2);
+         if(k==2)return wide_digit(6);
+         if(k==3)return Witness{v+64,pitch}.wide_digit(0);
++        if(k==4||k==5)return word(k+6);
+         return 0;
+     }
+     D I left(int k)const{
+@@ -139,7 +140,7 @@
+             int s=pos%K-HID;
+             auto row=witness(h,x,pos);
+             if(s<0)return row.left(id-BIN);
+-            if(s>=ST||id>=BIN+4)return 0;
++            if(s>=ST||id>=BIN+6)return 0;
+             return row.margin(id-BIN,margin_radix(x.dirs[s*h.t+pos/K].d));
+         }
+         if(id==OUTPUT)return pos<(h.t-h.r)*K?0:x.coarse[pos];
+@@ -372,6 +373,14 @@
+             E c=d.imp?m.axes[SLACK_AXIS+2*s+1]*time:E{};
+             rhs[0]=m.dirs[2*i]-times(y,d.d)+times(b,d.d-d.a);
+             rhs[1]=y+b;rhs[2]=b+c;rhs[3]=c;
++            // F4338. Project the width even on explicit rows.
++            rhs[4]=rhs[5]=m.axes[INTERVAL_AXIS+s]*time;
++            if(d.band>=0){
++                auto line=intervals[d.band];
++                I r=(s&1)?8192:32768,cap=r+16+(r+16383)/16384;
++                E e=times(y,(d.d-d.a)*(r*r-cap*cap)+line.r)+times(b,line.r-line.v);
++                rhs[4]=rhs[4]-times(e,2);
++            }
+         }
+         #pragma unroll
+         for(int k=0;k<7;k++){
+--- a/src/moments.rs
++++ b/src/moments.rs
+@@ -1,7 +1,7 @@
+ //! One quadratic reduction for all discrete direction energies and cross
+ //! terms, rotary input energies and projected causal QK products.
+ use crate::{
+-    arithmetic::{bound, r, EPS},
++    arithmetic::{bound, r},
+     batch, check,
+     linear::{masked, scaled, sum, Causal, Linear},
+     model::*,
+@@ -18,7 +18,8 @@
+ const COUNT: usize = BIN + 7;
+ const HID: usize = 24 * L;
+ const HEAD_AXES: usize = 7 * HID;
+-const TIME: usize = HEAD_AXES + 2 * STAGES;
++const INTERVAL: usize = HEAD_AXES + 2 * STAGES;
++const TIME: usize = INTERVAL + STAGES;
+ const HALF: i64 = 9223372036854775779;
+
+ struct Products<'a> {
+@@ -45,18 +46,14 @@
+             }
+             if id < STAGES {
+                 let mut h = vec![E::zero(); a.len()];
+-                let mut hi = h.clone();
+                 let mut lo = h.clone();
+                 for t in 0..n {
+                     let q = (id * n + t) * 2;
+-                    let p = self.p.dir(id, t).p;
+                     h[t] = a[t] * (u + v * self.dirs[q]);
+                     lo[t] = a[t] * v * self.dirs[q + 1];
+-                    hi[t] = scale(lo[t], p.c);
+-                    f.goal += scale(lo[t], p.d / 2);
+                 }
+                 f.rank(id, h, b.to_vec());
+-                f.rank(U + id, hi, b.to_vec());
++                f.channel_read(id, false, &lo, b);
+                 f.rank(LO + id, lo, b.to_vec());
+                 if id == STAGES - 1 {
+                     // F4172. Reuse the H product for the gained square.
+@@ -126,6 +123,8 @@
+         col[HID..HID + STAGES].copy_from_slice(&b[HID..HID + STAGES]);
+         f.rank(BINS, a.to_vec(), scaled(&col, tags[0]));
+         f.rank(BINS + 1, a.to_vec(), scaled(&col, scale(tags[0], 65536)));
++        f.rank(BINS + 10, a.to_vec(), scaled(&col, tags[8]));
++        f.rank(BINS + 11, a.to_vec(), scaled(&col, tags[10]));
+         for (id, tag) in [(2, 2), (6, 4), (0, 6)] {
+             if id == 0 {
+                 col.rotate_right(64);
+@@ -153,6 +152,19 @@
+                 }
+                 if row.improvement != 0 {
+                     term += (tags[5] + tags[7]) * self.axes[HEAD_AXES + 2 * s + 1] * tau;
++                }
++                term += (tags[9] + tags[11]) * self.axes[INTERVAL + s] * tau;
++                let c = row.cuts;
++                if c.q != 0 {
++                    let beta = self.axes[HEAD_AXES + 2 * s] * tau;
++                    let e = scale(y, c.q * (r(s).pow(2) - bound(s).pow(2)) + c.r)
++                        + scale(beta, c.r - c.v);
++                    term -= scale(tags[9] * e, 2);
++                    f.sparse(
++                        BINS + 10,
++                        t * K + HID + s,
++                        scale(at * v * tags[1] * y, -2 * c.q),
++                    );
+                 }
+                 value += at * term;
+                 if d > 1_i64 << 32 {
+@@ -306,13 +318,12 @@
+             let d = row.p.d;
+             let a = row.p.a;
+             let z = row.improvement;
+-            let cut = (EPS as i64 - 1) / d;
+-            let mut k = scale(x, cap) + scale(y, d * (square - cap) - cut - 1);
++            let c = row.cuts;
++            let mut k = scale(x, cap)
++                + scale(y, d * (square - cap) - c.pass)
++                + scale(axes[rows + INTERVAL + s], c.w);
+             if a != 0 {
+-                k += scale(
+-                    beta,
+-                    (d - a) * (cap + square) + (EPS as i64 - 1) / a - cut - 1 + z,
+-                );
++                k += scale(beta, (d - a) * (cap + square) + c.prior - c.pass + z);
+             }
+             if z != 0 {
+                 k += scale(jump, z - 1);
+--- a/src/protocol.rs
++++ b/src/protocol.rs
+@@ -238,6 +238,7 @@
+     drop(terms);
+     let author = source.map(|(u, _)| u);
+     drop(owned);
++    f.strides(&mut io, &advice)?;
+     let tq = f.finish(&mut io, &r.c, &advice, planes.as_deref(), &ids)?;
+     timer.tick("trace_reduction", &io);
+     drop(planes);

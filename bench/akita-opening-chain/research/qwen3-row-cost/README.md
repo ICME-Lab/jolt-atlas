@@ -302,3 +302,22 @@ python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job81" wide
 Use the guarded H100 procedure and collection commands with number=81, replacing read.py by [wide_read.py](wide_read.py). The mixed families require the checked-in [prior estimate](../../results/qwen35-transfer/wide-merge.csv) and run 80 control data. The protocol is [specified here](../../../../specs/qwen3-wide-words.md). The third binary is for negative controls only. The two alternative 129-source reductions must reproduce the original receipt digest exactly.
 
 Package with arm=wide and name=wide in the preceding extraction and verification recipe. The [family n kit](wide.md) has a [separate manifest](../../results/qwen3-row-cost/run81/wide.sha256). Match the required profile in advance. No model weights or account configuration belong in the archive.
+
+## One byte for regular direction rows
+
+For [run 83](../../../../research/observations/O0345-hidden-stride.md) use clean directories. The offline forecast and the independent byte reconstruction both require run 69 including its saved reader reports. Set verify to that report directory. Use the serial reader checks above on wide and stride.
+
+```sh
+layers='center interval factored final box four cached projective hidden slack price gaps counts cover wide'
+python3 -B "$b/stage.py" "$app" "$work/wide" $layers
+python3 -B "$b/stage.py" "$app" "$work/stride" $layers stride
+python3 -B "$b/job.py" "$app" "$work" "$inputs" "$work/job83" stride
+```
+
+Collect the same guarded comparison with number=83. The negative controls use a separate author. Run [the independent check](stride_read.py) with an additional final path to the run 69 reports. Here old contains the run 69 packets and raw the run 83 packets.
+
+```sh
+python3 -B "$b/stride_read.py" "$work" "$meta" "$review" "$inputs" "$old" "$raw" "$work/verified83" "$dst" "$verify"
+```
+
+Use the same challenge, timing, transport, extraction and verification commands with arm=stride and name=stride. See [the format](../../../../specs/qwen3-hidden-stride.md), [the kit](stride.md) and [its manifest](../../results/qwen3-row-cost/run83/stride.sha256). The CUDA interval table uses the 192 affine6 rows of [the checked ladder scan](../../results/qwen3-packet/stride-bands.csv) sorted by label. Each row stores low, (high−low)/2, P−r·low, G−v·low, r and v. The Rust verifier regenerates them by integer arithmetic.

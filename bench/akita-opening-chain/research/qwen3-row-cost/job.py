@@ -7,7 +7,8 @@ here=Path(__file__).resolve().parent
 bench=here.parent/'qwen3-device'
 refs=here.parents[1]/'results/qwen3-soundness/paired/verified.csv'
 dest.mkdir(parents=True)
-widening=sys.argv[5:]==['wide']
+striding=sys.argv[5:]==['stride']
+widening=striding or sys.argv[5:]==['wide']
 comparison=sys.argv[5:]==['tree']
 counting=widening or comparison or sys.argv[5:]==['counts']
 pricing=counting or sys.argv[5:]==['gaps']
@@ -21,6 +22,7 @@ if slack:arms=['slack','price','gaps'] if pricing else ['hidden','slack']
 if counting:arms=['gaps','counts']
 if comparison:arms=['counts','cover','tree']
 if widening:arms=['cover','wide']
+if striding:arms=['wide','stride']
 cases=[]
 def case(arm,name,method,reqs,shape=(1024,1001,1),**control):
     cases.append(dict(label=arm+'-'+name,arm=arm,method=method,requests=reqs,shape=shape,**control))
@@ -69,6 +71,9 @@ if widening:
     case(last,'retained','pair-single',['shape129'],[129,7,20],retain=True,half_hist=True)
     case(last,'separate','pair-single',['shape129'],[129,7,20],separate=True,global_hist=True)
     for fault in range(17,24):
+        case(last,'fault'+str(fault),'pair-single',['shape129'],[129,7,20],fault=fault)
+if striding:
+    for fault in range(24,31):
         case(last,'fault'+str(fault),'pair-single',['shape129'],[129,7,20],fault=fault)
 assert len({x['label'] for x in cases})==len(cases)
 meta=dest/'source'
@@ -210,6 +215,28 @@ if widening:
     inject('advice.cuh',b'x.test==13&&i==1234',b'(x.test==13&&i==1234)||(x.test==20&&i==((33<<16)+7))')
     inject('core.cuh',b'return int((counts[65536+',b'return (test==21?(j==65543?2:j==327687?-1:0):0)+int((counts[65536+')
     inject('inference.cuh',b'edit[i]=int8_t(d); x.word[OUT',b'if(x.test==22&&!i)d=d<0?(d==-1?-2:-1):(d==1?2:1);\n        edit[i]=int8_t(d); x.word[OUT')
+if striding:
+    inject('advice.cuh',b'f<=23,"negative control"',b'f<=30,"negative control"')
+    inject('advice.cuh',b'    int digit[]={0,1,2,5',b'''    if(fault>=24&&fault<=26){
+        int k=0;
+        for(;k<ST*h.t;k++){
+            int b=x.dirs[k].band;
+            W* row=x.word+(BIN_WORD+10)*h.m+(k%h.t)*K+672+k/h.t;
+            if(fault==24&&b>=0){row[h.m]^=1;break;}
+            if(fault==25&&b>=0&&row[0]){row[0]--;row[h.m]++;break;}
+            if(fault==26&&b<0){row[0]=1;break;}
+        }
+        return;
+    }
+    int digit[]={0,1,2,5''')
+    inject('advice.cuh',b'if(f<=11)inconsistent',b'if(f<=11||(f>=24&&f<=26))inconsistent')
+    inject('linear.cuh',b'inline void stride_product(',b'''G void alter_stride(E* field){if(!gid())*field=*field+ONE;}
+inline void stride_product(''')
+    inject('linear.cuh',b'        point=batch<2>(p,v,1,h.b+6).point;',b'''        if(p.x.test==27)alter_stride<<<1,32,0,p.s>>>(p.fields+p.nf-1);
+        point=batch<2>(p,v,1,h.b+6).point;
+        if(p.x.test==28)alter_stride<<<1,32,0,p.s>>>(p.fields+p.nf-1);''')
+    inject('advice.cuh',b'u[k*(K/8)+j]=B(bits);',b'u[k*(K/8)+j]=B(bits^(x.test==29&&!k&&!j));')
+    inject('linear.cuh',b'E g=state*a+tail*b;',b'E g=state*a+tail*b+(x.test==30?ONE:E{});')
 files['baseline.json']=json.dumps({r['case']:r['digest'] for r in csv.DictReader(refs.open())},
                                     sort_keys=True).encode()
 edit('h100.py','        def author(name,archive):','        save(\'machine.json\',info)',r'''        from concurrent.futures import ThreadPoolExecutor

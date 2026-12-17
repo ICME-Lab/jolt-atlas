@@ -1,0 +1,217 @@
+arm,case,test,action,accepted,reason
+wide,vfresh,valid,check-vectors,1,
+stride,vfresh,valid,check-vectors,1,
+wide,basefresh,valid,check,1,
+stride,basefresh,valid,check,1,
+stride,fresh,valid,check-pair,1,
+wide,fresh,valid,check-pair,1,
+wide,demo,valid,check-pair,1,
+wide,mini,valid,verify-pair,1,
+wide,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,other,valid,verify-pair,1,
+wide,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,sample,valid,check-pair,1,
+stride,demo,valid,check-pair,1,
+stride,mini,valid,verify-pair,1,
+stride,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,other,valid,verify-pair,1,
+stride,other,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,sample,valid,check-pair,1,
+stride,shape257,valid,verify-pair,1,
+stride,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape513,valid,verify-pair,1,
+stride,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape1024,valid,verify-pair,1,
+stride,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape1024,valid,verify-pair,1,
+wide,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape257,valid,verify-pair,1,
+wide,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape513,valid,verify-pair,1,
+wide,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,p1001,valid,verify-pair,1,
+wide,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,constant,valid,check-pair,1,
+wide,last,valid,verify-pair,1,
+wide,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape16,valid,verify-pair,1,
+wide,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape17,valid,verify-pair,1,
+wide,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape33,valid,verify-pair,1,
+wide,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape65,valid,verify-pair,1,
+wide,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+wide,shape129,valid,verify-pair,1,
+wide,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,p1001,valid,verify-pair,1,
+stride,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,constant,valid,check-pair,1,
+stride,last,valid,verify-pair,1,
+stride,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape16,valid,verify-pair,1,
+stride,shape16,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape17,valid,verify-pair,1,
+stride,shape17,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape33,valid,verify-pair,1,
+stride,shape33,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape65,valid,verify-pair,1,
+stride,shape65,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,shape129,valid,verify-pair,1,
+stride,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+stride,demo,regenerated stride-fault1,check-pair,0,sumcheck terminal
+stride,demo,regenerated stride-fault2,check-pair,0,sumcheck terminal
+stride,demo,regenerated stride-fault3,check-pair,0,sumcheck terminal
+stride,demo,regenerated stride-fault4,check-pair,0,sumcheck terminal
+stride,demo,regenerated stride-fault5,check-pair,0,sumcheck terminal
+stride,demo,regenerated stride-fault6,check-pair,0,sumcheck terminal
+stride,demo,regenerated stride-fault7,check-pair,0,sumcheck terminal
+stride,vfresh,regenerated stride-fault8,check-vectors,0,sumcheck terminal
+stride,vfresh,regenerated stride-fault9,check-vectors,0,sumcheck terminal
+stride,demo,regenerated stride-fault10,check-pair,0,sumcheck terminal
+stride,demo,regenerated stride-fault11,check-pair,0,sumcheck terminal
+stride,demo,regenerated stride-fault12,check-pair,0,range product
+stride,demo,regenerated stride-fault13,check-pair,0,Invalid proof
+stride,demo,regenerated stride-fault14,check-pair,0,range product
+stride,demo,regenerated stride-fault15,check-pair,0,sumcheck terminal
+stride,demo,regenerated stride-fault16,check-pair,0,tree descent
+stride,shape129,regenerated stride-fault17,verify-pair,0,range product
+stride,shape129,regenerated stride-fault18,verify-pair,0,sumcheck terminal
+stride,shape129,regenerated stride-fault19,verify-pair,0,sumcheck terminal
+stride,shape129,regenerated stride-fault20,verify-pair,0,Invalid proof
+stride,shape129,regenerated stride-fault21,verify-pair,0,range product
+stride,shape129,regenerated stride-fault22,verify-pair,0,sumcheck terminal
+stride,shape129,regenerated stride-fault23,verify-pair,0,readout norm
+stride,shape129,regenerated stride-fault24,verify-pair,0,sumcheck terminal
+stride,shape129,regenerated stride-fault25,verify-pair,0,sumcheck terminal
+stride,shape129,regenerated stride-fault26,verify-pair,0,sumcheck terminal
+stride,shape129,regenerated stride-fault27,verify-pair,0,sumcheck terminal
+stride,shape129,regenerated stride-fault28,verify-pair,0,sumcheck terminal
+stride,shape129,regenerated stride-fault29,verify-pair,0,sumcheck terminal
+stride,shape129,regenerated stride-fault30,verify-pair,0,sumcheck terminal
+wide,demo,trace root,check-pair,0,tree descent
+wide,demo,counts,check-pair,0,upper count population
+wide,demo,first sum,check-pair,0,tree descent
+wide,demo,first opening,check-pair,0,Invalid proof
+wide,demo,second sum,check-pair,0,tree descent
+wide,demo,second opening,check-pair,0,Invalid proof
+wide,demo,short,check-pair,0,truncated proof
+wide,demo,trailing,check-pair,0,trailing proof bytes
+wide,demo,wrong input,check-pair,0,direction label
+wide,mini,same shape substitution,verify-pair,0,tree descent
+wide,demo,duplicated lane,check-pair,0,tree descent
+wide,demo,original downgrade,check,0,device proof format
+stride,demo,format from wide,check-pair,0,pair format
+wide,fresh,opening tail,check-pair,0,Invalid proof
+wide,vfresh,opening tail,check-vectors,0,Invalid proof
+wide,basefresh,opening tail,check,0,Invalid proof
+stride,demo,trace root,check-pair,0,tree descent
+stride,demo,counts,check-pair,0,upper count population
+stride,demo,first sum,check-pair,0,tree descent
+stride,demo,first opening,check-pair,0,Invalid proof
+stride,demo,second sum,check-pair,0,tree descent
+stride,demo,second opening,check-pair,0,Invalid proof
+stride,demo,short,check-pair,0,truncated proof
+stride,demo,trailing,check-pair,0,trailing proof bytes
+stride,demo,wrong input,check-pair,0,direction label
+stride,mini,same shape substitution,verify-pair,0,tree descent
+stride,demo,duplicated lane,check-pair,0,tree descent
+stride,demo,original downgrade,check,0,device proof format
+wide,demo,format from stride,check-pair,0,pair format
+stride,fresh,opening tail,check-pair,0,Invalid proof
+stride,vfresh,opening tail,check-vectors,0,Invalid proof
+stride,basefresh,opening tail,check,0,Invalid proof
+wide,demo,core,check-pair,0,Gate cover header
+wide,demo,exponent,check-pair,0,Gate cover header
+wide,demo,empty,check-pair,0,Gate cover header
+wide,demo,capacity,check-pair,0,Gate cover header
+wide,demo,width,check-pair,0,Gate width
+wide,demo,leading,check-pair,0,Gate leading zero
+wide,demo,changed block,check-pair,0,tree descent
+stride,demo,core,check-pair,0,Gate cover header
+stride,demo,exponent,check-pair,0,Gate cover header
+stride,demo,empty,check-pair,0,Gate cover header
+stride,demo,capacity,check-pair,0,Gate cover header
+stride,demo,width,check-pair,0,Gate width
+stride,demo,leading,check-pair,0,Gate leading zero
+stride,demo,changed block,check-pair,0,tree descent
+stride,demo,changed short,check-pair,0,tree descent
+stride,demo,changed explicit,check-pair,0,direction label
+stride,demo,changed plane,check-pair,0,tree descent
+stride,demo,unregistered band,check-pair,0,direction label
+stride,demo,stride claim lane 1,check-pair,0,sumcheck terminal
+stride,demo,first coefficient lane 1,check-pair,0,sumcheck terminal
+stride,demo,index lane 1,check-pair,0,sumcheck terminal
+stride,demo,combined lane 1,check-pair,0,sumcheck terminal
+stride,demo,stride claim lane 2,check-pair,0,sumcheck terminal
+stride,demo,first coefficient lane 2,check-pair,0,sumcheck terminal
+stride,demo,index lane 2,check-pair,0,sumcheck terminal
+stride,demo,combined lane 2,check-pair,0,sumcheck terminal
+wide,demo,stride cross domain,check-pair,0,pair format
+stride,demo,wide cross domain,check-pair,0,pair format
+stride,mini,changed explicit,verify-pair,0,tree descent
+stride,mini,changed short,verify-pair,0,tree descent
+stride,mini,changed plane,verify-pair,0,tree descent
+stride,mini,unregistered band,verify-pair,0,direction label
+stride,mini,stride claim lane 1,verify-pair,0,sumcheck terminal
+stride,mini,first coefficient lane 1,verify-pair,0,sumcheck terminal
+stride,mini,index lane 1,verify-pair,0,sumcheck terminal
+stride,mini,combined lane 1,verify-pair,0,sumcheck terminal
+stride,mini,stride claim lane 2,verify-pair,0,sumcheck terminal
+stride,mini,first coefficient lane 2,verify-pair,0,sumcheck terminal
+stride,mini,index lane 2,verify-pair,0,sumcheck terminal
+stride,mini,combined lane 2,verify-pair,0,sumcheck terminal
+wide,mini,stride cross domain,verify-pair,0,pair format
+stride,mini,wide cross domain,verify-pair,0,pair format
+stride,shape129,changed explicit,verify-pair,0,tree descent
+stride,shape129,changed short,verify-pair,0,tree descent
+stride,shape129,changed plane,verify-pair,0,tree descent
+stride,shape129,unregistered band,verify-pair,0,direction label
+stride,shape129,stride claim lane 1,verify-pair,0,sumcheck terminal
+stride,shape129,first coefficient lane 1,verify-pair,0,sumcheck terminal
+stride,shape129,index lane 1,verify-pair,0,sumcheck terminal
+stride,shape129,combined lane 1,verify-pair,0,sumcheck terminal
+stride,shape129,stride claim lane 2,verify-pair,0,sumcheck terminal
+stride,shape129,first coefficient lane 2,verify-pair,0,sumcheck terminal
+stride,shape129,index lane 2,verify-pair,0,sumcheck terminal
+stride,shape129,combined lane 2,verify-pair,0,sumcheck terminal
+wide,shape129,stride cross domain,verify-pair,0,pair format
+stride,shape129,wide cross domain,verify-pair,0,pair format
+stride,shape513,changed explicit,verify-pair,0,tree descent
+stride,shape513,changed short,verify-pair,0,tree descent
+stride,shape513,changed plane,verify-pair,0,tree descent
+stride,shape513,unregistered band,verify-pair,0,direction label
+stride,shape513,stride claim lane 1,verify-pair,0,sumcheck terminal
+stride,shape513,first coefficient lane 1,verify-pair,0,sumcheck terminal
+stride,shape513,index lane 1,verify-pair,0,sumcheck terminal
+stride,shape513,combined lane 1,verify-pair,0,sumcheck terminal
+stride,shape513,stride claim lane 2,verify-pair,0,sumcheck terminal
+stride,shape513,first coefficient lane 2,verify-pair,0,sumcheck terminal
+stride,shape513,index lane 2,verify-pair,0,sumcheck terminal
+stride,shape513,combined lane 2,verify-pair,0,sumcheck terminal
+wide,shape513,stride cross domain,verify-pair,0,pair format
+stride,shape513,wide cross domain,verify-pair,0,pair format
+stride,vfresh,changed explicit,check-vectors,0,tree descent
+stride,vfresh,changed short,check-vectors,0,tree descent
+stride,vfresh,changed plane,check-vectors,0,tree descent
+stride,vfresh,unregistered band,check-vectors,0,direction label
+stride,vfresh,stride claim lane 1,check-vectors,0,sumcheck terminal
+stride,vfresh,first coefficient lane 1,check-vectors,0,sumcheck terminal
+stride,vfresh,index lane 1,check-vectors,0,sumcheck terminal
+stride,vfresh,combined lane 1,check-vectors,0,sumcheck terminal
+wide,vfresh,stride cross domain,check-vectors,0,device proof format
+stride,vfresh,wide cross domain,check-vectors,0,device proof format
+stride,fresh,changed explicit,check-pair,0,tree descent
+stride,fresh,changed short,check-pair,0,tree descent
+stride,fresh,changed plane,check-pair,0,tree descent
+stride,fresh,unregistered band,check-pair,0,direction label
+stride,fresh,stride claim lane 1,check-pair,0,sumcheck terminal
+stride,fresh,first coefficient lane 1,check-pair,0,sumcheck terminal
+stride,fresh,index lane 1,check-pair,0,sumcheck terminal
+stride,fresh,combined lane 1,check-pair,0,sumcheck terminal
+stride,fresh,stride claim lane 2,check-pair,0,sumcheck terminal
+stride,fresh,first coefficient lane 2,check-pair,0,sumcheck terminal
+stride,fresh,index lane 2,check-pair,0,sumcheck terminal
+stride,fresh,combined lane 2,check-pair,0,sumcheck terminal
+wide,fresh,stride cross domain,check-pair,0,pair format
+stride,fresh,wide cross domain,check-pair,0,pair format

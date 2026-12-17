@@ -35,3 +35,17 @@ The [first inventory](../../../../research/observations/O0283-shipping-counts.md
 The initial wire and unoptimized allocation strategy are recorded in this revision. Run `smoke.py "$QWEN" "$d/model" "$exe" "$smoke"` with an empty output directory and the local MLX environment. It uses six public hand-written requests and the BF16 weights in that directory. Inspect [smoke.json](../../results/shipping/smoke.json). The logits are from BF16. The integer scores are in units of 1/1024.
 
 Use `$smoke/0`, `$d/525-112.json` and `$d/996-151.json` from the replay as request paths. Run one three-request author and a separate reader. Name the packet files a, b and c respectively in a clean directory. For each role, redirect stdout to author or reader and the combined stderr from `/usr/bin/time -l` and the command to author.log or reader.log. Pass that directory and the output path to `first.py`. The [receipt](../../results/shipping/first.json) records the first integration test on a shared Mac. Concurrent MLX work and a cross-build created memory pressure. Do not use these wall times for ranking.
+
+## Connected CUDA trials
+
+The [pilot](../../results/shipping/pilot/) ran at revision `d5cc65f56`. Retain the exact binary used for any later transfer. Set `work` to the local application scratch from the previous sections with files linux (stripped Linux CUDA binary), public.reg, pin, panel.csv, p1001.json, the replay histories, and the smoke directory. The executable contains the PTX. Set `job` to an empty directory.
+
+```sh
+python3 pack.py "$work" "$app" "$job"
+```
+
+The compressed bundle holds public requests, the registration, executable and Python helpers. Run its extracted `python3 -Bu h100.py` once under a non-root user in a clean temporary directory with CUDA, NumPy and the retained cache mounted. In this experiment the [volume guard](../volume/README.md) controlled leasing and cleanup. No machine management or credentials are included in the bundle. The first load downloads the fixed public checkpoint, runs the converter and checks both hashes. Subsequent runs retain the converted tiles. Report volume read and subsequent hashing separately. The second read does not guarantee a cold device.
+
+The pilot author processes used three groups of requests. Each wrote a fresh file. The corresponding reader process ran in a separate directory with only paths to the public inputs and proofs. Verify the returned packets a second time with the local `verify` command and save its JSON lines. The pilot uses two local readers, one before and one after removing planner search. Run `python3 receipt.py "$job/results" "$output" "$first" "$second"` on their receipts with this version of the aggregator. The worker retains cases and file hashes. Its receipts in Git omit raw tokens and intermediate values. Time includes all transfers until the file is flushed. GPU peak counts live bytes explicitly allocated by the author. Sum device copies across phases and use max for device memory.
+
+The [second bundle](root.json) adds the fourth positional argument `root.json` to pack.py. It checks byte identity with the pilot and audits both accelerated root operations against the unmodified arithmetic on the first batch. Paired runs set that audit aside. The per-kernel clocks stop before comparison. Whole-proof clocks include every comparison made during that request.

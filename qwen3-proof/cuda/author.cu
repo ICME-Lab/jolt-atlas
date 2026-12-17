@@ -159,3 +159,75 @@ GPU void bind_pairs(E *o,const E *x,E r,u n,u width){
         o[i]=line(x[k],x[k+width],r);
     }
 }
+
+// Signed root opening. Packing is a dot over (position, residue)
+// for every subring coordinate and every block. Each partial fits i128.
+struct Acc {
+    U lo,hi;
+    D void push(U x,I y){
+        U a=x*U(y);
+        lo+=a;
+        hi+=__umul64hi(x,U(y))-(y<0?x:0)+(lo<a);
+    }
+    D U value()const{
+        U z=red(lo,hi);
+        return hi>>63?sub(z,3481):z;
+    }
+};
+GPU void root_pack(E *out,const short *data,const E *z,u d,u stride,u pos,u n){
+    u id=at()/32;
+    if(id>=n)return;
+    u width=d/stride;
+    u base=(id/width)*d*pos+(id%width)*stride;
+    Acc a{},b{};
+    for(u i=tid()%32;i<pos*stride;i+=32){
+        I x=data[base+(i/stride)*d+i%stride];
+        E y=z[i];
+        a.push(y.x,x); b.push(y.y,x);
+    }
+    E v=warp({a.value(),b.value()});
+    if(tid()%32==0)out[id]=v;
+}
+// A signed negacyclic shift is a positive read in (p,-p).
+// Shard across sources, retaining i64 until the CPU checks i32 reach.
+template<u N> D void shifts(I *out,const short *data,const u *offsets,u mass,u pos,u rows,u shards){
+    __shared__ int w[2*N];
+    u s=block()/pos,j=block()%pos;
+    constexpr u T=(N+127)/128;
+    I v[T]{};
+    for(u r=s;r<rows;r+=shards){
+        #pragma unroll
+        for(u k=0;k<T;k++){
+            u p=tid()+128*k;
+            if(p<N){
+                int x=data[(r*pos+j)*N+p]; w[p]=x; w[p+N]=-x;
+            }
+        }
+        sync();
+        for(u a=0;a<mass;a++){
+            u i=offsets[r*mass+a]+tid();
+            #pragma unroll
+            for(u k=0;k<T;k++)v[k]+=w[(i+128*k)&(2*N-1)];
+        }
+        sync();
+    }
+    #pragma unroll
+    for(u k=0;k<T;k++){
+        u p=tid()+128*k;
+        if(p<N)out[block()*N+p]=v[k];
+    }
+}
+GPU void root_fold(I *out,const short *data,const u *offsets,u mass,u pos,u rows,u shards,u d){
+    #define SHIFT(DIM) case DIM: shifts<DIM>(out,data,offsets,mass,pos,rows,shards); break
+    switch(d){
+        SHIFT(32);SHIFT(64);SHIFT(128);SHIFT(256);SHIFT(512);SHIFT(1024);SHIFT(2048);
+    }
+}
+GPU void root_total(I *out,const I *x,u n,u shards){
+    u i=at();
+    if(i<n){
+        I v=0;
+        for(u j=0;j<shards;j++)v+=x[j*n+i];
+        out[i]=v;
+    }
+}

@@ -1,0 +1,20 @@
+[
+  {
+    "case": "996",
+    "h": "9006a212f047e0af4ef7c99e93ca198bdf615706e786fbf4130fc46bff9a7cff",
+    "leaders": "4e88a0a4ca5b4c4afcae5543be03a2e88e91b09ebdef38db6d0ef553b0d7677e",
+    "predictions": "b3576f617bff8989009e9b8d5b336e27d31163e20ad39886b59ff164990e5a9d"
+  },
+  {
+    "case": "525",
+    "h": "c3839398708da002ea30041c6e2465bdeeebaa67a332d72b1805593cc393d9f6",
+    "leaders": "f41aff1dffab4c1add93c93d8024e5acf0570147507cab381d49bfc4ea449574",
+    "predictions": "51f21d0e1ae506ba1c022fd8a3661423ceab3c86137421943be9d4e1e972580f"
+  },
+  {
+    "case": "681",
+    "h": "5354a6bee1f1df07b9bddbcbdc43817215067e302f9f6978f93647497a809757",
+    "leaders": "c447788f5d06caed665570a7e925d308096c827b4b58471ac287ce5fd2c9d6bd",
+    "predictions": "6e2b8e44261aaef04f3d46f13ec0993e76e7708a327e6ec22f0db66ada6209e8"
+  }
+]

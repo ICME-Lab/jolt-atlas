@@ -145,6 +145,14 @@ fn init() {
     let mut ctx = 0;
     call!(cuDevicePrimaryCtxRetain,*mut usize=>&mut ctx,i32=>dev);
     call!(cuCtxSetCurrent,usize=>ctx);
+    CTX.set(ctx).unwrap();
+    if std::env::var_os("Q3_STOCK").is_none() {
+        qwen3_akita::signed::install(qwen3_akita::signed::Kernels {
+            pack: root_pack,
+            fold: root_fold,
+            audit: std::env::var_os("Q3_AUDIT").is_some(),
+        })
+    }
     let mut h = 0;
     const PTX: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/author.ptx"));
     call!(cuModuleLoadData,*mut usize=>&mut h,*const u8=>PTX.as_ptr());
@@ -422,4 +430,75 @@ pub fn fraction(io: &mut Wire, p: Poles, bits: usize, sites: &[[E; 2]]) -> Resul
     let key = p.c - a;
     let weight = b - tag * (p.a + p.b - p.c - key);
     Ok((total, MixedEnd { x, key, weight }))
+}
+
+static CTX: OnceLock<usize> = OnceLock::new();
+
+fn root_source(tiles: &[&[i16]]) -> Mem {
+    call!(cuCtxSetCurrent,usize=>*CTX.get().unwrap());
+    let bytes = size_of_val(tiles[0]);
+    let m = Mem::new(bytes * tiles.len());
+    for (i, x) in tiles.iter().enumerate() {
+        assert_eq!(size_of_val(*x), bytes);
+        write(m.plus(i * bytes), x)
+    }
+    m
+}
+fn root_pack(tiles: &[&[i16]], d: usize, pos: usize, weights: &[E]) -> Vec<E> {
+    let w = root_source(tiles);
+    let z = Mem::upload(weights);
+    let stride = weights.len() / pos;
+    let n = w.bytes / (2 * weights.len());
+    assert!(d.is_multiple_of(stride) && n > 0 && w.bytes / 2 == n * weights.len());
+    let out = Mem::new(16 * n);
+    launch!(
+        root_pack,
+        n.div_ceil(4),
+        out.ptr,
+        w.ptr,
+        z.ptr,
+        d as u32,
+        stride as u32,
+        pos as u32,
+        n as u32
+    );
+    let mut v = vec![E::zero(); n];
+    read(out.ptr, &mut v);
+    v
+}
+fn root_fold(tiles: &[&[i16]], d: usize, pos: usize, offsets: &[u32], mass: usize) -> Vec<i32> {
+    assert!((32..=2048).contains(&d) && d.is_power_of_two());
+    let w = root_source(tiles);
+    let z = Mem::upload(offsets);
+    let n = d * pos;
+    let rows = w.bytes / (2 * n);
+    assert_eq!(offsets.len(), rows * mass);
+    let shards = 1024usize.div_ceil(pos).min(rows);
+    let partial = Mem::new(8 * n * shards);
+    let out = Mem::new(8 * n);
+    launch!(
+        root_fold,
+        shards * pos,
+        partial.ptr,
+        w.ptr,
+        z.ptr,
+        mass as u32,
+        pos as u32,
+        rows as u32,
+        shards as u32,
+        d as u32
+    );
+    launch!(
+        root_total,
+        n.div_ceil(128),
+        out.ptr,
+        partial.ptr,
+        n as u32,
+        shards as u32
+    );
+    let mut v = vec![0i64; n];
+    read(out.ptr, &mut v);
+    v.into_iter()
+        .map(|i| i32::try_from(i).expect("signed Fold bound"))
+        .collect()
 }

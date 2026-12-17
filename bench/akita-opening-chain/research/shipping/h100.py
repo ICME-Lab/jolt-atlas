@@ -100,6 +100,8 @@ def run(label,cmd,route=None):
     env=os.environ.copy()
     if route=='implicit': env['Q3_IMPLICIT']='1'
     else: env.pop('Q3_IMPLICIT',None)
+    if label.removesuffix('-prove') in config.get('audit',[]): env['Q3_AUDIT']='1'
+    if label.removesuffix('-prove') in config.get('stock',[]): env['Q3_STOCK']='1'
     path=root/(label+'.raw')
     errors=root/(label+'.log')
     op=cmd[0]
@@ -117,7 +119,11 @@ def run(label,cmd,route=None):
     rows=[json.loads(x)for x in path.read_text().splitlines()]
     if op!='infer':
         setup=[json.loads(line)for line in errors.read_text().splitlines()if line.startswith('{')]
-        save(label+'.json',dict(wall_s=seconds,maxrss_B=usage.ru_maxrss*1024,user_s=usage.ru_utime,
+        calls=[x.split()[1:] for x in errors.read_text().splitlines() if x.startswith('root ')]
+        if op=='prove' and 'Q3_STOCK' not in env:
+            assert len(calls)==6*len(rows)
+            assert all((x[-1]=='true')==('Q3_AUDIT' in env) for x in calls)
+        save(label+'.json',dict(kernels=calls,wall_s=seconds,maxrss_B=usage.ru_maxrss*1024,user_s=usage.ru_utime,
                                 system_s=usage.ru_stime,setup=setup,rows=rows))
     log('ok',label,round(seconds,4),[(round(r.get('seconds',0),4),r.get('packet_bytes',0),r['report']['matches'])for r in rows])
     return rows
@@ -146,6 +152,8 @@ for job in config['jobs']:
         assert u['sources']==v['sources'] and u['targets']==v['targets']
         assert [u['report'][x] for x in ('matches','first_difference','generated')]==config['reports'][name]
         h=digest(packet)
+        if config.get('same'):
+            assert h==config['same'][route+'-'+name]
         receipts.append(dict(name=name,route=route,hash=h))
         if name in config['return'] and not (out/(route+'-'+name+'.proof')).exists():
             shutil.copyfile(packet,out/(route+'-'+name+'.proof'))

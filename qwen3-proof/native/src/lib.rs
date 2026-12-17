@@ -1,5 +1,6 @@
 //! Native, non-interchangeable Akita polynomial groups. The reader derives
 //! their layouts and schedules itself. No catalog is parsed from the proof.
+pub mod signed;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 fn check(ok: bool, err: &'static str) -> Result<()> {
     if ok {
@@ -90,7 +91,7 @@ impl Secret {
     }
 }
 impl Group {
-    pub fn new(vars: usize, cols: usize) -> Result<Self> {
+    fn plan(vars: usize, cols: usize) -> Result<ValidatedScheduleCatalog> {
         let req = GroupedGenerationRequest::new(PolynomialGroupLayout::new(vars, cols), vec![]);
         let key = req.key();
         let def = policy_of::<Word>(CHUNKS);
@@ -120,6 +121,47 @@ impl Group {
             &def,
             Word::ring_challenge_config,
         )?;
+        Ok(cat)
+    }
+    pub fn catalog() -> Result<Vec<u8>> {
+        let mut data = vec![];
+        let shapes = std::iter::once((20, 737))
+            .chain((14..=20).flat_map(|n| [(n, 451), (n, 394)]))
+            .chain((2..=25).map(|b| (18, b * 8)));
+        for (n, m) in shapes {
+            let bytes = Self::plan(n, m)?.to_artifact_bytes()?;
+            eprintln!("schedule {n} {m} {}", bytes.len());
+            for k in [n, m, bytes.len()] {
+                data.extend(u32::try_from(k)?.to_le_bytes())
+            }
+            data.extend(bytes);
+        }
+        Ok(data)
+    }
+    fn schedule(vars: usize, cols: usize) -> Result<ValidatedScheduleCatalog> {
+        let mut bytes = include_bytes!("../schedules.pack").as_slice();
+        while !bytes.is_empty() {
+            let mut word =
+                || u32::from_le_bytes(bytes.split_off(..4).unwrap().try_into().unwrap()) as usize;
+            let (n, m, len) = (word(), word(), word());
+            let row = bytes.split_off(..len).unwrap();
+            if (n, m) == (vars, cols) {
+                return Ok(ValidatedScheduleCatalog::from_artifact_bytes(
+                    row,
+                    Word::schedule_family_name(),
+                    &policy_of::<Word>(CHUNKS),
+                    Word::ring_challenge_config,
+                )?);
+            }
+        }
+        // Small standalone conformance tests use other public layouts.
+        Self::plan(vars, cols)
+    }
+    pub fn new(vars: usize, cols: usize) -> Result<Self> {
+        let cat = Self::schedule(vars, cols)?;
+        let req = GroupedGenerationRequest::new(PolynomialGroupLayout::new(vars, cols), vec![]);
+        let params = cat.resolve_key(&req.key())?.profiles().final_group;
+        check(params.inner.digits.num_digits == 1, "signed plane")?;
         let scheme = AkitaCommitmentScheme::new(TrustedScheduleCatalog::<Word>::new(cat, CHUNKS)?);
         let setup = scheme.setup_prover(vars, cols)?;
         Ok(Self {
@@ -160,7 +202,10 @@ impl Group {
         let n = self.params.group.num_vars();
         let polys = tiles
             .into_iter()
-            .map(|a| SignedBlockPoly::shared_i16(a, n))
+            .enumerate()
+            .map(|(i, a)| {
+                SignedBlockPoly::shared_i16(a.clone(), n).map(|p| signed::Source(i, p, a))
+            })
             .collect::<std::result::Result<Vec<_>, _>>()?;
         check(
             polys.len() == self.params.group.num_polynomials(),

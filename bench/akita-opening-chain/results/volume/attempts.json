@@ -1134,5 +1134,33 @@
     "retained": true,
     "storage_usd": 2.9250000000000003,
     "upper_usd": 30.09614956
+  },
+  {
+    "outcome": "Full once24 author, paired residual routes and independent reader on the retained model",
+    "previous_usd": 27.17114956,
+    "hourly": 4.39,
+    "watchdog_s": 1200,
+    "idle_s": 1200,
+    "volume_GB": 300,
+    "site": "US-CA-2",
+    "phase": "qa",
+    "transient_GB": 30,
+    "image": "runpod/pytorch:3.1.0-cu1320-torch2150-ubuntu2404",
+    "start": "2026-12-17T08:38:03Z",
+    "guard_hourly": 5,
+    "resume": false,
+    "actual_hourly": 4.39,
+    "host GB": 251,
+    "mount": true,
+    "absent": false,
+    "stopped": true,
+    "elapsed_s": 442.675,
+    "end": "2026-12-17T08:45:25Z",
+    "guarded_usd": 27.8276427,
+    "reconciled_usd": 27.82764167,
+    "compute_usd": 27.8276427,
+    "retained": true,
+    "storage_usd": 3.055,
+    "upper_usd": 30.8826427
   }
 ]

@@ -1,0 +1,11 @@
+{
+  "affinity": 128,
+  "bundle_manifest": "5a22acf2c9793102884097952a37c7852ee26b24fc679493d371adb33713591d",
+  "cpu": "Intel(R) Xeon(R) Platinum 8462Y+",
+  "device": "NVIDIA H100 80GB HBM3, 81559 MiB, 595.112.07, 9.0",
+  "executable": "dd7865f2dbd51e5ff62b5d2e04e9c72a58f95063f510f42bf3a82fa969eee10b",
+  "numpy": "2.5.4",
+  "python": "3.12.3",
+  "quota": "1360000 100000",
+  "threads": 12
+}

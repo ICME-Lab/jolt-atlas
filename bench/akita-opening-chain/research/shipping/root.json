@@ -1,0 +1,51 @@
+{
+  "audit": [
+    "audit"
+  ],
+  "jobs": [
+    [
+      "audit",
+      "implicit",
+      [
+        "996",
+        "p1001"
+      ]
+    ],
+    [
+      "a",
+      "explicit",
+      [
+        "p1001"
+      ]
+    ],
+    [
+      "b",
+      "implicit",
+      [
+        "p1001",
+        "p1001"
+      ]
+    ],
+    [
+      "c",
+      "explicit",
+      [
+        "p1001"
+      ]
+    ]
+  ],
+  "reference": false,
+  "return": [
+    "996",
+    "p1001"
+  ],
+  "same": {
+    "explicit-996": "a4b1af3142cbf32112ce41cf13639279e3342fb9abde44cc3538fe4c6d24f3f7",
+    "explicit-capital": "d8ccd5da66782d05fdec7d40edb67b4d04c666033f8babceffacba99f739501a",
+    "explicit-p1001": "da7041d2113892255427b1dbd65c1a7e8267b6c6cd63644889b22c7e1a7ebc0e",
+    "implicit-525": "76fad154e2ae00be8b514b5e9ff0cc2663b924f16b9915a16ea498f687472399",
+    "implicit-996": "73f3d5777743e4442183d3f7e24be68f1b008870c8058e401678d3102d81ede8",
+    "implicit-capital": "b23283deffc580998be9ddf8fcf14dce783f0a65b0729f6e0018fa6d319080b7",
+    "implicit-p1001": "c33ec155373373e1f0b8ff40c84d8177459265a52b635a71c2eab959ddddddcc"
+  }
+}

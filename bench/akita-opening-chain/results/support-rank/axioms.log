@@ -1,0 +1,7 @@
+'Akita.SupportRank.triangle' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SupportRank.allTags' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SupportRank.rows' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SupportRank.terminal' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SupportRank.detect' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SupportRank.peel' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.SupportRank.zeroSum' depends on axioms: [propext, Classical.choice, Quot.sound]

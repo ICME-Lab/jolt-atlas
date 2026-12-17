@@ -460,3 +460,4 @@ import Akita.VocabularyRepair
 import Akita.VocabularyProof
 import Akita.SplitOpening
 import Akita.StarOpening
+import Akita.SupportRank

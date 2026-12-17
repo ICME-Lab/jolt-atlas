@@ -37,3 +37,17 @@ VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python3 -B "$base/ablation.py" "
 ```
 
 The extra replay accepts a fractional gate or a prescribed innovation and retains the original expiration rule. [O0318](../../../../research/observations/O0318-query-radius.md) defines the interventions. Feedback compares the full integer state read with real q to the original reference. Read compares the final delivered code to that same real-q integer state read. The four clock runs are equally sized.
+
+## Tied output controls
+
+After weights.py, supply the original vector0-0.proof in the [run 69 archive](../qwen3-soundness/README.md) as fresh. Use the same pinned local 0.6B snapshot, Python and NumPy. The full reader checks its digest and all sampled intersections before scoring. Retain the temporary directory to avoid fetching the two additional embeddings again.
+
+```sh
+export VECLIB_MAXIMUM_THREADS=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+python3 -B "$base/tied.py" "$work/ffn" "$local"
+python3 -B "$base/cover.py" "$work/ffn" "$local" "$fresh"
+```
+
+[tied.py](tied.py) varies the gain and weight precision together for the first screen. [cover.py](cover.py) holds the gain at Q10 for all three grids. Offsets in [the manifest](../../results/qwen35-transfer/cover-ranges.csv) are half-open. The chunk digest in the summary hashes the sequence of 32-byte digests. The two remote complete embeddings require 1,286,471,680 payload bytes. The local tensor requires no network access. The BF16 [histogram](../../results/qwen35-transfer/cover-histogram.csv) uses unsigned 16-bit words. No cached arrays or model source code are required in Git.
+
+See [the results and limits](../../../../research/observations/O0321-tied-scale.md). For each fixed direction, choose the full-vocabulary cutoff using either one or twenty leaders. The histogram choice uses the 257th largest integer gap divided by 8,192 times the sum of 65,536 and ten row radii, then adds one and enforces the step and norm limits. The additional arms try the minimum, half, twice and last index clipped to the valid interval. The best of five chooses the least actual list cost after computing all five. It is an oracle for this panel.

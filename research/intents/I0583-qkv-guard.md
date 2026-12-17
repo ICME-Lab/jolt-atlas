@@ -35,3 +35,5 @@ Alternatively sum DⱼUⱼRⱼ with the cubic message of [I0581](I0581-tile-star
 Every matrix and all shifts must be fixed at registration and linked to the declared model. At each repeated layer and head the earlier Y and H readings still have to refer to their exact positions and committed sources. Head gains, phases, RMS and raw token choices are outside this reduction.
 
 [F3897–F3903](../Akita/QKVGuard.lean) and the [axiom audit](../../bench/akita-opening-chain/results/qkv-guard/axioms.log) check honest scaled membership, its converse, the unbounded alias, the neutral member, the endpoint transpose, the ambiguity and the constant-line simplification.
+
+The [original code audit](../observations/O0282-qkv-guard.md) finds 29762 shifted columns, including one for Gate. These scales are sparse enough to matter for exact 16-bit storage. The 12-bit QKV case changes tens of millions of entries if it relies on new input shifts. Compare arithmetic changes at an actual Akita schedule boundary and keep the original logical values as the reference.

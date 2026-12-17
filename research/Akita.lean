@@ -437,3 +437,4 @@ import Akita.CubicSampler
 import Akita.ProbeRound
 import Akita.ShortPrefix
 import Akita.DirectionKey
+import Akita.DirectionCover

@@ -1,0 +1,7 @@
+'Akita.DirectionCover.bands' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionCover.split' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionCover.rounds' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionCover.attain' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionCover.capacity' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionCover.budget' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.DirectionCover.room' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -28,7 +28,7 @@ p=p[:p.index('    for n in [16,')]+'''    for n in [17,19] {
             }
         }
 '''+p[p.index('    }\n    Ok(())\n}\nRS'):]
-p=p.replace('{byte,pair,full,six,triple,four,quad}-{16,18,20}', '{upper,plain,flat,one,joined}-{17,19} {tall,raised}-{18,20}')
+p=p.replace('{byte,pair,full,six,triple,four,quad}-{16,18,20}', '{upper,plain,flat,one,joined}-{17,19}.akita {tall,raised}-{18,20}')
 # An EvaluationTrace profile would have carrier zero in this audit.
 p=p.replace('audit.rs"', 'audit.rs" | sed "s/=> d,/=> 0,/"')
 def read(f):

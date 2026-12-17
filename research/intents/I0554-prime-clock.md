@@ -42,3 +42,5 @@ Biased residuals x+Ci and z+Tk need two virtual low words x,z in [0,B) and a joi
 [F3734–F3741](../Akita/PrimeClock.lean) and the [axiom audit](../../bench/akita-opening-chain/results/prime-clock/axioms.log) establish the two intervals, effective gate, scaled error and magnitude implications, signed decomposition, weak recomposition and the local division statement. They take the moment and trajectory hypotheses as described above.
 
 [O0256](../observations/O0256-prime-clock.md) shows the wider high-resolution policy improving dense low-gate and two full-gate comparisons against the old finest grid at gain 16. The shortest radii can still win by a large factor on repeated coordinate keys. Study the raw post-write read before choosing a pair of output scales. A live energy bound helped on weak drives but needs a method to certify its inputs cheaply.
+
+[O0259](../observations/O0259-raised-clock.md) establishes numerical room for both narrow codes in a raised group. Its nine-bit alternative supports the wider table used for dense controls.

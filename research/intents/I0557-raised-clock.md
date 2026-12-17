@@ -30,3 +30,5 @@ Apply the single prime argument at each prescribed divisor in causal order. Only
 This analysis leaves the full inference protocol, the prior bounded execution, the field proof, security of the surviving short certificate, all metadata and the price of the rest of the proof open. In particular the proposed proof of the existing read is a control for possibly omitting Y.
 
 [F3755–F3763](../Akita/RaisedClock.lean) and the [axiom audit](../../bench/akita-opening-chain/results/raised-clock/axioms.log) prove the two fixed-point identities and the arithmetic for the revised grid including uniform recovery from the two short products.
+
+[O0259](../observations/O0259-raised-clock.md) favors the original wide primes at gain 16 with a 13-bit contract. It has the same total output lengths as the two other code widths tried, and its short product cap leaves sufficient room even at p≤2²⁵. A full implementation must check this higher ceiling with that smaller cap.

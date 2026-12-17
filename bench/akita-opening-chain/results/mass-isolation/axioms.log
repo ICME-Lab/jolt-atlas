@@ -1,0 +1,7 @@
+'Akita.MassIsolation.radius' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassIsolation.score' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassIsolation.existsShift' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassIsolation.encode' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassIsolation.common' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassIsolation.same' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Akita.MassIsolation.envelope' depends on axioms: [propext, Classical.choice, Quot.sound]

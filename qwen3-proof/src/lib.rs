@@ -22,6 +22,14 @@ pub fn read_file(path: &std::path::Path, cap: u64) -> Result<Vec<u8>> {
     check(out.len() as u64 <= cap, "file too large")?;
     Ok(out)
 }
+pub mod batch;
+pub mod dictionary;
+pub mod gkr;
+pub mod linear;
+pub mod matrix;
+pub mod moments;
 pub mod pcs;
+pub mod ranges;
 pub mod trace;
+pub mod vocab;
 pub mod wire;

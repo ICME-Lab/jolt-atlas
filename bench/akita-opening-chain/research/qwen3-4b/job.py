@@ -1,0 +1,68 @@
+"""Package an isolated device run. See the native-worker preamble in qwen3-device."""
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+import tarfile
+
+here = Path(__file__).resolve().parent
+app = here.parents[3]/"qwen3-4b-proof"
+base = app.parent/"qwen3-proof"
+cuda = base/"build/akita-cuda"
+work, dest, data = map(Path,sys.argv[1:4])
+dest.mkdir(exist_ok=True)
+files = {p.name:p.read_bytes() for p in sorted(cuda.glob('*.cu*'))
+         if p.suffix in ('.cu','.cuh') and '-check' not in p.name}
+files["Makefile"] = (cuda/"Makefile").read_bytes()
+files["stack.cuh"] = (base/"device/stack.cuh").read_bytes()
+for p in sorted((app/"device").glob("*.cu*")):
+    files["app/"+p.name] = p.read_bytes()
+for n in [30,26]:
+    for suffix in ['setup','layout']:
+        name = f"{n}.{suffix}"
+        b = (base/"build/plan"/name).read_bytes()
+        if suffix=='setup':
+            name+='.sha'
+            b = hashlib.sha256(b).hexdigest().encode()
+        files[name] = b
+files["register.py"] = (app/"register.py").read_bytes()
+files["device.reg"] = (work/"device.reg").read_bytes()
+assert hashlib.sha256(files["device.reg"]).hexdigest()==(work/"pin").read_text().strip()
+preamble = (here.parent/'qwen3-device/h100.py').read_text().split("if (root/'bench.json').is_file():")[0]
+files['h100.py'] = (preamble+(here/'worker.py.in').read_text()).encode()
+if data.is_dir():
+    from tokenizers import Tokenizer
+    import numpy as np
+    cases = []
+    for path in sorted((data/"single-ffn").glob("headend4-*.npz")):
+        ids = np.load(path)['ids']
+        assert len(ids)==1024
+        cases.append([path.stem.split('-')[-1],len(ids),0,*ids])
+    assert len(cases)==8
+    tokenizer = Tokenizer.from_file(str(data/"four/tokenizer.json"))
+    for label,n,prompt in [
+        ("history",1024,"Write a history of the development of mathematics in 2000 words."),
+        ("space",1024,"List one hundred interesting space facts, with explanations for each fact and practical examples."),
+        ("sum",40,"What is 19 + 23? Answer briefly.")]:
+        ids = tokenizer.encode("<|im_start|>user\n"+prompt+"<|im_end|>\n<|im_start|>assistant\n").ids
+        if n==1024: assert len(ids)==24
+        cases.append([label,len(ids),n,*ids])
+    files["cases.txt"] = "".join(" ".join(map(str,r))+"\n" for r in cases).encode()
+else:
+    files["cases.txt"] = data.read_bytes()
+checks = ""
+with tarfile.open(dest/"bundle.tar","w:xz",preset=0) as out:
+    def add(name,b):
+        item = tarfile.TarInfo(name)
+        item.mode = 0o600
+        item.size = len(b)
+        out.addfile(item,io.BytesIO(b))
+    for name,b in sorted(files.items()):
+        assert b
+        if name.endswith(".py"):compile(b,name,"exec")
+        checks+=hashlib.sha256(b).hexdigest()+"  "+name+"\n"
+        add(name,b)
+    (dest/"inputs.sha256").write_text(checks)
+    add("inputs.sha256",checks.encode())
+print((dest/"bundle.tar").stat().st_size)

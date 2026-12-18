@@ -1,0 +1,8 @@
+app/generate.cuh(34): warning #1444-D: type "double4" was declared deprecated ("use double4_16a or double4_32a")
+              double4 y=*reinterpret_cast<const double4*>(a->h+i);
+                      ^
+/usr/local/cuda-13.2/bin/../targets/x86_64-linux/include/vector_types.h(564): note #3287-D: because of a "deprecated" attribute
+  typedef __attribute__((device_builtin)) struct double4 __attribute__((deprecated("use double4_16a or double4_32a"))) double4;
+                                                                        ^
+
+Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"

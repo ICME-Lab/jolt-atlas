@@ -589,3 +589,6 @@ import Akita.ActionCriterion
 import Akita.CutDistance
 import Akita.AnchoredSlope
 import Akita.FreeBias
+import Akita.StrictAlternative
+import Akita.CellBalance
+import Akita.CellMesh

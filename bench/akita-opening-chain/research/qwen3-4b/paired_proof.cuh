@@ -72,7 +72,7 @@ G void class_numbers(PairPanel a){
 }
 // I0278 and I0502. Test each consecutive group on the exact score tape.
 // Width-eight also recovers the first passing integer from the root.
-constexpr int MEAS=8;
+constexpr int MEAS=10;
 D I slack_at(I s,I q,I c,int width){
     return c*(s+1)-q-(width-1)*(c*(c+1)/2);
 }
@@ -154,7 +154,7 @@ G void full_rows(PairPanel a){
     int weight=reduce_sum<256>(z.weighted);
     int partial=reduce_sum<256>(z.partial);
     #pragma unroll
-    for(int i=0;i<MEAS;i++)area[i]=reduce_sum<256>(area[i]);
+    for(int i=0;i<8;i++)area[i]=reduce_sum<256>(area[i]);
     if(!j){
         if(fp!=a.r.check[a.r.vi(h,t)]||active!=total)bad(&a.mail->err,85);
         auto p=a.stats+3*a.index();
@@ -172,6 +172,7 @@ G void full_rows(PairPanel a){
             if(i<TOP)atomicAdd(dest,v);else atomicMax(dest,v);
             if(t==n-1&&h%8==0)sums[(a.groups+h/8)*ODD+i]=v;
         }
+        area[8]=__popc(fill);area[9]=__popc(fill+1);
         auto tail=sums+ODD*(a.groups+A/8);
         if(area[7]!=active)bad(&a.mail->err,90);
         for(int i=0;i<MEAS;i++){

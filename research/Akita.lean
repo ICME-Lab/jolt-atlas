@@ -828,3 +828,6 @@ import Akita.AxisTransfer
 import Akita.AlignedLabels
 import Akita.SplitDigits
 import Akita.WeightedExchange
+import Akita.HeadMidpoint
+import Akita.MirrorPrice
+import Akita.CorrectionChunk

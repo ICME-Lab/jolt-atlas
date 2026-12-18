@@ -586,3 +586,6 @@ import Akita.BiasCapacity
 import Akita.CenteredAction
 import Akita.EqualityEdge
 import Akita.ActionCriterion
+import Akita.CutDistance
+import Akita.AnchoredSlope
+import Akita.FreeBias

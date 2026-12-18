@@ -12,6 +12,8 @@ def configure(files):
     assert phase[:,:1024].tobytes()==files['device.reg'][287472-262144:287472]
     assert tables[0].tobytes()==files['device.reg'][287472:287472+262144]
     assert not tables[:,32768:].any()
+    assert list((tables==0).argmax(axis=1))==[17230,21205]
+    assert np.all(tables[:,1:]<=tables[:,:-1])
     files['phase.dat']=phase.tobytes()
     files['mass.dat']=tables.tobytes()
     files['app/main.cu']=Path(__file__).with_name('long.cu').read_bytes()

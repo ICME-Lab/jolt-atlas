@@ -1,0 +1,206 @@
+ptxas info    : 60 bytes gmem
+ptxas info    : Compiling entry function '_ZN2q49long_fastILi256ELi64ELb1ELb1EEEviiiPdPNS_4MailEPKtiPjPyPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49long_fastILi256ELi64ELb1ELb1EEEviiiPdPNS_4MailEPKtiPjPyPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 254 registers, used 1 barriers, 4164 bytes smem
+ptxas info    : Compile time = 666.547 ms
+ptxas info    : Compiling entry function '_ZN2q49long_fastILi256ELi64ELb1ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49long_fastILi256ELi64ELb1ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 252 registers, used 1 barriers, 4164 bytes smem
+ptxas info    : Compile time = 536.972 ms
+ptxas info    : Compiling entry function '_ZN2q49long_fastILi256ELi64ELb0ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49long_fastILi256ELi64ELb0ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 252 registers, used 1 barriers, 64 bytes smem
+ptxas info    : Compile time = 337.592 ms
+ptxas info    : Compiling entry function '_ZN2q49long_fastILi256ELi32ELb1ELb1EEEviiiPdPNS_4MailEPKtiPjPyPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49long_fastILi256ELi32ELb1ELb1EEEviiiPdPNS_4MailEPKtiPjPyPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers, 4164 bytes smem
+ptxas info    : Compile time = 278.683 ms
+ptxas info    : Compiling entry function '_ZN2q49long_fastILi256ELi32ELb1ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49long_fastILi256ELi32ELb1ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers, 4164 bytes smem
+ptxas info    : Compile time = 229.799 ms
+ptxas info    : Compiling entry function '_ZN2q49long_fastILi256ELi32ELb0ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49long_fastILi256ELi32ELb0ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 128 registers, used 1 barriers, 64 bytes smem
+ptxas info    : Compile time = 133.356 ms
+ptxas info    : Compiling entry function '_ZN2q49long_fastILi256ELi16ELb1ELb1EEEviiiPdPNS_4MailEPKtiPjPyPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49long_fastILi256ELi16ELb1ELb1EEEviiiPdPNS_4MailEPKtiPjPyPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 64 registers, used 1 barriers, 4164 bytes smem
+ptxas info    : Compile time = 122.567 ms
+ptxas info    : Compiling entry function '_ZN2q49long_fastILi256ELi16ELb1ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49long_fastILi256ELi16ELb1ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 64 registers, used 1 barriers, 4164 bytes smem
+ptxas info    : Compile time = 100.651 ms
+ptxas info    : Compiling entry function '_ZN2q49long_fastILi256ELi16ELb0ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49long_fastILi256ELi16ELb0ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 64 registers, used 1 barriers, 64 bytes smem
+ptxas info    : Compile time = 60.625 ms
+ptxas info    : Compiling entry function '_ZN2q49long_fastILi128ELi8ELb1ELb1EEEviiiPdPNS_4MailEPKtiPjPyPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49long_fastILi128ELi8ELb1ELb1EEEviiiPdPNS_4MailEPKtiPjPyPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 1 barriers, 4132 bytes smem
+ptxas info    : Compile time = 64.067 ms
+ptxas info    : Compiling entry function '_ZN2q49long_fastILi128ELi8ELb1ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49long_fastILi128ELi8ELb1ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 1 barriers, 4132 bytes smem
+ptxas info    : Compile time = 56.114 ms
+ptxas info    : Compiling entry function '_ZN2q49long_fastILi128ELi8ELb0ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49long_fastILi128ELi8ELb0ELb0EEEviiiPdPNS_4MailEPKtiPjPyPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 47 registers, used 1 barriers, 32 bytes smem
+ptxas info    : Compile time = 30.947 ms
+ptxas info    : Compiling entry function '_ZN2q410greedy_idsEPKdPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410greedy_idsEPKdPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 19.886 ms
+ptxas info    : Compiling entry function '_ZN2q49occupancyEPKjiPy' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49occupancyEPKjiPy
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 1 barriers, 32 bytes smem
+ptxas info    : Compile time = 10.543 ms
+ptxas info    : Compiling entry function '_ZN2q414activate_tableEPKNS_9ConstantsEPs' for 'sm_90'
+ptxas info    : Function properties for _ZN2q414activate_tableEPKNS_9ConstantsEPs
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 14 registers, used 0 barriers
+ptxas info    : Compile time = 1.952 ms
+ptxas info    : Compiling entry function '_ZN2q49directionILb1EEEviNS_5TraceEPKlPdPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49directionILb1EEEviNS_5TraceEPKlPdPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 64 registers, used 1 barriers, 11032 bytes smem
+ptxas info    : Compile time = 118.497 ms
+ptxas info    : Compiling entry function '_ZN2q413word_activateENS_5TraceENS_5ModelEiNS_7ProductEPdPNS_4MailEPKd' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413word_activateENS_5TraceENS_5ModelEiNS_7ProductEPdPNS_4MailEPKd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 7.998 ms
+ptxas info    : Compiling entry function '_ZN2q48word_qkvENS_5TraceEiNS_7ProductEPNS_4MailEPKd' for 'sm_90'
+ptxas info    : Function properties for _ZN2q48word_qkvENS_5TraceEiNS_7ProductEPNS_4MailEPKd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 8.911 ms
+ptxas info    : Compiling entry function '_ZN2q413bytes_to_rowsILb0EEEvNS_4LeftEiPKsPKt' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413bytes_to_rowsILb0EEEvNS_4LeftEiPKsPKt
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 9.035 ms
+ptxas info    : Compiling entry function '_ZN2q412edit_productENS_5ModelEiPiPKd' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412edit_productENS_5ModelEiPiPKd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers
+ptxas info    : Compile time = 2.864 ms
+ptxas info    : Compiling entry function '_ZN2q413bytes_to_rowsILb1EEEvNS_4LeftEiPKsPKt' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413bytes_to_rowsILb1EEEvNS_4LeftEiPKsPKt
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 9.242 ms
+ptxas info    : Compiling entry function '_ZN2q410list_edgesENS_5ShapeENS_5TraceEPKdPKh' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410list_edgesENS_5ShapeENS_5TraceEPKdPKh
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 39 registers, used 1 barriers, 2208 bytes smem
+ptxas info    : Compile time = 6.269 ms
+ptxas info    : Compiling entry function '_ZN2q46prefixENS_5ShapeENS_5TraceEPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q46prefixENS_5ShapeENS_5TraceEPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers
+ptxas info    : Compile time = 5.433 ms
+ptxas info    : Compiling entry function '_ZN2q44gapsENS_5ShapeENS_5TraceENS_5ModelEPKdPhPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q44gapsENS_5ShapeENS_5TraceENS_5ModelEPKdPhPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 17.254 ms
+ptxas info    : Compiling entry function '_ZN2q47leadersENS_5ShapeENS_5TraceEPKdS3_PdPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q47leadersENS_5ShapeENS_5TraceEPKdS3_PdPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 96.456 ms
+ptxas info    : Compiling entry function '_ZN2q413readout_inputENS_5ShapeENS_5TraceENS_5ModelEPd' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413readout_inputENS_5ShapeENS_5TraceENS_5ModelEPd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 0 barriers
+ptxas info    : Compile time = 6.928 ms
+ptxas info    : Compiling entry function '_ZN2q46updateEPlPKdPKsS2_PKhi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q46updateEPlPKdPKsS2_PKhi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 9.080 ms
+ptxas info    : Compiling entry function '_ZN2q410guard_downEPKdPKiPh' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410guard_downEPKdPKiPh
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 1 barriers, 2048 bytes smem
+ptxas info    : Compile time = 8.329 ms
+ptxas info    : Compiling entry function '_ZN2q48activateENS_5TraceENS_5ModelEiPKdPd' for 'sm_90'
+ptxas info    : Function properties for _ZN2q48activateENS_5TraceENS_5ModelEiPKdPd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 0 barriers
+ptxas info    : Compile time = 5.558 ms
+ptxas info    : Compiling entry function '_ZN2q415transpose_headsEPKdPd' for 'sm_90'
+ptxas info    : Function properties for _ZN2q415transpose_headsEPKdPd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers
+ptxas info    : Compile time = 4.532 ms
+ptxas info    : Compiling entry function '_ZN2q44softENS_5TraceEPKNS_9ConstantsEiPdPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q44softENS_5TraceEPKNS_9ConstantsEiPdPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 37.508 ms
+ptxas info    : Compiling entry function '_ZN2q410unpack_qkvENS_5TraceENS_5ModelEiPdS2_S2_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410unpack_qkvENS_5TraceENS_5ModelEiPdS2_S2_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 7.692 ms
+ptxas info    : Compiling entry function '_ZN2q46rotateENS_5TraceENS_5ModelEiPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q46rotateENS_5TraceENS_5ModelEiPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 34 registers, used 1 barriers, 280 bytes smem
+ptxas info    : Compile time = 33.656 ms
+ptxas info    : Compiling entry function '_ZN2q43qkvENS_5TraceEiPKdPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q43qkvENS_5TraceEiPKdPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers
+ptxas info    : Compile time = 2.740 ms
+ptxas info    : Compiling entry function '_ZN2q45embedENS_5ShapeENS_5ModelEPKjPlPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q45embedENS_5ShapeENS_5ModelEPKjPlPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers
+ptxas info    : Compile time = 3.435 ms
+ptxas info    : Compiling entry function '_ZN2q410restore_upENS_5ModelEiPd' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410restore_upENS_5ModelEiPd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers
+ptxas info    : Compile time = 2.100 ms
+ptxas info    : Compiling entry function '_ZN2q414expand_weightsEPKsPdiPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q414expand_weightsEPKsPdiPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 14.474 ms
+ptxas info    : Compiling entry function '_ZN2q49bank_packENS_5TraceE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49bank_packENS_5TraceE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 0 barriers
+ptxas info    : Compile time = 2.715 ms
+ptxas info    : Compiling entry function '_ZN2q412bank_indicesENS_5TraceEPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412bank_indicesENS_5TraceEPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 1 barriers, 1184 bytes smem
+ptxas info    : Compile time = 4.732 ms
+ptxas info    : Compiling entry function '_ZN2q49expand_eqEPN10akita_cuda3ExtEPKS1_ii' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49expand_eqEPN10akita_cuda3ExtEPKS1_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 17.971 ms
+ptxas info    : Compiling entry function '_ZN3cub16_V_300200_SM_9006detail11EmptyKernelIvEEvv' for 'sm_90'
+ptxas info    : Function properties for _ZN3cub16_V_300200_SM_9006detail11EmptyKernelIvEEvv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 4 registers, used 0 barriers
+ptxas info    : Compile time = 0.449 ms

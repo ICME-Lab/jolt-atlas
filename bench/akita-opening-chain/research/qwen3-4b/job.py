@@ -75,6 +75,11 @@ if data.suffix==".json":
     if batch[0].get('long'):
         from long_setup import configure
         configure(files)
+        if batch[0].get('prune'):
+            files['app/main.cu']=(here/'timed_panels.cu').read_bytes()
+            for name in ['fast_shift.cuh','panel_shift.cuh']:
+                files['app/'+name]=(here/name).read_bytes()
+            files['h100.py']=files['h100.py'].replace(b"'-lcublas'",b"'-lcublas','-Xptxas=-v'")
 elif data.is_dir():
     from tokenizers import Tokenizer
     import numpy as np

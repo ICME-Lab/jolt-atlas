@@ -6,11 +6,13 @@ here=Path(__file__).resolve().parent
 root=here.parents[3]
 app=root/'qwen3-proof'
 arm=sys.argv[6] if len(sys.argv)==7 else 'gaps'
-assert len(sys.argv) in (6,7) and arm in ('counts','gaps','cover','tree','wide','stride','packed','joined','weighted','contracted')
+assert len(sys.argv) in (6,7) and arm in ('counts','gaps','cover','tree','wide','stride','packed','joined','weighted','contracted','joint')
 counts=arm!='gaps'
 wide=arm in ('cover','tree','wide','stride','packed','joined','weighted','contracted')
-kit={'counts':'counts','gaps':'compact','cover':'gate','tree':'tree','wide':'wide','stride':'stride','packed':'packed','joined':'joined','weighted':'weighted','contracted':'contracted'}[arm]
+kit={'counts':'counts','gaps':'compact','cover':'gate','tree':'tree','wide':'wide','stride':'stride','packed':'packed','joined':'joined','weighted':'weighted','contracted':'contracted','joint':'axes'}[arm]
 receipts=here.parents[1]/'results/qwen3-row-cost'/('run86' if arm in ('weighted','contracted') else 'run85' if arm in ('packed','joined') else 'run83' if arm=='stride' else 'run81' if arm=='wide' else 'run80' if wide else 'run79' if counts else 'run78')
+joined=here.parent/'qwen3-joined'
+if arm=='joint':receipts=here.parents[1]/'results/qwen3-joined/run88'
 history,reg,raw,reader,dest=map(lambda x:Path(x).resolve(),sys.argv[1:6])
 def sha(data):return hashlib.sha256(data).hexdigest()
 pin='230f4dcab02aade2c47d3e1c1ee207a33b20beba2b9504293439e0b59998109c'
@@ -49,7 +51,13 @@ with tempfile.TemporaryDirectory() as tmp:
             file=src/p.name
             file.parent.mkdir(parents=True,exist_ok=True)
             file.write_bytes(f.extractfile(p).read())
-    sp.run([sys.executable,'-B',here/'stage.py',src,stage,*layers],check=True)
+    if arm=='joint':
+        (src/'build').mkdir()
+        (src/'build/akita').symlink_to(app/'build/akita')
+        sp.run([sys.executable,'-B',joined/'stage.py',src,stage],check=True)
+        sp.run([sys.executable,'-B',joined/'axes.py',stage],check=True)
+        stage=stage/arm
+    else:sp.run([sys.executable,'-B',here/'stage.py',src,stage,*layers],check=True)
     for file in sorted(src.rglob('*')):
         if not file.is_file():continue
         name=file.relative_to(src).as_posix()
@@ -76,6 +84,7 @@ add('demo/device.reg',checked('device.reg',reg))
 add('demo/request.json',history.read_bytes())
 for profile,case,label,op in [('original','basefresh','original','check'),('vectors','vfresh','vector0','check-vectors'),('pair','fresh','pair','check-pair')]:
     path=raw/f'{arm}-{label}-0.proof'
+    if arm=='joint':path=raw/f'{arm}-{case}.proof'
     b=path.read_bytes()
     assert sha(b)==packets[case]
     r=json.loads(sp.check_output([reader,op,reg,pin,history,path]))
@@ -83,7 +92,7 @@ for profile,case,label,op in [('original','basefresh','original','check'),('vect
     assert r['report']['predictions']==json.loads(history.read_bytes())['response']
     add('demo/'+profile+'.proof',b)
 add('demo.sh',(here/'demo.sh').read_bytes(),0o755)
-add('README.md',(here/(kit+'.md')).read_bytes())
+add('README.md',((joined if arm=='joint' else here)/(kit+'.md')).read_bytes())
 add('SHA256SUMS',''.join(f'{sha(data)}  {name}\n' for name,(data,_) in sorted(files.items())).encode())
 with dest.open('xb') as f,gzip.GzipFile(filename='',fileobj=f,mode='wb',mtime=0,compresslevel=4) as gz:
     with tarfile.open(mode='w|',fileobj=gz) as tf:

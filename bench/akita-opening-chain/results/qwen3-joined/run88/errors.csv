@@ -1,0 +1,9 @@
+block,arm,case,index,wall_ms,packet_B,reserved_B,error,method
+both-pair,both,badlast,9,1058.713033,0,49215963136,1,
+both-test-mini,both,mini,,,,,joined height,pair-single
+model-pair,model,badlast,9,1057.321891,0,49215963136,1,
+model-test-mini,model,mini,,,,,joined height,pair-single
+trace-pair,trace,badlast,9,1059.371676,0,49215963136,1,
+trace-test-mini,trace,mini,,,,,joined height,pair-single
+joint-pair,joint,badlast,9,1058.221330,0,49218060288,1,
+joint-test-mini,joint,mini,,,,,joined height,pair-single

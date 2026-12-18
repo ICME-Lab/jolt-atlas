@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | analyzed |
+| Status | evaluated in run 88 |
 | Depends on | [Joined histogram](qwen3-joined-column.md) and [matrix terminal](qwen3-matrix-terminal.md) |
 | Scope | Standalone CUDA proof profiles and strict readers |
 
@@ -20,6 +20,6 @@ Every selector is affine in the original trace reads. Send m(s), apply the corre
 
 ## Verification plan
 
-- [ ] Compare model only, trace only and both with the joined reference under the same registration. Hold the sampling policy, precision, input lists and device fixed.
-- [ ] Check transcript lengths, both genuine and mismatched responses, original and vector schedules and both paired suffixes with the matching reader. Include independent controls for the two new terminal equations.
-- [ ] Price the actual device savings, protocol bytes, reader work and conditional charges. Treat the 4B count as a layout hypothesis until testing.
+- [x] Compare model only, trace only and both with the joined reference under the same registration. Hold the sampling policy, precision, input lists and device fixed.
+- [x] Check transcript lengths, both genuine and mismatched responses, original and vector schedules and both paired suffixes with the matching reader. Include independent controls for the two new terminal equations.
+- [x] Price the actual device savings, protocol bytes, reader work and conditional charges. Treat the 4B count as a layout hypothesis until testing.

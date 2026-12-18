@@ -1,0 +1,173 @@
+arm,case,test,action,accepted,reason
+joint,shape129,regenerated fault-probe1,verify-pair,0,projected trace terminal
+joint,shape129,regenerated fault-probe2,verify-pair,0,projected trace terminal
+joint,shape129,regenerated fault-probe3,verify-pair,0,projected trace terminal
+joint,shape129,regenerated fault-probe4,verify-pair,0,projected trace terminal
+joint,shape129,regenerated fault-probe5,verify-pair,0,projected trace terminal
+joint,shape129,regenerated fault-probe6,verify-pair,0,projected trace terminal
+joint,shape129,regenerated fault-probe7,verify-pair,0,projected trace terminal
+joint,shape129,regenerated fault-probe8,verify-pair,0,projected trace terminal
+joint,shape129,regenerated fault-probe9,verify-pair,0,projected trace terminal
+joint,shape129,regenerated fault-probe11,verify-pair,0,projected trace terminal
+joint,shape129,regenerated fault-probe12,verify-pair,0,projected trace terminal
+joint,shape129,regenerated fault-probe13,verify-pair,0,projected trace terminal
+both,vfresh,valid,check-vectors,1,
+both,vfresh,flip 144252,check-vectors,0,wide count order
+both,vfresh,flip 144253,check-vectors,0,weighted terminal
+both,vfresh,flip 172221,check-vectors,0,weighted terminal
+both,vfresh,flip 240188,check-vectors,0,sumcheck terminal
+both,vfresh,flip 240189,check-vectors,0,Invalid proof
+both,vfresh,flip 464477,check-vectors,0,Invalid proof
+model,vfresh,swap both,check-vectors,0,device proof format
+trace,vfresh,swap both,check-vectors,0,device proof format
+joint,vfresh,swap both,check-vectors,0,device proof format
+both,vfresh,changed last token,check-vectors,0,weighted terminal
+both,vfresh,shorter response,check-vectors,0,QKV columns
+both,vfresh,wrong policy,check-vectors,0,leader order
+both,vfresh,trailing byte,check-vectors,0,trailing proof bytes
+both,vfresh,short packet,check-vectors,0,truncated proof
+model,vfresh,valid,check-vectors,1,
+model,vfresh,flip 144252,check-vectors,0,wide count order
+model,vfresh,flip 144253,check-vectors,0,weighted terminal
+model,vfresh,flip 172221,check-vectors,0,weighted terminal
+model,vfresh,flip 228732,check-vectors,0,sumcheck terminal
+model,vfresh,flip 228733,check-vectors,0,Invalid proof
+model,vfresh,flip 453320,check-vectors,0,Invalid proof
+both,vfresh,swap model,check-vectors,0,device proof format
+trace,vfresh,swap model,check-vectors,0,device proof format
+joint,vfresh,swap model,check-vectors,0,device proof format
+model,vfresh,changed last token,check-vectors,0,weighted terminal
+model,vfresh,shorter response,check-vectors,0,QKV columns
+model,vfresh,wrong policy,check-vectors,0,leader order
+model,vfresh,trailing byte,check-vectors,0,trailing proof bytes
+model,vfresh,short packet,check-vectors,0,truncated proof
+trace,vfresh,valid,check-vectors,1,
+trace,vfresh,flip 144252,check-vectors,0,wide count order
+trace,vfresh,flip 144253,check-vectors,0,weighted terminal
+trace,vfresh,flip 172221,check-vectors,0,weighted terminal
+trace,vfresh,flip 225164,check-vectors,0,projected trace terminal
+trace,vfresh,flip 225165,check-vectors,0,Invalid proof
+trace,vfresh,flip 449761,check-vectors,0,Invalid proof
+both,vfresh,swap trace,check-vectors,0,device proof format
+model,vfresh,swap trace,check-vectors,0,device proof format
+joint,vfresh,swap trace,check-vectors,0,device proof format
+trace,vfresh,changed last token,check-vectors,0,weighted terminal
+trace,vfresh,shorter response,check-vectors,0,QKV columns
+trace,vfresh,wrong policy,check-vectors,0,leader order
+trace,vfresh,trailing byte,check-vectors,0,trailing proof bytes
+trace,vfresh,short packet,check-vectors,0,truncated proof
+joint,vfresh,valid,check-vectors,1,
+joint,vfresh,flip 144252,check-vectors,0,wide count order
+joint,vfresh,flip 144253,check-vectors,0,weighted terminal
+joint,vfresh,flip 172221,check-vectors,0,weighted terminal
+joint,vfresh,flip 213708,check-vectors,0,projected trace terminal
+joint,vfresh,flip 213709,check-vectors,0,Invalid proof
+joint,vfresh,flip 438343,check-vectors,0,Invalid proof
+both,vfresh,swap joint,check-vectors,0,device proof format
+model,vfresh,swap joint,check-vectors,0,device proof format
+trace,vfresh,swap joint,check-vectors,0,device proof format
+joint,vfresh,changed last token,check-vectors,0,weighted terminal
+joint,vfresh,shorter response,check-vectors,0,QKV columns
+joint,vfresh,wrong policy,check-vectors,0,leader order
+joint,vfresh,trailing byte,check-vectors,0,trailing proof bytes
+joint,vfresh,short packet,check-vectors,0,truncated proof
+both,basefresh,valid,check,1,
+both,fresh,valid,check-pair,1,
+both,fresh,flip 144268,check-pair,0,wide count order
+both,fresh,flip 144269,check-pair,0,weighted terminal
+both,fresh,flip 172237,check-pair,0,weighted terminal
+both,fresh,flip 240204,check-pair,0,sumcheck terminal
+both,fresh,flip 240205,check-pair,0,Invalid proof
+both,fresh,flip 784951,check-pair,0,Invalid proof
+both,fresh,duplicate lane,check-pair,0,weighted terminal
+both,fresh,missing lane,check-pair,0,pair lengths
+both,fresh,short packet,check-pair,0,truncated proof
+both,p1001,valid,verify-pair,1,
+both,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+both,constant,valid,check-pair,1,
+both,last,valid,verify-pair,1,
+both,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+both,sample,valid,check-pair,1,
+both,shape129,valid,verify-pair,1,
+both,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+both,shape257,valid,verify-pair,1,
+both,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+both,shape513,valid,verify-pair,1,
+both,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+both,shape1024,valid,verify-pair,1,
+both,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+model,basefresh,valid,check,1,
+model,fresh,valid,check-pair,1,
+model,fresh,flip 144268,check-pair,0,wide count order
+model,fresh,flip 144269,check-pair,0,weighted terminal
+model,fresh,flip 172237,check-pair,0,weighted terminal
+model,fresh,flip 228748,check-pair,0,sumcheck terminal
+model,fresh,flip 228749,check-pair,0,Invalid proof
+model,fresh,flip 762163,check-pair,0,Invalid proof
+model,fresh,duplicate lane,check-pair,0,weighted terminal
+model,fresh,missing lane,check-pair,0,pair lengths
+model,fresh,short packet,check-pair,0,truncated proof
+model,p1001,valid,verify-pair,1,
+model,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+model,constant,valid,check-pair,1,
+model,last,valid,verify-pair,1,
+model,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+model,sample,valid,check-pair,1,
+model,shape129,valid,verify-pair,1,
+model,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+model,shape257,valid,verify-pair,1,
+model,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+model,shape513,valid,verify-pair,1,
+model,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+model,shape1024,valid,verify-pair,1,
+model,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+trace,basefresh,valid,check,1,
+trace,fresh,valid,check-pair,1,
+trace,fresh,flip 144268,check-pair,0,wide count order
+trace,fresh,flip 144269,check-pair,0,weighted terminal
+trace,fresh,flip 172237,check-pair,0,weighted terminal
+trace,fresh,flip 225180,check-pair,0,projected trace terminal
+trace,fresh,flip 225181,check-pair,0,Invalid proof
+trace,fresh,flip 755508,check-pair,0,Invalid proof
+trace,fresh,duplicate lane,check-pair,0,weighted terminal
+trace,fresh,missing lane,check-pair,0,pair lengths
+trace,fresh,short packet,check-pair,0,truncated proof
+trace,p1001,valid,verify-pair,1,
+trace,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+trace,constant,valid,check-pair,1,
+trace,last,valid,verify-pair,1,
+trace,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+trace,sample,valid,check-pair,1,
+trace,shape129,valid,verify-pair,1,
+trace,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+trace,shape257,valid,verify-pair,1,
+trace,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+trace,shape513,valid,verify-pair,1,
+trace,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+trace,shape1024,valid,verify-pair,1,
+trace,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joint,basefresh,valid,check,1,
+joint,fresh,valid,check-pair,1,
+joint,fresh,flip 144268,check-pair,0,wide count order
+joint,fresh,flip 144269,check-pair,0,weighted terminal
+joint,fresh,flip 172237,check-pair,0,weighted terminal
+joint,fresh,flip 213724,check-pair,0,projected trace terminal
+joint,fresh,flip 213725,check-pair,0,Invalid proof
+joint,fresh,flip 732221,check-pair,0,Invalid proof
+joint,fresh,duplicate lane,check-pair,0,weighted terminal
+joint,fresh,missing lane,check-pair,0,pair lengths
+joint,fresh,short packet,check-pair,0,truncated proof
+joint,p1001,valid,verify-pair,1,
+joint,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joint,constant,valid,check-pair,1,
+joint,last,valid,verify-pair,1,
+joint,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joint,sample,valid,check-pair,1,
+joint,shape129,valid,verify-pair,1,
+joint,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joint,shape257,valid,verify-pair,1,
+joint,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joint,shape513,valid,verify-pair,1,
+joint,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+joint,shape1024,valid,verify-pair,1,
+joint,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit

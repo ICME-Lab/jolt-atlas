@@ -712,3 +712,9 @@ import Akita.MirrorScore
 import Akita.ScoreCast
 import Akita.ScorePacket
 import Akita.ScoreProjection
+import Akita.ScoreCone
+import Akita.SignedCount
+import Akita.SquareSplit
+import Akita.SquareCapacity
+import Akita.ScoreWeights
+import Akita.ScoreLimit

@@ -546,3 +546,6 @@ import Akita.WideLow
 import Akita.WordOutput
 import Akita.ProductWord
 import Akita.ScaledGram
+import Akita.ProjectionGuards
+import Akita.SharedHigh
+import Akita.UpperBank

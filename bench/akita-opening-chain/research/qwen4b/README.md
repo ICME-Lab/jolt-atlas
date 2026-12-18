@@ -74,3 +74,19 @@ done
 ```
 
 [The Gram audit](gram.py) bounds all partial sums by the largest diagonal before FP64 GEMM, checks diagonals and sampled integer products, then uses Python integers for squares and ceilings. The direct [head test](ceilings.py) and the sparse fallback are described in [O0353](../../../../research/observations/O0353-word-output.md).
+
+## Aligned paths, physical widths and Gate pages
+
+After both 4B variants and the 0.8B drive study, join all paths. Replay both 4B arms to audit the same integer transitions again. Retain the [0.6B packet inputs](../qwen3-packet/README.md) as `raw`, `inputs` and `verify` for the last command.
+
+```sh
+python3 -B "$base/compare.py"
+clang++ -O3 -std=c++17 -Wall -Wextra -Werror -dynamiclib "$base/census.cpp" -o "$home/census.dylib"
+for arm in row head
+do
+  python3 -B "$base/audit.py" "$work" "$home" "$reg" 4 "$arm"
+done
+python3 -B "$base/pages.py" "$home" "$raw" "$inputs" "$verify"
+```
+
+[Paired differences](../../results/qwen4b/paired-paths.csv) are second minus first. The join checks equality of reference columns, aggregate scores, winners and targets within each model. Resample eight entire windows with replacement 20,000 times using seed 346611. See [4B](../../../../research/observations/O0354-head.md) and [0.8B](../../../../research/observations/O0355-drive.md). The [Gate search](../../../../research/observations/O0356-pages.md) reuses only the extracted 0.6B lists and the checked 4B key arrays. For [the width audit](../../../../research/observations/O0357-widths.md), unprefixed widths, guards and upper files refer to row. The head audit additionally checks the three wide queries on each selected coordinate. The saved upper nonzero counts use the original split on both arms.

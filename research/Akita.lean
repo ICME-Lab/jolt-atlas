@@ -765,3 +765,7 @@ import Akita.WalshChoose
 import Akita.WalshBuckets
 import Akita.ChoiceTrial
 import Akita.WalshTrial
+import Akita.ScoreFill
+import Akita.SourceSection
+import Akita.SourceVolume
+import Akita.SourceBits

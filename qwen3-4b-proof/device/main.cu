@@ -34,9 +34,10 @@ int run(int argc,char** argv){
     auto base=device::device_used();
     device::Stack model,trace,late;
     auto m=prepare(argv[2],argv[1],s,model);
-    trace.build(30,device::alloc<S>(NSIGNED),s,NSIGNED);
-    late.build(26,device::alloc<S>(8*CELLS),s,8*CELLS);
+    trace.build(30,device::alloc<S>(NSIGNED),s,NSIGNED,&model);
+    late.build(26,device::alloc<S>(8*CELLS),s,8*CELLS,&model);
     device::Stack* groups[]={&late,&trace,&model};
+    model.join(groups,s);
     for(auto g:groups)need(g->image.public_coefficients==32,"commitment width");
     GPU(cudaStreamSynchronize(s));
     auto persistent=device::device_used()-base;
@@ -79,10 +80,8 @@ int run(int argc,char** argv){
     printf("watermarks %zu %zu\n",lookup_peak,a.peak);
     g.pack.build(s,[&]{
         Output out{packet,mailbox,p.head,p.fields,p.nf,{},paired};
-        for(int i=0;i<3;i++){
-            auto graph=groups[i]->graph;
-            out.native[i]={opening_records(graph),opening_bytes(graph),opening_capacity(graph)};
-        }
+        auto graph=model.graph;
+        out.native={opening_records(graph),opening_bytes(graph),opening_capacity(graph)};
         pack_result<<<4096,256,0,s>>>(out);
     });
     if(paired)g.next.build(s,[&]{next_lane<<<1,1,0,s>>>(packet,mailbox);});
@@ -94,13 +93,6 @@ int run(int argc,char** argv){
     cudaEvent_t event[PHASES+SUFFIX+1];
     for(auto& v:event)GPU(cudaEventCreate(&v));
     printf("ready %.6f %zu %zu %d %d\n",elapsed(t1),device::device_used()-base,a.peak,p.nf,p.nc);
-    bool overlap=std::getenv("Q4_SERIAL")==nullptr;
-    cudaStream_t side[2]{};
-    cudaEvent_t done[2]{};
-    if(overlap)for(int i=0;i<2;i++){
-        GPU(cudaStreamCreateWithFlags(&side[i],cudaStreamNonBlocking));
-        GPU(cudaEventCreateWithFlags(&done[i],cudaEventDisableTiming));
-    }
     int failed=0;
     for(int step=7;step<argc;step+=2){
         auto input=file(argv[step],REQUEST);
@@ -117,17 +109,7 @@ int run(int argc,char** argv){
         auto suffix=[&](){
             g.range.run(s);mark();g.prefix.run(s);mark();g.scores.run(s);mark();
             g.lookup.run(s);mark();g.moments.run(s);mark();g.mat.run(s);mark();g.trace.run(s);mark();
-            if(overlap){
-                // Each plan has its own source, challenges, scratch and output.
-                // The trace graph binds all three queries before any of them run.
-                for(int i=0;i<2;i++){
-                    GPU(cudaStreamWaitEvent(side[i],event[idx-1],0));
-                    groups[i]->open(side[i]);
-                    GPU(cudaEventRecord(done[i],side[i]));
-                }
-                groups[2]->open(s);
-                for(auto v:done)GPU(cudaStreamWaitEvent(s,v,0));
-            }else for(auto group:groups)group->open(s);
+            model.open(s);
             mark();g.pack.run(s);mark();
         };
         suffix();
@@ -144,17 +126,13 @@ int run(int argc,char** argv){
             printf("phase %s%s %.6f\n",j!=i&&i!=phases-1?"second_":"",names[j],delta);
         }
         if(status[1]||!status[0]||status[0]>MAX_BYTES){
-            if(status[1]>=32&&status[1]<=34)groups[status[1]-32]->diagnose();
+            if(status[1]==32)model.diagnose();
             failed=1;continue;
         }
         auto f_out=std::fopen(argv[step+1],"wbx");
         need(f_out!=nullptr,"cannot create new proof file");
         auto bytes=std::fwrite(host,1,status[0],f_out);
         need(std::fclose(f_out)==0 && bytes==status[0],"output write");
-    }
-    if(overlap)for(int i=0;i<2;i++){
-        GPU(cudaStreamDestroy(side[i]));
-        GPU(cudaEventDestroy(done[i]));
     }
     for(auto v:event)GPU(cudaEventDestroy(v));
     GPU(cudaFreeHost(host)); GPU(cudaFreeHost(request));

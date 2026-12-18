@@ -186,7 +186,7 @@ G void lead_bytes(Shape h,Trace x,B* head,Mail* m,const U* root,const unsigned* 
     const int j0=LEAD+DIRLEN*n,ed=j0+3*jump,s0=ed+4*changed,e0=s0+SCREENLEN*h.r;
     const int bytes=e0+12*min(unsigned(EDGE),x.offset[T]);
     if(!gid()){
-        store64(head,tag8("Q4Head33"));
+        store64(head,tag8("Q4Head34"));
         store32(head+8,bytes);m->public_len=bytes;
         store32(head+268,n);store32(head+272,changed);
     }

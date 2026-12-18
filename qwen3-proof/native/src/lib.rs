@@ -1,7 +1,11 @@
 //! Native, non-interchangeable Akita polynomial groups. The reader derives
 //! their layouts and schedules itself. No catalog is parsed from the proof.
+#[cfg(feature = "joint")]
+mod joint;
 pub mod signed;
 mod stack;
+#[cfg(feature = "joint")]
+pub use joint::Joint;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 fn check(ok: bool, err: &'static str) -> Result<()> {
     if ok {
@@ -182,8 +186,14 @@ impl Group {
             .terminal_coefficients())
     }
     fn parse(&self, bytes: &[u8]) -> Result<CommittedGroup<F>> {
-        let map = self.params.outer_compression_plan()?;
-        check(bytes.len() == self.bytes()?, "commitment length")?;
+        Self::parse_for(self.params, bytes)
+    }
+    fn parse_for(params: GroupCommitPhaseParams, bytes: &[u8]) -> Result<CommittedGroup<F>> {
+        let map = params.outer_compression_plan()?;
+        check(
+            bytes.len() == 8 * map.terminal_coefficients(),
+            "commitment length",
+        )?;
         let mut v = Vec::with_capacity(bytes.len() / 8);
         for &u in bytes.as_chunks::<8>().0 {
             let x = u64::from_le_bytes(u);
@@ -196,7 +206,7 @@ impl Group {
             .ok_or("missing compression")?
             .ring_dimension();
         Ok(CommittedGroup::new(
-            self.params,
+            params,
             Commitment::new(RingVec::from_coeffs_with_ring_dim(v, ring)?),
         )?)
     }

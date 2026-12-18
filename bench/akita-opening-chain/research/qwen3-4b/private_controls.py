@@ -81,7 +81,7 @@ def controls(fields):
                   'row-total':at-16*(61+84),'row-claim':at-16*(61+32),
                   'row-cubic':at-16*(61+38),'row-last':at-16*62})
     print('fallback and edits',count,word(single,272))
-    for i in range(3):
+    for i in range(1 if single.startswith((b'Q4Head34',b'Q4Head35')) else 3):
         n=word(single,at)
         print('opening',i,'offset',at,'bytes',n)
         assert 0<n<=1<<23

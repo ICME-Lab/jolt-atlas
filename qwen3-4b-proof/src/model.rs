@@ -1,6 +1,6 @@
 //! Immutable public view of the pinned registration. All offsets are little endian.
 use crate::{check, read_file, Result};
-use qwen3_akita::Group;
+use qwen3_akita::Joint;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 pub const T: usize = 1024;
@@ -54,9 +54,7 @@ pub const PIN: &str = "7d186eb754fc37d88da405c70c0f9340747ab92f0e16c21c861bc5348
 pub struct Registration {
     pub pin: [u8; 32],
     pub roots: Vec<u8>,
-    pub small: Group,
-    pub large: Group,
-    pub model: Group,
+    pub joint: Joint,
     pub gain: Vec<i64>,
     pub exp: Vec<u8>,
     pub head: Vec<i64>,
@@ -116,9 +114,7 @@ impl Registration {
         Ok(Self {
             pin,
             roots: v.to_vec(),
-            small: Group::new(26, 1)?,
-            large: Group::new(30, 1)?,
-            model: Group::new(32, 1)?,
+            joint: Joint::load()?,
             gain,
             exp,
             head,

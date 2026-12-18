@@ -1,0 +1,4 @@
+shape 1024 1001 1 split
+weight_ms 1957.374
+root 32 9798746112 2501.785
+author: build_opening(&plan,layout,in,s) @127 invalid argument

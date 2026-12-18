@@ -1,0 +1,53 @@
+mkdir -p build/sm_90
+mkdir -p build/sm_90
+mkdir -p build/sm_90
+mkdir -p build/sm_90
+mkdir -p build/sm_90
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c stage1.cu -o build/sm_90/stage1.o
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c stage3.cu -o build/sm_90/stage3.o
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c physical.cu -o build/sm_90/physical.o
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c grinding.cu -o build/sm_90/grinding.o
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c stage2.cu -o build/sm_90/stage2.o
+mkdir -p build/sm_90
+mkdir -p build/sm_90
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c opening.cu -o build/sm_90/opening.o
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c fold_prefix.cu -o build/sm_90/fold_prefix.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c witness.cu -o build/sm_90/witness.o
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c eor.cu -o build/sm_90/eor.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c terminal.cu -o build/sm_90/terminal.o
+mkdir -p build/sm_90
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c fold_search.cu -o build/sm_90/fold_search.o
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c fold_response.cu -o build/sm_90/fold_response.o
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c opening_wire.cu -o build/sm_90/opening_wire.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c terminal_opening.cu -o build/sm_90/terminal_opening.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c coefficient_packing.cu -o build/sm_90/coefficient_packing.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c scheduled_stage3.cu -o build/sm_90/scheduled_stage3.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c commitment.cu -o build/sm_90/commitment.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c commitment_handoff.cu -o build/sm_90/commitment_handoff.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c recursive_fold.cu -o build/sm_90/recursive_fold.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c ring_weights.cu -o build/sm_90/ring_weights.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c opening_graph.cu -o build/sm_90/opening_graph.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c inner_quotient.cu -o build/sm_90/inner_quotient.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c opening_layout.cu -o build/sm_90/opening_layout.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c reduced_relation.cu -o build/sm_90/reduced_relation.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c lifted_relation.cu -o build/sm_90/lifted_relation.o
+mkdir -p build/sm_90
+/usr/local/cuda-13.2/bin/nvcc -O3 -std=c++17 -arch=sm_90 -c dense_opening.cu -o build/sm_90/dense_opening.o
+/usr/local/cuda-13.2/bin/nvcc --lib build/sm_90/stage1.o build/sm_90/stage2.o build/sm_90/stage3.o build/sm_90/physical.o build/sm_90/grinding.o build/sm_90/opening.o build/sm_90/fold_prefix.o build/sm_90/eor.o build/sm_90/witness.o build/sm_90/terminal.o build/sm_90/fold_response.o build/sm_90/fold_search.o build/sm_90/opening_wire.o build/sm_90/terminal_opening.o build/sm_90/coefficient_packing.o build/sm_90/scheduled_stage3.o build/sm_90/commitment.o build/sm_90/commitment_handoff.o build/sm_90/recursive_fold.o build/sm_90/ring_weights.o build/sm_90/opening_graph.o build/sm_90/inner_quotient.o build/sm_90/opening_layout.o build/sm_90/reduced_relation.o build/sm_90/lifted_relation.o build/sm_90/dense_opening.o -o build/sm_90/libakita_cuda.a

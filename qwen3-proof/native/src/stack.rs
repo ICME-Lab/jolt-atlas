@@ -1,7 +1,7 @@
 //! Offline device setup. No proof input is needed here.
 use super::*;
 use akita_config::transcript_instance_descriptor;
-use akita_params::{GrindingSite, OpeningClaimsLayout};
+use akita_params::GrindingSite;
 use akita_serialization::{AkitaSerialize, Compress};
 use jolt_transcript::{BytesMsg, Shake128};
 use spongefish::Encoding;
@@ -22,13 +22,13 @@ impl Group {
 
     pub fn device_setup(&self, mut out: impl Write) -> Result<()> {
         let n = self.params.group.num_vars();
-        let layout = OpeningClaimsLayout::new(n, 1)?;
         let row = self
             .scheme
             .schedules()
             .rows()
             .next()
             .ok_or("missing profile")?;
+        let layout = row.profiles().opening_layout()?;
         let (grinding, descriptor) = transcript_instance_descriptor::<F, Word>(
             &self.setup.expanded.descriptor,
             &layout,

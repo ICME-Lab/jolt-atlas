@@ -47,7 +47,7 @@ D void samples(U v,int first,U* out,int count){
 }
 G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes){
     int l=lane();
-    U magic=m->first?tag8("Q4Twin33"):tag8("Q4Head33");
+    U magic=m->first?tag8("Q4Twin34"):tag8("Q4Head34");
     U head=l==0?magic:l<5?pin[l-1]:0;
     U h=sponge<5>(head,ids,bytes,6);
     if(l<4)m->seed[l]=h;
@@ -106,7 +106,7 @@ G void stack_query(E* point,U* session,const E* low,const E* value,const E* high
     int i=threadIdx.x;
     if(i<bits)point[i]=low[i];
     if(i<extra)point[bits+i]=high[i];
-    if(i<4)session[i]=reinterpret_cast<const U*>(binding)[i];
+    if(session&&i<4)session[i]=reinterpret_cast<const U*>(binding)[i];
     E sum{};
     for(int j=i;j<cols;j+=blockDim.x)addto(sum,value[j]*chi(high,extra,j));
     sum=all(sum);
@@ -115,13 +115,13 @@ G void stack_query(E* point,U* session,const E* low,const E* value,const E* high
 struct Query { const E *point,*values; };
 inline void bind_all(Program& p,device::Stack* const (&groups)[3],Query (&q)[3]){
     auto high=p.draw(10);
-    auto sessions=p.draw(6);
+    auto session=p.draw(2);
     const int cols[]={256,1,4};
     const int extra[]={8,0,2};
     for(int i=0,j=0;i<3;j+=extra[i],++i){
         auto& g=*groups[i];
         stack_query<<<1,256,0,p.s>>>(g.point,g.binding,q[i].point,q[i].values,
-            high+j,sessions+2*i,cols[i],int(g.n)-extra[i],extra[i]);
+            high+j,session,cols[i],int(g.n)-extra[i],extra[i]);
     }
 }
 struct Fragment {
@@ -135,42 +135,34 @@ struct Output {
     const B* head;
     const E* fields;
     int n;
-    Fragment native[3];
+    Fragment native;
     bool paired;
 };
 G void pack_result(Output out){
-    // Only the device consumes the variable lengths. Each grid section
-    // writes disjoint offsets and no host callback joins the openings.
+    // The native frame starts immediately after the application fields.
     auto m=out.m;
     unsigned pub=m->first?0:m->public_len;
     unsigned begin=m->first?m->first:(out.paired?16:0);
     size_t offset=begin+pub+out.n*sizeof(E);
     if(pub>MAX_PUBLIC||offset>MAX_BYTES){if(!gid())bad(&m->err,31);return;}
-    for(int i=0;i<3;i++){
-        auto f=out.native[i];
-        if(!f.result->success||!f.result->size||f.result->size>f.cap||
-            offset+4+f.result->size>MAX_BYTES){if(!gid())bad(&m->err,32+i);return;}
-        offset+=4+f.result->size;
-    }
-    if(!gid())m->bytes=unsigned(offset);
+    auto f=out.native;
+    if(!f.result->success||!f.result->size||f.result->size>f.cap||
+       offset+4+f.result->size>MAX_BYTES){if(!gid())bad(&m->err,32);return;}
+    int n=int(f.result->size);
+    if(!gid())m->bytes=unsigned(offset+4+n);
     for(int i=gid();i<int(pub);i+=stride())out.packet[begin+i]=out.head[i];
     offset=begin+pub;
     auto body=reinterpret_cast<const B*>(out.fields);
     for(int i=gid();i<out.n*16;i+=stride())out.packet[offset+i]=body[i];
     offset+=out.n*16;
-    for(int j=0;j<3;j++){
-        auto f=out.native[j];
-        int n=int(f.result->size);
-        if(!gid())store32(out.packet+offset,n);
-        for(int i=gid();i<n;i+=stride())out.packet[offset+4+i]=f.data[i];
-        offset+=4+n;
-    }
+    if(!gid())store32(out.packet+offset,n);
+    for(int i=gid();i<n;i+=stride())out.packet[offset+4+i]=f.data[i];
 }
 // After the first pack all of its byte offsets are immutable. Subsequent
 // kernels reuse their workspaces but append only the next suffix.
 G void next_lane(B* packet,Mail* m){
     if(m->err)return;
-    store64(packet,tag8("Q4Pair33"));
+    store64(packet,tag8("Q4Pair34"));
     store32(packet+8,m->public_len);
     store32(packet+12,m->bytes-16);
     m->first=m->bytes;

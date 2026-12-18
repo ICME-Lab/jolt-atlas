@@ -5,13 +5,13 @@ use crate::{
     Result,
 };
 use jolt_field::{One, Ring, Zero};
-use qwen3_akita::{Group, Query, E, F, P};
+use qwen3_akita::{Joint, Query, E, F, P};
 use rayon::prelude::*;
 use sha3::digest::{ExtendableOutput, XofReader};
 use sha3::{Digest, Sha3_256};
 use shake::Shake256;
-pub const MAGIC: &[u8; 8] = b"Q4Head33";
-pub const PAIR: &[u8; 8] = b"Q4Pair33";
+pub const MAGIC: &[u8; 8] = b"Q4Head34";
+pub const PAIR: &[u8; 8] = b"Q4Pair34";
 pub const MAX_PACKET: usize = 96 << 20;
 const STRIPES: usize = 1024;
 
@@ -129,7 +129,7 @@ impl<'a> Wire<'a> {
             "proof domain",
         )?;
         let mut h = Sha3_256::new();
-        h.update(if second { b"Q4Twin33" } else { MAGIC });
+        h.update(if second { b"Q4Twin34" } else { MAGIC });
         h.update(pin);
         h.update(input(r));
         Ok(Self {
@@ -229,10 +229,10 @@ impl<'a> Wire<'a> {
         }
         Ok((point, goal))
     }
-    pub fn verify_groups(&mut self, groups: [(&Group, &[u8], Query); 3]) -> Result<()> {
+    pub fn verify_groups(&mut self, joint: &Joint, mut groups: [(&[u8], Query); 3]) -> Result<()> {
         let high = self.draw(10);
-        let sessions = self.draw(6);
-        for (i, (g, root, mut q)) in groups.into_iter().enumerate() {
+        let session = self.draw(2);
+        for (i, (_, q)) in groups.iter_mut().enumerate() {
             let y = match i {
                 0 => &high[..8],
                 1 => &high[8..8],
@@ -243,16 +243,15 @@ impl<'a> Wire<'a> {
                 q.values = vec![dot(&eq(y), &q.values)];
                 q.point.extend_from_slice(y)
             }
-            let binding: Vec<u8> = sessions[2 * i..2 * i + 2]
-                .iter()
-                .flat_map(|x| x.coeffs)
-                .flat_map(|z| z.to_canonical_u64().to_le_bytes())
-                .collect();
-            let n = self.u32()? as usize;
-            check(n <= 1 << 23, "native frame")?;
-            g.verify(root, q, &binding, self.bytes(n)?)?;
         }
-        Ok(())
+        let binding: Vec<u8> = session
+            .iter()
+            .flat_map(|x| x.coeffs)
+            .flat_map(|z| z.to_canonical_u64().to_le_bytes())
+            .collect();
+        let n = self.u32()? as usize;
+        check(n <= 1 << 23, "native frame")?;
+        joint.verify(groups, &binding, self.bytes(n)?)
     }
 }
 pub fn evaluate(goal: E, msg: [E; 3], r: E, degree: usize) -> E {

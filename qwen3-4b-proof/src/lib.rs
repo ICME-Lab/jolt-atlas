@@ -55,11 +55,10 @@ fn lane(r: &Registration, request: &Request, bytes: &[u8], second: bool) -> Resu
     .check(&mut io, &mut f)?;
     rows::read(&mut io, &mut f, &a, &w, &p, o.eta)?;
     let trace = f.finish(&mut io, r)?;
-    io.verify_groups([
-        (&r.small, &o.root, o.query),
-        (&r.large, &a.trace, trace),
-        (&r.model, &r.roots, weights),
-    ])?;
+    io.verify_groups(
+        &r.joint,
+        [(&o.root, o.query), (&a.trace, trace), (&r.roots, weights)],
+    )?;
     io.finish()?;
     Ok(a.report)
 }

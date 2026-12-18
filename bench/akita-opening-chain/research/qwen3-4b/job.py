@@ -9,19 +9,20 @@ import tarfile
 here = Path(__file__).resolve().parent
 app = here.parents[3]/"qwen3-4b-proof"
 base = app.parent/"qwen3-proof"
-cuda = base/"build/akita-cuda"
+cuda = app/"build/cuda"
 work, dest, data = map(Path,sys.argv[1:4])
 dest.mkdir(exist_ok=True)
 files = {p.name:p.read_bytes() for p in sorted(cuda.glob('*.cu*'))
          if p.suffix in ('.cu','.cuh') and '-check' not in p.name}
 files["Makefile"] = (cuda/"Makefile").read_bytes()
-files["stack.cuh"] = (base/"device/stack.cuh").read_bytes()
+for name in ["joint.header","joint.layout"]:
+    files[name] = (work/"joint"/name).read_bytes()
 for p in sorted((app/"device").glob("*.cu*")):
     files["app/"+p.name] = p.read_bytes()
 for n in [32,30,26]:
     for suffix in ['setup','layout']:
         name = f"{n}.{suffix}"
-        b = ((work/"large" if n==32 else base/"build/plan")/name).read_bytes()
+        b = ((work/"joint")/name).read_bytes()
         if suffix=='setup' and (n!=32 or len(sys.argv)<5):
             name+='.sha'
             b = hashlib.sha256(b).hexdigest().encode()
@@ -33,6 +34,9 @@ preamble = (here.parent/'qwen3-device/h100.py').read_text().split("if (root/'ben
 files['h100.py'] = (preamble+(here/'worker.py.in').read_text()).encode()
 if data.suffix==".json":
     batch=json.loads(data.read_bytes())
+    if any(r.get("diagnose") for r in batch):
+        from diagnose import diagnose
+        diagnose(files)
     if any(r.get("detail") for r in batch):
         from detail import instrument
         instrument(files)

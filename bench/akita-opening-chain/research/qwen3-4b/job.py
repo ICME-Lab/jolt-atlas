@@ -70,6 +70,9 @@ if data.suffix==".json":
         from gpu_trial import apply
         apply(files,"shift-test.patch")
         files["h100.py"]=files["h100.py"].replace(b"'waves']",b"'waves','queue','warp','half','row','guess']")
+    if any(r.get("causal") for r in batch):
+        from gpu_trial import apply
+        apply(files,"queue.patch")
     if any(r.get("native") or r.get("npack") or r.get("nsplit") or r.get("nfold") for r in batch):
         from gpu_trial import signed_trial
         signed_trial(files)
@@ -94,6 +97,10 @@ if data.suffix==".json":
             for name in ['fast_shift.cuh','panel_shift.cuh']:
                 files['app/'+name]=(here/name).read_bytes()
             files['h100.py']=files['h100.py'].replace(b"'-lcublas'",b"'-lcublas','-Xptxas=-v'")
+        if batch[0].get('causal'):
+            files['app/main.cu']=(here/'causal.cu').read_bytes()
+            for name in ['keep_panel.cuh','causal_shift.cuh','slab_proof.cuh']:
+                files['app/'+name]=(here/name).read_bytes()
 elif data.is_dir():
     from tokenizers import Tokenizer
     import numpy as np

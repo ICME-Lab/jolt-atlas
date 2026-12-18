@@ -1,0 +1,66 @@
+--- a/transcript.cuh
++++ b/transcript.cuh
+@@ -132,14 +132,17 @@
+     }
+     return v[0];
+ }
+-template<int Bits> G void price_search(const Mail* m,U32* best){
+-    for(U i=gid();i<(U(1)<<32)-1;i+=stride()){
+-        U32 seen;
+-        asm volatile("ld.relaxed.gpu.global.u32 %0,[%1];":"=r"(seen):"l"(best):"memory");
+-        if(i>=seen)return;
+-        if(!(price_word<Bits>(m,i)&((1u<<Bits)-1))){
+-            atomicMin(best,U32(i));return;
+-        }
++// Volunteer warps take disjoint groups of 32 consecutive trials.
++// Counter scratch lives in the unused high word of the nonce slot.
++template<int Bits> G void price_queue(const Mail* m,U32* best){
++    for(;;){
++        U start=lane()?0:atomicAdd(reinterpret_cast<unsigned long long*>(best+2),32ull);
++        start=__shfl_sync(FULL,start,0);
++        U32 seen=lane()?0:atomicAdd(best,0u);
++        if(start>=__shfl_sync(FULL,seen,0))return;
++        U i=start+lane();
++        if(!(price_word<Bits>(m,i)&((1u<<Bits)-1))&&i<0xffffffffu)
++            atomicMin(best,U32(i));
+     }
+ }
+ template<int Bits> G void price_finish(Mail* m,const U32* best,E* coins){
+@@ -150,23 +153,6 @@
+     if(!l&&((v&((1u<<Bits)-1))||nonce==0xffffffffu))bad(&m->err,71);
+     if(l>=1&&l<=4)m->seed[l-1]=v;
+     samples(v,5,reinterpret_cast<U*>(coins),Bits==24?4:2);
+-}
+-// Trial instrumentation. Two timestamps written to mapped host memory.
+-inline U* price_times;
+-inline int price_grid[2];
+-inline void size_guards(){
+-    int device,sms;
+-    GPU(cudaGetDevice(&device));
+-    GPU(cudaDeviceGetAttribute(&sms,cudaDevAttrMultiProcessorCount,device));
+-    GPU(cudaOccupancyMaxActiveBlocksPerMultiprocessor(price_grid,price_search<24>,128,0));
+-    GPU(cudaOccupancyMaxActiveBlocksPerMultiprocessor(price_grid+1,price_search<22>,128,0));
+-    printf("resident %d %d %d\n",sms,price_grid[0],price_grid[1]);
+-    for(auto& n:price_grid)n=std::getenv("Q4_WAVES")?1584:sms*n;
+-}
+-G void price_stamp(U* clock){
+-    U t;
+-    asm volatile("mov.u64 %0,%%globaltimer;" : "=l"(t));
+-    *clock=t;
+ }
+ template<int Bits=24> inline E* price(Program& p){
+     static_assert(Bits==24||Bits==22);
+@@ -175,11 +161,8 @@
+     auto best=reinterpret_cast<U32*>(item);
+     GPU(cudaMemsetAsync(item,0,sizeof(E),p.s));
+     GPU(cudaMemsetAsync(best,255,4,p.s));
+-    printf("work_index %d %d\n",Bits,int(p.nf-1));
+-    U* stamp=price_times+(Bits==24?0:2);
+-    price_stamp<<<1,1,0,p.s>>>(stamp);
+-    price_search<Bits><<<price_grid[Bits==24?0:1],128,0,p.s>>>(p.mail,best);
+-    price_stamp<<<1,1,0,p.s>>>(stamp+1);
++    price_queue<Bits><<<528,128,0,p.s>>>(p.mail,best);
++    GPU(cudaMemsetAsync(best+2,0,8,p.s));
+     auto z=p.grab(Bits==24?2:1);
+     price_finish<Bits><<<1,32,0,p.s>>>(p.mail,best,z);
+     p.absorbed=p.nf;

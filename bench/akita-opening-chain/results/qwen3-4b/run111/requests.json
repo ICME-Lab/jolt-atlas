@@ -1,0 +1,1 @@
+[{"id":"long","mode":"split","shape":[1024,1001,1],"inputs":["history","space"],"nsplit":true,"npack":true,"nfold":true,"q8":true,"ff8":true,"long":true,"prune":true,"priced":true,"hist22":true,"resident":true,"causal":true}]

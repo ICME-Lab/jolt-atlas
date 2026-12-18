@@ -26,3 +26,15 @@ The translation for choosing weights and the output bias for centering the range
 Every other d and α≥0 gives an upper bound, by F4660. The two selected levels are entries of e, including ties. For m=0 only one input is possible and the width is zero. Heterogeneous caps may include zeros. No assumption of divisibility of m by a common cap is needed.
 
 For a unit cap and k=m the expression is equivalently the minimum, over d, of the sum of the largest 2k absolute deviations. A median need not work. With e=(0,1,2,100,200) and k=1 the width is 200 but a median of 2 gives 296. The two extremes give d=100 and α=100, attaining 200. At k=2 the cutoff midpoint is 50.5 and the width is 299. The correction for the actual product uses the midrange of attainable sums, which for k=2 is (300+1)/2=150.5.
+
+## Finite minimax reduction for signed digits
+
+[F4663–F4667](../Akita/CappedQuantizer.lean) apply this to real targets r and codes zᵢ=aᵢ+24bᵢ+576cᵢ under the common signed mass C. Use e=r−z. For 0<M≤U/2 the test for an affordable code and a real output bias with absolute error at most H on every input is as follows.
+
+1. Take any two indices i,j, possibly the same. Take integers v,w between −576C and 576C. Form t=rᵢ−v and q=rⱼ−w. Keep t≥q. Set d=(t+q)/2 and α=(t−q)/2.
+2. At these prices minimize Σuᵢ(|rᵢ−d−zᵢ|−α)⁺. In the [scalar paths](I0407-greedy-radius.md) at targets rᵢ−d the weighted reductions of this loss decrease with successive units. Repeatedly choose any largest weighted reduction. F4666 proves attainability. For equal caps F4665 also allows any ordinary least-squares optimum at the translated targets, independent of α.
+3. Accept the pair if this minimum plus 2Mα is at most 2H. Existence of a passing pair is necessary and sufficient. For sufficiency take the midpoint of the actual extrema as the bias. For necessity take the two pivots of any successful code. Their decoded values are in the enumerated interval, and fitting a new code at those prices can only improve the bound.
+
+F4662 reduces larger masses to the same width problem. If using an optimal bias for the complementary row, subtract that bias from u·e to get the bias for the original product. The enumeration is a finite reduction, potentially very large. When all caps are equal only i,j and v+w matter for the fitted code. One can evaluate its actual spread once per distinct d. For any winning pair this spread is at most the certified one.
+
+The code budget counts the three signed places and no per-place restriction. This does not provide a free implementation of an output bias. For example with integer inputs and residuals on a fine grid of step 1/D, a midpoint requires at most step 1/(2D). A coarser implementation can change the achievable objective. No rounding accuracy, calibration transfer, hidden-state reachability, Akita opening cost or speedup is inferred from this criterion.

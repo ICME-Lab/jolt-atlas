@@ -1,0 +1,754 @@
+--- a/core.cuh
++++ b/core.cuh
+@@ -212,6 +212,26 @@
+     Top* top;
+     Edge* edges;
+     U32 *offset;
++    static constexpr int size17=A*M/2+A*M/32+A*(T/2);
++    D int slot(int b,int t,int k)const{
++        return b*M+(t>=T/2?t-T/2:T/2-1-t)*T+(t>=T/2?k:T-1-k);
++    }
++    D int read_gap(int b,int t,int k)const{
++        if(t<T/2&&k==t)return gap[A*M/2+A*M/32+b*(T/2)+t];
++        int i=slot(b,t,k);
++        unsigned hi=reinterpret_cast<const U32*>(gap+A*M/2)[i>>5];
++        return reinterpret_cast<const W*>(gap)[i]+int((hi>>(i&31))&1)*65536;
++    }
++    D void put_gap(int b,int t,int k,int g)const{
++        bool diag=t<T/2&&k==t,live=k<=t&&!diag;
++        if(diag)gap[A*M/2+A*M/32+b*(T/2)+t]=g;
++        int i=slot(b,t,k);
++        if(live)reinterpret_cast<W*>(gap)[i]=W(g);
++        // Reflected warps are reversed. Only the two complementary
++        // boundary warps share a high word. It starts at zero.
++        unsigned mask=__ballot_sync(FULL,live&&g>=65536);
++        if(!lane()&&mask)atomicOr(reinterpret_cast<U32*>(gap+A*M/2)+(i>>5),t>=T/2?mask:__brev(mask));
++    }
+     D W* at(int p,int i=0)const{return word+size_t(p)*M+i;}
+     D int ordinary(int p,int i)const{return int(*at(p,i));}
+     D int read(int p,int i)const{return ordinary(p,i)-32768;}
+@@ -225,7 +245,7 @@
+ D int tile(int row,int col){return (row/K*5+col/K)*TILE+row%K*K+col%K;}
+ inline Trace allocate(Arena& a){
+     return {a.get<W>(size_t(WORDS)*M),a.get<B>((WORDS-WIDE)*M),a.get<B>(365*M),
+-            a.get<Dir>(ST*T),a.get<Row>(A*T),a.get<int>(A*T*T),a.get<int>(L*F*T),
++            a.get<Dir>(ST*T),a.get<Row>(A*T),a.get<int>(Trace::size17),a.get<int>(L*F*T),
+             a.get<int>(L*F*T),a.get<Screen>(T),a.get<Top>(T*20),a.get<Edge>(EDGE),
+             a.get<U32>(T+1)};
+ }
+--- a/inference.cuh
++++ b/inference.cuh
+@@ -125,7 +125,7 @@
+         I g=row.shift-obs[i];
+         if(k<=t&&(g<0||g>=GAP)){bad(&m->err,16);g=0;}
+         a[k]=k<=t?double(mass(c,g)+(k==t?MASS-row.total:0)):0.;
+-        x.gap[(head*T+t)*T+k]=k<=t?int(g):0;
++        x.put_gap(head,t,k,k<=t?int(g):0);
+     }
+ }
+ G void transpose_heads(const double* v,double* y){
+@@ -261,12 +261,120 @@
+         __syncthreads();
+     }
+ }
+-inline void infer(Program& p,const Blas& gemm,I* audit=nullptr){
++// Exact 2 by 2 matrix of byte projections. F5531-F5534.
++struct Left {int8_t* rows{};int* sum{};};
++struct Product {
++    Left a,x;
++    int* d;
++    int rows;
++    const S* base;
++    const Dir* dir;
++    D I read(int t,int j)const {
++        int i=2*t*rows+j,step=2*T*rows;
++        I z=I(d[i])+256*I(d[i+rows]+d[i+step])+65536*I(d[i+step+rows])
++            +128*I(a.sum[j]+x.sum[t]-128*H);
++        #pragma unroll
++        for(int k=0;k<2;k++){
++            int e=dir[t].edit[k];
++            if(e)z+=I(base[tile(j,abs(e)-1)])*(e<0?-65536:65536);
++        }
++        return z;
++    }
++};
++template<bool Weight> G void bytes_to_rows(Left dst,int rows,const S* w,const W* x){
++    int j=blockIdx.x;
++    I sum=0;
++    #pragma unroll
++    for(int k=threadIdx.x;k<H;k+=256){
++        int v=Weight?int(w[tile(j,k)]):int(x[(k/K)*M+j*K+k%K])-32768;
++        sum+=v;
++        dst.rows[j*H+k]=int8_t((v&255)-128);
++        dst.rows[(rows+j)*H+k]=int8_t(v>>8);
++    }
++    sum=all(sum);
++    if(!threadIdx.x)dst.sum[j]=int(sum);
++}
++constexpr int QROWS=6144,FROWS=2*F,LEFT_ROWS=QROWS+FROWS;
++struct PackedModel {
++    Left all{};
++    Left get(int l,bool ff)const{
++        size_t j=l*LEFT_ROWS+(ff?QROWS:0);
++        return {all.rows+2*j*H,all.sum+j};
++    }
++};
++inline PackedModel preprocess(Model m,cudaStream_t s){
++    PackedModel out{};
++    if(!std::getenv("Q4_PREPACK"))return out;
++    out.all={device::alloc<int8_t>(size_t(2)*L*LEFT_ROWS*H),device::alloc<int>(L*LEFT_ROWS)};
++    for(int l=0;l<L;l++){
++        auto w=m.w+size_t(MD+l*STRIP)*TILE;
++        bytes_to_rows<true><<<QROWS,256,0,s>>>(out.get(l,false),QROWS,w,nullptr);
++        bytes_to_rows<true><<<FROWS,256,0,s>>>(out.get(l,true),FROWS,w+GM*TILE,nullptr);
++    }
++    GPU(cudaGetLastError());
++    return out;
++}
++// The edit equals ±65536, so the update can be added directly to the
++// high product. Use the complete direction, including any signed carry.
++G void edit_product(Model m,int l,int* z,const double* hv){
++    int id=blockIdx.x;
++    auto e=m.c->edits[id];
++    U start=size_t(MD+l*STRIP+UM)*TILE;
++    if(e.pos<start||e.pos>=start+U(F)*H)return;
++    int i=int(e.pos-start),part=i/TILE;
++    int j=F+part/5*K+i/K%K,c=part%5*K+i%K;
++    for(int t=threadIdx.x;t<T;t+=blockDim.x)
++        atomicAdd(z+2*FROWS*(T+t)+FROWS+j,(e.delta/65536)*int(hv[t*H+c]));
++}
++inline void gemm8(const Blas& b,int rows,int cols,int k,const int8_t* a,const int8_t* x,int* z){
++    const int one=1,zero=0;
++    Blas::test(cublasGemmEx(b.handle,CUBLAS_OP_T,CUBLAS_OP_N,rows,cols,k,
++        &one,a,CUDA_R_8I,k,x,CUDA_R_8I,k,&zero,z,CUDA_R_32I,rows,
++        CUBLAS_COMPUTE_32I,CUBLAS_GEMM_DEFAULT));
++}
++inline Product words(Program& p,const Blas& gemm,PackedModel weights,const double* hv,int l,bool ff){
++    int rows=ff?FROWS:QROWS,sid=2*l+int(ff);
++    const S* base=p.model.w+size_t(MD+l*STRIP+(ff?GM:0))*TILE;
++    Left a;
++    if(weights.all.rows)a=weights.get(l,ff);
++    else{
++        a={p.a.get<int8_t>(2*rows*H),p.a.get<int>(rows)};
++        bytes_to_rows<true><<<rows,256,0,p.s>>>(a,rows,base,nullptr);
++    }
++    Left x{p.a.get<int8_t>(2*T*H),p.a.get<int>(T)};
++    bytes_to_rows<false><<<T,256,0,p.s>>>(x,T,nullptr,p.x.word+5*sid*M);
++    int* z=p.a.get<int>(4*rows*T);
++    gemm8(gemm,2*rows,2*T,H,a.rows,x.rows,z);
++    if(ff&&l>=34)edit_product<<<54,256,0,p.s>>>(p.model,l,z,hv);
++    return {a,x,z,rows,base,p.x.dirs+sid*T};
++}
++G void word_qkv(Trace x,int l,Product y,Mail* m,const double* reference){
++    for(int i=gid();i<T*QROWS;i+=stride()){
++        int t=i/QROWS,col=i%QROWS,k=idx(t,col);
++        I raw=y.read(t,col),z=(raw+32768)>>16;
++        if(reference&&I(reference[i])!=raw)bad(&m->err,61);
++        if(z < -32768||z>=32768)bad(&m->err,13);
++        *x.at(Y+12*l,k)=W(z+32768);
++        *x.at(REM+12*l,k)=W(raw+32768);
++    }
++}
++G void word_activate(Trace x,Model m,int l,Product gu,double* v,Mail* mail,const double* reference){
++    for(int i=gid();i<F*T;i+=stride()){
++        int t=i/F,col=i%F,at=l*19*M+idx(t,col);
++        I g=gu.read(t,col),u=gu.read(t,F+col);
++        if(reference&&(I(reference[t*2*F+col])!=g||I(reference[t*2*F+F+col])!=u))bad(&mail->err,62);
++        x.gate[at]=int(g);x.up[at]=int(u);
++        v[i]=double(I(m.activation(int(g)))*u);
++    }
++}
++inline void infer(Program& p,const Blas& gemm,I* audit=nullptr,PackedModel weights={}){
++    bool q8=std::getenv("Q4_Q8"),ff8=std::getenv("Q4_FF8"),check=std::getenv("Q4_COMPARE");
+     auto h=p.h;auto s=p.s;auto x=p.x;auto model=p.model;auto m=p.mail;
+     Scope frame(p.a);
+     GPU(cudaMemsetAsync(x.word,0,size_t(WORDS)*M*2,s));
+     GPU(cudaMemsetAsync(x.high,0,size_t(WORDS-WIDE)*M,s));
+     GPU(cudaMemsetAsync(x.screen,0,sizeof(Screen)*T,s));
++    GPU(cudaMemsetAsync(x.gap+A*M/2,0,A*M/8,s));
+     auto state=p.a.get<I>(H*T);
+     auto hv=p.a.get<double>(H*T);
+     embed<<<blocks(T*H),256,0,s>>>(h,model,p.request,state,m);
+@@ -281,9 +389,15 @@
+         auto redo=p.a.get<B>(T);
+         for(int l=0;l<L;l++){
+             auto base=model.w+size_t(MD+STRIP*l)*TILE;
+-            expand_weights<<<blocks(6144*H),256,0,s>>>(base,w,6144,nullptr);
+-            gemm.product(1,6144,T,H,true,w,hv,y);
+-            qkv<<<blocks(12*M),256,0,s>>>(x,l,y,m);
++            if(!q8||check){
++                expand_weights<<<blocks(6144*H),256,0,s>>>(base,w,6144,nullptr);
++                gemm.product(1,6144,T,H,true,w,hv,y);
++            }
++            if(q8){
++                Scope part(p.a);
++                auto d=words(p,gemm,weights,hv,l,false);
++                word_qkv<<<blocks(12*M),256,0,s>>>(x,l,d,m,check?y:nullptr);
++            }else qkv<<<blocks(12*M),256,0,s>>>(x,l,y,m);
+             rotate<<<40*T,128,0,s>>>(x,model,l,m);
+             unpack_qkv<<<blocks(T*4096),256,0,s>>>(x,model,l,q,q+T*4096,q+2*T*4096);
+             gemm.product(32,T,T,128,true,q+T*4096,q,att);
+@@ -294,10 +408,16 @@
+             gemm.product(1,H,T,4096,false,w,q,y);
+             update<<<blocks(T*H),256,0,s>>>(state,y,nullptr,nullptr,nullptr);
+             direction<true><<<T,K,0,s>>>(2*l+1,x,state,hv,m);
+-            expand_weights<<<blocks(2*F*H),256,0,s>>>(base+GM*TILE,w,2*F,nullptr);
+-            if(l>=34)restore_up<<<1,64,0,s>>>(model,l,w);
+-            gemm.product(1,2*F,T,H,true,w,hv,y);
+-            activate<<<blocks(T*F),256,0,s>>>(x,model,l,y,q);
++            if(!ff8||check){
++                expand_weights<<<blocks(2*F*H),256,0,s>>>(base+GM*TILE,w,2*F,nullptr);
++                if(l>=34)restore_up<<<1,64,0,s>>>(model,l,w);
++                gemm.product(1,2*F,T,H,true,w,hv,y);
++            }
++            if(ff8){
++                Scope part(p.a);
++                auto d=words(p,gemm,weights,hv,l,true);
++                word_activate<<<blocks(T*F),256,0,s>>>(x,model,l,d,q,m,check?y:nullptr);
++            }else activate<<<blocks(T*F),256,0,s>>>(x,model,l,y,q);
+             expand_weights<<<blocks(F*H),256,0,s>>>(base+DM*TILE,w,F,maxima);
+             guard_down<<<T,256,0,s>>>(q,maxima,redo);
+             gemm.product(1,H,T,F,false,w,q,y);
+--- a/sumcheck.cuh
++++ b/sumcheck.cuh
+@@ -72,8 +72,22 @@
+     const E* low;
+     const E* high;
+     int bits;
++    // For large layers one block stays within a row of the lower
++    // equality table. The upper factor is applied once after reduction.
++    int span{};
++    void tile(int n,int grid){
++        if(high&&bits>=8&&n>=256&&n/grid<=(1<<bits)){
++            span=n/grid;need(!(n%grid)&&!(span%256)&&!((1<<bits)%span),"unaligned reduction");
++        }
++    }
++    D int start()const{return span?blockIdx.x*span+threadIdx.x:gid();}
++    D int end(int n)const{return span?(blockIdx.x+1)*span:n;}
++    D int step()const{return span?blockDim.x:stride();}
++    D E finish(E v)const{return span?v*high[blockIdx.x*span>>bits]:v;}
+     D E at(int i)const{
+-        return high?low[i&((1<<bits)-1)]*high[i>>bits]:low[i];
++        if(!high)return low[i];
++        E x=low[i&((1<<bits)-1)];
++        return span?x:x*high[i>>bits];
+     }
+ };
+ // F4365-F4368. The reader reconstructs the claim from the selected
+@@ -112,7 +126,7 @@
+ };
+ template<int C> G void first_difference(E* out,const E* v,int n,const E* mix,Suffix eq){
+     E sum{},tag=C==2?*mix:E{};
+-    for(int i=gid();i<n;i+=stride()){
++    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
+         auto l=v+4*C*i,r=l+2*C;
+         E d[2*C];
+         #pragma unroll
+@@ -120,29 +134,30 @@
+         addto(sum,eq.at(i)*merge_pair<C>(d,tag));
+     }
+     E total=all(sum);
+-    if(!threadIdx.x)out[blockIdx.x]=total;
+-}
+-// F3939. The raw factor difference has no pole. Vacant cells have
+-// zero key and weight, not zero factors.
+-G void factor_difference(E* out,const E* sites,int n,const E* tag,Suffix eq){
++    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
++}
++// Every real pair and every dictionary pair has a common extension mark.
++struct Slots {
++    E* weight{};
++    int2* key{};
++    D E address(int i)const{
++        int2 k=key[i];
++        return E{mod(I(k.x)),U(k.y)};
++    }
++    D I delta(int i)const{return I(key[i].x)-key[i+1].x;}
++    D void put(int i,int k,int mark,E w)const{weight[i]=w;key[i]=make_int2(k,mark);}
++    Slots offset(int i)const{return {weight+i,key+i};}
++};
++G void slot_difference(E* out,Slots raw,int n,const E* tag,Suffix eq){
+     E sum{};
+-    for(int i=gid();i<n;i+=stride()){
+-        auto v=sites+4*i;
+-        E delta=v[0]-v[2];
+-        addto(sum,eq.at(i)*(delta*(v[3]-v[1]+*tag*delta)));
++    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
++        int j=2*i;
++        I d=raw.delta(j);
++        E step=raw.weight[j+1]-raw.weight[j]+times(*tag,d);
++        addto(sum,eq.at(i)*times(step,d));
+     }
+     E total=all(sum);
+-    if(!threadIdx.x)out[blockIdx.x]=total;
+-}
+-// F3942. Fold the raw key and weight first. Write only the folded factors.
+-G void factor_fold(E* out,const E* sites,int n,const E* tag,const E* r,Poles z){
+-    E c=z.c(),shift=*z.a+*z.b-c;
+-    for(int i=gid();i<n;i+=stride()){
+-        auto v=sites+4*i;
+-        E key=fold(v[0],v[2],*r),w=fold(v[1],v[3],*r);
+-        out[2*i]=c-key;
+-        out[2*i+1]=w+*tag*(shift-key);
+-    }
++    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
+ }
+ // F4369 and F4371. The two ends are known even at the first count layer.
+ inline void first(Program& p,E* part,int grid){
+@@ -178,7 +193,7 @@
+     D I operator[](int i)const{return low[i]+(marked(i)?int(high[start+i])<<16:0);}
+     D E pole(E z,int i)const{return marked(i)?z-MARK:z;}
+ };
+-enum Source {Fields,Words,Sites,Parents};
++enum Source {Fields,Words,Parents,Cached};
+ template<int C> D E combined(const E* v){
+     if constexpr(C==1)return v[0]*v[1];
+     else return v[0]*v[3]+v[1]*v[2];
+@@ -186,19 +201,21 @@
+ // Consume one challenge. Two adjacent folded records, each with both
+ // child lanes, form exactly one item of the following message.
+ template<int C,Source Kind> G void next_pairs(E* dst,E* part,const E* v,WordSlice word,
+-        int n,const E* coin,const E* x,Suffix eq,const E* tag,Poles z,const WordPoles* g){
++        int n,const E* coin,const E* x,Suffix eq,const E* tag,Poles z,const WordPoles* g,Slots raw={}){
+     E sum[2]{};
+     E r=*coin,c{},shift{};
+-    if constexpr(Kind==Sites){c=z.c();shift=*z.a+*z.b-c;}
++    if constexpr(Kind==Cached){c=z.c();shift=*z.a+*z.b-c;}
+     bool right=zero(*x);
+-    for(int i=gid();i<n;i+=stride()){
++    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
+         E a[4*C];
+         #pragma unroll
+         for(int j=0;j<2;j++){
+             E* u=a+2*C*j;
+             int off=(2*i+j)*4*C;
+-            if constexpr(Kind==Sites){
+-                E key=fold(v[off],v[off+2],r),wt=fold(v[off+1],v[off+3],r);
++            if constexpr(Kind==Cached){
++                int pos=off/2;
++                E key=raw.address(pos)-times(r,raw.delta(pos));
++                E wt=fold(raw.weight[pos],raw.weight[pos+1],r);
+                 u[0]=c-key;u[1]=wt+*tag*(shift-key);
+             }else if constexpr(Kind==Parents){
+                 // 2*i+j names an eight-word group below the pole bit.
+@@ -231,7 +248,12 @@
+         for(int j=0;j<2*C;j++)a[j]=a[2*C+j]-a[j];
+         addto(sum[1],w*combined<C>(a));
+     }
+-    sums(sum,part+2*blockIdx.x);
++    __shared__ E reduced[2];
++    sums(sum,reduced);
++    if(!threadIdx.x){
++        part[2*blockIdx.x]=eq.finish(reduced[0]);
++        part[2*blockIdx.x+1]=eq.finish(reduced[1]);
++    }
+ }
+ G void selected_round(E* out,const E* part,int n,const WordPoles* g){
+     E sum[2]{};
+@@ -255,22 +277,23 @@
+ }
+ // Round zero is bound before entry. The last draw has no next message.
+ template<int C> inline E* continue_layer(Program& p,E* v,E* part,int n,
+-        const E* point,E* eq,const E* tag,const E* sites,Poles z,
+-        WordSlice word={},const WordPoles* g=nullptr){
++        const E* point,E* eq,const E* tag,Poles z,
++        WordSlice word={},const WordPoles* g=nullptr,Slots raw={}){
+     int lo=n/2,hi=n-lo;
+     auto upper=eq+(2<<lo);
+     for(int j=1;j<n;j++){
+         int m=1<<(n-j-1),grid=blocks(m);
+         Suffix suffix=j+1<lo?Suffix{eq+(1<<(lo-j-1)),upper+(1<<hi),lo-j-1}:
+                             Suffix{upper+m,nullptr,0};
++        suffix.tile(m,grid);
+         auto dst=v-size_t(4*C)*m;
+         auto coin=p.draw();
+         if(j==1&&word.low&&!g){
+             next_pairs<1,Parents><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z,nullptr);
+         }else if(j==1&&word.low){
+             next_pairs<1,Words><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z,g);
+-        }else if(j==1&&sites){
+-            next_pairs<1,Sites><<<grid,256,0,p.s>>>(dst,part,sites,{},m,coin,point+j,suffix,tag,z,nullptr);
++        }else if(j==1&&raw.key){
++            next_pairs<1,Cached><<<grid,256,0,p.s>>>(dst,part,nullptr,{},m,coin,point+j,suffix,tag,z,nullptr,raw);
+         }else{
+             next_pairs<C,Fields><<<grid,256,0,p.s>>>(dst,part,v,{},m,coin,point+j,suffix,j==1?tag:nullptr,z,nullptr);
+         }
+@@ -288,13 +311,14 @@
+ // Store a complete tree at its standard heap indices. After a level's
+ // claim is checked its ancestors are dead and can hold this level's folds.
+ template<int C> E* descend_layer(Program& p,E* heap,const E* point,int n,const E* tag,bool child,
+-                                const E* sites=nullptr,Poles z={}){
++                                Poles z={},Slots raw={}){
+     Scope tmp(p.a);
+     auto v=heap+size_t(2*C)*(1<<n);
+     auto r=p.coins+p.nc;
+     int lo=n/2,hi=n-lo;
+     E *eq=p.a.get<E>((2<<lo)+(2<<hi)),*upper=eq+(2<<lo);
+     bool fuse=n>=2;
++    need(!raw.key||fuse,"raw slot shape");
+     if(n)suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
+     auto part=p.a.get<E>(3*32768);
+     for(int j=0;j<n;j++){
+@@ -303,12 +327,12 @@
+                             Suffix{upper+m,nullptr,0};
+         auto dst=v-size_t(2*C)*m;
+         if(!j){
+-            if(sites)factor_difference<<<grid,256,0,p.s>>>(part,sites,m,tag,suffix);
++            suffix.tile(m,grid);
++            if(raw.key)slot_difference<<<grid,256,0,p.s>>>(part,raw,m,tag,suffix);
+             else first_difference<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
+             first(p,part,grid);
+-            if(fuse){v=continue_layer<C>(p,v,part,n,point,eq,tag,sites,z);break;}
+-            if(sites)factor_fold<<<grid,256,0,p.s>>>(dst,sites,m,tag,p.draw(),z);
+-            else pairs<2*C><<<grid,256,0,p.s>>>(dst,v,m,p.draw());
++            if(fuse){v=continue_layer<C>(p,v,part,n,point,eq,tag,z,{},nullptr,raw);break;}
++            pairs<2*C><<<grid,256,0,p.s>>>(dst,v,m,p.draw());
+         }else{
+             layer_message<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
+             separate_round<<<1,grid<32?32:256,0,p.s>>>(p.emit(2),part,grid,point+j,nullptr);
+@@ -342,13 +366,13 @@
+ // F3929/F3934. Only a signed product of widened differences remains.
+ G void word_difference(E* out,WordSlice word,int n,Suffix eq){
+     E sum{};
+-    for(int i=gid();i<n;i+=stride()){
++    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
+         auto q=word+4*i;
+         I a=q[0],b=q[1],c=q[2],d=q[3];
+         addto(sum,times(eq.at(i),(c-a)*(d-b)));
+     }
+     E total=all(sum);
+-    if(!threadIdx.x)out[blockIdx.x]=total;
++    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
+ }
+ // Fold the pole coordinate out of the first message only (F3966-F3972).
+ // The next fold regenerates both actual slices from the packed words.
+@@ -367,7 +391,7 @@
+ D E marked_product(E x){return {add(x.c1,x.c1),x.c0};}
+ G void pair_curve(E* out,WordSlice word,int n,Suffix eq,Poles poles){
+     E part[3]{};
+-    for(int i=gid();i<n;i+=stride()){
++    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
+         auto p=word+8*i;
+         I a=p[0],b=p[1],c=p[2],d=p[3],f=p[4],g=p[5],h=p[6],j=p[7];
+         I u=f+g-a-b,v=h+j-c-d,l=f*g-a*b,r=h*j-c*d;
+@@ -390,7 +414,7 @@
+     __syncthreads();
+     if(!threadIdx.x){
+         E a=*poles.a,b=*poles.b;
+-        out[blockIdx.x]=v[0]-poles.c()*v[1]+fold(a*a,b*b,*poles.u)*v[2];
++        out[blockIdx.x]=eq.finish(v[0]-poles.c()*v[1]+fold(a*a,b*b,*poles.u)*v[2]);
+     }
+ }
+ inline E* parent_layer(Program& p,E* heap,WordSlice word,const E* point,int n,Poles poles){
+@@ -402,9 +426,10 @@
+     auto part=p.a.get<E>(2*32768);
+     // Omit point[0] (current round) and point[n-1] (pole).
+     Suffix short_eq{p.eq(point+1,lo-1),p.eq(point+lo,hi-1),lo-1};
++    short_eq.tile(m,grid);
+     pair_curve<<<grid,256,0,p.s>>>(part,word,m,short_eq,poles);
+     first(p,part,grid);
+-    auto v=continue_layer<1>(p,heap+(2<<n),part,n,point,eq,nullptr,nullptr,poles,word);
++    auto v=continue_layer<1>(p,heap+(2<<n),part,n,point,eq,nullptr,poles,word);
+     copy(p,p.emit(2),v,2);
+     p.draw();
+     auto next=p.grab(n+1);
+@@ -429,9 +454,10 @@
+     auto part=p.a.get<E>(3*32768);
+     int m=1<<(d-1),grid=blocks(m);
+     Suffix suffix{eq+(1<<(lo-1)),upper+(1<<hi),lo-1};
++    suffix.tile(m,grid);
+     word_difference<<<grid,256,0,p.s>>>(part,word,m,suffix);
+     first(p,part,grid);
+-    auto v=continue_layer<1>(p,heap+count,part,d,point,eq,nullptr,nullptr,{},word,g);
++    auto v=continue_layer<1>(p,heap+count,part,d,point,eq,nullptr,{},word,g);
+     copy(p,p.emit(2),v,2);
+     p.draw();
+     auto next=p.grab(depth);
+--- a/lookup.cuh
++++ b/lookup.cuh
+@@ -82,7 +82,7 @@
+     for(int i=gid();i<A*T*T;i+=stride()){
+         int k=i%T,t=i/T%T,b=i/(T*T);
+         if(k>t)continue;
+-        int n=mass(c,x.gap[i]-1);
++        int n=mass(c,x.read_gap(b,t,k)-1);
+         if(n)addto(y[1],times(a.att(b,t)*(a.values[b*T+k]-a.values[b*T+t]),n));
+         if(!k){
+             auto r=x.rows[b*T+t];auto tags=a.tags(b,t);
+@@ -103,16 +103,39 @@
+     p.total<3>(p.emit(3),part,65536);
+     a.z=p.draw();
+ }
+-G void ff_hist(Trace x,Test a,Bins bin){
++constexpr int LIVES=(NF+A)*M+A*(T/2), RESERVED=1856*M;
++struct Rows{E* gate;E* intercept;E* slope;};
++G void prepare_weights(Rows r,Test a){
++    for(int i=gid();i<NF*T;i+=stride())r.gate[i]=*a.z*a.ff(i/T,i%T);
++    for(int i=gid();i<A*T;i+=stride()){
++        int b=i/T,t=i%T;
++        auto q=a.tags(b,t);
++        E slope=*a.z*a.att(b,t);
++        r.slope[i]=slope;
++        r.intercept[i]=ONE+*a.z*(q[0]+*a.z*q[1])-slope*a.values[i];
++    }
++}
++G void ff_hist(Trace x,Test a,Bins bin,Rows r){
+     for(int i=gid();i<NF*M;i+=stride()){
+-        int b=i/M,t=i%M/K;
+-        bin.put(a.keys.index(x.gate[i]),a.gate(x,b,t,i%K));
+-    }
+-}
+-G void att_hist(Trace x,Test a,Bins bin){
+-    for(int i=gid();i<A*T*T;i+=stride()){
+-        int k=i%T,t=i/T%T,b=i/T/T;
+-        if(k<=t)bin.put(x.gap[i],a.gap(b,t,k));
++        int b=i/M,t=i%M/K,g=x.gate[i];
++        E w=ONE+r.gate[b*T+t]*times(a.down[b*K+i%K],x.up[i]);
++        bin.put(a.keys.index(g),w);
++    }
++}
++G void att_hist(Trace x,Test a,Bins bin,Rows r){
++    for(int i=gid();i<A*M;i+=stride()){
++        int b=i/M,k=i%T,t=i%M/T+T/2;
++        if(k>t){k=T-1-k;t=T-1-t;}
++        int j=b*T+t;
++        int g=x.read_gap(b,t,k);
++        E w=r.intercept[j]+r.slope[j]*a.values[b*T+k];
++        bin.put(g,w);
++    }
++    for(int i=gid();i<A*(T/2);i+=stride()){
++        int b=i/(T/2),t=i%(T/2),j=b*T+t;
++        int g=x.read_gap(b,t,t);
++        E w=r.intercept[j]+r.slope[j]*a.values[j];
++        bin.put(g,w);
+     }
+ }
+ G void pack_hist(Test a,Model m,Bins bin,E* hist,S* raw,E* sums_out){
+@@ -128,13 +151,14 @@
+     total=all(total);
+     if(!threadIdx.x)sums_out[blockIdx.x]=total;
+ }
+-inline E* bind_table(Program& p,Test a,const device::Stack& late,bool single){
++inline E* bind_table(Program& p,Test a,const device::Stack& late,bool single,Rows r){
+     auto hist=p.a.get<E>(CELLS);
+     Scope tmp(p.a);
+     auto s=p.s;
+     auto bin=empty(p,CELLS,single);
+-    ff_hist<<<32768,256,0,s>>>(p.x,a,bin);
+-    att_hist<<<32768,256,0,s>>>(p.x,a,bin);
++    prepare_weights<<<blocks(A*T),256,0,s>>>(r,a);
++    ff_hist<<<32768,256,0,s>>>(p.x,a,bin,r);
++    att_hist<<<32768,256,0,s>>>(p.x,a,bin,r);
+     auto sums_out=p.a.get<E>(32768);
+     pack_hist<<<32768,256,0,s>>>(a,p.model,bin,hist,static_cast<S*>(late.source),sums_out);
+     late.commit(s);
+@@ -148,15 +172,6 @@
+     Kind kind;
+     int start,used,step,n,offset;
+     const E *point{},*g{},*w{};
+-    D void slot(int i,int& b,int& t,int& k)const{
+-        b=start+i/step;i%=step;
+-        if(kind==Gate){t=i/K;k=i%K;}
+-        else if(kind==Diagonal){t=k=i;}
+-        else{
+-            t=i/T+T/2;k=i%T;
+-            if(k>t){t=T-1-t;k=T-1-k;}
+-        }
+-    }
+ };
+ inline std::array<Piece,7> pieces(){
+     return {Piece{Gate,0,512,M,512*M,0},Piece{Gate,512,172,M,512*M,0},
+@@ -185,53 +200,82 @@
+         a[DB+1]=zero(theta)?ONE:reciprocal(theta,&mail->err);
+     }
+ }
+-G void dictionary_sites(E* sites,Test a,Column col,const E* eq){
++G void weight_tag(E* v,const E* w,const E* unit){*v=zero(*unit)?E{}:*w;}
++G void cache_column(Slots slots,Test a,Column col,const E* eq){
+     for(int i=gid();i<CELLS;i+=stride()){
+-        sites[2*i]=a.key(i);
+-        sites[2*i+1]=col.alpha[i/DICT]*col.unit[1]*eq[i%DICT];
+-    }
+-}
+-G void weight_tag(E* v,const E* w,const E* unit){*v=zero(*unit)?E{}:*w;}
+-G void occurrences(Trace x,Test a,Piece piece,E* sites,const E* unit){
+-    for(int i=gid();i<piece.used*piece.step;i+=stride()){
+-        E key{},v{};int b,t,k;
+-        piece.slot(i,b,t,k);
+-        if(piece.kind==Gate){key=num(x.gate[b*M+t*K+k]);v=a.gate(x,b,t,k);}
+-        else{key=MARK+num(x.gap[(b*T+t)*T+k]);v=a.gap(b,t,k);}
+-        sites[2*i]=key;sites[2*i+1]=zero(*unit)?E{}:v;
+-    }
+-}
+-G void fractions(E* out,int n,const E* sites,Poles z){
++        E w=col.alpha[i/DICT]*col.unit[1]*eq[i%DICT];
++        slots.put(i,i<GAP?i:a.keys.gate(i),i<GAP,w);
++    }
++}
++G void slot_leaves(E* out,int n,Slots raw,Poles z,int start){
+     E c=z.c();
+-    for(int i=gid();i<n;i+=stride()){
+-        E k=sites[2*i],w=sites[2*i+1];
+-        out[2*i]=(c-k)*w;
+-        out[2*i+1]=(*z.a-k)*(*z.b-k);
+-    }
+-}
+-inline void fraction(Program& p,Test a,Piece* first,Piece* finish,Poles z,Column& col,bool last){
++    for(int i=start+gid();i<n;i+=stride()){
++        E k=raw.address(i);
++        out[2*i]=(c-k)*raw.weight[i];out[2*i+1]=(*z.a-k)*(*z.b-k);
++    }
++}
++// Only the current slab survives past the histogram. Recreate its
++// row-affine weights and put the first fraction directly into the heap.
++template<Kind KindId>
++G void local_sites(Trace x,Test a,Rows r,Piece part,Slots raw,E* leaf,Poles z,const E* unit){
++    E c=z.c();
++    for(int i=gid();i<part.used*part.step;i+=stride()){
++        int k,t,b,g; E w;
++        if constexpr(KindId==Gate){
++            b=part.start+i/M;t=i%M/K;k=i%K;
++            int j=part.start*M+i;
++            g=x.gate[j];
++            w=ONE+r.gate[b*T+t]*times(a.down[b*K+k],x.up[j]);
++        }else{
++            if constexpr(KindId==Triangle){
++                b=part.start+i/M;t=i%M/T+T/2;k=i%T;
++                if(k>t){k=T-1-k;t=T-1-t;}
++            }else{
++                b=part.start+i/(T/2);k=t=i%(T/2);
++            }
++            int j=b*T+t;
++            g=x.read_gap(b,t,k);
++            w=r.intercept[j]+r.slope[j]*a.values[b*T+k];
++        }
++        if(zero(*unit))w={};
++        int j=part.offset+i;
++        constexpr int mark=KindId!=Gate;
++        raw.put(j,g,mark,w);
++        E key{mod(I(g)),U(mark)};
++        leaf[2*j]=(c-key)*w;leaf[2*j+1]=(*z.a-key)*(*z.b-key);
++    }
++}
++inline void fraction(Program& p,Test a,Piece* first,Piece* finish,Poles z,
++                            Column& col,bool last,int start,Rows rows){
+     Scope tmp(p.a);
+     int n=first->n,depth=bits(n),end=0;
+-    auto sites=p.a.get<E>(2*n),heap=p.a.get<E>(4*n);
++    auto heap=p.a.get<E>(4*n);
++    Slots raw{p.a.get<E>(n),p.a.get<int2>(n)};
+     for(auto m=first;m<finish;m++){
+-        int len=m->step*m->used;
+         need(m->n==n&&m->offset==end,"mixed offset");
+-        occurrences<<<blocks(len),256,0,p.s>>>(p.x,a,*m,sites+2*end,col.unit);
+-        end+=len;
+-    }
+-    need(end<=n,"mixed sites");
+-    if(end<n)GPU(cudaMemsetAsync(sites+2*end,0,2*size_t(n-end)*sizeof(E),p.s));
++        int base=m->kind==Gate?0:m->kind==Triangle?NF*M:(NF+A)*M;
++        need(start+end==base+m->start*m->step,"cache order");
++        int grid=blocks(m->step*m->used);
++        if(m->kind==Gate)local_sites<Gate><<<grid,256,0,p.s>>>(p.x,a,rows,*m,raw,heap+2*n,z,col.unit);
++        else if(m->kind==Triangle)local_sites<Triangle><<<grid,256,0,p.s>>>(p.x,a,rows,*m,raw,heap+2*n,z,col.unit);
++        else local_sites<Diagonal><<<grid,256,0,p.s>>>(p.x,a,rows,*m,raw,heap+2*n,z,col.unit);
++        end+=m->step*m->used;
++    }
++    need(end<=n&&start+n<=RESERVED,"cache size");
+     if(last){
++        need(start+end==LIVES&&start+n==RESERVED,"cache end");
+         col.start=(end+DICT-1)/DICT;
+         col.high=depth-BITS;
+         need((col.start+DB)*DICT<=n,"joined capacity");
++        GPU(cudaMemsetAsync(raw.weight+end,0,size_t(n-end)*sizeof(E),p.s));
++        GPU(cudaMemsetAsync(raw.key+end,0,size_t(n-end)*sizeof(int2),p.s));
+         auto weights=p.eq(col.r,BITS);
+-        dictionary_sites<<<blocks(CELLS),256,0,p.s>>>(sites+2*col.start*DICT,a,col,weights);
+-    }
+-    fractions<<<blocks(n),256,0,p.s>>>(heap+2*n,n,sites,z);
++        cache_column<<<blocks(CELLS),256,0,p.s>>>(raw.offset(col.start*DICT),a,col,weights);
++    }else need(end==n,"early hole");
++    if(end<n)slot_leaves<<<blocks(n-end),256,0,p.s>>>(heap+2*n,n,raw,z,end);
+     auto r=descend<2>(p,heap,depth);
+     auto tag=p.draw();
+-    auto x=descend_layer<1>(p,heap,r,depth,tag,false,sites,z);
++    auto x=descend_layer<1>(p,heap,r,depth,tag,false,z,raw);
+     for(auto m=first;m<finish;m++)m->point=x;
+     if(last)col.point=x;
+ }
+@@ -362,13 +406,16 @@
+     other(p,a);
+     {
+         Scope tmp(p.a);
+-        auto table=bind_table(p,a,late,single);
++        Rows rows{p.a.get<E>(NF*T),p.a.get<E>(A*T),p.a.get<E>(A*T)};
++        auto table=bind_table(p,a,late,single,rows);
+         Poles poles{p.draw(),p.draw(),p.draw()};
+         query=dictionary_end(p,a,table,poles,late,col);
++        int start=0;
+         for(size_t i=0,j;i<v.size();i=j){
+             j=i+1;
+             while(j<v.size()&&v[j].offset)j++;
+-            fraction(p,a,v.data()+i,v.data()+j,poles,col,j==v.size());
++            fraction(p,a,v.data()+i,v.data()+j,poles,col,j==v.size(),start,rows);
++            start+=v[i].n;
+         }
+     }
+     auto g=[&](){return p.a.get<E>(A*T);};
+--- a/main.cu
++++ b/main.cu
+@@ -17,6 +17,9 @@
+ constexpr int PHASES=13,SUFFIX=9;
+ const char* names[PHASES]={"upload","forward","lead","range","prefix","exact","lookup","moments",
+                           "matrix","trace","openings","pack","return"};
++G void sample_rows(Trace x,int* out){
++    for(int i=gid();i<A*T;i+=stride())out[i]=x.read_gap(i/T,T-1,i%T);
++}
+ int run(int argc,char** argv){
+     need(argc>=9&&argc%2==1,
+         "author WEIGHTS REG LIVE RESP KEEP [pair-]single|split INPUT OUTPUT [INPUT OUTPUT ...]");
+@@ -40,8 +43,9 @@
+     model.join(groups,s);
+     for(auto g:groups)need(g->image.public_coefficients==32,"commitment width");
+     GPU(cudaStreamSynchronize(s));
++    auto weights=preprocess(m,s);
+     auto persistent=device::device_used()-base;
+-    Arena a(size_t(39)<<30);
++    Arena a(size_t(34)<<30);
+     auto ids=a.get<unsigned>(T+8);
+     auto mailbox=a.get<Mail>(1);
+     Program p{h,m,allocate(a),s,a,ids,mailbox,a.get<B>(MAX_PUBLIC),a.get<E>(MAX_FIELDS),
+@@ -56,6 +60,9 @@
+     auto warm=reinterpret_cast<double*>(packet);
+     GPU(cudaMemsetAsync(warm,0,4096,s));
+     blas.product(1,16,16,16,false,warm,warm+256,warm+512);
++    if(std::getenv("Q4_Q8")||std::getenv("Q4_FF8"))
++        gemm8(blas,16,16,16,reinterpret_cast<int8_t*>(packet),reinterpret_cast<int8_t*>(packet+256),
++              reinterpret_cast<int*>(packet+512));
+     GPU(cudaStreamSynchronize(s));
+     printf("loaded %.6f %zu %zu\n",elapsed(t0),persistent,a.capacity);
+     auto t1=Clock::now();
+@@ -66,7 +73,7 @@
+     auto src=static_cast<const S*>(trace.source);
+     g.forward.build(s,[&]{
+         GPU(cudaMemsetAsync(mailbox,0,sizeof(Mail),s));
+-        infer(p,blas);
++        infer(p,blas,nullptr,weights);
+     });
+     g.lead.build(s,[&]{keys=advice(p,trace,packed);});
+     g.range.build(s,[&]{f.r=ranges(p,src);});
+@@ -129,6 +136,15 @@
+             if(status[1]==32)model.diagnose();
+             failed=1;continue;
+         }
++        if(std::getenv("Q4_COMPARE")&&step<=9){
++            auto out=reinterpret_cast<int*>(packet);
++            sample_rows<<<blocks(A*T),256,0,s>>>(p.x,out);
++            GPU(cudaStreamSynchronize(s));
++            auto values=device::download(out,A*T);
++            std::ofstream data(std::string(argv[step+1])+".rows",std::ios::binary);
++            data.write(reinterpret_cast<char*>(values.data()),A*T*sizeof(int));
++            need(bool(data),"row sample");
++        }
+         auto f_out=std::fopen(argv[step+1],"wbx");
+         need(f_out!=nullptr,"cannot create new proof file");
+         auto bytes=std::fwrite(host,1,status[0],f_out);

@@ -795,3 +795,4 @@ import Akita.BitColumns
 import Akita.GuardedHistogram
 import Akita.RootResiduals
 import Akita.SlottedCounts
+import Akita.ScalarLeaf

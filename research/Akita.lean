@@ -705,3 +705,10 @@ import Akita.JointWindow
 import Akita.SlantWord
 import Akita.SlantCover
 import Akita.JointPacket
+import Akita.MirrorSlots
+import Akita.MirrorTest
+import Akita.MirrorMix
+import Akita.MirrorScore
+import Akita.ScoreCast
+import Akita.ScorePacket
+import Akita.ScoreProjection

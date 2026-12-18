@@ -81,4 +81,4 @@ with open(tmp, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", filename="", 
             info.mode, info.size = mode, len(data)
             tar.addfile(info, io.BytesIO(data))
 tmp.replace(out)
-print(hashlib.sha256(out.read_bytes()).hexdigest(), out.name)
+print(hashlib.sha256(out.read_bytes()).hexdigest(), out.name, sep="  ")

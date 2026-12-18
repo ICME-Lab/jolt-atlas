@@ -139,8 +139,8 @@ impl Lookup {
         let mut diag_entries = vec![];
         for (i, end) in ends.into_iter().enumerate() {
             let g = io.coin();
-            let w = io.coin();
-            f.goal += g * end.key + w * end.weight;
+            let w = -(g * end.t);
+            f.goal += g * end.difference;
             let x = &end.x;
             if i == 4 {
                 column.sites(f, x, g, w)?

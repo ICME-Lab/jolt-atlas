@@ -5,22 +5,26 @@ namespace q4 {
 constexpr int NF=L*19,NO=L*8,BITS=18;
 D int ff_tile(int b){return MD+STRIP*(b/19)+5*(b%19);}
 D int out_tile(int b){return MD+STRIP*(b/8)+OM+5*(b%8);}
-// One warp evaluates a row of five adjacent physical tiles. The two
-// signed components of the correction get the same projection as the row.
-D E project(Model m,int tile,int row,const E* c,bool repair=false){
-    E v{};
+// F5623. Each lane sees 80 ordinary signed weights. Center the four
+// 32-bit limbs before the dot and restore their common bias once.
+D E project(Model m,int tile,int row,const E* c){
+    I a=0,h=0,d=0,k=0,ws=0;
+    #pragma unroll 1
     for(int b=0;b<5;b++){
         auto w=m.w+size_t(tile+b)*TILE+row*K;
         #pragma unroll 4
-        for(int j=lane();j<K;j+=32)addto(v,times(c[b*K+j],w[j]));
-    }
-    if(repair&&tile>=MD+34*STRIP){
-        for(int i=lane();i<54;i+=32){
-            auto e=m.c->edits[i];
-            int b=int(e.pos/TILE)-tile;
-            if(b>=0&&b<5&&e.pos/K%K==unsigned(row))addto(v,times(c[b*K+e.pos%K],e.delta));
+        for(int j=lane();j<K;j+=32){
+            E t=c[b*K+j];int u=w[j];
+            a+=I(int(U32(t.c0)^0x80000000u))*u;
+            h+=I(int(U32(t.c0>>32)^0x80000000u))*u;
+            d+=I(int(U32(t.c1)^0x80000000u))*u;
+            k+=I(int(U32(t.c1>>32)^0x80000000u))*u;
+            ws+=u;
         }
     }
+    I bias=ws*2147483648LL;
+    E v{add(mod(a+bias),reduce(wide(mod(h+bias),1ull<<32))),
+        add(mod(d+bias),reduce(wide(mod(k+bias),1ull<<32)))};
     return warp(v);
 }
 struct Test{
@@ -77,16 +81,20 @@ G void ff_other(E* out,Trace x,Model m){
         w[0]={};w[1]=num(v);w[2]={};
     }
 }
-G void att_other(E* out,Trace x,const Constants* c,Test a){
+// Apply the common row coefficient after the value sum.
+G void att_dot(E* out,Trace x,const Constants* c,Test a){
     E y[3]{};
-    for(int i=gid();i<A*T*T;i+=stride()){
-        int k=i%T,t=i/T%T,b=i/(T*T);
-        if(k>t)continue;
-        int n=mass(c,x.read_gap(b,t,k)-1);
-        if(n)addto(y[1],times(a.att(b,t)*(a.values[b*T+k]-a.values[b*T+t]),n));
-        if(!k){
-            auto r=x.rows[b*T+t];auto tags=a.tags(b,t);
-            addto(y[0],num(r.prev));addto(y[1],num(r.total)+times(tags[0],r.prev));
+    for(int i=gid()/32;i<A*T;i+=stride()/32){
+        int t=i%T,b=i/T;
+        E v{};
+        for(int k=lane();k<=t;k+=32){
+            int n=mass(c,x.read_gap(b,t,k)-1);
+            if(n)addto(v,times(a.values[b*T+k]-a.values[i],n));
+        }
+        v=warp(v);
+        if(!lane()){
+            auto r=x.rows[i];auto tags=a.tags(b,t);
+            addto(y[0],num(r.prev));addto(y[1],num(r.total)+times(tags[0],r.prev)+a.att(b,t)*v);
             addto(y[2],times(tags[1],r.total));
         }
     }
@@ -99,7 +107,7 @@ inline void other(Program& p,Test& a){
     out_values<<<4096,256,0,s>>>(p.x,p.model.c,a);
     auto part=p.a.get<E>(3*65536);
     ff_other<<<32768,256,0,s>>>(part,p.x,p.model);
-    att_other<<<32768,256,0,s>>>(part+3*32768,p.x,p.model.c,a);
+    att_dot<<<32768,256,0,s>>>(part+3*32768,p.x,p.model.c,a);
     p.total<3>(p.emit(3),part,65536);
     a.z=p.draw();
 }
@@ -115,14 +123,32 @@ G void prepare_weights(Rows r,Test a){
         r.intercept[i]=ONE+*a.z*(q[0]+*a.z*q[1])-slope*a.values[i];
     }
 }
-G void ff_hist(Trace x,Test a,Bins bin,Rows r){
+// F5616–F5619. The two whole words have independent atomic orders.
+// Accumulate both wrap counts in one word. Read after both kernels.
+static_assert(LIVES<(1<<30));
+struct WeightedBins {
+    Bins b;
+    D void put(int i,E v)const{
+        if(b.single){b.put(i,v);return;}
+        auto p=b.data+4*i;
+        Word a=atomicAdd(p,Word(v.c0)),c=atomicAdd(p+1,Word(v.c1));
+        Word flags=Word(a+v.c0<a)|(Word(c+v.c1<c)<<32);
+        if(flags)atomicAdd(p+2,flags);
+    }
+    D E at(int i)const{
+        if(b.single)return b.at(i);
+        auto p=b.data+4*i;
+        return {reduce({p[0],U32(p[2])}),reduce({p[1],p[2]>>32})};
+    }
+};
+G void ff_hist(Trace x,Test a,WeightedBins bin,Rows r){
     for(int i=gid();i<NF*M;i+=stride()){
         int b=i/M,t=i%M/K,g=x.gate[i];
         E w=ONE+r.gate[b*T+t]*times(a.down[b*K+i%K],x.up[i]);
         bin.put(a.keys.index(g),w);
     }
 }
-G void att_hist(Trace x,Test a,Bins bin,Rows r){
+G void att_hist(Trace x,Test a,WeightedBins bin,Rows r){
     for(int i=gid();i<A*M;i+=stride()){
         int b=i/M,k=i%T,t=i%M/T+T/2;
         if(k>t){k=T-1-k;t=T-1-t;}
@@ -138,7 +164,7 @@ G void att_hist(Trace x,Test a,Bins bin,Rows r){
         bin.put(g,w);
     }
 }
-G void pack_hist(Test a,Model m,Bins bin,E* hist,S* raw,E* sums_out){
+G void pack_hist(Test a,Model m,WeightedBins bin,E* hist,S* raw,E* sums_out){
     E total{};
     for(int i=gid();i<CELLS;i+=stride()){
         E v=bin.at(i);hist[i]=v;
@@ -155,7 +181,7 @@ inline E* bind_table(Program& p,Test a,const device::Stack& late,bool single,Row
     auto hist=p.a.get<E>(CELLS);
     Scope tmp(p.a);
     auto s=p.s;
-    auto bin=empty(p,CELLS,single);
+    WeightedBins bin{empty(p,CELLS,single)};
     prepare_weights<<<blocks(A*T),256,0,s>>>(r,a);
     ff_hist<<<32768,256,0,s>>>(p.x,a,bin,r);
     att_hist<<<32768,256,0,s>>>(p.x,a,bin,r);
@@ -171,7 +197,7 @@ enum Kind{Gate,Triangle,Diagonal};
 struct Piece {
     Kind kind;
     int start,used,step,n,offset;
-    const E *point{},*g{},*w{};
+    const E *point{},*g{},*w{},*mix{};
 };
 inline std::array<Piece,7> pieces(){
     return {Piece{Gate,0,512,M,512*M,0},Piece{Gate,512,172,M,512*M,0},
@@ -200,20 +226,146 @@ G void column_tags(E* a,const E* values,const E* r,Mail* mail){
         a[DB+1]=zero(theta)?ONE:reciprocal(theta,&mail->err);
     }
 }
-G void weight_tag(E* v,const E* w,const E* unit){*v=zero(*unit)?E{}:*w;}
-G void cache_column(E* out,Test a,Column col,const E* eq,const E* z){
-    for(int i=gid();i<CELLS;i+=stride()){
-        out[2*i]=col.alpha[i/DICT]*col.unit[1]*eq[i%DICT];
-        out[2*i+1]=*z-a.key(i);
+// I0749. d + t w interpolates directly into the remaining linear tests.
+struct Marked {
+    E *heap;
+    const E *pole;
+    int n;
+    D E* weights()const{return heap+2*n;}
+    D int2* keys()const{return reinterpret_cast<int2*>(heap+3*n);}
+    D E* products()const{return heap+3*n+n/2;}
+    D void put(int i,int g,int m,E w,bool structured)const{
+        E d=*pole-E{mod(I(g)),U(m)};
+        // Every piece is warp aligned and no pair straddles a mark.
+        weights()[i]=w;keys()[i]=make_int2(g,m);
+        E v=down(w,1),other=down(d,1);
+        if(!(i&1)){
+            heap[n+i]=w*other+d*v;
+            heap[n+i+1]=d*other;
+            if(!structured)products()[i/2]=w*v;
+        }
+    }
+    D E mixed(int i,E t)const{
+        int2 k=keys()[i];
+        return *pole-E{mod(I(k.x)),U(k.y)}+t*weights()[i];
+    }
+};
+G void cross_sum(Marked a,Suffix eq,E* out,int m,int lo,int hi){
+    E v[2]{};
+    for(int i=eq.start();i<eq.end(m);i+=eq.step()){
+        if(i>=lo&&i<hi)continue;
+        auto w=eq.at(i);
+        addto(v[0],w*a.products()[2*i]);addto(v[1],w*a.products()[2*i+1]);
+    }
+    __shared__ E tmp[2];
+    sums(v,tmp);
+    if(!threadIdx.x){
+        out[2*blockIdx.x]=eq.finish(tmp[0]);out[2*blockIdx.x+1]=eq.finish(tmp[1]);
     }
 }
-G void empty_sites(E* out,int n,const E* z){
-    for(int i=gid();i<n;i+=stride()){out[2*i]=E{};out[2*i+1]=*z;}
+G void dual_scalar(Marked a,Suffix eq,const E* tag,E* out,int m){
+    E sum{},t=*tag;
+    int b=lane()&1;
+    for(int i=eq.start();i<eq.end(m);i+=eq.step()){
+        E d[2];
+        #pragma unroll
+        for(int j=0;j<2;j++){
+            int k=4*(i-b+j)+b;
+            E x=a.mixed(k,t),y=a.mixed(k+2,t);
+            a.heap[a.n+k]=x;a.heap[a.n+k+2]=y;
+            d[j]=y-x;
+        }
+        addto(sum,eq.at(i)*((b?d[1]:d[0])*swap_one(b?d[0]:d[1])));
+    }
+    E total=all(sum);
+    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
+}
+struct Triple{
+    E k,m,p;
+    D Triple operator+(Triple y)const{return {k+y.k,m+y.m,p+y.p};}
+    D Triple operator-(Triple y)const{return {k-y.k,m-y.m,p-y.p};}
+    D E at(E a,E b)const{return a*(a*k+b*m)+b*b*p;}
+};
+// F5570–F5572. For fixed parity p, one block builds both directional
+// scans for all 512 upper rows and accounts for each split separately.
+G void row_cross(E* dst,Piece part,Rows rows,Test a,const E* unit,
+                 const E* keys,const E* time,const E* heads){
+    int laneid=threadIdx.x,p=blockIdx.y,b=part.start+blockIdx.x;
+    auto v=a.values+T*b;
+    auto q=rows.intercept+T*b;
+    auto r=rows.slope+T*b;
+    using Scan=cub::BlockScan<Triple,256,cub::BLOCK_SCAN_WARP_SCANS>;
+    __shared__ typename Scan::TempStorage temp;
+    __shared__ Triple table[2][257];
+    auto weight=keys[laneid];
+    int i=4*laneid+2*p;
+    #pragma unroll
+    for(int rev=0;rev<2;rev++){
+        E x=v[rev?T-1-i:i],y=v[rev?T-2-i:i+1];
+        Triple u{weight,weight*(x+y),weight*x*y},z{};
+        Scan(temp).InclusiveSum(u,z);
+        table[rev][laneid+1]=z;
+        if(!laneid)table[rev][0]={};
+        __syncthreads();
+    }
+    E total{};
+    #pragma unroll
+    for(int j=0;j<2;j++){
+        int t=T/2+2*laneid+j,h=T-1-t;
+        int upper=((t+1)/2+1-p)/2,drop=(t/2+2-p)/2;
+        auto x=table[0][upper].at(q[t],r[t]);
+        auto y=(table[1][256]-table[1][drop]).at(q[h],r[h]);
+        if(!j&&((t/2)&1)==p)
+            addto(x,keys[t/4]*(q[t]+r[t]*v[t])*(q[h]+r[h]*v[h-1]));
+        addto(total,time[t-T/2]*(x+y));
+    }
+    total=all(total);
+    if(!laneid)dst[2*blockIdx.x+p]=zero(*unit)?E{}:total*heads[part.offset/M+blockIdx.x];
+}
+inline E* last_scalar(Program& p,Marked a,const E* point,Piece* begin,Piece* finish,
+                     Rows rows,Test test,const E* unit,const E*& tag){
+    Scope tmp(p.a);
+    int d=bits(a.n)-1,lo=d/2,hi=d-lo,m=a.n/4,grid=blocks(m);
+    auto eq=p.a.get<E>((2<<lo)+(2<<hi));
+    suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
+    Suffix suffix{eq+(1<<(lo-1)),eq+(2<<lo)+(1<<hi),lo-1};
+    suffix.tile(m,grid);
+    auto part=p.a.get<E>(2*(grid+512));
+    int l=0,h=0,more=0;
+    for(auto v=begin;v<finish;v++)if(v->kind==Triangle){
+        need(!more&&v->used<=512,"triangle count");
+        l=v->offset/4;h=l+v->used*M/4;more=v->used;
+        auto keys=p.eq(point+1,8),time=p.eq(point+9,9),heads=p.eq(point+18,d-18);
+        row_cross<<<dim3(more,2),256,0,p.s>>>(part+2*grid,*v,rows,test,unit,keys,time,heads);
+    }
+    cross_sum<<<grid,256,0,p.s>>>(a,suffix,part,m,l,h);
+    p.total<2>(p.emit(2),part,grid+more);
+    tag=p.draw();
+    auto r=p.coins+p.nc;
+    need(m>=256,"paired leaves");
+    dual_scalar<<<grid,256,0,p.s>>>(a,suffix,tag,part,m);
+    first(p,part,grid);
+    auto v=continue_layer<1>(p,a.heap+a.n,part,d,point,eq,nullptr);
+    copy(p,p.emit(2),v,2);
+    p.draw();
+    auto next=p.grab(d+1);
+    prepend<<<1,32,0,p.s>>>(next,r,d);
+    return next;
+}
+G void weight_tag(E* v,const E* g,const E* t,const E* unit){*v=zero(*unit)?E{}:neg(*g* *t);}
+G void cache_column(Marked out,Test a,Column col,const E* eq){
+    for(int i=gid();i<CELLS;i+=stride()){
+        E w=col.alpha[i/DICT]*col.unit[1]*eq[i%DICT];
+        out.put(i+col.start*DICT,i<GAP?i:a.keys.gate(i),i<GAP,w,false);
+    }
+}
+G void empty_sites(Marked out,int start,int end){
+    for(int i=start+gid();i<end;i+=stride())out.put(i,0,0,E{},false);
 }
 // Only the current slab survives past the histogram. Recreate its
 // row-affine weights and put the first fraction directly into the heap.
 template<Kind KindId>
-G void local_sites(Trace x,Test a,Rows r,Piece part,E* leaf,const E* z,const E* unit){
+G void local_sites(Trace x,Test a,Rows r,Piece part,Marked leaf,const E* unit){
     for(int i=gid();i<part.used*part.step;i+=stride()){
         int k,t,b,g; E w;
         if constexpr(KindId==Gate){
@@ -235,8 +387,7 @@ G void local_sites(Trace x,Test a,Rows r,Piece part,E* leaf,const E* z,const E* 
         if(zero(*unit))w={};
         int j=part.offset+i;
         constexpr int mark=KindId!=Gate;
-        E key{mod(I(g)),U(mark)};
-        leaf[2*j]=w;leaf[2*j+1]=*z-key;
+        leaf.put(j,g,mark,w,KindId==Triangle);
     }
 }
 inline void fraction(Program& p,Test a,Piece* first,Piece* finish,const E* z,
@@ -244,14 +395,15 @@ inline void fraction(Program& p,Test a,Piece* first,Piece* finish,const E* z,
     Scope tmp(p.a);
     int n=first->n,depth=bits(n),end=0;
     auto heap=p.a.get<E>(4*n);
+    Marked dst{heap,z,n};
     for(auto m=first;m<finish;m++){
         need(m->n==n&&m->offset==end,"mixed offset");
         int base=m->kind==Gate?0:m->kind==Triangle?NF*M:(NF+A)*M;
         need(start+end==base+m->start*m->step,"cache order");
         int grid=blocks(m->step*m->used);
-        if(m->kind==Gate)local_sites<Gate><<<grid,256,0,p.s>>>(p.x,a,rows,*m,heap+2*n,z,col.unit);
-        else if(m->kind==Triangle)local_sites<Triangle><<<grid,256,0,p.s>>>(p.x,a,rows,*m,heap+2*n,z,col.unit);
-        else local_sites<Diagonal><<<grid,256,0,p.s>>>(p.x,a,rows,*m,heap+2*n,z,col.unit);
+        if(m->kind==Gate)local_sites<Gate><<<grid,256,0,p.s>>>(p.x,a,rows,*m,dst,col.unit);
+        else if(m->kind==Triangle)local_sites<Triangle><<<grid,256,0,p.s>>>(p.x,a,rows,*m,dst,col.unit);
+        else local_sites<Diagonal><<<grid,256,0,p.s>>>(p.x,a,rows,*m,dst,col.unit);
         end+=m->step*m->used;
     }
     need(end<=n&&start+n<=RESERVED,"cache size");
@@ -260,14 +412,19 @@ inline void fraction(Program& p,Test a,Piece* first,Piece* finish,const E* z,
         col.start=(end+DICT-1)/DICT;
         col.high=depth-BITS;
         need((col.start+DB)*DICT<=n,"joined capacity");
-        auto out=heap+2*n;
-        empty_sites<<<blocks(n-end),256,0,p.s>>>(out+2*end,n-end,z);
+        // Keep hole and dictionary launches disjoint. A partial warp
+        // would also be invalid for the paired write.
+        int limit=col.start*DICT;
+        need(!(end%32)&&!((limit+CELLS)%32),"paired pads");
+        if(limit>end)empty_sites<<<blocks(limit-end),256,0,p.s>>>(dst,end,limit);
+        if(limit+CELLS<n)empty_sites<<<blocks(n-limit-CELLS),256,0,p.s>>>(dst,limit+CELLS,n);
         auto weights=p.eq(col.r,BITS);
-        cache_column<<<blocks(CELLS),256,0,p.s>>>(out+2*col.start*DICT,a,col,weights,z);
+        cache_column<<<blocks(CELLS),256,0,p.s>>>(dst,a,col,weights);
     }else need(end==n,"early hole");
-    // F5553. Both affine values are already in the final sibling pair.
-    auto x=descend<2>(p,heap,depth);
-    for(auto m=first;m<finish;m++)m->point=x;
+    auto point=descend<2>(p,heap,depth,true,true);
+    const E* t=nullptr;
+    auto x=last_scalar(p,dst,point,first,finish,rows,a,col.unit,t);
+    for(auto m=first;m<finish;m++){m->point=x;m->mix=t;}
     if(last)col.point=x;
 }
 G void table_pairs(E* v,Model m,Test a,const E* hist,const E* z,const E* eta,Mail* mail){
@@ -414,8 +571,8 @@ inline Coeff lookup(Program& p,Test& a,const device::Stack& late,bool single,Que
     E *gTag{},*wTag{};
     for(auto& t:v){
         if(!t.offset){
-            gTag=p.draw();auto raw=p.draw();wTag=p.grab();
-            weight_tag<<<1,1,0,s>>>(wTag,raw,col.unit);
+            gTag=p.draw();wTag=p.grab();
+            weight_tag<<<1,1,0,s>>>(wTag,gTag,t.mix,col.unit);
         }
         t.g=gTag;t.w=wTag;
         int d=bits(t.n/t.step);

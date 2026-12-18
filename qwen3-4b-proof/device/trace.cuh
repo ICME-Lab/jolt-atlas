@@ -216,35 +216,102 @@ template<int WIDTH> void digits(Program& p,Ranges r,E* data){
     digit_columns<WIDTH><<<blocks(32<<WIDTH),256,0,p.s>>>(data,r,col,row);
 }
 // F3979-F3984. Each thread owns the two disjoint halves of one quartet.
-G void start_trace(const S* source,const E* weight,E* parts){
-    E sum[2]{};
-    for(int i=gid();i<NSIGNED/2;i+=stride()){
-        int j=2*i,k=slot(j);
-        I a=source[j],b=source[j+1];
-        E l=weight[k],q=weight[k+1];
-        addto(sum[0],times(l,a));addto(sum[1],times(q-l,b-a));
+// F5574–F5580. Eight mixed products for the first two messages.
+// The 32768 blocks below give at most 32 quartets to any lane.
+struct Halves {
+    I l,h;
+    D void put(U y,int x){l+=I(uint32_t(y))*x;h+=I(y>>32)*x;}
+    D U get()const{return add(mod(l),reduce(wide(mod(h),1ULL<<32)));}
+};
+struct InLimbs {
+    Halves a,b;
+    D void put(E y,int x){a.put(y.c0,x);b.put(y.c1,x);}
+    D E get()const{return {a.get(),b.get()};}
+};
+G void trace_grid(const S* source,const E* table,E* part){
+    InLimbs z[8]{};
+    for(int i=gid();i<NSIGNED/4;i+=stride()){
+        int a=source[4*i], b=source[4*i+1], c=source[4*i+2], d=source[4*i+3];
+        int j=2*i,k=j+NSIGNED/2;
+        E u=table[j], v=table[j+1], w=table[k], x=table[k+1];
+        z[0].put(u,a);z[1].put(v,b);z[2].put(w,c);
+        z[3].put(v-u,b-a);z[4].put(x-w,d-c);
+        z[5].put(w-u,c-a);z[6].put(x-v,d-b);
+        z[7].put((x-w)-(v-u),d-c-b+a);
     }
-    sums(sum,parts+2*blockIdx.x);
+    E v[8];
+    #pragma unroll
+    for(int i=0;i<8;i++)v[i]=z[i].get();
+    sums(v,part+8*blockIdx.x);
 }
-G void quartets(const S* source,E* table,E* partial,const E* r){
+G void grid_first(E* out,const E* z){
+    out[0]=z[0]+z[2];out[1]=z[3]+z[4];
+}
+G void grid_second(E* out,const E* z,const E* point){
+    E r=*point,q=r*(r-ONE);
+    out[0]=fold(z[0],z[1],r)+q*z[3];
+    out[1]=fold(z[5],z[6],r)+q*z[7];
+}
+G void grid_cross(E* out,const E* point){*out=point[0]*point[1];}
+D E neighbor_field(E a){
+    return {__shfl_xor_sync(FULL,a.c0,1),__shfl_xor_sync(FULL,a.c1,1)};
+}
+G void grid_write(const S* source,E* table,const E* point,const E* rs,E* part){
     E sum[2]{};
     for(int i=gid();i<NSIGNED/4;i+=stride()){
-        int j=4*i;E v[4];
-        #pragma unroll
-        for(int b=0;b<2;b++){
-            int k=2*i+b*(NSIGNED/2);
-            I l=source[j+2*b],u=source[j+2*b+1];
-            v[2*b]=num(l)+times(*r,u-l);
-            v[2*b+1]=fold(table[k],table[k+1],*r);
-            table[k]=v[2*b];table[k+1]=v[2*b+1];
-        }
-        addto(sum[0],v[0]*v[1]);
-        addto(sum[1],(v[2]-v[0])*(v[3]-v[1]));
+        int a=source[4*i], b=source[4*i+1], c=source[4*i+2], d=source[4*i+3];
+        E r=point[0],s=point[1];
+        int j=2*i,k=j+NSIGNED/2;
+        E x=num(a)+times(r,b-a)+times(s,c-a)+times(*rs,d-c-b+a);
+        E y=fold(fold(table[j],table[j+1],r),fold(table[k],table[k+1],r),s);
+        E u=neighbor_field(x),v=neighbor_field(y);
+        int bit=i&1;
+        __syncwarp();
+        table[j-bit]=bit?v:x;table[j-bit+2]=bit?y:u;
+        E t=(bit?x-u:x)*(bit?y-v:y);
+        addto(sum[0],bit?E{}:t);addto(sum[1],bit?t:E{});
     }
-    sums(sum,partial+2*blockIdx.x);
+    sums(sum,part+2*blockIdx.x);
 }
-G void two_halves(E* table,const E* r){
-    for(int i=gid();i<NSIGNED/2;i+=stride())table[i]=fold(table[i],table[i+NSIGNED/2],*r);
+// Each lane owns four components. Its neighbor owns the other four.
+// The odd lane scores the upper two pairs with operands exchanged.
+G void field_fold(E* out,const E* in,int n,const E* r,E* part){
+    E sum[2]{};
+    for(int i=gid();i<n/4;i+=stride()){
+        int b=i&1;
+        int j=8*(i/2)+b;
+        E v[4];
+        #pragma unroll
+        for(int k=0;k<4;k++){
+            int t=j+2*k,h=2*t-b;
+            v[k]=fold(in[h],in[h+2],*r);
+            out[t]=v[k];
+        }
+        E x=b?v[2]:v[0],dx=b?v[3]-v[2]:v[1]-v[0];
+        E y=neighbor_field(b?v[0]:v[2]);
+        E dy=neighbor_field(b?v[1]-v[0]:v[3]-v[2]);
+        addto(sum[0],x*y);addto(sum[1],dx*dy);
+    }
+    sums(sum,part+2*blockIdx.x);
+}
+inline void trace_fused(Program& p,E* table,E* parts){
+    E *buf=table+NSIGNED/2,*data=table;
+    p.total<2>(p.emit(2),parts,32768);
+    for(int n=NSIGNED/4;n>2;n/=2){
+        auto r=p.draw();
+        int grid=blocks(n/4);
+        auto out=p.emit(2);
+        E* dst=grid==1?out:parts;
+        if(n>=128)field_fold<<<grid,256,0,p.s>>>(buf,data,n,r,dst);
+        else{
+            pairs<2><<<1,256,0,p.s>>>(buf,data,n/2,r);
+            product_message<2><<<1,256,0,p.s>>>(dst,buf,n/4);
+        }
+        if(grid>1)p.total<2>(out,parts,grid);
+        std::swap(buf,data);
+    }
+    need(buf==table,"trace parity");
+    pairs<2><<<1,256,0,p.s>>>(buf,data,1,p.draw());
 }
 G void band_columns(E* table,Ranges r,RowCheck c){
     for(int i=gid();i<STRIPS*M;i+=stride()){
@@ -273,14 +340,17 @@ inline Query trace_end(Program& p,Forms f,const S* src){
     digits<16>(p,f.r,table);digits<20>(p,f.r,table);
     for(int k=0;k<2;k++)
         GPU(cudaMemsetAsync(table+(NSIGNED/2)*k+(BAND+STRIPS)*M/2,0,sizeof(E)*((2048-BAND-STRIPS)*M/2),s));
-    auto parts=p.a.get<E>(2*32768);
-    start_trace<<<32768,256,0,s>>>(src,table,parts);
-    p.total<2>(p.emit(2),parts,32768);
+    auto parts=p.a.get<E>(8*32768);
+    auto z=p.a.get<E>(9);
+    trace_grid<<<32768,256,0,s>>>(src,table,parts);
+    p.total<8>(z,parts,32768);
+    grid_first<<<1,1,0,s>>>(p.emit(2),z);
     auto point=p.draw();
-    quartets<<<32768,256,0,s>>>(src,table,parts,point);
-    p.total<2>(p.emit(2),parts,32768);
-    two_halves<<<32768,256,0,s>>>(table,p.draw());
-    batch<2>(p,table,1,28,false,table+NSIGNED/2);
+    grid_second<<<1,1,0,s>>>(p.emit(2),z,point);
+    p.draw();
+    grid_cross<<<1,1,0,s>>>(z+8,point);
+    grid_write<<<32768,256,0,s>>>(src,table,point,z+8,parts);
+    trace_fused(p,table,parts);
     auto value=p.emit();copy(p,value,table,1);
     GPU(cudaGetLastError());
     return {point,value};

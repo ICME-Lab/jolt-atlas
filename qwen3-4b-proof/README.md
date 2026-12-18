@@ -1,6 +1,6 @@
 # Qwen3-4B-Instruct-2507 with Akita
 
-The research release checks a supplied prompt and response under a fixed integer model. One request can cover 1024 source positions including prefill and the final prediction. On one H100 80GB HBM3 the supplied history takes 987 ms for 1001 predictions after setup. Its single proof is 259457 bytes. The long-context experiments use a different, incomplete statement.
+The research release checks a supplied prompt and response under a fixed integer model. One request can cover 1024 source positions including prefill and the final prediction. On one H100 80GB HBM3 the supplied history takes about 905 ms for 1001 predictions after setup, or 1106 predictions/s. Its single proof is 259407 bytes. The long-context experiments use a different, incomplete statement.
 
 ## Verify the included examples
 
@@ -57,13 +57,15 @@ target/release/reader encode demo/space.json work/b.ids
 ./demo.sh verify demo/space.json work/b.proof demo/history.json work/a3.proof
 ```
 
-Each replay covers the upload, complete inference, device Fiat–Shamir, proof reductions, native opening, mapped return and one stream wait. The host enqueues a fixed sequence. Model loading, graph capture, disk I/O, encoding and independent verification are excluded. Read the host elapsed milliseconds on the replay lines. The last three history replays had medians 987.025 and 986.949 ms across two processes. Setup took 3.97 and 4.06 s. Live scratch peaked at 27385294080 bytes within a 26 GiB arena and the device allocation delta was 46315601920 bytes. Short inputs still pay for the fixed geometry. The paired mode shares the signed prefix and issues two transcript continuations.
+Each replay covers the upload, complete inference, device Fiat–Shamir, proof reductions, native opening, mapped return and one stream wait. The host enqueues a fixed sequence. Model loading, graph capture, disk I/O, encoding and independent verification are excluded. Read the host elapsed milliseconds on the replay lines. The last three history replays had medians 904.744 and 904.717 ms across two processes on one H100 (CUDA 13.2). Loading and graph preparation took 3.75 and 3.76 s. Live scratch peaked at 27387391488 bytes within a 26 GiB arena and the device allocation delta was 46315601920 bytes. Short inputs still pay for the fixed geometry. The paired mode shares the signed prefix and issues two transcript continuations.
 
 ## Scope
 
 The Q40 residual, per-head QKV scales, Q12 tied embedding and 4096-unit integer attention rule define the function being checked. In the eight fixed histories of O0354 the integer head path differed from a promoted checkpoint reference on 147 of 8184 top choices. That limited comparison gives no general guarantee about free generation.
 
-Q4Head37 commits the trace, opens the model, trace and lookup table together and discloses 32 additional bit-column populations (128 bytes). The statement, fallback data and leaders are public. No zero-knowledge or whole-system security-bit claim is made. The 24-bit and 22-bit predicates price separate draws in the local analyses I0743 and I0744. The extraction assumptions, full reduction and adaptive transcript losses still require review. The paired reader checks both continuations. A capacity error, including excess unresolved candidates, unsupported integer ranges or exhaustion of a nonce search, fails the author.
+Q4Head38 uses one projected product at the last fraction transition. The public challenges follow the two transmitted cross terms for each group. Its CUDA author computes the attention cross terms by directional scans, folds the first two trace messages from eight signed products per quartet and records whole-word overflows in the weighted histogram. The independent reader checks the same claims for every GPU schedule. Use this reader with Q4Head38 and Q4Pair38 only. For Q4Head37 packets use the reader from repository revision `4185ba01d`.
+
+The author commits the trace, opens the model, trace and lookup table together and discloses 32 additional bit-column populations (128 bytes). The statement, fallback data and leaders are public. No zero-knowledge or whole-system security-bit claim is made. The 24-bit and 22-bit predicates price separate draws in the local analyses I0743 and I0744. The extraction assumptions, full reduction and adaptive transcript losses still require review. The paired reader checks both continuations. A capacity error, including excess unresolved candidates, unsupported integer ranges or exhaustion of a nonce search, fails the author.
 
 ## Rebuild the archive from a repository checkout
 
@@ -78,4 +80,4 @@ python3 prepare.py build/reader.jsonl build/plan
 python3 package.py
 ```
 
-The packed file is `build/qwen3-4b.tar.gz`. Its top-level SHA256SUMS file lists the contents. The distribution keeps third-party sources with their existing notices. The pre-integration Q4Head34 control and the patches for runs through 112 use repository revision `b6d2e9112`.
+The packed file is `build/qwen3-4b.tar.gz`. Its top-level SHA256SUMS file lists the contents. The distribution keeps third-party sources with their existing notices. The pre-integration Q4Head34 control and the patches for runs through 112 use repository revision `b6d2e9112`. The experimental patches for runs 114 through 117 use the application at revision `4185ba01d`. The integrated Q4Head38 measurements use run 119.

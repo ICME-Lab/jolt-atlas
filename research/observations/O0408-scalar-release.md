@@ -1,0 +1,18 @@
+---
+id: O0408
+from: [I0001, I0722, I0749, I0750, I0751, I0757, O0402, O0403, O0404, O0406, E05361, E05362, E05363, E05364, E05365, E05366, E05367]
+keywords: [Qwen3-4B-Instruct-2507, Q4Head38, H100, CUDA Graphs, end to end, offline verifier, proof size]
+---
+
+# Integrated scalar 4B proofs take 905 ms for 1001 decisions
+
+Use the [release sources](../../qwen3-4b-proof/README.md) without experimental switches on a [single H100 80GB HBM3](../../bench/akita-opening-chain/results/qwen3-4b/run119/machine.json). The [registration](../../bench/akita-opening-chain/results/qwen3-4b/run119/registration.json), 36 layers, integer rule, supplied IDs and verification policy match O0402. The last weighted transition and transcript version changed. Use the Q4Head38 reader with Q4Head38 or Q4Pair38 packets. Two processes each execute history, space and three consecutive history transactions. Report the median of those final three after setup for each metric. GPU timing at the host boundary includes upload, inference, device challenges, proof, packing, mapped return and one wait. File and request encoding time and independent verification are separate.
+
+| Process | Load and prepare s | Replay ms | Predictions/s | History bytes |
+|---|---:|---:|---:|---:|
+| [First](../../bench/akita-opening-chain/results/qwen3-4b/run119/both.log) | 3.755 | 904.744 | 1106.390 | 259407 |
+| [Second](../../bench/akita-opening-chain/results/qwen3-4b/run119/both2.log) | 3.759 | 904.717 | 1106.423 | 259407 |
+
+The [phase medians](../../bench/akita-opening-chain/results/qwen3-4b/run119/warmed.csv) include 225.52–225.55 ms for the weighted lookup, 147.79–147.95 ms for openings, 141.87–141.88 ms for inference and 137.68–137.71 ms for range proofs. Individual medians need not add up. Both processes use 46315601920 device bytes above the initial context, including a reserved 26 GiB arena with 27387391488 bytes live at peak. Against the first O0402 process on the same device type, time fell 8.34 percent and the proof shrank 50 bytes. Reaching 1500 predictions/s would require a further 237.4 ms saving. Eliminating the entire lookup interval alone would fall short. Changing the number of predicted tokens, moving a test to the verifier or including prefill in the throughput numerator would change the comparison.
+
+The [reference packets](../../bench/akita-opening-chain/results/qwen3-4b/run114/packets.sha256) and [integrated packets](../../bench/akita-opening-chain/results/qwen3-4b/run119/packets.sha256) match for the eleven shared outputs and both long prompts in the timed processes. In the [three-worker reader profile](../../bench/akita-opening-chain/results/qwen3-4b/run119/reader-phases.csv) the history median is 18.834 ms after registration, including 11.15 ms for the native opening. All 1001 decisions and the boundary pass. A [mismatch report](../../bench/akita-opening-chain/results/qwen3-4b/run119/reader.log) still covers all 1001 predictions. Strict acceptance rejects it. All 66 negative application cases and [eleven native edits](../../bench/akita-opening-chain/results/qwen3-4b/run119/native.log) were rejected. The [distribution](../../bench/akita-opening-chain/results/qwen3-4b/run119/archive.sha256) is reproducible from two builds. The [offline check](../../bench/akita-opening-chain/results/qwen3-4b/run119/offline.log) uses a clean Cargo home and target, compares inputs and CUDA source hashes with the H100 job and checks the five embedded examples. This release retains the 1024-position limit and the scope of the local security analyses. No extrapolation to a complete longer proof is intended.

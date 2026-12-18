@@ -188,6 +188,85 @@ template<int C,Source Kind> G void next_pairs(E* dst,E* part,const E* v,WordSlic
         part[2*blockIdx.x+1]=eq.finish(reduced[1]);
     }
 }
+// I0751. A scalar lane pair exchanges one component. A fraction
+// lane pair scores the two cross terms of both messages in parallel.
+D E swap_one(E x){
+    return {__shfl_xor_sync(FULL,x.c0,1),__shfl_xor_sync(FULL,x.c1,1)};
+}
+D int pair_index(Suffix eq){
+    return eq.span?int(blockIdx.x)*eq.span+int(threadIdx.x)/2:gid()/2;
+}
+template<int C> G void dual_first(E* out,const E* v,int n,const E* mix,Suffix eq){
+    E sum{};
+    int b=lane()&1;
+    if constexpr(C==1){
+        for(int i=eq.start();i<eq.end(n);i+=eq.step()){
+            auto z=v+4*(i-b)+b;
+            E u=z[2]-z[0],w=z[6]-z[4];
+            addto(sum,eq.at(i)*((b?w:u)*swap_one(b?u:w)));
+        }
+    }else{
+        E t=*mix;
+        for(int i=pair_index(eq);i<eq.end(n);i+=eq.step()/2){
+            auto z=v+8*i;
+            E u=z[4+b]-z[b],w=z[7-b]-z[3-b],k=swap_one(w);
+            if(b)addto(w,t*k);
+            addto(sum,eq.at(i)*(u*w));
+        }
+    }
+    E total=all(sum);
+    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
+}
+template<int C,Source Kind> G void dual_next(E* dst,E* part,const E* v,WordSlice word,
+        int n,const E* coin,const E* x,Suffix eq,const E* tag,const E* z){
+    int b=lane()&1;
+    E sums2[2]{},r=*coin;
+    bool right=zero(*x);
+    for(int i=pair_index(eq);i<eq.end(n);i+=eq.step()/2){
+        E a[2],c[2];
+        #pragma unroll
+        for(int j=0;j<2;j++){
+            int k=2*i+j;
+            if constexpr(Kind==Parents){
+                auto p=word+8*k;
+                E pole=p.pole(*z,0);
+                I l=p[2*b],h=p[2*b+1],u=p[2*b+4],w=p[2*b+5];
+                a[j]=pole*pole-times(pole,l+h)+num(l*h)
+                    +r*(num(u*w-l*h)-times(pole,u+w-l-h));
+            }else if constexpr(Kind==Words){
+                I l=word[4*k+b],h=word[4*k+b+2];
+                a[j]=word.pole(*z,4*k)-num(l)-times(r,h-l);
+            }else{
+                auto q=v+4*C*k;
+                a[j]=fold(q[b],q[2*C+b],r);
+                if constexpr(C==2){
+                    c[j]=fold(q[3-b],q[7-b],r);
+                    if(tag){
+                        E other=swap_one(c[j]);
+                        if(b)addto(c[j],*tag*other);
+                    }
+                    dst[4*k+3-b]=c[j];
+                }
+            }
+            dst[2*C*k+b]=a[j];
+        }
+        E w=eq.at(i),u=right?a[1]:a[0],d=a[1]-a[0];
+        if constexpr(C==1){
+            E other=swap_one(b?u:d);
+            addto(sums2[0],w*((b?d:u)*other));
+        }else{
+            addto(sums2[0],w*(u*(right?c[1]:c[0])));
+            addto(sums2[1],w*(d*(c[1]-c[0])));
+        }
+    }
+    if constexpr(C==1)if(b){sums2[1]=sums2[0];sums2[0]={};}
+    __shared__ E reduced[2];
+    sums(sums2,reduced);
+    if(!threadIdx.x){
+        part[2*blockIdx.x]=eq.finish(reduced[0]);
+        part[2*blockIdx.x+1]=eq.finish(reduced[1]);
+    }
+}
 G void selected_round(E* out,const E* part,int n){
     E sum[2]{};
     for(int i=threadIdx.x;i<n;i+=blockDim.x){
@@ -221,7 +300,13 @@ template<int C> inline E* continue_layer(Program& p,E* v,E* part,int n,
         suffix.tile(m,grid);
         auto dst=v-size_t(4*C)*m;
         auto coin=p.draw();
-        if(j==1&&word.low&&!words){
+        if(m>=256){
+            if(j==1&&word.low&&!words)
+                dual_next<1,Parents><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z);
+            else if(j==1&&word.low)
+                dual_next<1,Words><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z);
+            else dual_next<C,Fields><<<grid,256,0,p.s>>>(dst,part,v,{},m,coin,point+j,suffix,j==1?tag:nullptr,z);
+        }else if(j==1&&word.low&&!words){
             next_pairs<1,Parents><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z);
         }else if(j==1&&word.low){
             next_pairs<1,Words><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z);
@@ -254,7 +339,8 @@ template<int C> E* descend_layer(Program& p,E* heap,const E* point,int n,const E
         Suffix suffix=1<lo?Suffix{eq+(1<<(lo-1)),upper+(1<<hi),lo-1}:
                            Suffix{upper+m,nullptr,0};
         suffix.tile(m,grid);
-        first_difference<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
+        if(m>=256)dual_first<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
+        else first_difference<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
         first(p,part,grid);
         if(n>=2)v=continue_layer<C>(p,v,part,n,point,eq,tag);
         else{
@@ -270,15 +356,15 @@ template<int C> E* descend_layer(Program& p,E* heap,const E* point,int n,const E
     prepend<<<1,32,0,p.s>>>(next,r,n);
     return next;
 }
-template<int C> E* descend(Program& p,E* heap,int depth){
+template<int C> E* descend(Program& p,E* heap,int depth,bool last=false,bool ready=false){
     constexpr int root=C==1?2:1;
-    for(int i=depth-1;i>=0;i--){
+    for(int i=depth-1-int(ready);i>=0;i--){
         int m=root<<i;
         ascend<C><<<blocks(m),256,0,p.s>>>(heap+C*m,heap+2*C*m,m);
     }
     copy(p,p.emit(2),heap+2,2);
     E* point=C==1?p.draw():nullptr;
-    for(int i=0;i<depth;i++){
+    for(int i=0;i<depth-int(last);i++){
         auto tag=C==1?nullptr:p.draw();
         point=descend_layer<C>(p,heap,point,i+(C==1),tag,true);
     }

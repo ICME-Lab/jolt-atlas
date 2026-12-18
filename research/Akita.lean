@@ -602,3 +602,6 @@ import Akita.RatioPenalty
 import Akita.RatioScale
 import Akita.RatioComparison
 import Akita.RatioTies
+import Akita.RatioGrid
+import Akita.RatioTransport
+import Akita.RatioPrecision

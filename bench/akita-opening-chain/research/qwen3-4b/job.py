@@ -38,6 +38,9 @@ if data.suffix==".json":
         from gpu_trial import apply
         apply(files,"block-weights.patch")
         files["h100.py"]=files["h100.py"].replace(b"'global']",b"'global','tile','reuse']")
+    if any(r.get("native") or r.get("npack") or r.get("nsplit") or r.get("nfold") for r in batch):
+        from gpu_trial import signed_trial
+        signed_trial(files)
     if any(r.get("diagnose") for r in batch):
         from diagnose import diagnose
         diagnose(files)

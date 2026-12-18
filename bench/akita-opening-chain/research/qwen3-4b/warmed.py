@@ -27,11 +27,15 @@ for case in cases:
             series.append(dict(ms=float(ms)))
         if fields[0] == 'phase':
             series[-1][fields[1]] = float(fields[2])
+        if fields[0] == 'native':
+            series[-1][fields[1]] = float(fields[2])
+            series[-1][fields[1]+'_calls'] = int(fields[3])
     assert len(series) == len(case['inputs']) and len(series) >= 3
     times = {name: median(s[name] for s in series[2:]) for name in series[-1]}
     rows.append(dict(id=tag, n=len(series)-2, bytes=len(expected[0]), device=int(allocation),
                      arena=arena, tps=round(1001000/times['ms'], 3), **times))
 with (saved / 'warmed.csv').open('w') as out:
-    writer = csv.DictWriter(out, fieldnames=rows[0], lineterminator='\n')
+    keys = dict.fromkeys(key for row in rows for key in row)
+    writer = csv.DictWriter(out, fieldnames=keys, lineterminator='\n')
     writer.writeheader()
     writer.writerows(rows)

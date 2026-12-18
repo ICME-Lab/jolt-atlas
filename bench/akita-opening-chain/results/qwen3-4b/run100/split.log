@@ -1,0 +1,176 @@
+shape 1024 1001 1 split
+weight_ms 1554.219
+root 32 9798746112 2126.178
+loaded 4000.867133 17876123648 41875931136
+watermarks 39119286272 39119286272
+ready 71.761258 60272148480 39119286272 8127 2908172
+replay 0 1279.590597 265632 0 60272148480
+phase upload 0.011296
+phase forward 223.595230
+phase lead 92.977470
+phase range 204.432037
+phase prefix 18.107712
+phase exact 0.668160
+phase lookup 368.219940
+phase moments 42.452065
+phase matrix 31.041920
+phase trace 85.654465
+phase openings 212.380035
+phase pack 0.008512
+phase return 0.014656
+native inner26 3.421344 1
+native inner30 53.362528 1
+native outer26 1.480480 1
+native outer30 10.004608 1
+native pack26 0.378368 1
+native pack30 5.126368 1
+native pack32 20.345952 1
+native fold26 1.257184 1
+native fold30 19.025120 1
+native fold32 63.119296 1
+native level0 174.486816 1
+native level1 14.703392 1
+native level2 6.215648 1
+native level3 4.346176 1
+native level4 3.118848 1
+native level5 4.327168 1
+native terminal 1.413664 1
+native recursive_commit 11.213344 7
+native recursive_fold 3.462176 8
+native recursive_pack 2.462016 3
+replay 1 1281.231376 266601 0 60272148480
+phase upload 0.011904
+phase forward 223.848999
+phase lead 93.808609
+phase range 205.123840
+phase prefix 18.156160
+phase exact 0.666528
+phase lookup 368.222260
+phase moments 42.466145
+phase matrix 30.917824
+phase trace 85.632706
+phase openings 212.334915
+phase pack 0.008448
+phase return 0.013184
+native inner26 3.420160 1
+native inner30 54.151712 1
+native outer26 1.478528 1
+native outer30 9.999040 1
+native pack26 0.379136 1
+native pack30 5.127520 1
+native pack32 20.324448 1
+native fold26 1.258144 1
+native fold30 19.024512 1
+native fold32 63.123264 1
+native level0 174.469984 1
+native level1 14.683936 1
+native level2 6.290432 1
+native level3 4.173536 1
+native level4 3.091136 1
+native level5 4.321824 1
+native terminal 1.448000 1
+native recursive_commit 11.161472 7
+native recursive_fold 3.440640 7
+native recursive_pack 2.461088 3
+replay 2 1280.139455 265632 0 60272148480
+phase upload 0.011648
+phase forward 223.563232
+phase lead 93.554337
+phase range 205.135132
+phase prefix 18.143871
+phase exact 0.665248
+phase lookup 368.439392
+phase moments 42.446495
+phase matrix 31.021856
+phase trace 85.642014
+phase openings 211.472900
+phase pack 0.008384
+phase return 0.017408
+native inner26 3.417824 1
+native inner30 53.931360 1
+native outer26 1.480768 1
+native outer30 10.005632 1
+native pack26 0.379104 1
+native pack30 5.127968 1
+native pack32 20.341920 1
+native fold26 1.256800 1
+native fold30 19.027584 1
+native fold32 63.128384 1
+native level0 174.056416 1
+native level1 14.592032 1
+native level2 6.114848 1
+native level3 4.211648 1
+native level4 3.047200 1
+native level5 4.289408 1
+native terminal 1.408160 1
+native recursive_commit 11.162656 7
+native recursive_fold 3.461472 8
+native recursive_pack 2.459616 3
+replay 3 1281.430156 265632 0 60272148480
+phase upload 0.010848
+phase forward 223.486588
+phase lead 94.201668
+phase range 205.189209
+phase prefix 18.155169
+phase exact 0.664160
+phase lookup 368.398376
+phase moments 42.451935
+phase matrix 31.022367
+phase trace 85.671135
+phase openings 212.133255
+phase pack 0.008448
+phase return 0.012896
+native inner26 3.428032 1
+native inner30 54.607776 1
+native outer26 1.486048 1
+native outer30 9.994464 1
+native pack26 0.378560 1
+native pack30 5.127584 1
+native pack32 20.346656 1
+native fold26 1.258272 1
+native fold30 19.025632 1
+native fold32 63.166080 1
+native level0 174.309600 1
+native level1 14.591968 1
+native level2 6.330976 1
+native level3 4.285536 1
+native level4 3.080864 1
+native level5 4.361216 1
+native terminal 1.408704 1
+native recursive_commit 11.181856 7
+native recursive_fold 3.469920 8
+native recursive_pack 2.464320 3
+replay 4 1281.628263 265632 0 60272148480
+phase upload 0.012128
+phase forward 223.909531
+phase lead 94.068062
+phase range 205.143204
+phase prefix 18.158112
+phase exact 0.667392
+phase lookup 368.425568
+phase moments 42.464382
+phase matrix 31.028543
+phase trace 85.669601
+phase openings 212.040741
+phase pack 0.008576
+phase return 0.013216
+native inner26 3.427552 1
+native inner30 54.022784 1
+native outer26 1.483968 1
+native outer30 9.996224 1
+native pack26 0.380320 1
+native pack30 5.126144 1
+native pack32 20.326368 1
+native fold26 1.257184 1
+native fold30 19.026112 1
+native fold32 63.118400 1
+native level0 174.420864 1
+native level1 14.608448 1
+native level2 6.182912 1
+native level3 4.242368 1
+native level4 3.076416 1
+native level5 4.339456 1
+native terminal 1.413760 1
+native recursive_commit 11.155072 7
+native recursive_fold 3.468352 8
+native recursive_pack 2.461376 3

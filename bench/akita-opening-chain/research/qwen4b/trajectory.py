@@ -121,93 +121,95 @@ ceilings={(int(r['layer']),r['arm']):r['envelope'] for r in __import__('csv').Di
 arms={'mixed':34,'single':40}
 ids=np.stack([rawids(nm) for nm in names])
 X=embed(ids)
-states={arm:integer(X*4096)<<(p-12) for arm,p in arms.items()}
-REF=X.astype('f4')
-del X
-hist={arm:[[] for _ in names] for arm in arms}
-traces=[];checks=[]
-for depth in range(layers):
-    layer,parameters=block(depth)
-    G,U,D,U0,D0,U1,D1=parameters
-    magnitudes={id(w):maxmag(w) for w in parameters}
-    recurrent=model==B and layer.is_linear
-    att=layer.linear_attn if recurrent else layer.self_attn
-    def attend(x):
-        inp=mx.array(x[None])
-        return att(layer.input_layernorm(inp),None if recurrent else 'causal',None)[0]
+magnitudes={}
+if __name__=='__main__':
+    states={arm:integer(X*4096)<<(p-12) for arm,p in arms.items()}
+    REF=X.astype('f4')
+    del X
+    hist={arm:[[] for _ in names] for arm in arms}
+    traces=[];checks=[]
+    for depth in range(layers):
+        layer,parameters=block(depth)
+        G,U,D,U0,D0,U1,D1=parameters
+        magnitudes={id(w):maxmag(w) for w in parameters}
+        recurrent=model==B and layer.is_linear
+        att=layer.linear_attn if recurrent else layer.self_attn
+        def attend(x):
+            inp=mx.array(x[None])
+            return att(layer.input_layernorm(inp),None if recurrent else 'causal',None)[0]
+        for j,name in enumerate(names):
+            v=mx.array(REF[j])+attend(REF[j])
+            ffn=layer.mlp(layer.post_attention_layernorm(v[None]))[0]
+            base=np.asarray(ffn)
+            REF[j]=np.asarray(v+ffn)
+            for arm,p in arms.items():
+                old=states[arm][j]
+                delta=np.asarray(attend(np.ldexp(old.astype('f4'),-p)))
+                inc=integer(delta*2.**34)<<(p-34)
+                assert maxmag(old)+maxmag(inc)<2**57
+                mid=old+inc
+                h,stat=direction(mid,256,p)
+                gate=project(h,G)
+                assert maxmag(gate)<=2**30
+                tail=gate[(gate< -2224128)|(gate>=4198400)]
+                hist[arm][j].append(np.unique(tail.astype('<i4')))
+                f5,f8=label(gate)
+                if arm=='single':
+                    up=project(h,U)
+                    y,shift=down(up*f8,D)
+                else:
+                    a,b=project(h,U0),project(h,U1)
+                    z,t=down(a*f8+b*f5,D0)
+                    r,l=down(a*f5,D1)
+                    y=z+r
+                    shift=max(t,l)
+                # Direct integer audit of all products at independent row and output indices.
+                at=(47*depth+7*j)%1024;col=(31*depth+11*j)%n
+                g=G[::509].astype('<i8')@h[at]
+                assert np.array_equal(g,gate[at,::509])
+                u=U@h[at].astype(float)
+                assert np.array_equal(u,up[at] if arm=='single' else a[at]*8+b[at])
+                if arm=='single':dot=sum(int(x)*int(v)*int(w) for x,v,w in zip(u,f8[at],D[col]))
+                else:
+                    dot=sum(int(w)*int(r)*int(g)+int(w)*int(s)*int(l)+int(k)*int(r)*int(l)
+                           for w,k,r,s,g,l in zip(D0[col],D1[col],a[at],b[at],f8[at],f5[at]))
+                assert dot==int(y[at,col]) and maxmag(y)<=bound(depth,arm)
+                assert maxmag(y)+maxmag(mid)<2**57
+                final=mid+y
+                _,after=direction(final,1024,p)
+                err=final*2.**-p-REF[j]
+                traces.append(dict(model=model,history=name,depth=depth+1,arm=arm,scale=p,
+                    energy=magnitude(REF[j]),error=magnitude(err),ffn_energy=magnitude(base),ffn_delta=magnitude(y*2.**-p-base),
+                    gate=maxmag(gate),tail=len(tail),unique=len(hist[arm][j][-1]),inc=maxmag(inc),update=maxmag(y),
+                    state=maxmag(final),split=shift))
+                for stage,info in [('feed',stat),('after',after)]:
+                    checks.append(dict(model=model,history=name,depth=depth+1,arm=arm,stage=stage,
+                        min_d=info[:,0].min(),max_d=info[:,0].max(),large=(info[:,0]>=2**40).sum(),
+                        stride=(info[:,0]>2**32).sum(),code=info[:,2].max(),carries=info[:,3].sum(),
+                        steps=info[:,4].max(),moves=info[:,5].sum(),cross=info[:,6].sum(),max_energy=info[:,7].max()))
+                old[:]=final
+                del gate,f5,f8,err,mid,h,final,y,delta,inc
+                if arm=="mixed":del a,b,r,z
+                else:del up
+        print(model,depth+1,*[f"{np.sqrt(r['error']/r['energy']):.6f}" for r in traces[-2:]],max(int(z['max_d']) for z in checks[-32:]),flush=True)
+        del layer,att,parameters,G,U,D,U0,D0,U1,D1
+        if depth%4==3:
+            save('transfer'+tag,traces);save('directions'+tag,checks)
+    audits=[]
     for j,name in enumerate(names):
-        v=mx.array(REF[j])+attend(REF[j])
-        ffn=layer.mlp(layer.post_attention_layernorm(v[None]))[0]
-        base=np.asarray(ffn)
-        REF[j]=np.asarray(v+ffn)
+        prev=np.load(cache/(name+'.npz'))['raw'][0]
+        rel=np.sqrt(magnitude(REF[j]-prev)/magnitude(prev))
+        assert rel<3e-5,(name,rel)
+        bundle={'ids':ids[j],'ref':prev}
         for arm,p in arms.items():
-            old=states[arm][j]
-            delta=np.asarray(attend(np.ldexp(old.astype('f4'),-p)))
-            inc=integer(delta*2.**34)<<(p-34)
-            assert maxmag(old)+maxmag(inc)<2**57
-            mid=old+inc
-            h,stat=direction(mid,256,p)
-            gate=project(h,G)
-            assert maxmag(gate)<=2**30
-            tail=gate[(gate< -2224128)|(gate>=4198400)]
-            hist[arm][j].append(np.unique(tail.astype('<i4')))
-            f5,f8=label(gate)
-            if arm=='single':
-                up=project(h,U)
-                y,shift=down(up*f8,D)
-            else:
-                a,b=project(h,U0),project(h,U1)
-                z,t=down(a*f8+b*f5,D0)
-                r,l=down(a*f5,D1)
-                y=z+r
-                shift=max(t,l)
-            # Direct integer audit of all products at independent row and output indices.
-            at=(47*depth+7*j)%1024;col=(31*depth+11*j)%n
-            g=G[::509].astype('<i8')@h[at]
-            assert np.array_equal(g,gate[at,::509])
-            u=U@h[at].astype(float)
-            assert np.array_equal(u,up[at] if arm=='single' else a[at]*8+b[at])
-            if arm=='single':dot=sum(int(x)*int(v)*int(w) for x,v,w in zip(u,f8[at],D[col]))
-            else:
-                dot=sum(int(w)*int(r)*int(g)+int(w)*int(s)*int(l)+int(k)*int(r)*int(l)
-                       for w,k,r,s,g,l in zip(D0[col],D1[col],a[at],b[at],f8[at],f5[at]))
-            assert dot==int(y[at,col]) and maxmag(y)<=bound(depth,arm)
-            assert maxmag(y)+maxmag(mid)<2**57
-            final=mid+y
-            _,after=direction(final,1024,p)
-            err=final*2.**-p-REF[j]
-            traces.append(dict(model=model,history=name,depth=depth+1,arm=arm,scale=p,
-                energy=magnitude(REF[j]),error=magnitude(err),ffn_energy=magnitude(base),ffn_delta=magnitude(y*2.**-p-base),
-                gate=maxmag(gate),tail=len(tail),unique=len(hist[arm][j][-1]),inc=maxmag(inc),update=maxmag(y),
-                state=maxmag(final),split=shift))
-            for stage,info in [('feed',stat),('after',after)]:
-                checks.append(dict(model=model,history=name,depth=depth+1,arm=arm,stage=stage,
-                    min_d=info[:,0].min(),max_d=info[:,0].max(),large=(info[:,0]>=2**40).sum(),
-                    stride=(info[:,0]>2**32).sum(),code=info[:,2].max(),carries=info[:,3].sum(),
-                    steps=info[:,4].max(),moves=info[:,5].sum(),cross=info[:,6].sum(),max_energy=info[:,7].max()))
-            old[:]=final
-            del gate,f5,f8,err,mid,h,final,y,delta,inc
-            if arm=="mixed":del a,b,r,z
-            else:del up
-    print(model,depth+1,*[f"{np.sqrt(r['error']/r['energy']):.6f}" for r in traces[-2:]],max(int(z['max_d']) for z in checks[-32:]),flush=True)
-    del layer,att,parameters,G,U,D,U0,D0,U1,D1
-    if depth%4==3:
-        save('transfer'+tag,traces);save('directions'+tag,checks)
-audits=[]
-for j,name in enumerate(names):
-    prev=np.load(cache/(name+'.npz'))['raw'][0]
-    rel=np.sqrt(magnitude(REF[j]-prev)/magnitude(prev))
-    assert rel<3e-5,(name,rel)
-    bundle={'ids':ids[j],'ref':prev}
-    for arm,p in arms.items():
-        union=np.unique(np.concatenate(hist[arm][j]))
-        z=states[arm][j]
-        h,s=direction(z,1024,p)
-        bundle[arm]=h.astype('<i4')
-        np.save(home/f'keys{tag}-{name}-{arm}.npy',union)
-        audits.append(dict(model=model,history=name,arm=arm,control_rel=rel,exact=sha(REF[j])==sha(prev),
-            neg=(union<0).sum(),pos=(union>0).sum(),peak=maxmag(union) if len(union) else 0,
-            tail_sha256=sha(union),state_sha256=sha(z),h_sha256=sha(bundle[arm])))
-    np.savez(home/f'end{tag}-{name}.npz',**bundle)
-save('transfer'+tag,traces);save('directions'+tag,checks);save('addresses'+tag,audits)
-print('reference controls',max(float(r['control_rel']) for r in audits),flush=True)
+            union=np.unique(np.concatenate(hist[arm][j]))
+            z=states[arm][j]
+            h,s=direction(z,1024,p)
+            bundle[arm]=h.astype('<i4')
+            np.save(home/f'keys{tag}-{name}-{arm}.npy',union)
+            audits.append(dict(model=model,history=name,arm=arm,control_rel=rel,exact=sha(REF[j])==sha(prev),
+                neg=(union<0).sum(),pos=(union>0).sum(),peak=maxmag(union) if len(union) else 0,
+                tail_sha256=sha(union),state_sha256=sha(z),h_sha256=sha(bundle[arm])))
+        np.savez(home/f'end{tag}-{name}.npz',**bundle)
+    save('transfer'+tag,traces);save('directions'+tag,checks);save('addresses'+tag,audits)
+    print('reference controls',max(float(r['control_rel']) for r in audits),flush=True)

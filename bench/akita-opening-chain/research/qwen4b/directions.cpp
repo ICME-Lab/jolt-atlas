@@ -9,11 +9,12 @@ static constexpr I B=65536;
 static T sq(I a){return T(a)*a;}
 static I rn(I x,I d){I t=x+d/2;return t/d-I(t%d<0);}
 static I ceildiv(I x,I d){return (x+d-1)/d;}
-extern "C" int directions(int rows,int n,int k,int scale,const I* x,I* h,I* stats){
-    if(rows<1||!(n==2560||n==1024)||k<256||k>2048||scale<32||scale>44)return 1;
+static int solve(int rows,int n,int k,int scale,const I* x,I* h,I* stats,const I* physical){
+    if(rows<1||!(n==2560||n==1024||(n==128&&physical))||k<256||k>2048||scale<32||scale>44)return 1;
     I A=I(n)*k*k;
-    T E=T(n)*4295<<(2*scale-32);
+    T regular=T(n)*4295<<(2*scale-32);
     for(int t=0;t<rows;t++,x+=n,h+=n,stats+=8){
+        T E=physical?(sq(physical[t])+500000)/1000000:regular;
         T Z=E;
         for(int j=0;j<n;j++){
             if(x[j]<=-(I(1)<<57)||x[j]>=(I(1)<<57))return 2;
@@ -70,4 +71,10 @@ extern "C" int directions(int rows,int n,int k,int scale,const I* x,I* h,I* stat
         stats[7]=S;
     }
     return 0;
+}
+extern "C" int directions(int rows,int n,int k,int scale,const I* x,I* h,I* stats){
+    return solve(rows,n,k,scale,x,h,stats,nullptr);
+}
+extern "C" int direct(int rows,const I* physical,const I* x,I* h,I* stats){
+    return solve(rows,128,2048,32,x,h,stats,physical);
 }

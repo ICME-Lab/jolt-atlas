@@ -542,3 +542,4 @@ import Akita.Exterior
 import Akita.HistogramColumn
 import Akita.FinePrefix
 import Akita.ShiftedRow
+import Akita.WideLow

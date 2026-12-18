@@ -28,3 +28,15 @@ done
 ```
 
 [The replay](trajectory.py) validates hashes for the original code, weights, input IDs, final reference and Q5 and Q8 Gate arrays. For integer projections bound absolute partial sums strictly below 2⁵³ before FP64 multiplication. Split a Down input if necessary. Independently recompute selected Gate and Down outputs with integer arithmetic. [The direction check](directions.cpp) uses a floating estimate only to initialize an exact integer bracket. It tests the previous divisor on its own rounded vector. The `moves` field counts rows where the current vector would fail to witness the predecessor. The `stride` field counts divisors above 2³². [The output comparison](score.py) checks the earlier full-vocabulary reference and sampled direct integer products. Compressed [4B](../../results/qwen4b/positions4.csv.xz) and [0.8B](../../results/qwen4b/positions08.csv.xz) CSVs use target positions 1 to 1023. See [O0350](../../../../research/observations/O0350-ffn-transfer.md).
+
+## Full 4B attention
+
+Use the same environment and paths after generating the [bounds](single.py). Keep `dir.dylib` from the preceding commands.
+
+```sh
+clang++ -O3 -std=c++17 -Wall -Wextra -Werror -dynamiclib "$base/attention.cpp" -o "$home/attention.dylib"
+python3 -B "$base/integer.py" "$work" "$home" "$reg" 4
+python3 -B "$base/score.py" "$work" "$home" 4 full g26
+```
+
+[The integer decoder](integer.py) constructs the 4B rotary and mass tables and records their digests, projection bounds, direction bands, all shifted gap and Gate tail supports. [The exact crossing](attention.cpp) discards only terms already below the first zero weight, which stay zero at every nonnegative shift. It checks both sides of the crossing. The previous negative shift is handled by a mass above the budget at a maximum. Each group is also sampled by a separate implementation starting from the full prefix. See [O0351](../../../../research/observations/O0351-integer-four.md).

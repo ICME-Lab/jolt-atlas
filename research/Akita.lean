@@ -817,3 +817,4 @@ import Akita.BiasedAdd
 import Akita.PairedForest
 import Akita.RankThree
 import Akita.TriangleMass
+import Akita.OddTotal

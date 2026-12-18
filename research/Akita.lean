@@ -605,3 +605,6 @@ import Akita.RatioTies
 import Akita.RatioGrid
 import Akita.RatioTransport
 import Akita.RatioPrecision
+import Akita.RatioShell
+import Akita.RatioReach
+import Akita.RatioDown

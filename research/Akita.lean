@@ -580,3 +580,5 @@ import Akita.CappedQuantizer
 import Akita.BiasWindow
 import Akita.BiasRecomposition
 import Akita.BiasLimit
+import Akita.BiasTemplates
+import Akita.BiasBlocks

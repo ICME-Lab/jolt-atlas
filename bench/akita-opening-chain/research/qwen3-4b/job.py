@@ -34,6 +34,10 @@ preamble = (here.parent/'qwen3-device/h100.py').read_text().split("if (root/'ben
 files['h100.py'] = (preamble+(here/'worker.py.in').read_text()).encode()
 if data.suffix==".json":
     batch=json.loads(data.read_bytes())
+    if any(r.get("tile") or r.get("reuse") for r in batch):
+        from gpu_trial import apply
+        apply(files,"block-weights.patch")
+        files["h100.py"]=files["h100.py"].replace(b"'global']",b"'global','tile','reuse']")
     if any(r.get("diagnose") for r in batch):
         from diagnose import diagnose
         diagnose(files)

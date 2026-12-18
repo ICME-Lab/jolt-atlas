@@ -1,0 +1,395 @@
+--- a/sumcheck.cuh
++++ b/sumcheck.cuh
+@@ -72,8 +72,22 @@
+     const E* low;
+     const E* high;
+     int bits;
++    // For large layers one block stays within a row of the lower
++    // equality table. The upper factor is applied once after reduction.
++    int span{};
++    void tile(int n,int grid){
++        if(high&&bits>=8&&n>=256&&n/grid<=(1<<bits)&&std::getenv("Q4_TILE")){
++            span=n/grid;need(!(n%grid)&&!(span%256)&&!((1<<bits)%span),"unaligned reduction");
++        }
++    }
++    D int start()const{return span?blockIdx.x*span+threadIdx.x:gid();}
++    D int end(int n)const{return span?(blockIdx.x+1)*span:n;}
++    D int step()const{return span?blockDim.x:stride();}
++    D E finish(E v)const{return span?v*high[blockIdx.x*span>>bits]:v;}
+     D E at(int i)const{
+-        return high?low[i&((1<<bits)-1)]*high[i>>bits]:low[i];
++        if(!high)return low[i];
++        E x=low[i&((1<<bits)-1)];
++        return span?x:x*high[i>>bits];
+     }
+ };
+ // F4365-F4368. The reader reconstructs the claim from the selected
+@@ -112,7 +126,7 @@
+ };
+ template<int C> G void first_difference(E* out,const E* v,int n,const E* mix,Suffix eq){
+     E sum{},tag=C==2?*mix:E{};
+-    for(int i=gid();i<n;i+=stride()){
++    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
+         auto l=v+4*C*i,r=l+2*C;
+         E d[2*C];
+         #pragma unroll
+@@ -120,19 +134,42 @@
+         addto(sum,eq.at(i)*merge_pair<C>(d,tag));
+     }
+     E total=all(sum);
+-    if(!threadIdx.x)out[blockIdx.x]=total;
++    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
++}
++// Every real pair and every dictionary pair has a common extension mark.
++struct Slots {
++    E* weight{};
++    int2* key{};
++    D E address(int i)const{
++        int2 k=key[i];
++        return E{mod(I(k.x)),U(k.y)};
++    }
++    D I delta(int i)const{return I(key[i].x)-key[i+1].x;}
++    D void put(int i,int k,int mark,E w)const{weight[i]=w;key[i]=make_int2(k,mark);}
++    Slots offset(int i)const{return {weight+i,key+i};}
++};
++G void slot_difference(E* out,Slots raw,int n,const E* tag,Suffix eq){
++    E sum{};
++    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
++        int j=2*i;
++        I d=raw.delta(j);
++        E step=raw.weight[j+1]-raw.weight[j]+times(*tag,d);
++        addto(sum,eq.at(i)*times(step,d));
++    }
++    E total=all(sum);
++    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
+ }
+ // F3939. The raw factor difference has no pole. Vacant cells have
+ // zero key and weight, not zero factors.
+ G void factor_difference(E* out,const E* sites,int n,const E* tag,Suffix eq){
+     E sum{};
+-    for(int i=gid();i<n;i+=stride()){
++    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
+         auto v=sites+4*i;
+         E delta=v[0]-v[2];
+         addto(sum,eq.at(i)*(delta*(v[3]-v[1]+*tag*delta)));
+     }
+     E total=all(sum);
+-    if(!threadIdx.x)out[blockIdx.x]=total;
++    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
+ }
+ // F3942. Fold the raw key and weight first. Write only the folded factors.
+ G void factor_fold(E* out,const E* sites,int n,const E* tag,const E* r,Poles z){
+@@ -178,7 +215,7 @@
+     D I operator[](int i)const{return low[i]+(marked(i)?int(high[start+i])<<16:0);}
+     D E pole(E z,int i)const{return marked(i)?z-MARK:z;}
+ };
+-enum Source {Fields,Words,Sites,Parents};
++enum Source {Fields,Words,Sites,Parents,Cached};
+ template<int C> D E combined(const E* v){
+     if constexpr(C==1)return v[0]*v[1];
+     else return v[0]*v[3]+v[1]*v[2];
+@@ -186,18 +223,23 @@
+ // Consume one challenge. Two adjacent folded records, each with both
+ // child lanes, form exactly one item of the following message.
+ template<int C,Source Kind> G void next_pairs(E* dst,E* part,const E* v,WordSlice word,
+-        int n,const E* coin,const E* x,Suffix eq,const E* tag,Poles z,const WordPoles* g){
++        int n,const E* coin,const E* x,Suffix eq,const E* tag,Poles z,const WordPoles* g,Slots raw={}){
+     E sum[2]{};
+     E r=*coin,c{},shift{};
+-    if constexpr(Kind==Sites){c=z.c();shift=*z.a+*z.b-c;}
++    if constexpr(Kind==Sites||Kind==Cached){c=z.c();shift=*z.a+*z.b-c;}
+     bool right=zero(*x);
+-    for(int i=gid();i<n;i+=stride()){
++    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
+         E a[4*C];
+         #pragma unroll
+         for(int j=0;j<2;j++){
+             E* u=a+2*C*j;
+             int off=(2*i+j)*4*C;
+-            if constexpr(Kind==Sites){
++            if constexpr(Kind==Cached){
++                int pos=off/2;
++                E key=raw.address(pos)-times(r,raw.delta(pos));
++                E wt=fold(raw.weight[pos],raw.weight[pos+1],r);
++                u[0]=c-key;u[1]=wt+*tag*(shift-key);
++            }else if constexpr(Kind==Sites){
+                 E key=fold(v[off],v[off+2],r),wt=fold(v[off+1],v[off+3],r);
+                 u[0]=c-key;u[1]=wt+*tag*(shift-key);
+             }else if constexpr(Kind==Parents){
+@@ -231,7 +273,12 @@
+         for(int j=0;j<2*C;j++)a[j]=a[2*C+j]-a[j];
+         addto(sum[1],w*combined<C>(a));
+     }
+-    sums(sum,part+2*blockIdx.x);
++    __shared__ E reduced[2];
++    sums(sum,reduced);
++    if(!threadIdx.x){
++        part[2*blockIdx.x]=eq.finish(reduced[0]);
++        part[2*blockIdx.x+1]=eq.finish(reduced[1]);
++    }
+ }
+ G void selected_round(E* out,const E* part,int n,const WordPoles* g){
+     E sum[2]{};
+@@ -256,19 +303,22 @@
+ // Round zero is bound before entry. The last draw has no next message.
+ template<int C> inline E* continue_layer(Program& p,E* v,E* part,int n,
+         const E* point,E* eq,const E* tag,const E* sites,Poles z,
+-        WordSlice word={},const WordPoles* g=nullptr){
++        WordSlice word={},const WordPoles* g=nullptr,Slots raw={}){
+     int lo=n/2,hi=n-lo;
+     auto upper=eq+(2<<lo);
+     for(int j=1;j<n;j++){
+         int m=1<<(n-j-1),grid=blocks(m);
+         Suffix suffix=j+1<lo?Suffix{eq+(1<<(lo-j-1)),upper+(1<<hi),lo-j-1}:
+                             Suffix{upper+m,nullptr,0};
++        suffix.tile(m,grid);
+         auto dst=v-size_t(4*C)*m;
+         auto coin=p.draw();
+         if(j==1&&word.low&&!g){
+             next_pairs<1,Parents><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z,nullptr);
+         }else if(j==1&&word.low){
+             next_pairs<1,Words><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z,g);
++        }else if(j==1&&raw.key){
++            next_pairs<1,Cached><<<grid,256,0,p.s>>>(dst,part,nullptr,{},m,coin,point+j,suffix,tag,z,nullptr,raw);
+         }else if(j==1&&sites){
+             next_pairs<1,Sites><<<grid,256,0,p.s>>>(dst,part,sites,{},m,coin,point+j,suffix,tag,z,nullptr);
+         }else{
+@@ -288,13 +338,14 @@
+ // Store a complete tree at its standard heap indices. After a level's
+ // claim is checked its ancestors are dead and can hold this level's folds.
+ template<int C> E* descend_layer(Program& p,E* heap,const E* point,int n,const E* tag,bool child,
+-                                const E* sites=nullptr,Poles z={}){
++                                const E* sites=nullptr,Poles z={},Slots raw={}){
+     Scope tmp(p.a);
+     auto v=heap+size_t(2*C)*(1<<n);
+     auto r=p.coins+p.nc;
+     int lo=n/2,hi=n-lo;
+     E *eq=p.a.get<E>((2<<lo)+(2<<hi)),*upper=eq+(2<<lo);
+     bool fuse=n>=2;
++    need(!raw.key||(fuse&&!sites),"raw slot shape");
+     if(n)suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
+     auto part=p.a.get<E>(3*32768);
+     for(int j=0;j<n;j++){
+@@ -303,10 +354,12 @@
+                             Suffix{upper+m,nullptr,0};
+         auto dst=v-size_t(2*C)*m;
+         if(!j){
+-            if(sites)factor_difference<<<grid,256,0,p.s>>>(part,sites,m,tag,suffix);
++            suffix.tile(m,grid);
++            if(raw.key)slot_difference<<<grid,256,0,p.s>>>(part,raw,m,tag,suffix);
++            else if(sites)factor_difference<<<grid,256,0,p.s>>>(part,sites,m,tag,suffix);
+             else first_difference<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
+             first(p,part,grid);
+-            if(fuse){v=continue_layer<C>(p,v,part,n,point,eq,tag,sites,z);break;}
++            if(fuse){v=continue_layer<C>(p,v,part,n,point,eq,tag,sites,z,{},nullptr,raw);break;}
+             if(sites)factor_fold<<<grid,256,0,p.s>>>(dst,sites,m,tag,p.draw(),z);
+             else pairs<2*C><<<grid,256,0,p.s>>>(dst,v,m,p.draw());
+         }else{
+@@ -342,13 +395,13 @@
+ // F3929/F3934. Only a signed product of widened differences remains.
+ G void word_difference(E* out,WordSlice word,int n,Suffix eq){
+     E sum{};
+-    for(int i=gid();i<n;i+=stride()){
++    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
+         auto q=word+4*i;
+         I a=q[0],b=q[1],c=q[2],d=q[3];
+         addto(sum,times(eq.at(i),(c-a)*(d-b)));
+     }
+     E total=all(sum);
+-    if(!threadIdx.x)out[blockIdx.x]=total;
++    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
+ }
+ // Fold the pole coordinate out of the first message only (F3966-F3972).
+ // The next fold regenerates both actual slices from the packed words.
+@@ -367,7 +420,7 @@
+ D E marked_product(E x){return {add(x.c1,x.c1),x.c0};}
+ G void pair_curve(E* out,WordSlice word,int n,Suffix eq,Poles poles){
+     E part[3]{};
+-    for(int i=gid();i<n;i+=stride()){
++    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
+         auto p=word+8*i;
+         I a=p[0],b=p[1],c=p[2],d=p[3],f=p[4],g=p[5],h=p[6],j=p[7];
+         I u=f+g-a-b,v=h+j-c-d,l=f*g-a*b,r=h*j-c*d;
+@@ -390,7 +443,7 @@
+     __syncthreads();
+     if(!threadIdx.x){
+         E a=*poles.a,b=*poles.b;
+-        out[blockIdx.x]=v[0]-poles.c()*v[1]+fold(a*a,b*b,*poles.u)*v[2];
++        out[blockIdx.x]=eq.finish(v[0]-poles.c()*v[1]+fold(a*a,b*b,*poles.u)*v[2]);
+     }
+ }
+ inline E* parent_layer(Program& p,E* heap,WordSlice word,const E* point,int n,Poles poles){
+@@ -402,6 +455,7 @@
+     auto part=p.a.get<E>(2*32768);
+     // Omit point[0] (current round) and point[n-1] (pole).
+     Suffix short_eq{p.eq(point+1,lo-1),p.eq(point+lo,hi-1),lo-1};
++    short_eq.tile(m,grid);
+     pair_curve<<<grid,256,0,p.s>>>(part,word,m,short_eq,poles);
+     first(p,part,grid);
+     auto v=continue_layer<1>(p,heap+(2<<n),part,n,point,eq,nullptr,nullptr,poles,word);
+@@ -429,6 +483,7 @@
+     auto part=p.a.get<E>(3*32768);
+     int m=1<<(d-1),grid=blocks(m);
+     Suffix suffix{eq+(1<<(lo-1)),upper+(1<<hi),lo-1};
++    suffix.tile(m,grid);
+     word_difference<<<grid,256,0,p.s>>>(part,word,m,suffix);
+     first(p,part,grid);
+     auto v=continue_layer<1>(p,heap+count,part,d,point,eq,nullptr,nullptr,{},word,g);
+--- a/lookup.cuh
++++ b/lookup.cuh
+@@ -103,6 +103,44 @@
+     p.total<3>(p.emit(3),part,65536);
+     a.z=p.draw();
+ }
++constexpr int LIVES=(NF+A)*M+A*(T/2), RESERVED=1856*M;
++struct Rows{E* gate;E* intercept;E* slope;};
++G void prepare_weights(Rows r,Test a){
++    for(int i=gid();i<NF*T;i+=stride())r.gate[i]=*a.z*a.ff(i/T,i%T);
++    for(int i=gid();i<A*T;i+=stride()){
++        int b=i/T,t=i%T;
++        auto q=a.tags(b,t);
++        E slope=*a.z*a.att(b,t);
++        r.slope[i]=slope;
++        r.intercept[i]=ONE+*a.z*(q[0]+*a.z*q[1])-slope*a.values[i];
++    }
++}
++G void cache_ff(Trace x,Test a,Bins bin,Rows r,Slots raw){
++    for(int i=gid();i<NF*M;i+=stride()){
++        int b=i/M,t=i%M/K,g=x.gate[i];
++        E w=ONE+r.gate[b*T+t]*times(a.down[b*K+i%K],x.up[i]);
++        raw.put(i,g,0,w);
++        bin.put(a.keys.index(g),w);
++    }
++}
++G void cache_att(Trace x,Test a,Bins bin,Rows r,Slots raw){
++    for(int i=gid();i<A*M;i+=stride()){
++        int b=i/M,k=i%T,t=i%M/T+T/2;
++        if(k>t){k=T-1-k;t=T-1-t;}
++        int j=b*T+t;
++        int g=x.gap[j*T+k];
++        E w=r.intercept[j]+r.slope[j]*a.values[b*T+k];
++        raw.put(NF*M+i,g,1,w);
++        bin.put(g,w);
++    }
++    for(int i=gid();i<A*(T/2);i+=stride()){
++        int b=i/(T/2),t=i%(T/2),j=b*T+t;
++        int g=x.gap[j*T+t];
++        E w=r.intercept[j]+r.slope[j]*a.values[j];
++        raw.put((NF+A)*M+i,g,1,w);
++        bin.put(g,w);
++    }
++}
+ G void ff_hist(Trace x,Test a,Bins bin){
+     for(int i=gid();i<NF*M;i+=stride()){
+         int b=i/M,t=i%M/K;
+@@ -128,13 +166,20 @@
+     total=all(total);
+     if(!threadIdx.x)sums_out[blockIdx.x]=total;
+ }
+-inline E* bind_table(Program& p,Test a,const device::Stack& late,bool single){
++inline E* bind_table(Program& p,Test a,const device::Stack& late,bool single,Slots raw){
+     auto hist=p.a.get<E>(CELLS);
+     Scope tmp(p.a);
+     auto s=p.s;
+     auto bin=empty(p,CELLS,single);
+-    ff_hist<<<32768,256,0,s>>>(p.x,a,bin);
+-    att_hist<<<32768,256,0,s>>>(p.x,a,bin);
++    if(raw.key){
++        Rows r{p.a.get<E>(NF*T),p.a.get<E>(A*T),p.a.get<E>(A*T)};
++        prepare_weights<<<blocks(A*T),256,0,s>>>(r,a);
++        cache_ff<<<32768,256,0,s>>>(p.x,a,bin,r,raw);
++        cache_att<<<32768,256,0,s>>>(p.x,a,bin,r,raw);
++    } else {
++        ff_hist<<<32768,256,0,s>>>(p.x,a,bin);
++        att_hist<<<32768,256,0,s>>>(p.x,a,bin);
++    }
+     auto sums_out=p.a.get<E>(32768);
+     pack_hist<<<32768,256,0,s>>>(a,p.model,bin,hist,static_cast<S*>(late.source),sums_out);
+     late.commit(s);
+@@ -232,6 +277,53 @@
+     auto r=descend<2>(p,heap,depth);
+     auto tag=p.draw();
+     auto x=descend_layer<1>(p,heap,r,depth,tag,false,sites,z);
++    for(auto m=first;m<finish;m++)m->point=x;
++    if(last)col.point=x;
++}
++G void cache_column(Slots slots,Test a,Column col,const E* eq){
++    for(int i=gid();i<CELLS;i+=stride()){
++        E w=col.alpha[i/DICT]*col.unit[1]*eq[i%DICT];
++        slots.put(i,i<GAP?i:a.keys.gate(i),i<GAP,w);
++    }
++}
++G void mute(E* weight,const E* unit){
++    if(!zero(*unit))return;
++    for(int i=gid();i<LIVES;i+=stride())weight[i]={};
++}
++G void slot_leaves(E* out,int n,Slots raw,Poles z){
++    E c=z.c();
++    for(int i=gid();i<n;i+=stride()){
++        E k=raw.address(i);
++        out[2*i]=(c-k)*raw.weight[i];
++        out[2*i+1]=(*z.a-k)*(*z.b-k);
++    }
++}
++inline void cached_fraction(Program& p,Test a,Piece* first,Piece* finish,Poles z,
++                            Column& col,bool last,Slots raw,int start){
++    Scope tmp(p.a);
++    int n=first->n,depth=bits(n),end=0;
++    auto heap=p.a.get<E>(4*n);
++    for(auto m=first;m<finish;m++){
++        need(m->n==n&&m->offset==end,"mixed offset");
++        int base=m->kind==Gate?0:m->kind==Triangle?NF*M:(NF+A)*M;
++        need(start+end==base+m->start*m->step,"cache order");
++        end+=m->step*m->used;
++    }
++    need(end<=n&&start+n<=RESERVED,"cache size");
++    if(last){
++        need(start+end==LIVES&&start+n==RESERVED,"cache end");
++        col.start=(end+DICT-1)/DICT;
++        col.high=depth-BITS;
++        need((col.start+DB)*DICT<=n,"joined capacity");
++        GPU(cudaMemsetAsync(raw.weight+end,0,size_t(n-end)*sizeof(E),p.s));
++        GPU(cudaMemsetAsync(raw.key+end,0,size_t(n-end)*sizeof(int2),p.s));
++        auto weights=p.eq(col.r,BITS);
++        cache_column<<<blocks(CELLS),256,0,p.s>>>(raw.offset(col.start*DICT),a,col,weights);
++    }else need(end==n,"early hole");
++    slot_leaves<<<blocks(n),256,0,p.s>>>(heap+2*n,n,raw,z);
++    auto r=descend<2>(p,heap,depth);
++    auto tag=p.draw();
++    auto x=descend_layer<1>(p,heap,r,depth,tag,false,nullptr,z,raw);
+     for(auto m=first;m<finish;m++)m->point=x;
+     if(last)col.point=x;
+ }
+@@ -362,13 +454,19 @@
+     other(p,a);
+     {
+         Scope tmp(p.a);
+-        auto table=bind_table(p,a,late,single);
++        Slots raw{};
++        if(std::getenv("Q4_REUSE"))raw={p.a.get<E>(RESERVED),p.a.get<int2>(RESERVED)};
++        auto table=bind_table(p,a,late,single,raw);
+         Poles poles{p.draw(),p.draw(),p.draw()};
+         query=dictionary_end(p,a,table,poles,late,col);
++        if(raw.key)mute<<<32768,256,0,s>>>(raw.weight,col.unit);
++        int start=0;
+         for(size_t i=0,j;i<v.size();i=j){
+             j=i+1;
+             while(j<v.size()&&v[j].offset)j++;
+-            fraction(p,a,v.data()+i,v.data()+j,poles,col,j==v.size());
++            if(raw.key)cached_fraction(p,a,v.data()+i,v.data()+j,poles,col,j==v.size(),raw.offset(start),start);
++            else fraction(p,a,v.data()+i,v.data()+j,poles,col,j==v.size());
++            start+=v[i].n;
+         }
+     }
+     auto g=[&](){return p.a.get<E>(A*T);};
+--- a/main.cu
++++ b/main.cu
+@@ -41,7 +41,7 @@
+     for(auto g:groups)need(g->image.public_coefficients==32,"commitment width");
+     GPU(cudaStreamSynchronize(s));
+     auto persistent=device::device_used()-base;
+-    Arena a(size_t(39)<<30);
++    Arena a(size_t(std::getenv("Q4_REUSE")?52:39)<<30);
+     auto ids=a.get<unsigned>(T+8);
+     auto mailbox=a.get<Mail>(1);
+     Program p{h,m,allocate(a),s,a,ids,mailbox,a.get<B>(MAX_PUBLIC),a.get<E>(MAX_FIELDS),

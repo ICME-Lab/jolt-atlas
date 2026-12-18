@@ -13,7 +13,7 @@ fn main() -> Result<()> {
     }
     for arg in args {
         let n = arg.to_str().ok_or("number")?.parse::<usize>()?;
-        assert!((23..=30).contains(&n));
+        assert!((23..=32).contains(&n));
         let g = Group::new(n, 1)?;
         if task == "setup" {
             g.device_setup(BufWriter::new(fs::File::create(

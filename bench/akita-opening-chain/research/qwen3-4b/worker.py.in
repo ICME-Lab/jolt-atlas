@@ -8,7 +8,7 @@ assert not converted.is_symlink()
 def good():
     return (converted/'conversion.json').is_file() and source.stat().st_size==1<<33 and (
         json.loads((converted/'conversion.json').read_text())['weights']==reg[16:48].hex() and
-        (converted/'constants.bin').read_bytes()==reg[48:-1024])
+        (converted/'constants.bin').read_bytes()==reg[48:-256])
 log('registration',good(),shutil.disk_usage(mount).free)
 stage=None
 if not good():
@@ -25,7 +25,7 @@ assert good() and ok
 if proofs:
     for a in json.loads((root/'proofs.json').read_bytes()):
         cmd=['./author',source,'device.reg',*map(str,a['shape']),a['mode']]
-        for key in ['detail','serial']:
+        for key in ['detail','serial','global']:
             flag='Q4_'+key.upper()
             os.environ.pop(flag,None)
             if a.get(key):os.environ[flag]='1'

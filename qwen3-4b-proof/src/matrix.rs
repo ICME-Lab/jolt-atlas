@@ -30,7 +30,7 @@ fn add(v: &mut [E], w: &[E], tag: E) {
     }
 }
 impl Reads<'_> {
-    pub fn check(self, io: &mut Wire, f: &mut Linear) -> Result<Vec<Query>> {
+    pub fn check(self, io: &mut Wire, f: &mut Linear) -> Result<Query> {
         let Self {
             model: r,
             advice: a,
@@ -141,12 +141,9 @@ impl Reads<'_> {
         let mut point = col[..9].to_vec();
         point.extend(row);
         point.extend_from_slice(&col[9..]);
-        Ok(weights
-            .into_iter()
-            .map(|v| Query {
-                point: point.clone(),
-                values: vec![v],
-            })
-            .collect())
+        Ok(Query {
+            point,
+            values: weights,
+        })
     }
 }

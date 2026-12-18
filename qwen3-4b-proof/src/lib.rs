@@ -53,17 +53,10 @@ fn lane(r: &Registration, request: &Request, bytes: &[u8], second: bool) -> Resu
     }
     .check(&mut io, &mut f)?;
     let trace = f.finish(&mut io, r)?;
-    let mut queries = weights
-        .into_iter()
-        .zip(r.roots.as_chunks::<256>().0.iter())
-        .map(|(q, k)| (&r.large, &k[..], q));
     io.verify_groups([
         (&r.small, &o.root, o.query),
         (&r.large, &a.trace, trace),
-        queries.next().unwrap(),
-        queries.next().unwrap(),
-        queries.next().unwrap(),
-        queries.next().unwrap(),
+        (&r.model, &r.roots, weights),
     ])?;
     io.finish()?;
     Ok(a.report)

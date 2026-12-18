@@ -44,7 +44,7 @@ def layouts(cargo, dest):
     src += '''
 fn main() -> Result<()> {
     let dir = std::path::PathBuf::from(env::args_os().nth(1).unwrap());
-    for n in 23..=30 {
+    for n in 23..=32 {
         write_layout::<qwen3_akita::Word>(&dir, &dir.join(format!("{n}.layout")), n, false)?;
     }
     Ok(())

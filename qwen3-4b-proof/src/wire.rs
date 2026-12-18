@@ -10,8 +10,8 @@ use rayon::prelude::*;
 use sha3::digest::{ExtendableOutput, XofReader};
 use sha3::{Digest, Sha3_256};
 use shake::Shake256;
-pub const MAGIC: &[u8; 8] = b"Q4Head01";
-pub const PAIR: &[u8; 8] = b"Q4Pair01";
+pub const MAGIC: &[u8; 8] = b"Q4Head32";
+pub const PAIR: &[u8; 8] = b"Q4Pair32";
 pub const MAX_PACKET: usize = 96 << 20;
 const STRIPES: usize = 1024;
 
@@ -129,7 +129,7 @@ impl<'a> Wire<'a> {
             "proof domain",
         )?;
         let mut h = Sha3_256::new();
-        h.update(if second { b"Q4Twin01" } else { MAGIC });
+        h.update(if second { b"Q4Twin32" } else { MAGIC });
         h.update(pin);
         h.update(input(r));
         Ok(Self {
@@ -229,17 +229,19 @@ impl<'a> Wire<'a> {
         }
         Ok((point, goal))
     }
-    pub fn verify_groups(&mut self, groups: [(&Group, &[u8], Query); 6]) -> Result<()> {
-        let high = self.draw(8);
-        let sessions = self.draw(12);
+    pub fn verify_groups(&mut self, groups: [(&Group, &[u8], Query); 3]) -> Result<()> {
+        let high = self.draw(10);
+        let sessions = self.draw(6);
         for (i, (g, root, mut q)) in groups.into_iter().enumerate() {
-            check(
-                q.values.len() == if i == 0 { 256 } else { 1 },
-                "query width",
-            )?;
-            if i == 0 {
-                q.values = vec![dot(&eq(&high), &q.values)];
-                q.point.extend_from_slice(&high)
+            let y = match i {
+                0 => &high[..8],
+                1 => &high[8..8],
+                _ => &high[8..],
+            };
+            check(q.values.len() == 1 << y.len(), "query width")?;
+            if !y.is_empty() {
+                q.values = vec![dot(&eq(y), &q.values)];
+                q.point.extend_from_slice(y)
             }
             let binding: Vec<u8> = sessions[2 * i..2 * i + 2]
                 .iter()

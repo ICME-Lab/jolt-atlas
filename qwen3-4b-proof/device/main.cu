@@ -32,11 +32,11 @@ int run(int argc,char** argv){
     cudaStream_t s;
     GPU(cudaStreamCreateWithFlags(&s,cudaStreamNonBlocking));
     auto base=device::device_used();
-    device::Stack model[4],trace,late;
+    device::Stack model,trace,late;
     auto m=prepare(argv[2],argv[1],s,model);
     trace.build(30,device::alloc<S>(NSIGNED),s,NSIGNED);
     late.build(26,device::alloc<S>(8*CELLS),s,8*CELLS);
-    device::Stack* groups[]={&late,&trace,&model[0],&model[1],&model[2],&model[3]};
+    device::Stack* groups[]={&late,&trace,&model};
     for(auto g:groups)need(g->image.public_coefficients==32,"commitment width");
     GPU(cudaStreamSynchronize(s));
     auto persistent=device::device_used()-base;
@@ -58,14 +58,16 @@ int run(int argc,char** argv){
     GPU(cudaStreamSynchronize(s));
     printf("loaded %.6f %zu %zu\n",elapsed(t0),persistent,a.capacity);
     auto t1=Clock::now();
+    bool packed=std::getenv("Q4_GLOBAL")==nullptr;
+    if(packed)GPU(cudaFuncSetAttribute(count_words,cudaFuncAttributeMaxDynamicSharedMemorySize,131072));
     Graphs g;
-    Query q[6]{};Forms f{};Keys keys{};
+    Query q[3]{};Forms f{};Keys keys{};
     auto src=static_cast<const S*>(trace.source);
     g.forward.build(s,[&]{
         GPU(cudaMemsetAsync(mailbox,0,sizeof(Mail),s));
         infer(p,blas);
     });
-    g.lead.build(s,[&]{keys=advice(p,trace);});
+    g.lead.build(s,[&]{keys=advice(p,trace,packed);});
     g.range.build(s,[&]{f.r=ranges(p,src);});
     g.prefix.build(s,[&]{f.a=directions(p,f.r);});
     g.scores.build(s,[&]{f.e=exact(p,single);});
@@ -77,7 +79,7 @@ int run(int argc,char** argv){
     printf("watermarks %zu %zu\n",lookup_peak,a.peak);
     g.pack.build(s,[&]{
         Output out{packet,mailbox,p.head,p.fields,p.nf,{},paired};
-        for(int i=0;i<6;i++){
+        for(int i=0;i<3;i++){
             auto graph=groups[i]->graph;
             out.native[i]={opening_records(graph),opening_bytes(graph),opening_capacity(graph)};
         }
@@ -93,9 +95,9 @@ int run(int argc,char** argv){
     for(auto& v:event)GPU(cudaEventCreate(&v));
     printf("ready %.6f %zu %zu %d %d\n",elapsed(t1),device::device_used()-base,a.peak,p.nf,p.nc);
     bool overlap=std::getenv("Q4_SERIAL")==nullptr;
-    cudaStream_t side[5]{};
-    cudaEvent_t done[5]{};
-    if(overlap)for(int i=0;i<5;i++){
+    cudaStream_t side[2]{};
+    cudaEvent_t done[2]{};
+    if(overlap)for(int i=0;i<2;i++){
         GPU(cudaStreamCreateWithFlags(&side[i],cudaStreamNonBlocking));
         GPU(cudaEventCreateWithFlags(&done[i],cudaEventDisableTiming));
     }
@@ -117,13 +119,13 @@ int run(int argc,char** argv){
             g.lookup.run(s);mark();g.moments.run(s);mark();g.mat.run(s);mark();g.trace.run(s);mark();
             if(overlap){
                 // Each plan has its own source, challenges, scratch and output.
-                // The trace graph binds all six queries before any of them run.
-                for(int i=0;i<5;i++){
+                // The trace graph binds all three queries before any of them run.
+                for(int i=0;i<2;i++){
                     GPU(cudaStreamWaitEvent(side[i],event[idx-1],0));
                     groups[i]->open(side[i]);
                     GPU(cudaEventRecord(done[i],side[i]));
                 }
-                groups[5]->open(s);
+                groups[2]->open(s);
                 for(auto v:done)GPU(cudaStreamWaitEvent(s,v,0));
             }else for(auto group:groups)group->open(s);
             mark();g.pack.run(s);mark();
@@ -142,7 +144,7 @@ int run(int argc,char** argv){
             printf("phase %s%s %.6f\n",j!=i&&i!=phases-1?"second_":"",names[j],delta);
         }
         if(status[1]||!status[0]||status[0]>MAX_BYTES){
-            if(status[1]>=32&&status[1]<=37)groups[status[1]-32]->diagnose();
+            if(status[1]>=32&&status[1]<=34)groups[status[1]-32]->diagnose();
             failed=1;continue;
         }
         auto f_out=std::fopen(argv[step+1],"wbx");
@@ -150,7 +152,7 @@ int run(int argc,char** argv){
         auto bytes=std::fwrite(host,1,status[0],f_out);
         need(std::fclose(f_out)==0 && bytes==status[0],"output write");
     }
-    if(overlap)for(int i=0;i<5;i++){
+    if(overlap)for(int i=0;i<2;i++){
         GPU(cudaStreamDestroy(side[i]));
         GPU(cudaEventDestroy(done[i]));
     }

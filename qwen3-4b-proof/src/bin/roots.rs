@@ -7,31 +7,28 @@ use std::path::PathBuf;
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let dest = PathBuf::from(std::env::args_os().nth(1).ok_or("expected output path")?);
     let mut input = io::stdin().lock();
-    let group = Group::new(30, 1)?;
-    let mut roots = Vec::with_capacity(1024);
+    let group = Group::new(32, 1)?;
     let mut sha = Sha256::new();
     let mut buf = vec![0u8; 8 << 20];
-    for step in 0..4 {
-        let mut words = Vec::with_capacity(1 << 30);
-        for _ in 0..256 {
-            input.read_exact(&mut buf)?;
-            sha.update(&buf);
-            words.extend(
-                buf.as_chunks::<2>()
-                    .0
-                    .iter()
-                    .copied()
-                    .map(i16::from_le_bytes),
-            );
-        }
-        let public = group.commit(vec![words])?.bytes();
-        if public.len() != 256 {
-            return Err("unexpected native root".into());
-        }
-        eprintln!("signed group {step} authenticated");
-        roots.extend(public);
+
+    let mut words = Vec::with_capacity(1usize << 32);
+    for _ in 0..1024 {
+        input.read_exact(&mut buf)?;
+        sha.update(&buf);
+        words.extend(
+            buf.as_chunks::<2>()
+                .0
+                .iter()
+                .copied()
+                .map(i16::from_le_bytes),
+        );
     }
-    let mut record = b"AkitaQ4B-head01\0".to_vec();
+    let public = group.commit(vec![words])?.bytes();
+    if public.len() != 256 {
+        return Err("unexpected native root".into());
+    }
+
+    let mut record = b"AkitaQ4B-root32\0".to_vec();
     record.extend(sha.finalize());
     let mut constants = Vec::new();
     input.take(2 << 20).read_to_end(&mut constants)?;
@@ -39,12 +36,12 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         return Err("wrong public data size".into());
     }
     record.extend(constants);
-    record.extend(roots);
+    record.extend(public);
     let pin: String = Sha256::digest(&record)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    if pin != "2f34a93383be4aef1d4246ecfe2d0360c70d887ff4f72051b2d606bbb4e1886b" {
+    if pin != "7d186eb754fc37d88da405c70c0f9340747ab92f0e16c21c861bc5348563b153" {
         return Err("unrecognized 4B registration".into());
     }
     println!("{} {pin}", record.len());

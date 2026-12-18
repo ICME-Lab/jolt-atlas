@@ -48,12 +48,13 @@ pub const ABOVE: usize = 4198400;
 pub const CORE: usize = GAP + BELOW + ABOVE;
 pub const NEG: usize = 13 * 16384;
 pub const POS: usize = 16384;
-pub const PIN: &str = "2f34a93383be4aef1d4246ecfe2d0360c70d887ff4f72051b2d606bbb4e1886b";
+pub const PIN: &str = "7d186eb754fc37d88da405c70c0f9340747ab92f0e16c21c861bc5348563b153";
 pub struct Registration {
     pub pin: [u8; 32],
     pub roots: Vec<u8>,
     pub small: Group,
     pub large: Group,
+    pub model: Group,
     pub gain: Vec<i64>,
     pub exp: Vec<u8>,
     pub head: Vec<i64>,
@@ -79,11 +80,11 @@ fn i32le(v: &mut &[u8]) -> i32 {
 }
 impl Registration {
     pub fn read(file: &Path) -> Result<Self> {
-        let data = read_file(file, 912428)?;
+        let data = read_file(file, 911660)?;
         let pin: [u8; 32] = Sha256::digest(&data).into();
         let hex: String = pin.iter().map(|b| format!("{b:02x}")).collect();
         check(
-            hex == PIN && data.len() == 912428,
+            hex == PIN && data.len() == 911660,
             "unrecognized model root",
         )?;
         let mut v = &data[48..];
@@ -109,6 +110,7 @@ impl Registration {
             roots: v.to_vec(),
             small: Group::new(26, 1)?,
             large: Group::new(30, 1)?,
+            model: Group::new(32, 1)?,
             gain,
             exp,
             head,

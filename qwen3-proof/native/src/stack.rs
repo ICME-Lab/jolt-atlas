@@ -10,7 +10,7 @@ use std::io::Write;
 impl Group {
     pub fn stacks() -> Result<Vec<u8>> {
         let mut bytes = vec![];
-        for n in 23..=30 {
+        for n in 23..=32 {
             let data = Self::plan(n, 1)?.to_artifact_bytes()?;
             for k in [n, 1, data.len()] {
                 bytes.extend(u32::try_from(k)?.to_le_bytes())

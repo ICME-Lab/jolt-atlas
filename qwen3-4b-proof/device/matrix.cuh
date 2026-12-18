@@ -205,7 +205,7 @@ inline Projection matrix(Program& p,Ranges r,Exact e,Test a,Coeff o,bool single,
         opened_tiles<<<1,32,0,s>>>(values,scratch,p.model.c,q,point,col,row);
         q.gamma=p.draw();
     }
-    for(int i=0;i<4;i++)query[i]={point,values+i};
+    query[0]={point,values};
     q.col=p.eq(point,9);q.row=p.eq(point+9,9);q.high=p.eq(point+18,12);
     q.stage=p.a.get<E>(ST*5*T);q.coarse=p.a.get<E>(5*T);q.value=p.a.get<E>(A*T);
     project_inputs<<<blocks(ST*5*T),256,0,s>>>(q,p.h,r,o);

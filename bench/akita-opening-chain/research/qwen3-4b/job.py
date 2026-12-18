@@ -18,17 +18,17 @@ files["Makefile"] = (cuda/"Makefile").read_bytes()
 files["stack.cuh"] = (base/"device/stack.cuh").read_bytes()
 for p in sorted((app/"device").glob("*.cu*")):
     files["app/"+p.name] = p.read_bytes()
-for n in [30,26]:
+for n in [32,30,26]:
     for suffix in ['setup','layout']:
         name = f"{n}.{suffix}"
-        b = (base/"build/plan"/name).read_bytes()
-        if suffix=='setup':
+        b = ((work/"large" if n==32 else base/"build/plan")/name).read_bytes()
+        if suffix=='setup' and (n!=32 or len(sys.argv)<5):
             name+='.sha'
             b = hashlib.sha256(b).hexdigest().encode()
         files[name] = b
 files["register.py"] = (app/"register.py").read_bytes()
-files["device.reg"] = (work/"device.reg").read_bytes()
-assert hashlib.sha256(files["device.reg"]).hexdigest()==(work/"pin").read_text().strip()
+files["device.reg"] = (work/"large/device.reg").read_bytes()
+assert hashlib.sha256(files["device.reg"]).hexdigest()==(work/"large/pin").read_text().strip()
 preamble = (here.parent/'qwen3-device/h100.py').read_text().split("if (root/'bench.json').is_file():")[0]
 files['h100.py'] = (preamble+(here/'worker.py.in').read_text()).encode()
 if data.suffix==".json":

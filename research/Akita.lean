@@ -856,3 +856,6 @@ import Akita.Q4Trees
 import Akita.Q4Select
 import Akita.Q4Field
 import Akita.Q4Words
+import Akita.Q4Labels
+import Akita.Q4Histogram
+import Akita.Q4Rational

@@ -799,3 +799,6 @@ import Akita.ScalarLeaf
 import Akita.TraceGrid
 import Akita.GateLanes
 import Akita.OrdinalMarks
+import Akita.LabelScatter
+import Akita.SharedLabels
+import Akita.PrivateCuts

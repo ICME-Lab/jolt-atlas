@@ -62,6 +62,9 @@ if data.suffix==".json":
         for name in row['inputs']:
             files[name+'.ids']=(work/(name+'.ids')).read_bytes()
     files['proofs.json']=data.read_bytes()
+    if batch[0].get('long'):
+        from long_setup import configure
+        configure(files)
 elif data.is_dir():
     from tokenizers import Tokenizer
     import numpy as np

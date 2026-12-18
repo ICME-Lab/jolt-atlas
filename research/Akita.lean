@@ -777,3 +777,4 @@ import Akita.HighCoordinates
 import Akita.UniformPoles
 import Akita.PrefixProduct
 import Akita.ScreenProduct
+import Akita.RotaryMixed

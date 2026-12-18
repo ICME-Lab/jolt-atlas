@@ -59,3 +59,58 @@ D Ext wire_field(const E* fields,int i,int raw){
     if(unsigned(i-raw)<16)return {v.c0,v.c1};
     return outside(v);
 }
+
+// F5763-F5767. At most 512 wide terms per coordinate for this grid.
+#ifndef Q4_DOT
+#define Q4_DOT 0
+#endif
+struct RunningSum {
+    U lo{},hi{};
+    U32 carry{};
+    D void put(Wide p){
+#ifdef __CUDA_ARCH__
+        U x,y;
+        U32 c;
+        asm("{ .reg .u64 l,h;\n\t"
+            "add.cc.u64 l,%3,%5;\n\t"
+            "addc.cc.u64 h,%4,%6;\n\t"
+            "addc.u32 %2,%7,0;\n\t"
+            "mov.u64 %0,l; mov.u64 %1,h; }"
+            : "=l"(x),"=l"(y),"=r"(c)
+            : "l"(lo),"l"(hi),"l"(p.lo),"l"(p.hi),"r"(carry));
+        lo=x;hi=y;carry=c;
+#else
+        U x=lo+p.lo,h=hi+p.hi,y=h+(x<lo);
+        carry+=U32((h<hi)|(y<h));
+        lo=x;hi=y;
+#endif
+    }
+    D U value()const{return fold59(lo,hi,carry);}
+};
+struct WeightedDot {
+#if Q4_DOT>=2
+    RunningSum x,y;
+    D void put(E a,E b){
+#if Q4_ARITH==2
+        Wide p=wide(a.c0,b.c0);
+        x.put(p);y.put(p);
+        x.put(wide(a.c1,b.c1));
+        y.put(wide(sub(a.c0,a.c1),sub(b.c1,b.c0)));
+#elif Q4_ARITH
+        U r=sub(a.c1,a.c0);
+        Wide p=wide(a.c0,add(b.c0,b.c1));
+        x.put(p);y.put(p);
+        x.put(wide(add(a.c1,r),b.c1));
+        y.put(wide(r,b.c0));
+#else
+        x.put(wide(a.c0,b.c0));x.put(wide(add(a.c1,a.c1),b.c1));
+        y.put(wide(a.c0,b.c1));y.put(wide(a.c1,b.c0));
+#endif
+    }
+    D E value()const{return {x.value(),y.value()};}
+#else
+    E sum{};
+    D void put(E a,E b){sum=sum+a*b;}
+    D E value()const{return sum;}
+#endif
+};

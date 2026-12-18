@@ -827,3 +827,4 @@ import Akita.AnchorOrigin
 import Akita.AxisTransfer
 import Akita.AlignedLabels
 import Akita.SplitDigits
+import Akita.WeightedExchange

@@ -70,6 +70,34 @@ G void class_numbers(PairPanel a){
     }
     if(v!=CLASSES||a.lut[17230]!=0||a.lut[17229]!=1)bad(&a.mail->err,84);
 }
+// I0278 and I0502. Test each consecutive group on the exact score tape.
+// Width-eight also recovers the first passing integer from the root.
+constexpr int MEAS=8;
+D I slack_at(I s,I q,I c,int width){
+    return c*(s+1)-q-(width-1)*(c*(c+1)/2);
+}
+D void count_tail(int* values,Mail* m,int g){
+    int s=g-17231;
+    I q=I(s)*(s-1)/2;
+    #pragma unroll
+    for(int k=0;k<5;k++){
+        int step=1<<k,w=step*2;
+        s+=__shfl_xor_sync(FULL,s,step);
+        q+=__shfl_xor_sync(FULL,q,step);
+        if(k==0||(lane()&(w-1)))continue;
+        int hi=(s+1)/(w-1);
+        if(s<0||slack_at(s,q,hi,w)<0)continue;
+        values[k-1]++;
+        if(w==8){
+            I b=2*(s+1)-(w-1),dis=b*b-8*(w-1)*q;
+            if(dis<0){bad(&m->err,88);continue;}
+            I c=(b-I(sqrt(double(dis)))+2*(w-1)-1)/(2*(w-1));
+            I slack=slack_at(s,q,c,w);
+            if(c<0||slack<0||slack>s||(c&&slack_at(s,q,c-1,w)>=0))bad(&m->err,89);
+            values[4]+=c>=65536;values[5]+=slack>=65536;
+        }
+    }
+}
 G void full_rows(PairPanel a){
     __shared__ U32 count[CLASSES];
     int n=a.r.n,t=blockIdx.x%n,h=a.base()+blockIdx.x/n,j=threadIdx.x;
@@ -77,8 +105,14 @@ G void full_rows(PairPanel a){
     __syncthreads();
     I fp=0;
     int active=0;
-    for(int k=j;k<=t;k+=256){
-        int g=a.gap<true>(h,t,k);
+    int area[MEAS]{};
+    for(int off=0;off<=t;off+=256){
+        int k=off+j;
+        int g=k<=t?a.gap<true>(h,t,k):0;
+        count_tail(area,a.mail,g);
+        if(k>t)continue;
+        if(k==0)area[6]+=g<17230;
+        area[7]+=g<=17230;
         fp+=fingerprint(g,k);
         if(g<=17230){
             active++;
@@ -119,6 +153,8 @@ G void full_rows(PairPanel a){
     int plain_bits=reduce_sum<256>(z.plain_bits);
     int weight=reduce_sum<256>(z.weighted);
     int partial=reduce_sum<256>(z.partial);
+    #pragma unroll
+    for(int i=0;i<MEAS;i++)area[i]=reduce_sum<256>(area[i]);
     if(!j){
         if(fp!=a.r.check[a.r.vi(h,t)]||active!=total)bad(&a.mail->err,85);
         auto p=a.stats+3*a.index();
@@ -135,6 +171,12 @@ G void full_rows(PairPanel a){
             Counter v=values[i];
             if(i<TOP)atomicAdd(dest,v);else atomicMax(dest,v);
             if(t==n-1&&h%8==0)sums[(a.groups+h/8)*ODD+i]=v;
+        }
+        auto tail=sums+ODD*(a.groups+A/8);
+        if(area[7]!=active)bad(&a.mail->err,90);
+        for(int i=0;i<MEAS;i++){
+            atomicAdd(tail+a.index()*MEAS+i,Counter(area[i]));
+            if(t==n-1&&h%8==0)tail[(a.groups+h/8)*MEAS+i]=area[i];
         }
     }
 }
@@ -498,7 +540,7 @@ inline void experiment(Program& p,const Blas& gemm,Record rec,const std::string&
     int width=(h/2)*n*n,column=h/2*n;
     int span=std::min(groups,INT32_MAX/(width+column)),parts=(groups+span-1)/span;
     need(h%2==0&&groups*h==A&&h*n<=65536&&column%32==0,"paired groups");
-    int stat_size=3*groups+ODD*(groups+A/8);
+    int stat_size=3*groups+(ODD+MEAS)*(groups+A/8);
     PairPanel f{rec,h,groups,width,column,span,parts,
         a.get<double>(h*n*128),a.get<double>(h*n*128),a.get<double>(2*width),
         p.mail,lut,a.get<U32>(parts*DICT_SIZE),a.get<W>(GAP),a.get<Counter>(stat_size)};
@@ -536,6 +578,12 @@ inline void experiment(Program& p,const Blas& gemm,Record rec,const std::string&
     for(int i=0;i<groups+A/8;i++){
         printf("odd%s %d %d",i<groups?"counts":"sample",n,i<groups?i:8*(i-groups));
         for(int j=0;j<ODD;j++)printf(" %llu",totals[3*groups+ODD*i+j]);
+        printf("\n");
+    }
+    auto begin=3*groups+ODD*(groups+A/8);
+    for(int i=0;i<groups+A/8;i++){
+        printf("tail%s %d %d",i<groups?"counts":"sample",n,i<groups?i:8*(i-groups));
+        for(int j=0;j<MEAS;j++)printf(" %llu",totals[begin+MEAS*i+j]);
         printf("\n");
     }
     fflush(stdout);

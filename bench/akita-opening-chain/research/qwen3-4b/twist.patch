@@ -1,12 +1,21 @@
 --- a/commitment.cu
 +++ b/commitment.cu
-@@ -6,0 +7 @@
+@@ -6,0 +7,2 @@
 +#include <cstdlib>
-@@ -450,0 +452,2 @@
-+
++#include <cstdio>
+@@ -451,0 +454,2 @@
 +#include "signed_twist.cuh"
-@@ -453,0 +457,16 @@
++
+@@ -453,0 +458,24 @@
 +    if constexpr (Negacyclic && std::is_same_v<Source, InnerLoader<SourceKind::Dense>>) {
++        if (!source.first_block && source.signed_words) {
++            const char* setting = std::getenv("Q4_TWIST");
++            bool eligible = t.degree == 2048 && t.primes == 2 && source.planes == 1
++                            && source.decomposition.log_basis == 16;
++            std::printf("twist %zu %u %u %u %u %d %c\n", source.live_digits, t.degree,
++                        t.primes, source.planes, source.decomposition.log_basis, int(eligible),
++                        setting && *setting && eligible ? *setting : '0');
++        }
 +        if (t.degree == 2048 && t.primes == 2 && source.signed_words &&
 +            source.planes == 1 && source.decomposition.log_basis == 16) {
 +            const char* mode = std::getenv("Q4_TWIST");

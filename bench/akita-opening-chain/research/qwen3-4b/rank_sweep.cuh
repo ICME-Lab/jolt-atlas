@@ -1,7 +1,7 @@
 // Host remainders here are test vectors, outside the GPU proof transaction.
 namespace q4 {
 struct Sweep { Ext x,y; };
-struct SweepOut { Ext back,sum,delta,prod,mark,quotient,bits,raw,up,small; unsigned err; };
+struct SweepOut { Ext back,sum,delta,prod,mark,quotient,bits,raw,up,small,acc,limit; unsigned err; };
 G void run_sweep(const Sweep* in,SweepOut* out,int n){
     for(int i=gid(); i<n; i+=stride()){
         auto x=in[i].x,y=in[i].y;
@@ -10,9 +10,14 @@ G void run_sweep(const Sweep* in,SweepOut* out,int n){
         E u=zero(a)?ONE:a;
         E inverse=reciprocal(u,&out[i].err);
         E v{~U(0),modulus};
+        WeightedDot acc{};
+        int ways=i%1024?1+i%16:256;
+        for(int j=0;j<ways;j++)acc.put(a,b);
+        unsigned top=(1u<<20)-1;
+        Ext limit{fold59(x.c0,x.c1,top),fold59(y.c0,y.c1,top)};
         out[i]={outside(a),outside(a+b),outside(a-b),outside(a*b),outside(at_mark(a)),
                 outside(u*inverse),wire_field(&a,0,-16),wire_field(&v,0,0),outside(scale_signed(a,int(y.c0))),
-                outside(scale_gap(a,U32(y.c1)&((1u<<26)-1))),out[i].err};
+                outside(scale_gap(a,U32(y.c1)&((1u<<26)-1))),outside(acc.value()),limit,out[i].err};
     }
 }
 inline int test_sweep(){
@@ -46,6 +51,10 @@ inline int test_sweep(){
         check(t.sum,Big(x.c0)+y.c0,Big(x.c1)+y.c1);
         check(t.delta,Big(x.c0)+modulus-y.c0%modulus,Big(x.c1)+modulus-y.c1%modulus);
         check(t.prod,mul(x.c0,y.c0)+2*mul(x.c1,y.c1),mul(x.c0,y.c1)+mul(x.c1,y.c0));
+        int ways=i%1024?1+i%16:256;
+        check(t.acc,ways*(mul(x.c0,y.c0)+2*mul(x.c1,y.c1)),ways*(mul(x.c0,y.c1)+mul(x.c1,y.c0)));
+        auto high=[](Ext v){return Big(v.c0)+59*Big(v.c1)+3481ULL*((1u<<20)-1);};
+        check(t.limit,high(x),high(y));
         check(t.mark,Big(2)*x.c1,x.c0);
         I k=int(y.c0);
         U m=k>=0?U(k):modulus-U(-k), u=y.c1&((1ull<<26)-1);

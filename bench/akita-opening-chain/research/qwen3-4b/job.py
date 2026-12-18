@@ -111,6 +111,9 @@ if data.suffix==".json":
         apply(files,"rank.patch")
         for name in ("rank.cuh","rank_sweep.cuh"):
             files["app/"+name]=(here/name).read_bytes()
+        if any(a.get("arith",0)&64 for a in batch):
+            from phase_detail import instrument
+            instrument(files)
         apply(files,"twist.patch",native=True)
         files["signed_twist.cuh"]=(here/"signed_twist.cuh").read_bytes()
         files["h100.py"]=files["h100.py"].split(b"target='author' if proofs")[0]+(here/"ranks.py.in").read_bytes()
@@ -134,6 +137,8 @@ assert run('paircompile',[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-
     '-Iapp','-I.','paired/paired.cu',lib,'-lcublas','-l:libcrypto.so.3','-o','long'])
 assert run('paired',['./long',source,out])
 """
+    if batch[0].get("rank"):
+        files['h100.py']+=b"\nassert not failed and all(status.values())\n"
     if batch[0].get('support'):
         from long_setup import configure
         tmp=files.copy()

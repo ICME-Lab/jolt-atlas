@@ -6,7 +6,7 @@ masks=sorted({a.get('arith',0) for a in requests})
 def make_arith(x):
     tag='compile'+str(x)
     ok=run(tag,[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-constexpr','-I.',
-        '-Xptxas=-v','-DQ4_ARITH='+str(x&3),'-DQ4_SITES='+str(x&60),'app/main.cu',lib,'-lcublas',
+        '-Xptxas=-v','-DQ4_DOT='+str(x>>7),'-DQ4_ARITH='+str(x&3),'-DQ4_SITES='+str(x&60),('probe' if x&64 else 'app')+'/main.cu',lib,'-lcublas',
         '-l:libcrypto.so.3','-o','author'+str(x)])
     return ok
 with concurrent.futures.ThreadPoolExecutor(max_workers=min(3,threads)) as pool:
@@ -19,14 +19,18 @@ for x in masks:
         status[x]=run('math'+str(x),['./author'+str(x)])
 save('arithmetic.json',status)
 assert status[0]
+failed=[]
 for a in requests:
     x=a.get('arith',0)
     if not status[x]:continue
     cmd=['./author'+str(x),source,'device.reg',*map(str,a['shape']),a['mode']]
+    if x&64:os.environ['Q4_DETAIL']='1'
+    else:os.environ.pop('Q4_DETAIL',None)
     os.environ['Q4_TWIST']=str(a.get('twist',0))
     for i,name in enumerate(a['inputs']):
         cmd.extend([name+'.ids',out/(a['id']+'-'+str(i)+'.bin')])
     if not run(a['id'],cmd):
+        failed.append(a['id'])
         continue
     seen={}
     for i,name in enumerate(a['inputs']):
@@ -39,4 +43,5 @@ for a in requests:
             seen[name]=sig
             log('packet',path.name,path.stat().st_size,sig)
 os.environ.pop('Q4_TWIST',None)
-assert all(status.values())
+os.environ.pop('Q4_DETAIL',None)
+save('failures.json',failed)

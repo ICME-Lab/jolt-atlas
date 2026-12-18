@@ -100,7 +100,17 @@
 @@ -250 +274 @@
 -        return *pole-E{mod(I(k.x)),U(k.y)}+t*weights()[i];
 +        return (k.y?*pole-MARK:*pole)-num(k.x)+t*weights()[i];
-@@ -375 +399 @@
+@@ -267 +291,2 @@
+-    E sum{},t=*tag;
++    E t=*tag;
++    WeightedDot sum{};
+@@ -278 +303 @@
+-        addto(sum,eq.at(i)*((b?d[1]:d[0])*swap_one(b?d[0]:d[1])));
++        sum.put(eq.at(i),(b?d[1]:d[0])*swap_one(b?d[0]:d[1]));
+@@ -280 +305 @@
+-    E total=all(sum);
++    E total=all(sum.value());
+@@ -375 +400 @@
 -            w=ONE+r.gate[b*T+t]*times(a.down[b*K+k],x.up[j]);
 +            w=ONE+r.gate[b*T+t]*use_up(a.down[b*K+k],x.up[j]);
 --- a/main.cu
@@ -119,15 +129,42 @@
 -                    E delta=num(a*b-lo*hi)-times(pole,a+b-lo-hi);
 +                    E base=pole*pole-use_word(pole,lo+hi)+num(lo*hi);
 +                    E delta=num(a*b-lo*hi)-use_word(pole,a+b-lo-hi);
-@@ -302,2 +302,2 @@
+@@ -268 +268 @@
+-    E sum{};
++    WeightedDot sum{};
+@@ -274 +274 @@
+-            addto(sum,eq.at(i)*((b?w:u)*swap_one(b?u:w)));
++            sum.put(eq.at(i),(b?w:u)*swap_one(b?u:w));
+@@ -282 +282 @@
+-            addto(sum,eq.at(i)*(u*w));
++            sum.put(eq.at(i),u*w);
+@@ -285 +285 @@
+-    E total=all(sum);
++    E total=all(sum.value());
+@@ -291,0 +292 @@
++    WeightedDot dot{};
+@@ -302,2 +303,2 @@
 -                a[j]=pole*pole-times(pole,l+h)+num(l*h)
 -                    +r*(num(u*w-l*h)-times(pole,u+w-l-h));
 +                a[j]=pole*pole-use_word(pole,l+h)+num(l*h)
 +                    +r*(num(u*w-l*h)-use_word(pole,u+w-l-h));
-@@ -440 +440 @@
+@@ -323 +324,5 @@
+-            addto(sums2[0],w*((b?d:u)*other));
++            dot.put(w,(b?d:u)*other);
++        }else if constexpr(Q4_DOT>=1){
++            E value=u*(right?c[1]:c[0]),curve=d*(c[1]-c[0]);
++            E peer=swap_one(b?value:curve);
++            dot.put(w,(b?curve:value)+peer);
+@@ -329 +334,4 @@
+-    if constexpr(C==1)if(b){sums2[1]=sums2[0];sums2[0]={};}
++    if constexpr(C==1||Q4_DOT>=1){
++        E value=dot.value();
++        sums2[0]=b?E{}:value;sums2[1]=b?value:E{};
++    }
+@@ -440 +448 @@
 -    return square-times(z,a+b)+num(a*b);
 +    return square-use_word(z,a+b)+num(a*b);
-@@ -450 +450 @@
+@@ -450 +458 @@
 -D E marked_product(E x){return {add(x.c1,x.c1),x.c0};}
 +D E marked_product(E x){return at_mark(x);}
 --- a/transcript.cuh

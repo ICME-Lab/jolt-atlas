@@ -623,3 +623,6 @@ import Akita.CoarseAuthor
 import Akita.CoarseStride
 import Akita.CenteredRatio
 import Akita.RatioFold
+import Akita.SymmetricPrice
+import Akita.SymmetricSums
+import Akita.SymmetricSharp

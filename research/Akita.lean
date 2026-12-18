@@ -718,3 +718,11 @@ import Akita.SquareSplit
 import Akita.SquareCapacity
 import Akita.ScoreWeights
 import Akita.ScoreLimit
+import Akita.PairOrient
+import Akita.SignedMirror
+import Akita.PowerTags
+import Akita.TernaryProduct
+import Akita.SharpProduct
+import Akita.WeightProjection
+import Akita.TernaryGain
+import Akita.TernaryProjection

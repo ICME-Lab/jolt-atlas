@@ -1,0 +1,23 @@
+--- a/sumcheck.cuh
++++ b/sumcheck.cuh
+@@ -251,7 +251,9 @@
+         #pragma unroll
+         for(int j=0;j<4*C;j++)dst[4*C*i+j]=a[j];
+         E w=eq.at(i);
+-        E endpoint=combined<C,Cross>(right?a+2*C:a);
++        E endpoint;
++        if constexpr(Mode==8)endpoint=combined<C,Cross>(right?a+2*C:a);
++        else endpoint=right?combined<C,Cross>(a+2*C):combined<C,Cross>(a);
+         if constexpr(Lazy)dot[0].add_product(w,endpoint);else addto(sum[0],w*endpoint);
+         #pragma unroll
+         for(int j=0;j<2*C;j++)a[j]=a[2*C+j]-a[j];
+@@ -292,7 +294,8 @@
+     auto run=[&](auto flag){
+         next_pairs<C,Kind,decltype(flag)::value><<<grid,256,0,p.s>>>(dst,part,v,word,m,coin,x,eq,tag,z,g,raw);
+     };
+-    if(mode&4)run(std::integral_constant<int,C==1?5:7>{});
++    if(std::getenv("Q4_PTR"))run(std::integral_constant<int,8>{});
++    else if(mode&4)run(std::integral_constant<int,C==1?5:7>{});
+     else if(mode==1)run(std::integral_constant<int,1>{});
+     else if(mode==2)run(std::integral_constant<int,C==1?0:2>{});
+     else if(mode==3)run(std::integral_constant<int,C==1?1:3>{});

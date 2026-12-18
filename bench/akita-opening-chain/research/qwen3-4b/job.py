@@ -46,6 +46,16 @@ if data.suffix==".json":
         from gpu_trial import apply
         apply(files,"block-weights.patch")
         files["h100.py"]=files["h100.py"].replace(b"'global']",b"'global','tile','reuse']")
+    if any(r.get("add") or r.get("cross") for r in batch):
+        from gpu_trial import apply
+        apply(files,"carry.patch")
+        files["app/carry.cuh"]=(here/"carry.cuh").read_bytes()
+        files["h100.py"]=files["h100.py"].replace(b"'global'",b"'global','add','cross','dot'")
+    if any(r.get("ptr") for r in batch):
+        from gpu_trial import apply
+        apply(files,"endpoint.patch")
+        files["h100.py"]=(files["h100.py"].replace(b"'global'",b"'global','ptr'")
+                          .replace(b"'-lcublas'",b"'-lcublas','-Xptxas=-v'"))
     if any(r.get("native") or r.get("npack") or r.get("nsplit") or r.get("nfold") for r in batch):
         from gpu_trial import signed_trial
         signed_trial(files)

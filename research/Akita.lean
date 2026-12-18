@@ -572,3 +572,5 @@ import Akita.CappedMass
 import Akita.SafeOrigin
 import Akita.ExcessSplit
 import Akita.UniversalGreedy
+import Akita.HingeSquares
+import Akita.UniversalAtoms

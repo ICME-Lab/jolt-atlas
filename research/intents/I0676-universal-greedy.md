@@ -29,3 +29,19 @@ More explicitly for every budget C on a finite nonempty family one allocation n 
     Σᵢ (rᵢ(nᵢ)−t)⁺ ≤ Σᵢ (rᵢ(mᵢ)−t)⁺    for all t and all m with Σmᵢ≤C.
 
 This assertion compares counts. To transfer it to every realizable weight vector, require both that a code at cost at most n achieves the indicated residual and that no other such code beats it in one coordinate.
+
+## Consequence for the actual signed digits
+
+For each i let the target xᵢ be any real number, for example a BF16 value times a chosen common power of two. Keep that scale fixed. The allowed codes and errors are
+
+    zᵢ=aᵢ+24bᵢ+576cᵢ,    eᵢ=|xᵢ−zᵢ|,    Σᵢ (|aᵢ|+|bᵢ|+|cᵢ|) ≤ C.
+
+[F4645–F4648](../Akita/UniversalAtoms.lean) prove existence of a simultaneous minimum of every hinge sum. More strongly, the arrays that attain it are exactly the minimizers of Σeᵢ². One can therefore reuse a previously computed exact unweighted squared-error minimizer even if its tie policy differs. This applies to any nonnegative integer C. The earlier [radix-24 capacity](I0408-radix-atoms.md) gives one motivation for C=2730. It is a bound on a public action against a specified digit box, independent of the input accumulator.
+
+F2719 gives nonexpansiveness of the common distance to 0, ±1, ±24 and ±576. F2726 supplies both sides of the scalar optimality condition. The allocation result then gives the simultaneous minimum. To handle ties, [F4642–F4644](../Akita/HingeSquares.lean) compare squared norms using finitely many levels. For adjacent a<b with no observed error in between,
+
+    ((x−a)⁺)² − ((x−b)⁺)² = (b−a)((x−a)⁺+(x−b)⁺).
+
+Insert any test threshold among the levels. If the hinge sums are ordered everywhere and equal in total squared norm, they agree at the test too. F4645 applies this argument to any feasible set admitting a least element under the hinge comparisons.
+
+Limits include separate digit limits, unequal priorities, a changed scale and the [correlated sample objective](I0411-calibrated-mass.md). A scale that wins for one aggregate score need not win for all scores. Applying the result independently to blocks requires the budget of each block to be fixed. Different code choices can lead to different errors on a specific input even if the sorted absolute errors agree.

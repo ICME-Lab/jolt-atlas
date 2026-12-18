@@ -10,6 +10,8 @@ Actively investigate existing discoveries, inventions and methods to avoid reinv
 
 New insights can make an old problem tractable or reveal a direction that was hard to imagine earlier.
 
+Include [Recommendations](recommendations.md) in ordinary text searches. The user and their curation assistant append one source per line with consecutive IDs starting at R00001. Researchers leave this file unchanged. At a natural pause, browsing the latest entries may turn up an unexpected connection. These reading suggestions sit outside the graph, so cite the original source if it informs the work.
+
 When a line of research is put on hold, an Event describing the open question, what stood in the way and what would make it worth revisiting can help a future researcher recognize when that obstacle has lifted.
 
 An Event can preserve a promising idea while work on the current question continues. If a new insight makes an old problem worth revisiting, linking the earlier Event and the new insight in `from` helps explain what changed.

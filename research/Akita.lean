@@ -823,3 +823,6 @@ import Akita.FoldedTwist
 import Akita.LazyTwiddle
 import Akita.ShortSite
 import Akita.AnchoredCorrection
+import Akita.AnchorOrigin
+import Akita.AxisTransfer
+import Akita.AlignedLabels

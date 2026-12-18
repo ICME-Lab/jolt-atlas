@@ -38,6 +38,10 @@ if data.suffix==".json":
         from gpu_trial import apply
         apply(files,"scalar-leaf.patch")
         files["h100.py"]=files["h100.py"].replace(b"'global']",b"'global','scan','fused']")
+    if any(r.get("ahead") or r.get("pairfold") or r.get("grid32") for r in batch):
+        from gpu_trial import apply
+        apply(files,"lookahead.patch")
+        files["h100.py"]=files["h100.py"].replace(b"'scan','fused']",b"'scan','fused','ahead','pairfold','grid32']")
     if any(r.get("q8") or r.get("ff8") for r in batch):
         from gpu_trial import apply
         apply(files,"byte-gemm.patch")

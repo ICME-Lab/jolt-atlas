@@ -1,0 +1,111 @@
+shape 1024 1001 1 split
+weight_ms 1774.010
+root 32 9798746112 2318.967
+loaded 4204.898743 17876123648 27917287424
+watermarks 27031535616 27384245504
+ready 75.729447 46315601920 27384245504 7734 2907902
+replay 0 815.849823 0 32 46315601920
+phase upload 0.018880
+phase forward 141.438553
+phase lead 93.257187
+phase range 138.455460
+phase prefix 18.101568
+phase exact 0.667584
+phase lookup 264.332397
+phase moments 42.278175
+phase matrix 30.798977
+phase trace 74.884285
+phase openings 11.574912
+phase pack 0.007872
+phase return 0.008896
+level 0 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 1 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 2 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 3 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 4 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 5 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 6 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+replay 1 823.413467 0 32 46315601920
+phase upload 0.013472
+phase forward 141.597244
+phase lead 93.192802
+phase range 145.626907
+phase prefix 18.141312
+phase exact 0.697568
+phase lookup 264.505432
+phase moments 42.273407
+phase matrix 30.859455
+phase trace 74.947105
+phase openings 11.529152
+phase pack 0.007968
+phase return 0.008864
+level 0 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 1 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 2 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 3 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 4 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 5 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 6 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+replay 2 821.059368 0 32 46315601920
+phase upload 0.011392
+phase forward 141.587769
+phase lead 92.992065
+phase range 139.743073
+phase prefix 18.138687
+phase exact 0.701696
+phase lookup 267.414825
+phase moments 42.478527
+phase matrix 31.096992
+phase trace 75.248253
+phase openings 11.598272
+phase pack 0.007968
+phase return 0.009216
+level 0 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 1 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 2 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 3 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 4 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 5 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 6 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+replay 3 821.725063 0 32 46315601920
+phase upload 0.014112
+phase forward 142.188217
+phase lead 93.046242
+phase range 139.729919
+phase prefix 18.126432
+phase exact 0.698048
+phase lookup 267.482300
+phase moments 42.452415
+phase matrix 31.112192
+phase trace 75.239838
+phase openings 11.595104
+phase pack 0.007968
+phase return 0.009056
+level 0 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 1 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 2 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 3 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 4 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 5 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 6 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+replay 4 821.794466 0 32 46315601920
+phase upload 0.027552
+phase forward 142.306046
+phase lead 93.040253
+phase range 139.719070
+phase prefix 18.141792
+phase exact 0.699552
+phase lookup 267.431335
+phase moments 42.443970
+phase matrix 31.086176
+phase trace 75.256989
+phase openings 11.595744
+phase pack 0.008320
+phase return 0.009056
+level 0 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 1 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 2 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 3 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 4 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 5 payload 0 search 0 binding 0 stages 0 0 0 trials 0
+level 6 payload 0 search 0 binding 0 stages 0 0 0 trials 0

@@ -1,0 +1,201 @@
+--- a/sumcheck.cuh
++++ b/sumcheck.cuh
+@@ -135 +135,77 @@
+-enum Source {Fields,Words,Parents};
++enum Source {Fields,Words,Parents,Quads};
++// I0763. The two coins remain separated by the second message.
++D E four_read(WordSlice p,int side,const E* weights){
++    U a=0,b=0,c=0,d=0;
++    #pragma unroll
++    for(int i=0;i<4;++i){
++        U32 x=U32(p[2*i+side]);
++        E w=weights[i];
++        a+=U(U32(w.c0))*x;b+=U(U32(w.c0>>32))*x;
++        c+=U(U32(w.c1))*x;d+=U(U32(w.c1>>32))*x;
++    }
++    return {add(a+59*(b>>32),b<<32),add(c+59*(d>>32),d<<32)};
++}
++G void four_weights(E* w,const E* r,const E* s){
++    int i=threadIdx.x;
++    if(i<4)w[i]=(i&1?*r:ONE-*r)*(i&2?*s:ONE-*s);
++}
++
++struct ShortTotal {
++    U lo,hi;
++    D void push(U w,U x){
++        auto cur=wide(w,x);
++        U l=lo+cur.lo;
++        hi+=cur.hi+(l<lo);
++        lo=l;
++    }
++    D U finish()const{return reduce({lo,hi});}
++};
++
++// The block consumes the whole low 12-bit suffix, within one marked
++// or ordinary plane. The bias disappears once per block (F5676-F5678).
++template<bool Dual> G void nine(E* part,WordSlice word,Suffix eq,const E* coin,const E* z){
++    constexpr I bias=I(1)<<42;
++    bool right=zero(*coin);
++    int lane_id=threadIdx.x&1;
++    ShortTotal acc[9][Dual?1:2]{};
++    int start=blockIdx.x*4096;
++    for(int i=threadIdx.x/(Dual?2:1);i<4096;i+=256/(Dual?2:1)){
++        auto p=word+8*(start+i);
++        I a=p[0],b=p[1],c=p[2],d=p[3],e=p[4],f=p[5],g=p[6],h=p[7];
++        I l=right?e:a,m=right?f:b,x=right?g:c,y=right?h:d;
++        I v[9]={(c-a)*(d-b),(g-e)*(h-f),(e-a)*(f-b),(g-c)*(h-d),
++            (g-e-c+a)*(h-f-d+b),l+m,l*m,x+y,x*y};
++        E w=eq.low[i];
++        #pragma unroll
++        for(int k=0;k<9;k++){
++            U u=U(v[k]+(k<5?bias:0));
++            if constexpr(Dual)acc[k][0].push(lane_id?w.c1:w.c0,u);
++            else {acc[k][0].push(w.c0,u);acc[k][1].push(w.c1,u);}
++        }
++    }
++    E pieces[9];
++    #pragma unroll
++    for(int k=0;k<9;k++){
++        U t=acc[k][0].finish();
++        if constexpr(Dual)pieces[k]=lane_id?E{0,t}:E{t,0};
++        else pieces[k]={t,acc[k][1].finish()};
++    }
++    __shared__ E stat[9];
++    sums(pieces,stat);
++    if(threadIdx.x)return;
++    #pragma unroll
++    for(int k=0;k<5;k++)stat[k]=stat[k]-num(bias);
++    E pole=word.pole(*z,8*start),square=pole*pole;
++    E v[7]={fold(stat[0],stat[1],*coin),square-pole*stat[5]+stat[6],
++        square-pole*stat[7]+stat[8],stat[right?1:0],stat[2],stat[3],stat[4]};
++    #pragma unroll
++    for(int k=0;k<7;k++)part[blockIdx.x*7+k]=v[k]*eq.high[blockIdx.x];
++}
++G void grid_message(E* out,const E* m,const E* coin){
++    int i=threadIdx.x;
++    if(i<2){
++        E r=*coin;
++        auto a=m+1+3*i;
++        out[i]=fold(a[0],a[1],r)+a[2]*(r*(r-ONE));
++    }
++}
+@@ -220 +296 @@
+-template<int C,Source Kind> G void dual_next(E* dst,E* part,const E* v,WordSlice word,
++template<int C,Source Kind,bool Write=true> G void dual_next(E* dst,E* part,const E* v,WordSlice word,
+@@ -238,0 +315,2 @@
++            }else if constexpr(Kind==Quads){
++                a[j]=word.pole(*z,8*k)-four_read(word+8*k,b,tag);
+@@ -251 +329 @@
+-            dst[2*C*k+b]=a[j];
++            if constexpr(Write)dst[2*C*k+b]=a[j];
+@@ -293 +371 @@
+-        WordSlice word={},bool words=false){
++        WordSlice word={},bool words=false,int begin=1){
+@@ -296 +374 @@
+-    for(int j=1;j<n;j++){
++    for(int j=begin;j<n;j++){
+@@ -444,0 +523,39 @@
++inline E* start_words(Program& p,E* heap,WordSlice word,const E* point,
++                       E* eq,const E* z,bool stats,bool dual){
++    constexpr int d=29,lo=14,hi=15,grid=32768;
++    auto part=p.a.get<E>(7*grid);
++    auto upper=eq+(2<<lo)+(1<<hi);
++    Suffix after2{eq+(1<<(lo-2)),upper,lo-2};
++    after2.tile(1<<(d-2),grid);
++    need(after2.span==4096 && M%32768==0 && word.start%32768==0 && word.count%32768==0,
++         "weighted grid alignment");
++    E* first_coin;
++    if(stats){
++        if(dual)nine<true><<<grid,256,0,p.s>>>(part,word,after2,point+1,z);
++        else nine<false><<<grid,256,0,p.s>>>(part,word,after2,point+1,z);
++        auto sums7=p.a.get<E>(7);
++        p.total<7>(sums7,part,grid);
++        copy(p,p.emit(),sums7,1);
++        first_coin=p.draw();
++        grid_message<<<1,32,0,p.s>>>(p.emit(2),sums7,first_coin);
++    }else{
++        Suffix after1{eq+(1<<(lo-1)),upper,lo-1};
++        after1.tile(1<<(d-1),grid);
++        word_difference<<<grid,256,0,p.s>>>(part,word,1<<(d-1),after1);
++        first(p,part,grid);
++        first_coin=p.draw();
++        dual_next<1,Words,false><<<grid,256,0,p.s>>>(nullptr,part,nullptr,word,
++            1<<(d-2),first_coin,point+1,after2,nullptr,z);
++        selected_round<<<1,256,0,p.s>>>(p.emit(2),part,grid);
++    }
++    auto second=p.draw();
++    auto w=p.a.get<E>(4);
++    four_weights<<<1,32,0,p.s>>>(w,first_coin,second);
++    Suffix after3{eq+(1<<(lo-3)),upper,lo-3};
++    after3.tile(1<<(d-3),grid);
++    auto v=heap+(1<<(d-1));
++    dual_next<1,Quads><<<grid,256,0,p.s>>>(v,part,nullptr,word,1<<(d-3),
++        second,point+2,after3,w,z);
++    selected_round<<<1,256,0,p.s>>>(p.emit(2),part,grid);
++    return continue_layer<1>(p,v,part,d,point,eq,nullptr,nullptr,{},false,3);
++}
+@@ -462,3 +579,10 @@
+-    word_difference<<<grid,256,0,p.s>>>(part,word,m,suffix);
+-    first(p,part,grid);
+-    auto v=continue_layer<1>(p,heap+count,part,d,point,eq,nullptr,z,word,true);
++    bool stats=std::getenv("Q4_STATS");
++    E* v;
++    if(stats||std::getenv("Q4_REDO")){
++        need(depth==30,"weighted grid depth");
++        v=start_words(p,heap,word,point,eq,z,stats,std::getenv("Q4_DUAL")!=nullptr);
++    }else{
++        word_difference<<<grid,256,0,p.s>>>(part,word,m,suffix);
++        first(p,part,grid);
++        v=continue_layer<1>(p,heap+count,part,d,point,eq,nullptr,z,word,true);
++    }
+--- a/main.cu
++++ b/main.cu
+@@ -145,0 +146,46 @@
++// Host remainders here are test vectors, outside the GPU proof transaction.
++namespace q4 {
++struct Sweep { E x,y; };
++struct SweepOut { Wide w; U word,duo; E sum,prod,twice; };
++G void run_sweep(const Sweep* in,SweepOut* out,int n){
++    for(int i=gid(); i<n; i+=stride()){
++        E x=in[i].x,y=in[i].y;
++        auto u=wide(x.c0,y.c0),v=wide(x.c1,y.c1);
++        E a={x.c0%modulus,x.c1%modulus},b={y.c0%modulus,y.c1%modulus};
++        out[i]={u,reduce(u),reduce_pair(u,v),a+b,a*b,square(a)};
++    }
++}
++inline int test_sweep(){
++    using Big=__uint128_t;
++    std::vector<Sweep> src;
++    const U edge[]={0,1,2,58,59,60,0xfffffffe,0xffffffff,1ULL<<32,
++        (1ULL<<32)+1,1ULL<<63,modulus-59,modulus-1,modulus,modulus+1,~U(0)};
++    for(U a:edge)for(U b:edge)for(U c:edge)for(U d:edge)src.push_back({{a,b},{c,d}});
++    U seed=0xaabbed023ffe9073ULL;
++    auto next=[&](){seed^=seed<<13;seed^=seed>>7;seed^=seed<<17;return seed;};
++    for(int j=0;j<262144;j++)src.push_back({{next(),next()},{next(),next()}});
++    auto in=device::alloc<Sweep>(src.size());
++    auto out=device::alloc<SweepOut>(src.size());
++    GPU(cudaMemcpy(in,src.data(),src.size()*sizeof(Sweep),cudaMemcpyHostToDevice));
++    run_sweep<<<blocks(src.size()),256>>>(in,out,int(src.size()));
++    GPU(cudaGetLastError());
++    auto got=device::download(out,src.size());
++    auto mul=[](U a,U b){return Big(a)*b%modulus;};
++    for(size_t i=0;i<src.size();i++){
++        E x=src[i].x,y=src[i].y;
++        const auto& t=got[i];
++        Big z=Big(x.c0)*y.c0;
++        auto check=[&](E v,E w){
++            need(w.c0==(mul(x.c0,v.c0)+2*mul(x.c1,v.c1))%modulus,"real");
++            need(w.c1==(mul(x.c0,v.c1)+mul(x.c1,v.c0))%modulus,"imag");
++        };
++        need(t.w.lo==U(z)&&t.w.hi==U(z>>64)&&t.word==z%modulus,"wide");
++        need(t.duo==(z%modulus+mul(x.c1,y.c1))%modulus,"pair");
++        need(t.sum.c0==(Big(x.c0)+y.c0)%modulus&&t.sum.c1==(Big(x.c1)+y.c1)%modulus,"sum");
++        check(y,t.prod);check(x,t.twice);
++    }
++    GPU(cudaFree(out));GPU(cudaFree(in));
++    printf("ok arithmetic %d %zu\n",Q4_ARITH,src.size());
++    return 0;
++}
++} // namespace q4
+@@ -146,0 +193 @@
++    if(argc==1)return q4::test_sweep();

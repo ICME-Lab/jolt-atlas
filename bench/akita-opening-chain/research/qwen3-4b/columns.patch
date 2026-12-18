@@ -1,0 +1,35 @@
+--- a/fp64.cuh
++++ b/fp64.cuh
+@@ -16,0 +17,4 @@
++#if defined(__CUDA_ARCH__) && (Q4_ARITH & 4)
++    const uint64_t w = a + (b + 59);
++    return w < a ? w : w - 59;
++#else
+@@ -19,0 +24 @@
++#endif
+@@ -31 +36,9 @@
+-#ifdef __CUDA_ARCH__
++#if defined(__CUDA_ARCH__) && (Q4_ARITH & 1)
++    uint32_t a0 = uint32_t(a), a1 = uint32_t(a >> 32);
++    uint32_t b0 = uint32_t(b), b1 = uint32_t(b >> 32);
++    uint64_t l = uint64_t(a0) * b0;
++    uint64_t u = uint64_t(a1) * b0 + (l >> 32);
++    uint64_t v = uint64_t(a0) * b1 + uint32_t(u);
++    uint64_t h = uint64_t(a1) * b1 + (u >> 32) + (v >> 32);
++    return {uint32_t(l) | (v << 32), h};
++#elif defined(__CUDA_ARCH__)
+@@ -49,0 +63,12 @@
++#if defined(__CUDA_ARCH__) && (Q4_ARITH & 2)
++    uint64_t x,y;
++    uint32_t c;
++    asm("{ .reg .u64 l,h;\n\t"
++        "add.cc.u64 l,%3,%5;\n\t"
++        "addc.cc.u64 h,%4,%6;\n\t"
++        "addc.u32 %2,0,0;\n\t"
++        "mov.u64 %0,l; mov.u64 %1,h; }"
++        : "=l"(x),"=l"(y),"=r"(c)
++        : "l"(a.lo),"l"(a.hi),"l"(b.lo),"l"(b.hi));
++    return fold59(x,y,c);
++#else
+@@ -53,0 +79 @@
++#endif

@@ -813,3 +813,4 @@ import Akita.OrientedLabels
 import Akita.PairedScatter
 import Akita.WideColumns
 import Akita.WeightedGrid
+import Akita.BiasedAdd

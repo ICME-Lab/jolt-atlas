@@ -1,0 +1,49 @@
+ptxas info    : Compiling entry function '_ZN2q49dual_nextILi2ELNS_6SourceE0ELb1EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49dual_nextILi2ELNS_6SourceE0ELb1EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 72 registers, used 1 barriers, 288 bytes smem
+--
+ptxas info    : Compiling entry function '_ZN2q49dual_nextILi1ELNS_6SourceE0ELb1EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49dual_nextILi1ELNS_6SourceE0ELb1EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 50 registers, used 1 barriers, 288 bytes smem
+--
+ptxas info    : Compiling entry function '_ZN2q49dual_nextILi1ELNS_6SourceE1ELb1EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49dual_nextILi1ELNS_6SourceE1ELb1EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 52 registers, used 1 barriers, 288 bytes smem
+--
+ptxas info    : Compiling entry function '_ZN2q49dual_nextILi1ELNS_6SourceE2ELb1EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49dual_nextILi1ELNS_6SourceE2ELb1EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 54 registers, used 1 barriers, 288 bytes smem
+--
+ptxas info    : Compiling entry function '_ZN2q49run_sweepEPKNS_5SweepEPNS_8SweepOutEi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49run_sweepEPKNS_5SweepEPNS_8SweepOutEi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+--
+ptxas info    : Compiling entry function '_ZN2q49dual_nextILi1ELNS_6SourceE3ELb1EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49dual_nextILi1ELNS_6SourceE3ELb1EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 44 registers, used 1 barriers, 288 bytes smem
+--
+ptxas info    : Compiling entry function '_ZN2q49dual_nextILi1ELNS_6SourceE1ELb0EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49dual_nextILi1ELNS_6SourceE1ELb0EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 1 barriers, 288 bytes smem
+--
+ptxas info    : Compiling entry function '_ZN2q44nineILb0EEEvPN10akita_cuda3ExtENS_9WordSliceENS_6SuffixEPKS2_S7_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q44nineILb0EEEvPN10akita_cuda3ExtENS_9WordSliceENS_6SuffixEPKS2_S7_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 149 registers, used 1 barriers, 1296 bytes smem
+--
+ptxas info    : Compiling entry function '_ZN2q44nineILb1EEEvPN10akita_cuda3ExtENS_9WordSliceENS_6SuffixEPKS2_S7_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q44nineILb1EEEvPN10akita_cuda3ExtENS_9WordSliceENS_6SuffixEPKS2_S7_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 80 registers, used 1 barriers, 1296 bytes smem
+--
+ptxas info    : Compiling entry function '_ZN2q412grid_messageEPN10akita_cuda3ExtEPKS1_S4_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412grid_messageEPN10akita_cuda3ExtEPKS1_S4_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 34 registers, used 0 barriers

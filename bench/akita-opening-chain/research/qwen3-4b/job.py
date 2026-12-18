@@ -106,6 +106,13 @@ if data.suffix==".json":
         for name in row['inputs']:
             files[name+'.ids']=(work/(name+'.ids')).read_bytes()
     files['proofs.json']=data.read_bytes()
+    if batch[0].get("short_grid"):
+        from gpu_trial import apply
+        apply(files,"range-grid.patch")
+        import subprocess
+        files['fp64.trial']=subprocess.check_output(["patch","-s","-f","-o","-",
+            str(cuda/"fp64.cuh"),str(here/"columns.patch")])
+        files["h100.py"]=files["h100.py"].split(b"target='author' if proofs")[0]+(here/"arithmetic.py.in").read_bytes()
     if batch[0].get('support'):
         from long_setup import configure
         tmp=files.copy()

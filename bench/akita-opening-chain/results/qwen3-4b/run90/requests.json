@@ -1,0 +1,1 @@
+[{"id":"baseline","mode":"single","shape":[1024,1001,1],"inputs":["history","space","history"]},{"id":"short","mode":"single","shape":[32,12,1],"inputs":["sum"]}]

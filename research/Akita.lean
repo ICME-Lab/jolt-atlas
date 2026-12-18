@@ -575,3 +575,4 @@ import Akita.UniversalGreedy
 import Akita.HingeSquares
 import Akita.UniversalAtoms
 import Akita.ProjectionOrder
+import Akita.RangePrice

@@ -4,6 +4,7 @@ pub mod gkr;
 pub mod lead;
 pub mod linear;
 pub mod lookup;
+pub mod matrix;
 pub mod model;
 pub mod moments;
 pub mod policy;

@@ -146,7 +146,8 @@ def shaped(y,gain):
     out=np.where(d<65536,d,65536+(2*b+1)*q)
     assert (out>=d).all() and ((out-d)<2*q).all()
     a=y[:,:,:64]*gain[0];z=y[:,:,64:]*gain[1]
-    numerator=np.concatenate([a*cos-z*sin,z*cos+a*sin],axis=-1)
+    C,S=cos[:y.shape[1]],sin[:y.shape[1]]
+    numerator=np.concatenate([a*C-z*S,z*C+a*S],axis=-1)
     den=out[:,:,None]
     rot=(numerator+(den>>1))//den
     assert maxmag(rot)<32768

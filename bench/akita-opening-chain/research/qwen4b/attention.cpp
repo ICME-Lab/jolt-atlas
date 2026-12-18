@@ -6,12 +6,12 @@
 using I = int64_t;
 static constexpr int T=1024;
 static constexpr I B=65536;
-extern "C" int mix(double *matrix,const int32_t *mass,int cut,int shift_cap,
+extern "C" int mix_batch(int len,int rows,double *matrix,const int32_t *mass,int cut,int shift_cap,
                    int total,I *stats,uint64_t *tail){
-    if(cut<=0||cut>131072||mass[0]!=total||total>65536||shift_cap<cut)return 1;
+    if(len<1||len>T||rows<1||cut<=0||cut>131072||mass[0]!=total||total>65536||shift_cap<cut)return 1;
     int keys[T],index[T];
-    for(int t=0;t<4*T;t++,matrix+=T){
-        int n=t%T+1;
+    for(int t=0;t<rows;t++,matrix+=len){
+        int n=t%len+1;
         I hi=I(matrix[0]),low=hi;
         for(int j=1;j<n;j++){
             hi=std::max(hi,I(matrix[j]));
@@ -56,7 +56,7 @@ extern "C" int mix(double *matrix,const int32_t *mass,int cut,int shift_cap,
                 tail[z>>6]|=uint64_t(1)<<(z&63);
             }
         }
-        std::fill(matrix,matrix+T,0.);
+        std::fill(matrix,matrix+len,0.);
         for(int j=0;j<cnt;j++){
             int z=keys[j]+b;
             if(z<cut){matrix[index[j]]=mass[z];stats[8]++;}
@@ -67,6 +67,10 @@ extern "C" int mix(double *matrix,const int32_t *mass,int cut,int shift_cap,
         stats[11]+=cnt;
     }
     return 0;
+}
+extern "C" int mix(double *matrix,const int32_t *mass,int cut,int shift_cap,
+                   int total,I *stats,uint64_t *tail){
+    return mix_batch(T,4*T,matrix,mass,cut,shift_cap,total,stats,tail);
 }
 // Audit the affine direction and the two changed range rows independently.
 extern "C" int compress(const I *x,const I *h,const I *z,I *freq,I *limits){

@@ -558,3 +558,4 @@ import Akita.QuotientCorrection
 import Akita.PaddedWords
 import Akita.ProductCover
 import Akita.ResidueQueries
+import Akita.AxisGrid

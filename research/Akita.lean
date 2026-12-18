@@ -774,3 +774,4 @@ import Akita.WordRow
 import Akita.EdgeTranspose
 import Akita.SpillColumns
 import Akita.HighCoordinates
+import Akita.UniformPoles

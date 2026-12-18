@@ -696,3 +696,8 @@ import Akita.CeilingEnergy
 import Akita.CeilingGuard
 import Akita.CeilingWitness
 import Akita.CeilingPacket
+import Akita.RayApproach
+import Akita.SeparatedLoss
+import Akita.CeilingLoss
+import Akita.TiedReplica
+import Akita.TiedPacket

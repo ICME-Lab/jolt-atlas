@@ -683,3 +683,6 @@ import Akita.CoinInterval
 import Akita.LongerBank
 import Akita.LongerWord
 import Akita.LongerInterval
+import Akita.MidpointBox
+import Akita.BoxPrice
+import Akita.TernaryPrice

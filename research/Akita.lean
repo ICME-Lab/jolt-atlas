@@ -751,3 +751,7 @@ import Akita.JointCount
 import Akita.JointBlend
 import Akita.EdgePair
 import Akita.EdgeTrial
+import Akita.ReplyAddress
+import Akita.MaskSource
+import Akita.BinaryCost
+import Akita.DirectTrial

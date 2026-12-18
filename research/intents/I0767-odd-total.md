@@ -35,3 +35,11 @@ For one jump d=f−e, the full interval uses 1+2d choices and the reduced interv
 Use t=w−2e as the second label if that makes the cuts cheaper. The equation then reads Σt+2Σe=2M+1. Substitute the same fixed t and adjust the e coefficient in [I0762](I0762-paired-scatter.md). Authenticate every selected pair (e,t), orientation, genuine gap and both address reads. Bind the full advice before compressing tuples. The original dictionary only indexed gaps, so a weighted lookup with a single key per gap cannot simply change its returned value. Future cells must still have zero aggregate labels in the unused orientation.
 
 A dishonest witness need not have the greedy order or a unique odd entry. Any dictionary-admissible choice with the lifted odd sum is sufficient. A support cap used by a protocol needs a check on the actual encoded size and a completeness argument, even if the mathematical relation admits larger witnesses. This saves two slack tests and can reduce sparse records. It does not bound the work of the dense product or establish a faster prover.
+
+## Length-independent capacity
+
+Let x=w/2 for an even, nonzero record produced by the ordered fill. At each positive x at most two labels occur. Either e=x, or the gap is the unique strict drop below x with predecessor x. In the latter case monotonicity determines e. Remove the single odd entry, leaving a total half-price of at most M.
+
+A run costs at least x. A selected binary digit b of a multiplicity costs x·2^b and has a distinct triple of x, b and drop flag. At any price c, charge c per triple and refund max(0,c−x·2^b) on all possible identifiers. For M=4096 take c=64 for runs, restricting b to zero. The refund is 4032. For chunks take c=46, giving refund 3902 across the six relevant exponents. This bounds the even part by 127 runs or 173 chunks. Include the singleton once.
+
+[F5708–F5715](../Akita/OddCapacity.lean) prove the endpoint distinction, the general deficit bound, both numerical caps and the dictionary growth identity. The assumptions at the price step are an injective set of triples and the half-mass bound. The [extremal rows](../observations/O0413-odd-capacity.md) use actual dictionary entries. The run and chunk capacities apply to the indicated honest order, independently of how the labels are physically sorted afterward.

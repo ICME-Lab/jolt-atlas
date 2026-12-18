@@ -818,3 +818,4 @@ import Akita.PairedForest
 import Akita.RankThree
 import Akita.TriangleMass
 import Akita.OddTotal
+import Akita.OddCapacity

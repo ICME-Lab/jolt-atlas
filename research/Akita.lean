@@ -814,3 +814,4 @@ import Akita.PairedScatter
 import Akita.WideColumns
 import Akita.WeightedGrid
 import Akita.BiasedAdd
+import Akita.PairedForest

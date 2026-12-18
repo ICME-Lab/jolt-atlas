@@ -645,3 +645,8 @@ import Akita.StripAddress
 import Akita.StripPair
 import Akita.StripOrder
 import Akita.StripPacket
+import Akita.InnerScore
+import Akita.InnerEnds
+import Akita.InnerOrder
+import Akita.InnerTie
+import Akita.InnerSharp

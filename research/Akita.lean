@@ -619,3 +619,5 @@ import Akita.BalancedDigits
 import Akita.CoarseMoment
 import Akita.CoarseCells
 import Akita.CoarseLift
+import Akita.CoarseAuthor
+import Akita.CoarseStride

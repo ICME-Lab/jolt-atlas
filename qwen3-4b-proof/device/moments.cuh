@@ -1,0 +1,118 @@
+#pragma once
+#include "lookup.cuh"
+
+namespace q4 {
+// F5489-F5492. Query planes 0..287 carry Q and its reflected prefix.
+// Key planes 288..359 carry up to 21 more scalar products.
+constexpr I INV_RADIX=-2813905342176428023LL;
+constexpr int NQUERY=8*L,NMOM=10*L;
+struct Moments {
+    E *tag,*clock,*z,*mix,*time,*lane,*plane;
+    D E scale(int j,int t,int i)const{return tag[7*j+i]*clock[t];}
+    D E weight(int j,int k)const{return plane[NQUERY+3*k+j/K]*lane[j%K];}
+    D E left(int j,int k)const{return mix[0]*(*z)*weight(j,k);}
+    D E right(int j,int k)const{return mix[1]*weight(j,k);}
+};
+D int energy_plane(int plane){
+    return plane<NQUERY?10*(plane/8)+plane%8:10*((plane-NQUERY)/2)+8+plane%2;
+}
+G void prefixes(E* data,Trace x,Coeff o){
+    int i=gid(),h=i/128;
+    int q=ROT+10*(h/32)+h%32/4,k=ROT+10*(h/32)+8+h%32/16;
+    int col=(h/4)%4*128+i%128;
+    E acc{},rev{};
+    #pragma unroll 1
+    for(int t=0;t<T;t++){
+        int j=i/K*M+t*K+i%K,u=h*T+t;
+        int w=x.read(k,t*K+col);
+        addto(acc,times(o.key[u],w));
+        data[2*j]=num(x.read(q,t*K+i%K));
+        data[2*j+1]=o.query[u]*(t<T/2?rev:acc)+(t<T/2?times(o.diag[u],w):E{});
+        if(t<T/2)addto(rev,times(o.key[h*T+T-1-t],w));
+    }
+}
+G void head_products(E* data,Trace x,const Constants* c,Ranges r,Moments m){
+    for(int row=gid()/32;row<YH*T;row+=stride()/32){
+        int j=row/T,t=row%T,l=j/40,h=j%40,plane=j/4;
+        int power=1<<c->exp[l][h];
+        E f{},g{},b{},w{};
+        #pragma unroll 1
+        for(int a=lane();a<128;a+=32){
+            int k=h%4*128+a,i=t*K+k;
+            I y=I(x.read(Y+12*l+h/4,i))*power,mate=I(x.read(Y+12*l+h/4,i^64))*power;
+            I n=mul_phase(c,l,h,t,a,y,mate);
+            I o=x.read(ROT+plane,i),aux=x.ordinary(AUX+plane,i);
+            E u=r.at(LOW+plane,t,k),v=r.at(AUX+plane,t,k);
+            E high=times(times(u,aux),INV_RADIX);
+            addto(f,times(u,HALF_WORD)+times(u,BASE-aux)+times(v,n-aux));
+            addto(g,times(u,HALF_WORD)-times(u,o)-high);
+            addto(b,neg(high));
+            addto(w,high-u+times(v,HALF_WORD)-times(v,o));
+        }
+        f=warp(f);g=warp(g);b=warp(b);w=warp(w);
+        if(lane())continue;
+        int pos=j/K*M+t*K+j%K;
+        auto word=[&](int k)->I{return x.ordinary(HEAD+3*k,pos);};
+        I a=word(0)+BASE*word(1),root=a+word(2)+BASE*word(3);
+        I base=word(6),d=64*root+word(7),q=word(8),s=word(10),step=2*base+1-s;
+        E v[7];
+        #pragma unroll
+        for(int i=0;i<7;i++)v[i]=m.scale(j,t,i);
+        E left[7]={num(root),num(q+1),num(s),num(d),num(step),num(word(11)),num(a-4295)};
+        E right[7]={times(v[0],root),times(v[1],word(9))-times(v[6],step)+times(v[3],s),
+            f+times(v[2],s-1)-v[3]+times(v[4],base)-times(v[5],64*root)+times(v[6],BASE),
+            g+v[6],b+v[6],w+v[5]-v[6],times(v[0],4)};
+        #pragma unroll
+        for(int i=0;i<7;i++){
+            int k=2*((NQUERY+3*i)*M+pos);
+            data[k]=left[i];data[k+1]=right[i];
+        }
+    }
+}
+template<bool fold> G void polar(E* data,E* part,Trace x,const Constants* c,Moments m){
+    E v[3]{};
+    for(int i=gid();i<NMOM*M;i+=stride()){
+        int b=energy_plane(i/M),l=b/10,h=(b%10)*4+(i%K)/128,t=(i%M)/K;
+        int power=2*c->exp[l][h];
+        I y=x.read(Y+12*l+b%10,i%M);
+        E a=times(m.scale(b*4+(i%K)/128,t,0),-(I(128)<<power)*y);
+        E u=data[2*i],w=data[2*i+1];
+        if constexpr(fold){
+            data[2*i]=num(y)+*m.z*u;
+            data[2*i+1]=w+*m.z*a;
+        }else{
+            addto(v[0],times(w,y));
+            addto(v[1],u*w+times(a,y));
+            addto(v[2],u*a);
+        }
+    }
+    if constexpr(!fold)sums(v,part+3*blockIdx.x);
+}
+G void pad_heads(E* out,const E* in){
+    int i=gid();
+    out[i]=i<2*NMOM?in[i]:E{};
+}
+inline Moments moments(Program& p,Ranges r,Coeff o){
+    auto s=p.s;
+    Moments m{p.draw(7*YH),p.draw(T)};
+    E* point;
+    {
+        Scope tmp(p.a);
+        auto data=p.a.get<E>(2*NMOM*M),buf=p.a.get<E>(NMOM*M);
+        GPU(cudaMemsetAsync(data+2*NQUERY*M,0,size_t(2*(NMOM-NQUERY)*M)*sizeof(E),s));
+        prefixes<<<A*128/128,128,0,s>>>(data,p.x,o);
+        head_products<<<32768,128,0,s>>>(data,p.x,p.model.c,r,m);
+        polar<false><<<32768,256,0,s>>>(data,buf,p.x,p.model.c,m);
+        p.total<3>(p.emit(3),buf,32768);
+        m.z=p.draw();
+        polar<true><<<32768,256,0,s>>>(data,nullptr,p.x,p.model.c,m);
+        point=batch<2>(p,data,NMOM,19,false,buf).point;
+        pad_heads<<<4,256,0,s>>>(data,buf);
+        batch<2>(p,data,1,9,true,buf);
+    }
+    m.mix=p.draw(2);
+    m.time=p.eq(point+9,10);m.lane=p.eq(point,9);m.plane=p.eq(point+19,9);
+    GPU(cudaGetLastError());
+    return m;
+}
+} // namespace q4

@@ -5,6 +5,7 @@ pub mod lead;
 pub mod linear;
 pub mod lookup;
 pub mod model;
+pub mod moments;
 pub mod policy;
 pub mod prefix;
 pub mod ranges;

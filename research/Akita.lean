@@ -592,3 +592,6 @@ import Akita.FreeBias
 import Akita.StrictAlternative
 import Akita.CellBalance
 import Akita.CellMesh
+import Akita.SevenWords
+import Akita.CappedCongruence
+import Akita.IntegerCells

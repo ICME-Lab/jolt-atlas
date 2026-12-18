@@ -564,3 +564,4 @@ import Akita.WeightBoxes
 import Akita.ContrastBoxes
 import Akita.CornerReads
 import Akita.CoarsePhase
+import Akita.ResidueExtrema

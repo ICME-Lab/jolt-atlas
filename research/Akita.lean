@@ -678,3 +678,8 @@ import Akita.ProbeIntegral
 import Akita.ProbeKeys
 import Akita.ProbePair
 import Akita.ProbeExact
+import Akita.CoinCaps
+import Akita.CoinInterval
+import Akita.LongerBank
+import Akita.LongerWord
+import Akita.LongerInterval

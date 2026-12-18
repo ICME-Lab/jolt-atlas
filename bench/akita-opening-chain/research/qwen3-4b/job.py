@@ -34,7 +34,11 @@ preamble = (here.parent/'qwen3-device/h100.py').read_text().split("if (root/'ben
 files['h100.py'] = (preamble+(here/'worker.py.in').read_text()).encode()
 if data.suffix==".json":
     batch=json.loads(data.read_bytes())
-    if any(r.get("tile") or r.get("reuse") for r in batch):
+    if any(r.get("gap17") or r.get("panel") or r.get("stripe") for r in batch):
+        from gpu_trial import apply
+        apply(files,"panel.patch")
+        files["h100.py"]=files["h100.py"].replace(b"'global']",b"'global','tile','reuse','stripe','gap17','panel']")
+    elif any(r.get("tile") or r.get("reuse") for r in batch):
         from gpu_trial import apply
         apply(files,"block-weights.patch")
         files["h100.py"]=files["h100.py"].replace(b"'global']",b"'global','tile','reuse']")

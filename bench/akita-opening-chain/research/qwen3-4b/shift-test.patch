@@ -1,0 +1,373 @@
+--- a/lead.cuh
++++ b/lead.cuh
+@@ -232,26 +232,33 @@
+ inline Keys advice(Program& p,device::Stack& trace,bool packed){
+     auto s=p.s;
+     Keys keys{p.a.get<int>(NEG+POS)};
++    anchors[1]=watch;tap(s);
+     exterior(p,keys);
+     row_witness<<<blocks(ROWS),256,0,s>>>(p.x,p.mail);
+     Scope tmp(p.a);
+     auto h=p.a.get<unsigned>(256*BASE+16*RAD);
+     auto data=static_cast<S*>(trace.source);
+     GPU(cudaMemsetAsync(h,0,4*(256*BASE+16*RAD),s));
++    tap(s);
+     if(packed)count_words<<<256,1024,131072,s>>>(p.x.word,WIDE*M,h);
+     else
+         histogram<16,256><<<32768,256,0,s>>>(p.x,h,p.mail);
++    tap(s);
+     histogram<20,16><<<32768,256,0,s>>>(p.x,h+256*BASE,p.mail);
++    tap(s);
+     ordinary_source<<<32768,256,0,s>>>(p.x,data);
+     count_bits<16,256><<<blocks(BASE),256,0,s>>>(h,data+CNT*M);
+     count_bits<20,16><<<blocks(RAD),256,0,s>>>(h+256*BASE,data+CNT*M+NDIG);
+     GPU(cudaMemsetAsync(p.head+TOTAL_AT,0,128,s));
+     column_ones<<<dim3(512,32),256,0,s>>>(p.head,data+CNT*M);
++    tap(s);
+     trace.commit(s);
++    tap(s);
+     auto nj=p.a.get<unsigned>(3*ROWS+1);
+     sizes<<<blocks(3*ROWS+1),256,0,s>>>(p.x,nj);
+     scan(p,nj,3*ROWS+1);
+     lead_bytes<<<2048,256,0,s>>>(p.h,p.x,p.head,p.mail,trace.image.public_payload,nj);
++    tap(s);
+     return keys;
+ }
+ } // namespace q4
+--- a/main.cu
++++ b/main.cu
+@@ -54,7 +54,7 @@
+     Blas blas(s,a.get<B>(32<<20));
+     auto packet=a.get<B>(MAX_BYTES);
+     B *host{},*mapped{},*request{};
+-    GPU(cudaHostAlloc(&host,MAX_BYTES+40,cudaHostAllocMapped));
++    GPU(cudaHostAlloc(&host,MAX_BYTES+8192,cudaHostAllocMapped));
+     GPU(cudaHostGetDevicePointer(&mapped,host,0));
+     price_times=reinterpret_cast<U*>(mapped+MAX_BYTES+8);
+     GPU(cudaHostAlloc(&request,REQUEST,cudaHostAllocDefault));
+@@ -126,8 +126,12 @@
+         g.send.run(s);mark();
+         GPU(cudaStreamSynchronize(s));
+         auto ms=elapsed(start);
++        printf("anchors %d %d %d %d %d\n",anchors[0],anchors[1],anchors[2],anchors[3],watch);
+         auto stamps=reinterpret_cast<U*>(host+MAX_BYTES+8);
+         printf("work_ms %.6f %.6f\n",(stamps[1]-stamps[0])*1e-6,(stamps[3]-stamps[2])*1e-6);
++        printf("stamps");
++        for(int i=0;i<watch;i++)printf(" %llu",(unsigned long long)(stamps[4+i]-stamps[4]));
++        printf("\n");
+         need(idx==phases+1,"event count");
+         printf("replay %d %.6f %u %u %zu\n",(step-7)/2,ms,status[0],status[1],device::device_used()-base);
+         for(int i=0;i<phases;i++){
+--- a/transcript.cuh
++++ b/transcript.cuh
+@@ -142,6 +142,19 @@
+         }
+     }
+ }
++// Volunteer warps take disjoint groups of 32 consecutive trials.
++// Counter scratch lives in the unused high word of the nonce slot.
++template<int Bits> G void price_queue(const Mail* m,U32* best){
++    for(;;){
++        U start=lane()?0:atomicAdd(reinterpret_cast<unsigned long long*>(best+2),32ull);
++        start=__shfl_sync(FULL,start,0);
++        U32 seen=lane()?0:atomicAdd(best,0u);
++        if(start>=__shfl_sync(FULL,seen,0))return;
++        U i=start+lane();
++        if(!(price_word<Bits>(m,i)&((1u<<Bits)-1))&&i<0xffffffffu)
++            atomicMin(best,U32(i));
++    }
++}
+ template<int Bits> G void price_finish(Mail* m,const U32* best,E* coins){
+     int l=lane();
+     U nonce=*best;
+@@ -168,6 +181,12 @@
+     asm volatile("mov.u64 %0,%%globaltimer;" : "=l"(t));
+     *clock=t;
+ }
++inline int watch;
++inline int anchors[4];
++inline void tap(cudaStream_t s){
++    need(watch<960,"clock overflow");
++    price_stamp<<<1,1,0,s>>>(price_times+4+watch++);
++}
+ template<int Bits=24> inline E* price(Program& p){
+     static_assert(Bits==24||Bits==22);
+     p.draw(0);
+@@ -178,7 +197,14 @@
+     printf("work_index %d %d\n",Bits,int(p.nf-1));
+     U* stamp=price_times+(Bits==24?0:2);
+     price_stamp<<<1,1,0,p.s>>>(stamp);
+-    price_search<Bits><<<price_grid[Bits==24?0:1],128,0,p.s>>>(p.mail,best);
++    if(std::getenv("Q4_QUEUE")){
++        price_queue<Bits><<<528,128,0,p.s>>>(p.mail,best);
++        GPU(cudaMemsetAsync(best+2,0,8,p.s));
++    }else{
++        int grid=price_grid[Bits==24?0:1];
++        if(std::getenv("Q4_HALF"))grid/=2;
++        price_search<Bits><<<grid,128,0,p.s>>>(p.mail,best);
++    }
+     price_stamp<<<1,1,0,p.s>>>(stamp+1);
+     auto z=p.grab(Bits==24?2:1);
+     price_finish<Bits><<<1,32,0,p.s>>>(p.mail,best,z);
+--- a/inference.cuh
++++ b/inference.cuh
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "arithmetic.cuh"
++#include "transcript.cuh"
+
+ namespace q4 {
+ struct Blas{
+@@ -104,6 +105,105 @@
+         value[i]=x.read(Y+12*l+10,idx(t,col))*(1<<m.c->exp[l][40+h/4]);
+     }
+ }
++// F5543-F5545. logf proposes an interior trial only. Every update
++// and the two final inequalities use the exact integer table.
++template<int N> D int reduce_sum(int a){
++    int v=__reduce_add_sync(FULL,a);
++    if constexpr(N==32)return v;
++    else{
++        __shared__ int part[N/32];
++        __syncthreads();
++        if(!lane())part[threadIdx.x/32]=v;
++        __syncthreads();
++        return __reduce_add_sync(FULL,lane()<N/32?part[lane()]:0);
++    }
++}
++template<int N> D int reduce_max(int a){
++    int v=__reduce_max_sync(FULL,a);
++    if constexpr(N==32)return v;
++    else{
++        __shared__ int part[N/32];
++        __syncthreads();
++        if(!lane())part[threadIdx.x/32]=v;
++        __syncthreads();
++        return __reduce_max_sync(FULL,lane()<N/32?part[lane()]:INT32_MIN);
++    }
++}
++template<int N,int R> D int total_at(const W* lut,int (&d)[R],int mid){
++    int total=0;
++    #pragma unroll
++    for(int i=0;i<R;i++)total+=lut[min(d[i]+mid,32768)];
++    return reduce_sum<N>(total);
++}
++template<int N,int R> D int tighten(const W* lut,int (&d)[R],int units,int lo,int hi){
++    while(lo+1<hi){
++        int mid=(lo+hi)/2;
++        if(total_at<N>(lut,d,mid)>units)lo=mid;else hi=mid;
++    }
++    return hi;
++}
++
++template<int N,bool Guess> G void narrow_soft(Trace x,const Constants* c,int l,double* scores,Mail* m){
++    int j=threadIdx.x,t=blockIdx.x%T,head=l*32+blockIdx.x/T;
++    auto a=scores+blockIdx.x*T;
++    constexpr int R=T/N;
++    I top=INT64_MIN;
++    I obs[R];
++    #pragma unroll
++    for(int i=0;i<R;i++){
++        int k=i*N+j;
++        obs[i]=k<=t?I(a[k]):INT64_MIN;
++        top=max(top,obs[i]);
++    }
++    top=maxblock(top);
++    int d[R];
++    #pragma unroll
++    for(int i=0;i<R;i++){
++        int k=i*N+j;
++        U diff=U(top)-U(obs[i]);
++        if(k<=t&&diff>=GAP)bad(&m->err,16);
++        d[i]=k<=t?int(min(U(GAP),diff)):GAP;
++    }
++    auto lut=reinterpret_cast<const W*>(c->mass);
++    int lo=-1,hi=17230;
++    if constexpr(Guess){
++        int at=0,w=total_at<N>(lut,d,0);
++        if(w<=MASS)hi=0;else lo=0;
++        #pragma unroll 1
++        for(int r=0;r<4&&lo+1<hi;r++){
++            int step=__float2int_rn(1912.f*__logf(float(max(1,w))/MASS));
++            at=max(lo+1,min(hi-1,at+step));
++            w=total_at<N>(lut,d,at);
++            if(w>MASS)lo=at;else hi=at;
++        }
++    }
++    int s=tighten<N>(lut,d,MASS,lo,hi);
++    int total=0,prev=0;
++    #pragma unroll
++    for(int i=0;i<R;i++){
++        int g=d[i]+s;
++        total+=lut[min(g,32768)];
++        prev+=g?lut[min(g-1,32768)]:MASS+1;
++        if(i*N+j<=t&&g>=GAP)bad(&m->err,16);
++    }
++    total=reduce_sum<N>(total);prev=reduce_sum<N>(prev);
++    if(top+s<INT32_MIN||top+s>INT32_MAX||total>MASS||prev<=MASS||prev-MASS-1>=BASE)
++        bad(&m->err,14);
++    Row row{int(top+s),total,prev};
++    if(!j){
++        x.rows[head*T+t]=row;
++        int dst=idx(t,head);
++        U32 shift=U32(row.shift)^(1u<<31);
++        *x.at(ATT,dst)=W(shift);*x.at(ATT+3,dst)=W(shift>>16);
++        *x.at(ATT+6,dst)=W(MASS-row.total);*x.at(ATT+9,dst)=W(row.prev-MASS-1);
++    }
++    #pragma unroll
++    for(int i=0;i<R;i++){
++        int k=i*N+j,g=d[i]+s;
++        a[k]=k<=t?double(lut[min(g,32768)]+(k==t?MASS-total:0)):0.;
++        x.put_gap(head,t,k,k<=t?g:0);
++    }
++}
+ G void soft(Trace x,const Constants* c,int l,double* scores,Mail* m){
+     int j=threadIdx.x,t=blockIdx.x%T,head=l*32+blockIdx.x/T;
+     double* a=scores+blockIdx.x*T;
+@@ -387,7 +487,9 @@
+         auto att=p.a.get<double>(32*T*T);
+         auto maxima=p.a.get<int>(F);
+         auto redo=p.a.get<B>(T);
++        anchors[0]=watch;
+         for(int l=0;l<L;l++){
++            tap(s);
+             auto base=model.w+size_t(MD+STRIP*l)*TILE;
+             if(!q8||check){
+                 expand_weights<<<blocks(6144*H),256,0,s>>>(base,w,6144,nullptr);
+@@ -398,16 +500,29 @@
+                 auto d=words(p,gemm,weights,hv,l,false);
+                 word_qkv<<<blocks(12*M),256,0,s>>>(x,l,d,m,check?y:nullptr);
+             }else qkv<<<blocks(12*M),256,0,s>>>(x,l,y,m);
++            tap(s);
+             rotate<<<40*T,128,0,s>>>(x,model,l,m);
+             unpack_qkv<<<blocks(T*4096),256,0,s>>>(x,model,l,q,q+T*4096,q+2*T*4096);
++            tap(s);
+             gemm.product(32,T,T,128,true,q+T*4096,q,att);
+-            soft<<<32*T,256,0,s>>>(x,model.c,l,att,m);
++            tap(s);
++            if(std::getenv("Q4_WARP")){
++                if(std::getenv("Q4_GUESS"))narrow_soft<32,true><<<32*T,32,0,s>>>(x,model.c,l,att,m);
++                else narrow_soft<32,false><<<32*T,32,0,s>>>(x,model.c,l,att,m);
++            }else if(std::getenv("Q4_ROW")){
++                if(std::getenv("Q4_GUESS"))narrow_soft<128,true><<<32*T,128,0,s>>>(x,model.c,l,att,m);
++                else narrow_soft<128,false><<<32*T,128,0,s>>>(x,model.c,l,att,m);
++            }else soft<<<32*T,256,0,s>>>(x,model.c,l,att,m);
++            tap(s);
+             gemm.product(32,128,T,T,false,q+2*T*4096,att,y);
+             transpose_heads<<<blocks(T*4096),256,0,s>>>(y,q);
++            tap(s);
+             expand_weights<<<blocks(4096*H),256,0,s>>>(base+OM*TILE,w,4096,nullptr);
+             gemm.product(1,H,T,4096,false,w,q,y);
+             update<<<blocks(T*H),256,0,s>>>(state,y,nullptr,nullptr,nullptr);
++            tap(s);
+             direction<true><<<T,K,0,s>>>(2*l+1,x,state,hv,m);
++            tap(s);
+             if(!ff8||check){
+                 expand_weights<<<blocks(2*F*H),256,0,s>>>(base+GM*TILE,w,2*F,nullptr);
+                 if(l>=34)restore_up<<<1,64,0,s>>>(model,l,w);
+@@ -418,10 +533,12 @@
+                 auto d=words(p,gemm,weights,hv,l,true);
+                 word_activate<<<blocks(T*F),256,0,s>>>(x,model,l,d,q,m,check?y:nullptr);
+             }else activate<<<blocks(T*F),256,0,s>>>(x,model,l,y,q);
++            tap(s);
+             expand_weights<<<blocks(F*H),256,0,s>>>(base+DM*TILE,w,F,maxima);
+             guard_down<<<T,256,0,s>>>(q,maxima,redo);
+             gemm.product(1,H,T,F,false,w,q,y);
+             update<<<blocks(T*H),256,0,s>>>(state,y,base+DM*TILE,q,redo);
++            tap(s);
+             if(audit)GPU(cudaMemcpyAsync(audit+size_t(l)*H*T,state,size_t(T)*H*8,cudaMemcpyDeviceToDevice,s));
+             direction<true><<<T,K,0,s>>>(2*l+2,x,state,hv,m);
+         }
+--- a/sumcheck.cuh
++++ b/sumcheck.cuh
+@@ -350,9 +350,11 @@
+         int m=root<<i;
+         ascend<C><<<blocks(m),256,0,p.s>>>(heap+C*m,heap+2*C*m,m);
+     }
++    if constexpr(C==2)tap(p.s);
+     copy(p,p.emit(2),heap+2,2);
+     E* point=C==1?p.draw():nullptr;
+     for(int i=0;i<depth;i++){
++        if constexpr(C==2)if(i==depth-2||i==depth-1)tap(p.s);
+         auto tag=C==1?nullptr:p.draw();
+         point=descend_layer<C>(p,heap,point,i+(C==1),tag,true);
+     }
+@@ -490,16 +492,16 @@
+     if(i<2048)plane[i]=*tag*chi(q,11,i);
+ }
+ inline Ranges ranges(Program& p,const S* source){
+-    auto z=price(p);
++    auto z=price(p);anchors[2]=watch;tap(p.s);
+     E* end[2];Ranges ret{};ret.poles=z;
+     for(int i=0;i<2;i++){
+         int start=i<<30;
+         WordSlice word{p.x.word+start,p.x.high,start-WIDE*M,(WORDS-WIDE)*M};
+-        end[i]=word_layer(p,word,30,z);
++        end[i]=word_layer(p,word,30,z);tap(p.s);
+     }
+     ret.count[0]=count_layer<16>(p,z,source+CNT*M);
+     ret.count[1]=count_layer<20>(p,z,source+CNT*M+NDIG);
+-    ret.tag=p.draw(4);
++    tap(p.s);ret.tag=p.draw(4);
+     ret.plane=p.a.get<E>(WORDS);
+     for(int i=0;i<2;i++){
+         ret.lane[i]=p.eq(end[i],9);
+--- a/lookup.cuh
++++ b/lookup.cuh
+@@ -156,11 +156,16 @@
+     Scope tmp(p.a);
+     auto s=p.s;
+     auto bin=empty(p,CELLS,single);
++    tap(p.s);
+     prepare_weights<<<blocks(A*T),256,0,s>>>(r,a);
++    tap(p.s);
+     ff_hist<<<32768,256,0,s>>>(p.x,a,bin,r);
++    tap(p.s);
+     att_hist<<<32768,256,0,s>>>(p.x,a,bin,r);
++    tap(p.s);
+     auto sums_out=p.a.get<E>(32768);
+     pack_hist<<<32768,256,0,s>>>(a,p.model,bin,hist,static_cast<S*>(late.source),sums_out);
++    tap(p.s);
+     late.commit(s);
+     copy(p,p.emit(16),reinterpret_cast<const E*>(late.image.public_payload),16);
+     p.total<1>(p.emit(),sums_out,32768);
+@@ -266,6 +271,7 @@
+         cache_column<<<blocks(CELLS),256,0,p.s>>>(out+2*col.start*DICT,a,col,weights,z);
+     }else need(end==n,"early hole");
+     // F5553. Both affine values are already in the final sibling pair.
++    tap(p.s);
+     auto x=descend<2>(p,heap,depth);
+     for(auto m=first;m<finish;m++)m->point=x;
+     if(last)col.point=x;
+@@ -394,19 +400,20 @@
+ inline Coeff lookup(Program& p,Test& a,const device::Stack& late,bool single,Query& query){
+     auto s=p.s;
+     auto v=pieces(); Column col{};
++    anchors[3]=watch;tap(s);
+     other(p,a);
+     {
+         Scope tmp(p.a);
+         Rows rows{p.a.get<E>(NF*T),p.a.get<E>(A*T),p.a.get<E>(A*T)};
+         auto table=bind_table(p,a,late,single,rows);
+-        auto poles=price<22>(p);
++        tap(s);auto poles=price<22>(p);tap(s);
+         query=dictionary_end(p,a,table,poles,late,col);
+-        int start=0;
++        tap(s);int start=0;
+         for(size_t i=0,j;i<v.size();i=j){
+             j=i+1;
+             while(j<v.size()&&v[j].offset)j++;
+             fraction(p,a,v.data()+i,v.data()+j,poles,col,j==v.size(),start,rows);
+-            start+=v[i].n;
++            tap(s);start+=v[i].n;
+         }
+     }
+     auto g=[&](){return p.a.get<E>(A*T);};
+@@ -427,6 +434,6 @@
+     auto eta=p.draw();
+     discharge<<<blocks(A),256,0,s>>>(a,o,eta);
+     GPU(cudaGetLastError());
+-    return o;
++    tap(s);return o;
+ }
+ } // namespace q4

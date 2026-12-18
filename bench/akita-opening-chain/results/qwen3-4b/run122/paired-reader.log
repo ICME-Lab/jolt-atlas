@@ -1,0 +1,24 @@
+checked 1024 direct 18 245424 624 1.6710
+edits 1024 direct 20
+checked 1024 forest 18 92464 624 0.5758
+edits 1024 forest 20
+checked 1024 cache 18 92464 624 0.5610
+edits 1024 cache 20
+checked 4096 direct 72 1101360 2416 7.4613
+edits 4096 direct 20
+checked 4096 forest 72 352448 2416 2.2228
+edits 4096 forest 20
+checked 4096 cache 72 352448 2416 2.1450
+edits 4096 cache 20
+checked 8192 direct 144 2329392 4976 15.7155
+edits 8192 direct 20
+checked 8192 forest 144 714864 4976 4.3468
+edits 8192 forest 20
+checked 8192 cache 144 714864 4976 4.3062
+edits 8192 cache 20
+checked 16384 direct 576 9050160 19792 61.6213
+edits 16384 direct 20
+checked 16384 forest 576 2820720 19792 17.4172
+edits 16384 forest 20
+checked 16384 cache 576 2820720 19792 18.4109
+edits 16384 cache 20

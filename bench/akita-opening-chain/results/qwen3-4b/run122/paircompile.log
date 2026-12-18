@@ -1,0 +1,5 @@
+paired/paired_proof.cuh(54): warning #177-D: variable "n" was declared but never referenced
+      int n=a.r.n;
+          ^
+
+Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"

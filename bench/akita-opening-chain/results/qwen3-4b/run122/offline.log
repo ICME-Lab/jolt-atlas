@@ -1,0 +1,17 @@
+matched H100 sources, geometry and registration 91
+history 1024 1001 1 8b809092f0e77b129d4690ecfc7f4bfafcc5dc8a9cf84ea1ddcc46c1b8147f93
+space 1024 1001 1 ec2ad67420f385996671dc00055de8fb6c72ebab47d756c59b287ef98e4b899f
+sum 32 12 1 1c45b0fc968fda6fd72f07b0b11bfb13015bf61db3f34824316e23f303dc0f52
+sample 21 1 20 6821513c8fe2911a078b1e9abd8cdf7f18a03bbf3d712663a59bc4555e786b6b
+history-pair 1024 1001 1 cb1348f4059d65c8fc24b05df8868609e708ba3f186f34959df5e309f11d1f45
+    Finished `release` profile [optimized] target(s) in 2m 04s
+registration_ms 40.562
+verified 21.478 ms 259407 bytes 1001/1001 matches boundary=true generated=true
+verified 19.906 ms 260519 bytes 1001/1001 matches boundary=true generated=true
+verified 19.896 ms 208025 bytes 12/12 matches boundary=true generated=true
+verified 19.741 ms 208608 bytes 1/1 matches boundary=true generated=true
+registration_ms 38.993
+verified 40.374 ms 463494 bytes 1001/1001 matches boundary=true generated=true
+rejected proof domain
+rejected paired domain
+rejected work predicate

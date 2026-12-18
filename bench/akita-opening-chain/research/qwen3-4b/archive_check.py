@@ -11,6 +11,8 @@ def hash_of(path):
 counts = 0
 for row in (root / 'inputs.sha256').read_text().splitlines():
     expected, name = row.split()
+    if name.startswith('paired/'):
+        continue  # Separate conditional long diagnostic in the same job.
     if name.startswith('app/'):
         path = app / 'device' / name[4:]
     elif name.endswith(('.cu', '.cuh')) or name == 'Makefile':

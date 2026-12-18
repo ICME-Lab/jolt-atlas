@@ -113,6 +113,19 @@ if data.suffix==".json":
         files['fp64.trial']=subprocess.check_output(["patch","-s","-f","-o","-",
             str(cuda/"fp64.cuh"),str(here/"columns.patch")])
         files["h100.py"]=files["h100.py"].split(b"target='author' if proofs")[0]+(here/"arithmetic.py.in").read_bytes()
+    if batch[0].get('paired_scatter'):
+        from long_setup import configure
+        tmp=files.copy()
+        configure(tmp)
+        for name in ['phase.dat','mass.dat']:files[name]=tmp[name]
+        files['paired/row_shift.cuh']=(here/'support.cuh').read_bytes().split(b'PLANE=T*4096;')[1].split(b'using Counter=')[0]
+        for name in ['paired.cu','keep_panel.cuh','causal_shift.cuh','paired_proof.cuh']:
+            files['paired/'+name]=(here/name).read_bytes()
+        files['h100.py']+=b"""
+assert run('paircompile',[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-constexpr',
+    '-Iapp','-I.','paired/paired.cu',lib,'-lcublas','-l:libcrypto.so.3','-o','long'])
+assert run('paired',['./long',source,out])
+"""
     if batch[0].get('support'):
         from long_setup import configure
         tmp=files.copy()

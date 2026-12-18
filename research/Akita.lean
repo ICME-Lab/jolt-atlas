@@ -815,3 +815,5 @@ import Akita.WideColumns
 import Akita.WeightedGrid
 import Akita.BiasedAdd
 import Akita.PairedForest
+import Akita.RankThree
+import Akita.TriangleMass

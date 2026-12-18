@@ -540,3 +540,4 @@ import Akita.MatrixTerminal
 import Akita.JoinedColumn
 import Akita.Exterior
 import Akita.HistogramColumn
+import Akita.FinePrefix

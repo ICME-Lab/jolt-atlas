@@ -1,11 +1,10 @@
-//! Two multiset trials on all words. Zero in the range slots occupied by
-//! digits in the signed commitment avoids recursive histogram counting.
+//! F5546–F5551. One monic column test and one unpadded word product.
 use crate::{
     check,
     gkr::{self, End},
     linear::{scaled, sum, Linear},
     model::*,
-    wire::{eq, line, num, scale, Wire},
+    wire::{eq, num, scale, Wire},
     Result,
 };
 use jolt_field::{One, Zero};
@@ -20,8 +19,9 @@ pub struct Ranges {
 }
 fn digit_end(f: &mut Linear, z: &[E], end: End, tag: E, width: usize) {
     let u = end.x[width + 5];
-    let dummy = line(z[1], z[3], u);
-    f.goal += tag * (end.v - line(z[0], z[2], u) + dummy);
+    let left = E::one() - u;
+    f.goal += tag * (end.v - left - u * z[1]);
+    let factor = left * (z[0] - E::one()) - u;
     let col = eq(&end.x[..9]);
     let neg: Vec<E> = col
         .iter()
@@ -45,35 +45,36 @@ fn digit_end(f: &mut Linear, z: &[E], end: End, tag: E, width: usize) {
     for (j, z) in eq(&end.x[19..width + 5]).into_iter().enumerate() {
         let key = (j * M) & ((1 << width) - 1);
         let w = tag * z;
-        f.signed(a, p + j, [w * (dummy - m - num(key as i64)); 4]);
-        f.signed(b, p + j, [w; 4]);
-        f.signed(c, p + j, [w; 4]);
+        f.signed(a, p + j, [w * (factor - left * (m + num(key as i64))); 4]);
+        f.signed(b, p + j, [w * left; 4]);
+        f.signed(c, p + j, [w * left; 4]);
     }
 }
 fn combine(v: &[E]) -> E {
     v.iter().rev().fold(E::one(), |x, &u| x * x * u)
 }
 impl Ranges {
-    pub fn read(io: &mut Wire, f: &mut Linear) -> Result<Self> {
-        let z = io.draw(4);
-        let mut prod = [E::one(); 2];
+    pub fn read(io: &mut Wire, f: &mut Linear, ones: &[u32; 32]) -> Result<Self> {
+        let z = io.guarded(true)?;
+        let mut product = E::one();
         let mut ends = vec![];
         for _ in 0..2 {
-            let (roots, end) = gkr::range_tree(io, [z[0], z[2]], 30)?;
-            for j in 0..2 {
-                prod[j] *= roots[j]
-            }
+            let (roots, end) = gkr::range_tree(io, z[0], 30)?;
+            product *= roots[0] * roots[1];
             ends.push(end);
         }
         let (v, c) = gkr::count_tree(io, 16)?;
         let (w, d) = gkr::count_tree(io, 20)?;
-        let pad = (BASE + RAD) as u64 * u32::MAX as u64 - (1 << 31);
-        for i in 0..2 {
-            let p = i * 32..(i + 1) * 32;
+        check(
+            product == combine(&v[..32]) * combine(&w[..32]),
+            "word product",
+        )?;
+        for (j, &count) in ones.iter().enumerate() {
+            let k = u64::from(count);
             check(
-                prod[i] * gkr::pow(z[2 * i] - z[2 * i + 1], pad)
-                    == combine(&v[p.clone()]) * combine(&w[p]),
-                "two-alphabet product",
+                v[32 + j] * w[32 + j]
+                    == gkr::pow(z[1], (BASE + RAD) as u64 - k) * gkr::pow(z[1] - E::one(), k),
+                "binary count product",
             )?;
         }
         let tag = io.draw(4);

@@ -100,24 +100,7 @@ fn walk(
     Ok((point, endpoints))
 }
 
-fn words_end(io: &mut Wire, z: [E; 2], bits: usize, roots: [E; 2], selector: E) -> Result<End> {
-    check(bits >= 2, "range depth")?;
-    let (mut point, ends) = walk(io, bits - 1, vec![selector], roots)?;
-    // F4373-F4374. Stop just before the pole coordinate. The child
-    // selector is still drawn after receiving both centered operands.
-    let u = point.pop().unwrap();
-    let v = line(z[0], z[1], u);
-    let variance = line(z[0] * z[0], z[1] * z[1], u) - v * v;
-    let (mut x, [[l], [h]]) = weighted(io, &point, ends, E::zero(), variance)?;
-    let child = io.coin();
-    x.insert(0, child);
-    Ok(End {
-        x,
-        v: v - line(l, h, child),
-    })
-}
-
-fn fraction_end(io: &mut Wire, p: Poles, bits: usize, root: [E; 2]) -> Result<MixedEnd> {
+fn fraction_end(io: &mut Wire, p: E, bits: usize, root: [E; 2]) -> Result<MixedEnd> {
     check(bits != 0, "fraction depth")?;
     // Depth zero still consumes both complete unprojected children.
     let first = io.coin();
@@ -133,16 +116,13 @@ fn fraction_end(io: &mut Wire, p: Poles, bits: usize, root: [E; 2]) -> Result<Mi
         (point, pair) = weighted(io, &point, inherited, tag, E::zero())?;
         point.insert(0, io.coin());
     }
-    // F4372. Correct each inherited endpoint exactly once.
-    let tag = io.coin();
-    let delta = tag * (p.a - p.c) * (p.b - p.c);
-    let ends = pair.map(|t| mix(t, tag) - delta);
-    let (x, [[a], [b]]) = weighted(io, &point, ends, E::zero(), E::zero())?;
-    let key = p.c - a;
+    // F5553. Reuse the new low coordinate of the endpoint.
+    let w = line(pair[0][0], pair[1][0], point[0]);
+    let key = p - line(pair[0][1], pair[1][1], point[0]);
     Ok(MixedEnd {
-        x,
+        x: point,
         key,
-        weight: b - tag * (p.a + p.b - p.c - key),
+        weight: w,
     })
 }
 
@@ -150,36 +130,21 @@ pub struct End {
     pub x: Vec<E>,
     pub v: E,
 }
-#[derive(Clone, Copy)]
-pub struct Poles {
-    pub a: E,
-    pub b: E,
-    pub c: E,
-}
-impl Poles {
-    pub fn draw(io: &mut Wire) -> Self {
-        let a = io.coin();
-        let b = io.coin();
-        let c = line(a, b, io.coin());
-        Self { a, b, c }
-    }
-    pub fn pair(self, key: E, w: E) -> [E; 2] {
-        [(self.c - key) * w, (self.a - key) * (self.b - key)]
-    }
-}
 pub struct MixedEnd {
     pub x: Vec<E>,
     pub key: E,
     pub weight: E,
 }
 
-pub fn range_tree(io: &mut Wire, poles: [E; 2], bits: usize) -> Result<([E; 2], End)> {
+pub fn range_tree(io: &mut Wire, pole: E, bits: usize) -> Result<([E; 2], End)> {
     let mut roots = [E::zero(); 2];
     io.fields(&mut roots)?;
     let r = io.coin();
-    Ok((roots, words_end(io, poles, bits, roots, r)?))
+    let (x, [l, h]) = walk(io, bits - 1, vec![r], roots)?;
+    let v = pole - line(l, h, x[0]);
+    Ok((roots, End { x, v }))
 }
-pub fn fraction_tree(io: &mut Wire, p: Poles, bits: usize) -> Result<(E, MixedEnd)> {
+pub fn fraction_tree(io: &mut Wire, p: E, bits: usize) -> Result<(E, MixedEnd)> {
     let mut root = [E::zero(); 2];
     io.fields(&mut root)?;
     let total = root[0] * root[1].inverse().ok_or("occurrence pole")?;

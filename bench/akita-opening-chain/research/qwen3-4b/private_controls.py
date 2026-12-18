@@ -81,8 +81,9 @@ def controls(fields):
         edits.update({'weight':276,'column':400,'nonce-pad':h+8})
         start+=128
     if single.startswith(b'Q4Head37'):
-        idx=next(int(line.split()[2]) for line in (out/'packed.log').read_text().splitlines()
-                 if line.startswith('work_index 22 '))
+        # Fixed prefix of Q4Head37. The next issuer guard starts after
+        # 3147 fields, regardless of the public fallback length.
+        idx=3147
         edits.update({'second-guard':h+16*idx,'second-pad':h+16*idx+8})
     change=start+count*30+sum(single[start+29:start+30*count:30])*3
     edits.update({'outside':start,'stride':start+5,'energy':start+9,'change':change,'changes':272,

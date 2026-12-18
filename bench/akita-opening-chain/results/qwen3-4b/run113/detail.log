@@ -1,0 +1,34 @@
+shape 1024 1001 1 single
+weight_ms 1707.824
+root 32 9798746112 2249.044
+loaded 4019.142861 17876123648 27917287424
+watermarks 27031498752 27385294080
+ready 68.485785 46313504768 27385294080 7734 2907907
+replay 0 982.434463 259457 0 46313504768
+phase upload 0.017120
+phase forward 141.787231
+phase lead 93.013794
+phase range 136.962173
+phase prefix 18.141760
+phase exact 0.669408
+phase lookup 286.143585
+phase moments 42.259838
+phase matrix 30.811487
+phase trace 85.406113
+phase openings 147.180542
+phase pack 0.008064
+phase return 0.014176
+replay 1 986.489369 260477 0 46313504768
+phase upload 0.015776
+phase forward 141.615555
+phase lead 92.711456
+phase range 141.115845
+phase prefix 18.090752
+phase exact 0.664192
+phase lookup 286.091675
+phase moments 42.411263
+phase matrix 30.919552
+phase trace 85.675362
+phase openings 147.140701
+phase pack 0.008000
+phase return 0.012576

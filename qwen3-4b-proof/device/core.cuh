@@ -212,6 +212,26 @@ struct Trace {
     Top* top;
     Edge* edges;
     U32 *offset;
+    static constexpr int size17=A*M/2+A*M/32+A*(T/2);
+    D int slot(int b,int t,int k)const{
+        return b*M+(t>=T/2?t-T/2:T/2-1-t)*T+(t>=T/2?k:T-1-k);
+    }
+    D int read_gap(int b,int t,int k)const{
+        if(t<T/2&&k==t)return gap[A*M/2+A*M/32+b*(T/2)+t];
+        int i=slot(b,t,k);
+        unsigned hi=reinterpret_cast<const U32*>(gap+A*M/2)[i>>5];
+        return reinterpret_cast<const W*>(gap)[i]+int((hi>>(i&31))&1)*65536;
+    }
+    D void put_gap(int b,int t,int k,int g)const{
+        bool diag=t<T/2&&k==t,live=k<=t&&!diag;
+        if(diag)gap[A*M/2+A*M/32+b*(T/2)+t]=g;
+        int i=slot(b,t,k);
+        if(live)reinterpret_cast<W*>(gap)[i]=W(g);
+        // Reflected warps are reversed. Only the two complementary
+        // boundary warps share a high word. It starts at zero.
+        unsigned mask=__ballot_sync(FULL,live&&g>=65536);
+        if(!lane()&&mask)atomicOr(reinterpret_cast<U32*>(gap+A*M/2)+(i>>5),t>=T/2?mask:__brev(mask));
+    }
     D W* at(int p,int i=0)const{return word+size_t(p)*M+i;}
     D int ordinary(int p,int i)const{return int(*at(p,i));}
     D int read(int p,int i)const{return ordinary(p,i)-32768;}
@@ -225,7 +245,7 @@ D int idx(int t,int col){return col/K*M+t*K+col%K;}
 D int tile(int row,int col){return (row/K*5+col/K)*TILE+row%K*K+col%K;}
 inline Trace allocate(Arena& a){
     return {a.get<W>(size_t(WORDS)*M),a.get<B>((WORDS-WIDE)*M),a.get<B>(365*M),
-            a.get<Dir>(ST*T),a.get<Row>(A*T),a.get<int>(A*T*T),a.get<int>(L*F*T),
+            a.get<Dir>(ST*T),a.get<Row>(A*T),a.get<int>(Trace::size17),a.get<int>(L*F*T),
             a.get<int>(L*F*T),a.get<Screen>(T),a.get<Top>(T*20),a.get<Edge>(EDGE),
             a.get<U32>(T+1)};
 }

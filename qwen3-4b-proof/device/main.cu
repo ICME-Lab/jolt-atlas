@@ -41,7 +41,7 @@ int run(int argc,char** argv){
     for(auto g:groups)need(g->image.public_coefficients==32,"commitment width");
     GPU(cudaStreamSynchronize(s));
     auto persistent=device::device_used()-base;
-    Arena a(size_t(39)<<30);
+    Arena a(size_t(26)<<30);
     auto ids=a.get<unsigned>(T+8);
     auto mailbox=a.get<Mail>(1);
     Program p{h,m,allocate(a),s,a,ids,mailbox,a.get<B>(MAX_PUBLIC),a.get<E>(MAX_FIELDS),
@@ -56,6 +56,8 @@ int run(int argc,char** argv){
     auto warm=reinterpret_cast<double*>(packet);
     GPU(cudaMemsetAsync(warm,0,4096,s));
     blas.product(1,16,16,16,false,warm,warm+256,warm+512);
+    gemm8(blas,16,16,16,reinterpret_cast<int8_t*>(packet),reinterpret_cast<int8_t*>(packet+256),
+              reinterpret_cast<int*>(packet+512));
     GPU(cudaStreamSynchronize(s));
     printf("loaded %.6f %zu %zu\n",elapsed(t0),persistent,a.capacity);
     auto t1=Clock::now();

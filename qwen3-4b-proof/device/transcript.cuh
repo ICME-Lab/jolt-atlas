@@ -47,7 +47,7 @@ D void samples(U v,int first,U* out,int count){
 }
 G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes){
     int l=lane();
-    U magic=m->first?tag8("Q4Twin34"):tag8("Q4Head34");
+    U magic=m->first?tag8("Q4Twin37"):tag8("Q4Head37");
     U head=l==0?magic:l<5?pin[l-1]:0;
     U h=sponge<5>(head,ids,bytes,6);
     if(l<4)m->seed[l]=h;
@@ -100,6 +100,73 @@ inline E* Program::draw(int n){
     if(n>6)bulk<<<(n+63)/64,256,0,s>>>(mail,ptr,n);
     absorbed=nf;
     return ptr;
+}
+// F5550, F5554 and F5555. SHAKE256(tag || chain || nonce_le64).
+// One guarded query per committed prefix. The first 64 bits pay for
+// the predicate. Continue with 32 fresh bytes and field samples.
+template<int Bits> constexpr U price_tag(){return Bits==24?tag8("Q4Bits24"):tag8("Q4Hist22");}
+D U rot_price(U x,unsigned r){return r?(x<<r)|(x>>(64-r)):x;}
+template<int Bits> D U price_word(const Mail* m,U nonce){
+    const unsigned rot[25]={0,1,62,28,27,36,44,6,55,20,3,10,43,25,39,41,45,15,21,8,18,2,61,56,14};
+    U v[25]{};
+    v[0]=price_tag<Bits>();
+    #pragma unroll
+    for(int j=0;j<4;j++)v[j+1]=m->seed[j];
+    v[5]=nonce;v[6]=31;v[16]=U(1)<<63;
+    #pragma unroll 1
+    for(int k=0;k<24;k++){
+        U p[5],b[25];
+        #pragma unroll
+        for(int j=0;j<5;j++)p[j]=v[j]^v[j+5]^v[j+10]^v[j+15]^v[j+20];
+        #pragma unroll
+        for(int i=0;i<25;i++){
+            int j=(i%5+3*(i/5))%5+5*(i%5);
+            b[i]=rot_price(v[j]^p[(j+4)%5]^rot_price(p[(j+1)%5],1),rot[j]);
+        }
+        #pragma unroll
+        for(int i=0;i<25;i++){
+            int r=i/5*5;
+            v[i]=b[i]^(~b[r+(i+1)%5]&b[r+(i+2)%5]);
+        }
+        v[0]^=akita_cuda::round_constant[k];
+    }
+    return v[0];
+}
+// Volunteer warps take disjoint groups of 32 consecutive trials.
+// Counter scratch lives in the unused high word of the nonce slot.
+template<int Bits> G void price_queue(const Mail* m,U32* best){
+    for(;;){
+        U start=lane()?0:atomicAdd(reinterpret_cast<unsigned long long*>(best+2),32ull);
+        start=__shfl_sync(FULL,start,0);
+        U32 seen=lane()?0:atomicAdd(best,0u);
+        if(start>=__shfl_sync(FULL,seen,0))return;
+        U i=start+lane();
+        if(!(price_word<Bits>(m,i)&((1u<<Bits)-1))&&i<0xffffffffu)
+            atomicMin(best,U32(i));
+    }
+}
+template<int Bits> G void price_finish(Mail* m,const U32* best,E* coins){
+    int l=lane();
+    U nonce=*best;
+    U head=l==0?price_tag<Bits>():l<5?m->seed[l-1]:nonce;
+    U v=sponge<6>(head,nullptr,0,31);
+    if(!l&&((v&((1u<<Bits)-1))||nonce==0xffffffffu))bad(&m->err,71);
+    if(l>=1&&l<=4)m->seed[l-1]=v;
+    samples(v,5,reinterpret_cast<U*>(coins),Bits==24?4:2);
+}
+template<int Bits=24> inline E* price(Program& p){
+    static_assert(Bits==24||Bits==22);
+    p.draw(0);
+    auto item=p.emit();
+    auto best=reinterpret_cast<U32*>(item);
+    GPU(cudaMemsetAsync(item,0,sizeof(E),p.s));
+    GPU(cudaMemsetAsync(best,255,4,p.s));
+    price_queue<Bits><<<528,128,0,p.s>>>(p.mail,best);
+    GPU(cudaMemsetAsync(best+2,0,8,p.s));
+    auto z=p.grab(Bits==24?2:1);
+    price_finish<Bits><<<1,32,0,p.s>>>(p.mail,best,z);
+    p.absorbed=p.nf;
+    return z;
 }
 G void stack_query(E* point,U* session,const E* low,const E* value,const E* high,const E* binding,
                    int cols,int bits,int extra) {
@@ -162,7 +229,7 @@ G void pack_result(Output out){
 // kernels reuse their workspaces but append only the next suffix.
 G void next_lane(B* packet,Mail* m){
     if(m->err)return;
-    store64(packet,tag8("Q4Pair34"));
+    store64(packet,tag8("Q4Pair37"));
     store32(packet+8,m->public_len);
     store32(packet+12,m->bytes-16);
     m->first=m->bytes;

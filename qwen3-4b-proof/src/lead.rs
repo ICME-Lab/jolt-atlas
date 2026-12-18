@@ -117,6 +117,7 @@ pub struct Screen {
     pub entries: Vec<(usize, i64)>,
 }
 pub struct Advice {
+    pub ones: [u32; 32],
     pub trace: Vec<u8>,
     pub dirs: Vec<(usize, Direction)>,
     pub edits: [Vec<(usize, usize, i64)>; ST],
@@ -137,6 +138,14 @@ impl Advice {
             outside <= ST * T && changes <= 2 * ST * T,
             "direction counts",
         )?;
+        let mut ones = [0u32; 32];
+        let mut total = 0u64;
+        for (j, v) in ones.iter_mut().enumerate() {
+            *v = io.u32()?;
+            check(*v <= (BASE + RAD) as u32, "column capacity")?;
+            total += u64::from(*v) << j;
+        }
+        check(total == 1 << 31, "column mass")?;
         let mut banks = 0;
         let mut next = 0;
         let mut dirs = Vec::with_capacity(outside);
@@ -231,6 +240,7 @@ impl Advice {
         let mut ids: Vec<usize> = request.ids().map(|x| x as usize).collect();
         ids.resize(T, 0);
         Ok(Self {
+            ones,
             trace,
             dirs,
             edits,

@@ -1,0 +1,14 @@
+matched H100 sources, geometry and registration 91
+history 1024 1001 1 c8e8652ead17bd96bf602bb1ef61f03b19de41005f65b04604ea44d275cc3c79
+space 1024 1001 1 73b505f34da84a8127c1d8e2a2b01cbadb704d94cdd0660a3a59e861cedf358e
+sum 32 12 1 1a435f7ba23867082d9cd07230fdb528bf22c73f2ccaba68b7dde1966a19bfcf
+sample 21 1 20 5eab5767c3e4fc3b3a1db6fe6ce79c6607e32cd695aa4413a359c065eebd5469
+history-pair 1024 1001 1 eca327047646fc3b8b1d9aa614686bb3b1c02c71daab19e2c82a193945caa61a
+    Finished `release` profile [optimized] target(s) in 1m 41s
+registration_ms 62.701
+verified 22.148 ms 259457 bytes 1001/1001 matches boundary=true generated=true
+verified 19.887 ms 260477 bytes 1001/1001 matches boundary=true generated=true
+verified 19.604 ms 208085 bytes 12/12 matches boundary=true generated=true
+verified 19.375 ms 208521 bytes 1/1 matches boundary=true generated=true
+registration_ms 38.362
+verified 40.575 ms 463653 bytes 1001/1001 matches boundary=true generated=true

@@ -13,4 +13,5 @@ for p in sorted(src.glob("*.cu*")):
         shutil.copyfile(p, dst/p.name)
 shutil.copyfile(src/'Makefile', dst/'Makefile')
 shutil.copyfile(base/'device/stack.cuh', dst/'stack.cuh')
-subprocess.run(['patch', '-s', '-f', '-p1', '-i', app/'joined.patch'], cwd=dst, check=True)
+for change in ['joined.patch', 'signed.patch']:
+    subprocess.run(['patch', '-s', '-f', '-p1', '-i', app/change], cwd=dst, check=True)

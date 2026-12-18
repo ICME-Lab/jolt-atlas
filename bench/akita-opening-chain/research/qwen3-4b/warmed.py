@@ -21,7 +21,7 @@ for case in cases:
     for line in (run / f'{tag}.log').read_text().splitlines():
         fields = line.split()
         if fields[0] == 'watermarks':
-            arena = int(fields[1])
+            lookup_peak, arena = map(int, fields[1:3])
         if fields[0] == 'replay':
             _, index, ms, size, status, allocation = fields
             assert int(index) == len(series) and int(status) == 0
@@ -35,7 +35,7 @@ for case in cases:
     assert len(series) == len(case['inputs']) and len(series) >= 3
     times = {name: median(s[name] for s in series[2:]) for name in series[-1]}
     rows.append(dict(id=tag, n=len(series)-2, bytes=len(expected[0]), device=int(allocation),
-                     arena=arena, tps=round(1001000/times['ms'], 3), **times))
+                     lookup_peak=lookup_peak, arena=arena, tps=round(1001000/times['ms'], 3), **times))
 with (saved / 'warmed.csv').open('w') as out:
     keys = dict.fromkeys(key for row in rows for key in row)
     writer = csv.DictWriter(out, fieldnames=keys, lineterminator='\n')

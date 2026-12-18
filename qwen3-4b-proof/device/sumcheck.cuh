@@ -72,8 +72,22 @@ struct Suffix{
     const E* low;
     const E* high;
     int bits;
+    // For large layers one block stays within a row of the lower
+    // equality table. The upper factor is applied once after reduction.
+    int span{};
+    void tile(int n,int grid){
+        if(high&&bits>=8&&n>=256&&n/grid<=(1<<bits)){
+            span=n/grid;need(!(n%grid)&&!(span%256)&&!((1<<bits)%span),"unaligned reduction");
+        }
+    }
+    D int start()const{return span?blockIdx.x*span+threadIdx.x:gid();}
+    D int end(int n)const{return span?(blockIdx.x+1)*span:n;}
+    D int step()const{return span?blockDim.x:stride();}
+    D E finish(E v)const{return span?v*high[blockIdx.x*span>>bits]:v;}
     D E at(int i)const{
-        return high?low[i&((1<<bits)-1)]*high[i>>bits]:low[i];
+        if(!high)return low[i];
+        E x=low[i&((1<<bits)-1)];
+        return span?x:x*high[i>>bits];
     }
 };
 // F4365-F4368. The reader reconstructs the claim from the selected
@@ -90,29 +104,10 @@ G void suffixes(E* buf,const E* point,int lo,int hi){
         buf[i]=chi(point+(upper?lo+hi:lo)-b,b,j);
     }
 }
-template<int C> G void layer_message(E* out,const E* v,int n,const E* mix,Suffix eq){
-    E y[3]{};
-    E tag=C==2?*mix:E{};
-    for(int i=gid();i<n;i+=stride()){
-        auto l=v+4*C*i,r=l+2*C;
-        E diff[2*C];
-        #pragma unroll
-        for(int j=0;j<2*C;j++)diff[j]=r[j]-l[j];
-        E w=eq.at(i);
-        addto(y[0],w*merge_pair<C>(l,tag));
-        addto(y[1],w*merge_pair<C>(r,tag));
-        addto(y[2],w*merge_pair<C>(diff,tag));
-    }
-    sums(y,out+3*blockIdx.x);
-}
 // The first curvature is independent of the old two endpoints.
-struct Poles {
-    const E *a,*b,*u;
-    D E c()const{return fold(*a,*b,*u);}
-};
 template<int C> G void first_difference(E* out,const E* v,int n,const E* mix,Suffix eq){
     E sum{},tag=C==2?*mix:E{};
-    for(int i=gid();i<n;i+=stride()){
+    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
         auto l=v+4*C*i,r=l+2*C;
         E d[2*C];
         #pragma unroll
@@ -120,52 +115,11 @@ template<int C> G void first_difference(E* out,const E* v,int n,const E* mix,Suf
         addto(sum,eq.at(i)*merge_pair<C>(d,tag));
     }
     E total=all(sum);
-    if(!threadIdx.x)out[blockIdx.x]=total;
-}
-// F3939. The raw factor difference has no pole. Vacant cells have
-// zero key and weight, not zero factors.
-G void factor_difference(E* out,const E* sites,int n,const E* tag,Suffix eq){
-    E sum{};
-    for(int i=gid();i<n;i+=stride()){
-        auto v=sites+4*i;
-        E delta=v[0]-v[2];
-        addto(sum,eq.at(i)*(delta*(v[3]-v[1]+*tag*delta)));
-    }
-    E total=all(sum);
-    if(!threadIdx.x)out[blockIdx.x]=total;
-}
-// F3942. Fold the raw key and weight first. Write only the folded factors.
-G void factor_fold(E* out,const E* sites,int n,const E* tag,const E* r,Poles z){
-    E c=z.c(),shift=*z.a+*z.b-c;
-    for(int i=gid();i<n;i+=stride()){
-        auto v=sites+4*i;
-        E key=fold(v[0],v[2],*r),w=fold(v[1],v[3],*r);
-        out[2*i]=c-key;
-        out[2*i+1]=w+*tag*(shift-key);
-    }
+    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
 }
 // F4369 and F4371. The two ends are known even at the first count layer.
 inline void first(Program& p,E* part,int grid){
     p.total<1>(p.emit(),part,grid);
-}
-struct WordPoles {E v,variance;};
-G void interpolate(WordPoles* g,const E* z,const E* t,const E* u){
-    E v=fold(*z,*t,*u),s=fold((*z)*(*z),(*t)*(*t),*u);
-    *g={v,s-v*v};
-}
-G void separate_round(E* out,const E* in,int n,const E* x,const WordPoles* g){
-    E vals[3]{};
-    for(int i=threadIdx.x;i<n;i+=blockDim.x){
-        #pragma unroll
-        for(int j=0;j<3;j++)addto(vals[j],in[3*i+j]);
-    }
-    __shared__ E v[3];
-    sums(vals,v);
-    __syncthreads();
-    if(!threadIdx.x){
-        out[0]=v[zero(*x)?1:0]+(g?g->variance:E{});
-        out[1]=v[2];
-    }
 }
 // Absolute position relative to the first vocabulary slot. All source
 // groups of eight words are aligned within a single marked or ordinary tile.
@@ -178,7 +132,7 @@ struct WordSlice {
     D I operator[](int i)const{return low[i]+(marked(i)?int(high[start+i])<<16:0);}
     D E pole(E z,int i)const{return marked(i)?z-MARK:z;}
 };
-enum Source {Fields,Words,Sites,Parents};
+enum Source {Fields,Words,Parents};
 template<int C> D E combined(const E* v){
     if constexpr(C==1)return v[0]*v[1];
     else return v[0]*v[3]+v[1]*v[2];
@@ -186,24 +140,20 @@ template<int C> D E combined(const E* v){
 // Consume one challenge. Two adjacent folded records, each with both
 // child lanes, form exactly one item of the following message.
 template<int C,Source Kind> G void next_pairs(E* dst,E* part,const E* v,WordSlice word,
-        int n,const E* coin,const E* x,Suffix eq,const E* tag,Poles z,const WordPoles* g){
+        int n,const E* coin,const E* x,Suffix eq,const E* tag,const E* z){
     E sum[2]{};
-    E r=*coin,c{},shift{};
-    if constexpr(Kind==Sites){c=z.c();shift=*z.a+*z.b-c;}
+    E r=*coin;
     bool right=zero(*x);
-    for(int i=gid();i<n;i+=stride()){
+    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
         E a[4*C];
         #pragma unroll
         for(int j=0;j<2;j++){
             E* u=a+2*C*j;
             int off=(2*i+j)*4*C;
-            if constexpr(Kind==Sites){
-                E key=fold(v[off],v[off+2],r),wt=fold(v[off+1],v[off+3],r);
-                u[0]=c-key;u[1]=wt+*tag*(shift-key);
-            }else if constexpr(Kind==Parents){
-                // 2*i+j names an eight-word group below the pole bit.
-                auto p=word+8*((2*i+j)&(n-1));
-                E pole=p.pole((2*i<n)?*z.a:*z.b,0);
+            if constexpr(Kind==Parents){
+                // Each group of eight signed words has one mark.
+                auto p=word+8*(2*i+j);
+                E pole=p.pole(*z,0);
                 #pragma unroll
                 for(int k=0;k<2;k++){
                     I lo=p[2*k],hi=p[2*k+1],a=p[2*k+4],b=p[2*k+5];
@@ -215,7 +165,7 @@ template<int C,Source Kind> G void next_pairs(E* dst,E* part,const E* v,WordSlic
                 #pragma unroll
                 for(int k=0;k<2;k++){
                     I lo=word[off+k],hi=word[off+2+k];
-                    u[k]=word.pole(g->v,off)-num(lo)-times(r,hi-lo);
+                    u[k]=word.pole(*z,off)-num(lo)-times(r,hi-lo);
                 }
             }else{
                 #pragma unroll
@@ -231,9 +181,14 @@ template<int C,Source Kind> G void next_pairs(E* dst,E* part,const E* v,WordSlic
         for(int j=0;j<2*C;j++)a[j]=a[2*C+j]-a[j];
         addto(sum[1],w*combined<C>(a));
     }
-    sums(sum,part+2*blockIdx.x);
+    __shared__ E reduced[2];
+    sums(sum,reduced);
+    if(!threadIdx.x){
+        part[2*blockIdx.x]=eq.finish(reduced[0]);
+        part[2*blockIdx.x+1]=eq.finish(reduced[1]);
+    }
 }
-G void selected_round(E* out,const E* part,int n,const WordPoles* g){
+G void selected_round(E* out,const E* part,int n){
     E sum[2]{};
     for(int i=threadIdx.x;i<n;i+=blockDim.x){
         addto(sum[0],part[2*i]);addto(sum[1],part[2*i+1]);
@@ -242,7 +197,7 @@ G void selected_round(E* out,const E* part,int n,const WordPoles* g){
     sums(sum,v);
     __syncthreads();
     if(threadIdx.x)return;
-    out[0]=v[0]+(g?g->variance:E{});
+    out[0]=v[0];
     out[1]=v[1];
 }
 template<int C> G void close_layer(E* out,const E* v,const E* coin,const E* tag){
@@ -255,26 +210,25 @@ template<int C> G void close_layer(E* out,const E* v,const E* coin,const E* tag)
 }
 // Round zero is bound before entry. The last draw has no next message.
 template<int C> inline E* continue_layer(Program& p,E* v,E* part,int n,
-        const E* point,E* eq,const E* tag,const E* sites,Poles z,
-        WordSlice word={},const WordPoles* g=nullptr){
+        const E* point,E* eq,const E* tag,const E* z=nullptr,
+        WordSlice word={},bool words=false){
     int lo=n/2,hi=n-lo;
     auto upper=eq+(2<<lo);
     for(int j=1;j<n;j++){
         int m=1<<(n-j-1),grid=blocks(m);
         Suffix suffix=j+1<lo?Suffix{eq+(1<<(lo-j-1)),upper+(1<<hi),lo-j-1}:
                             Suffix{upper+m,nullptr,0};
+        suffix.tile(m,grid);
         auto dst=v-size_t(4*C)*m;
         auto coin=p.draw();
-        if(j==1&&word.low&&!g){
-            next_pairs<1,Parents><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z,nullptr);
+        if(j==1&&word.low&&!words){
+            next_pairs<1,Parents><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z);
         }else if(j==1&&word.low){
-            next_pairs<1,Words><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z,g);
-        }else if(j==1&&sites){
-            next_pairs<1,Sites><<<grid,256,0,p.s>>>(dst,part,sites,{},m,coin,point+j,suffix,tag,z,nullptr);
+            next_pairs<1,Words><<<grid,256,0,p.s>>>(dst,part,nullptr,word,m,coin,point+j,suffix,nullptr,z);
         }else{
-            next_pairs<C,Fields><<<grid,256,0,p.s>>>(dst,part,v,{},m,coin,point+j,suffix,j==1?tag:nullptr,z,nullptr);
+            next_pairs<C,Fields><<<grid,256,0,p.s>>>(dst,part,v,{},m,coin,point+j,suffix,j==1?tag:nullptr,z);
         }
-        selected_round<<<1,grid<32?32:256,0,p.s>>>(p.emit(2),part,grid,g);
+        selected_round<<<1,grid<32?32:256,0,p.s>>>(p.emit(2),part,grid);
         v=dst;
     }
     auto dst=v-2*C;
@@ -287,34 +241,27 @@ G void prepend(E* dst,const E* src,int n){
 }
 // Store a complete tree at its standard heap indices. After a level's
 // claim is checked its ancestors are dead and can hold this level's folds.
-template<int C> E* descend_layer(Program& p,E* heap,const E* point,int n,const E* tag,bool child,
-                                const E* sites=nullptr,Poles z={}){
+template<int C> E* descend_layer(Program& p,E* heap,const E* point,int n,const E* tag,bool child){
     Scope tmp(p.a);
     auto v=heap+size_t(2*C)*(1<<n);
     auto r=p.coins+p.nc;
     int lo=n/2,hi=n-lo;
     E *eq=p.a.get<E>((2<<lo)+(2<<hi)),*upper=eq+(2<<lo);
-    bool fuse=n>=2;
-    if(n)suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
-    auto part=p.a.get<E>(3*32768);
-    for(int j=0;j<n;j++){
-        int m=1<<(n-j-1),grid=blocks(m);
-        Suffix suffix=j+1<lo?Suffix{eq+(1<<(lo-j-1)),upper+(1<<hi),lo-j-1}:
-                            Suffix{upper+m,nullptr,0};
-        auto dst=v-size_t(2*C)*m;
-        if(!j){
-            if(sites)factor_difference<<<grid,256,0,p.s>>>(part,sites,m,tag,suffix);
-            else first_difference<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
-            first(p,part,grid);
-            if(fuse){v=continue_layer<C>(p,v,part,n,point,eq,tag,sites,z);break;}
-            if(sites)factor_fold<<<grid,256,0,p.s>>>(dst,sites,m,tag,p.draw(),z);
-            else pairs<2*C><<<grid,256,0,p.s>>>(dst,v,m,p.draw());
-        }else{
-            layer_message<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
-            separate_round<<<1,grid<32?32:256,0,p.s>>>(p.emit(2),part,grid,point+j,nullptr);
-            pairs<2*C><<<grid,256,0,p.s>>>(dst,v,m,p.draw());
+    if(n){
+        suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
+        auto part=p.a.get<E>(2*32768);
+        int m=1<<(n-1),grid=blocks(m);
+        Suffix suffix=1<lo?Suffix{eq+(1<<(lo-1)),upper+(1<<hi),lo-1}:
+                           Suffix{upper+m,nullptr,0};
+        suffix.tile(m,grid);
+        first_difference<C><<<grid,256,0,p.s>>>(part,v,m,tag,suffix);
+        first(p,part,grid);
+        if(n>=2)v=continue_layer<C>(p,v,part,n,point,eq,tag);
+        else{
+            auto dst=v-2*C;
+            pairs<2*C><<<1,256,0,p.s>>>(dst,v,m,p.draw());
+            v=dst;
         }
-        v=dst;
     }
     copy(p,p.emit(2*C),v,2*C);
     if(!child)return r;
@@ -337,37 +284,34 @@ template<int C> E* descend(Program& p,E* heap,int depth){
     }
     return point;
 }
-// The copy bit is still present all the way to the last round. Never
-// write the two 16-byte fields per word at the bottom of the tree.
+// The final two word layers are restored from the original source.
 // F3929/F3934. Only a signed product of widened differences remains.
 G void word_difference(E* out,WordSlice word,int n,Suffix eq){
     E sum{};
-    for(int i=gid();i<n;i+=stride()){
+    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
         auto q=word+4*i;
         I a=q[0],b=q[1],c=q[2],d=q[3];
         addto(sum,times(eq.at(i),(c-a)*(d-b)));
     }
     E total=all(sum);
-    if(!threadIdx.x)out[blockIdx.x]=total;
+    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
 }
-// Fold the pole coordinate out of the first message only (F3966-F3972).
-// The next fold regenerates both actual slices from the packed words.
+// The single-pole path uses one item per four words.
 D E pair_product(E z,E square,I a,I b){
     return square-times(z,a+b)+num(a*b);
 }
-G void four_words(E* out,WordSlice word,int n,const E* z,const E* t){
+G void four_words(E* out,WordSlice word,int n,const E* z){
     for(int i=gid();i<n;i+=stride()){
         auto p=word+4*i;
-        E l=p.pole(*z,0),r=p.pole(*t,0),ll=l*l,rr=r*r;
+        E l=p.pole(*z,0),ll=l*l;
         I a=p[0],b=p[1],c=p[2],d=p[3];
         out[i]=pair_product(l,ll,a,b)*pair_product(l,ll,c,d);
-        out[i+n]=pair_product(r,rr,a,b)*pair_product(r,rr,c,d);
     }
 }
 D E marked_product(E x){return {add(x.c1,x.c1),x.c0};}
-G void pair_curve(E* out,WordSlice word,int n,Suffix eq,Poles poles){
+G void pair_curve(E* out,WordSlice word,int n,Suffix eq,const E* poles){
     E part[3]{};
-    for(int i=gid();i<n;i+=stride()){
+    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
         auto p=word+8*i;
         I a=p[0],b=p[1],c=p[2],d=p[3],f=p[4],g=p[5],h=p[6],j=p[7];
         I u=f+g-a-b,v=h+j-c-d,l=f*g-a*b,r=h*j-c*d;
@@ -389,39 +333,38 @@ G void pair_curve(E* out,WordSlice word,int n,Suffix eq,Poles poles){
     sums(part,v);
     __syncthreads();
     if(!threadIdx.x){
-        E a=*poles.a,b=*poles.b;
-        out[blockIdx.x]=v[0]-poles.c()*v[1]+fold(a*a,b*b,*poles.u)*v[2];
+        E a=*poles;
+        out[blockIdx.x]=eq.finish(v[0]-a*v[1]+a*a*v[2]);
     }
 }
-inline E* parent_layer(Program& p,E* heap,WordSlice word,const E* point,int n,Poles poles){
+inline E* parent_layer(Program& p,E* heap,WordSlice word,const E* point,int n,const E* poles){
     Scope tmp(p.a);
     auto r=p.coins+p.nc;
-    int lo=n/2,hi=n-lo,m=1<<(n-2),grid=blocks(m);
+    int lo=n/2,hi=n-lo,m=1<<(n-1),grid=blocks(m);
     auto eq=p.a.get<E>((2<<lo)+(2<<hi));
     suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
     auto part=p.a.get<E>(2*32768);
-    // Omit point[0] (current round) and point[n-1] (pole).
-    Suffix short_eq{p.eq(point+1,lo-1),p.eq(point+lo,hi-1),lo-1};
+    // The high coordinate is an ordinary word coordinate.
+    Suffix short_eq{eq+(1<<(lo-1)),eq+(2<<lo)+(1<<hi),lo-1};
+    short_eq.tile(m,grid);
     pair_curve<<<grid,256,0,p.s>>>(part,word,m,short_eq,poles);
     first(p,part,grid);
-    auto v=continue_layer<1>(p,heap+(2<<n),part,n,point,eq,nullptr,nullptr,poles,word);
+    auto v=continue_layer<1>(p,heap+(2<<n),part,n,point,eq,nullptr,poles,word);
     copy(p,p.emit(2),v,2);
     p.draw();
     auto next=p.grab(n+1);
     prepend<<<1,32,0,p.s>>>(next,r,n);
     return next;
 }
-inline E* word_layer(Program& p,WordSlice word,int depth,const E* z,const E* t){
+inline E* word_layer(Program& p,WordSlice word,int depth,const E* z){
     Scope tmp(p.a);
     int n=1<<depth,d=depth-1;
     size_t count=size_t(n);
     auto heap=p.a.get<E>(count);
     E* point;
-    four_words<<<blocks(n/4),256,0,p.s>>>(heap+n/2,word,n/4,z,t);
-    auto prev=descend<1>(p,heap,d-1);
-    point=parent_layer(p,heap,word,prev,d,Poles{z,t,prev+d-1});
-    auto g=p.a.get<WordPoles>(1);
-    interpolate<<<1,1,0,p.s>>>(g,z,t,point+d);
+    four_words<<<blocks(n/4),256,0,p.s>>>(heap+n/4,word,n/4,z);
+    auto prev=descend<1>(p,heap,d-2);
+    point=parent_layer(p,heap,word,prev,d-1,z);
     auto r=p.coins+p.nc;
     int lo=d/2,hi=d-lo;
     E *eq=p.a.get<E>((2<<lo)+(2<<hi)),*upper=eq+(2<<lo);
@@ -429,9 +372,10 @@ inline E* word_layer(Program& p,WordSlice word,int depth,const E* z,const E* t){
     auto part=p.a.get<E>(3*32768);
     int m=1<<(d-1),grid=blocks(m);
     Suffix suffix{eq+(1<<(lo-1)),upper+(1<<hi),lo-1};
+    suffix.tile(m,grid);
     word_difference<<<grid,256,0,p.s>>>(part,word,m,suffix);
     first(p,part,grid);
-    auto v=continue_layer<1>(p,heap+count,part,d,point,eq,nullptr,nullptr,{},word,g);
+    auto v=continue_layer<1>(p,heap+count,part,d,point,eq,nullptr,z,word,true);
     copy(p,p.emit(2),v,2);
     p.draw();
     auto next=p.grab(depth);
@@ -442,9 +386,9 @@ inline E* word_layer(Program& p,WordSlice word,int depth,const E* z,const E* t){
 template<int WIDTH> G void count_leaves(E* out,const E* z,const S* source){
     constexpr int n=32<<WIDTH;
     for(int i=gid();i<2*n;i+=stride()){
-        auto pair=z+(i>=n?2:0);
         E key=num(i&((1<<WIDTH)-1))+(WIDTH==20?MARK:E{});
-        out[i]=pair[0]-pair[1]+times(pair[1]-key,source[i&(n-1)]);
+        I digit=source[i&(n-1)];
+        out[i]=i>=n?z[1]-num(digit):ONE+times(z[0]-key-ONE,digit);
     }
 }
 template<int WIDTH> inline E* count_layer(Program& p,const E* z,const S* data){
@@ -470,12 +414,12 @@ G void plane_weight(E* plane,const E* q,const E* tag){
     if(i<2048)plane[i]=*tag*chi(q,11,i);
 }
 inline Ranges ranges(Program& p,const S* source){
-    auto z=p.draw(4);
+    auto z=price(p);
     E* end[2];Ranges ret{};ret.poles=z;
     for(int i=0;i<2;i++){
         int start=i<<30;
         WordSlice word{p.x.word+start,p.x.high,start-WIDE*M,(WORDS-WIDE)*M};
-        end[i]=word_layer(p,word,30,z,z+2);
+        end[i]=word_layer(p,word,30,z);
     }
     ret.count[0]=count_layer<16>(p,z,source+CNT*M);
     ret.count[1]=count_layer<20>(p,z,source+CNT*M+NDIG);

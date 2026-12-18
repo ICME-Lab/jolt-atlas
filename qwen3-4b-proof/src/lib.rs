@@ -39,7 +39,7 @@ fn lane(r: &Registration, request: &Request, bytes: &[u8], second: bool) -> Resu
     let mut io = wire::Wire::open(&r.pin, request, bytes, second)?;
     let a = lead::Advice::read(&mut io, request)?;
     let mut f = linear::Linear::start();
-    let w = ranges::Ranges::read(&mut io, &mut f)?;
+    let w = ranges::Ranges::read(&mut io, &mut f, &a.ones)?;
     let p = prefix::Prefix::read(&mut io, &mut f)?;
     let e = screen::Exact::read(&mut io, &mut f, r, &a, &w)?;
     let o = lookup::Lookup::read(&mut io, &mut f, r, &a, &p)?;

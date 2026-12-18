@@ -8,11 +8,18 @@ G void last(Trace x,int* y){
 int audit(const char* weight){
     cudaStream_t s;
     GPU(cudaStreamCreateWithFlags(&s,cudaStreamNonBlocking));
-    device::Stack groups[4];
-    auto model=prepare("device.reg",weight,s,groups);
+    device::Stack weights;
+    auto model=prepare("device.reg",weight,s,weights);
     Arena arena(24ull<<30);
     auto x=allocate(arena);
     Blas gemm(s,arena.get<B>(32<<20));
+    auto warm=arena.get<B>(4096);
+    GPU(cudaMemsetAsync(warm,0,4096,s));
+    auto mat=reinterpret_cast<double*>(warm);
+    gemm.product(1,16,16,16,false,mat,mat+256,mat+512);
+    gemm8(gemm,16,16,16,reinterpret_cast<int8_t*>(warm),reinterpret_cast<int8_t*>(warm+256),
+          reinterpret_cast<int*>(warm+512));
+    GPU(cudaStreamSynchronize(s));
     auto request=arena.get<U32>(T+7);
     auto mailbox=arena.get<Mail>(1);
     auto history=arena.get<I>(size_t(L)*T*H);

@@ -1,17 +1,81 @@
 # Qwen3-4B-Instruct-2507 with Akita
 
-The [integer reference](../research/observations/O0354-head.md) is fixed at revision `cdbee75f17c01a7cc42f958dc650907174af0554`. This application shares the pinned Akita dependency and signed planes of [qwen3-proof](../qwen3-proof/README.md). The applications have distinct model roots and transcript domains. The [specification](../specs/qwen3-4b-proof.md) lists what remains to check.
+The research release checks a supplied prompt and response under a fixed integer model. One request can cover 1024 source positions including prefill and the final prediction. On one H100 80GB HBM3 the supplied history takes 987 ms for 1001 predictions after setup. Its single proof is 259457 bytes. The long-context experiments use a different, incomplete statement.
 
-## Offline registration
+## Verify the included examples
 
-Use the three BF16 shards and tokenizer.json of that revision. The converter checks all four digests before conversion and reads only the tensor metadata and bytes. It needs Python 3.11 or newer and NumPy. Set up the native dependency using `../qwen3-proof/device/build.sh host`. With that tree in place, from this directory run
+Run these commands in `qwen3-4b-proof`. At the top of the distribution, `./demo.sh check` also works directly. Rustup with Rust 1.99.1 installed, Python 3.11 or newer, Bash, tar and a host C toolchain are required. The distribution includes the locked Cargo sources, Akita archive, registration and five example proofs. Verification works offline without a model checkpoint or CUDA. The repository checkout needs access to its locked dependencies on first build.
 
 ```sh
-python3 register.py /path/to/checkpoint work
-cargo +1.99.1 build --locked --release --bin roots
-cat work/weights.bin work/constants.bin | target/release/roots work/device.reg
+./demo.sh check
+./demo.sh verify demo/history.json demo/history.proof
+./demo.sh verify-pair demo/history.json demo/history-pair.proof
+./demo.sh report demo/sum.json demo/sum.proof
 ```
 
-The expected SHA-256 of `device.reg` is `2f34a93383be4aef1d4246ecfe2d0360c70d887ff4f72051b2d606bbb4e1886b`. Keep this value outside untrusted requests. The [reference manifest](../bench/akita-opening-chain/results/qwen3-4b/registration.json) records both input hashes and per-layer arithmetic bounds.
+The strict commands require every response token and the stopping boundary to agree. The report command validates the evidence and prints predictions, matches, the first disagreement if any, the boundary and `generated`. An authenticated mismatch can produce a successful report. Use the strict command for acceptance. The verifier trusts a registration with SHA-256 `7d186eb754fc37d88da405c70c0f9340747ab92f0e16c21c861bc5348563b153`, pinned independently in the source. Keep the expected digest outside untrusted requests.
 
-Each square of 512 rows by 512 columns has the hidden coordinate fastest. O and Down are transposed. Layer order is Q, K, V, O, Gate, Up, Down. The tied matrix occupies the first 1,485 tiles. Each layer adds 385. Extend by zero to four consecutive groups of 4,096 tiles. The 54 signed Up corrections are authenticated at their absolute indices. The 912,428-byte registration contains the 16-byte domain, the digest of the signed source, the immutable integer tables and four roots. Keep the model offline during independent verification.
+The input JSON contains nonempty arrays `prompt` and `response` of IDs in 0 through 151935. Their total length minus one is the number of positions. Set `limit` to an integer between the response length and 1024 inclusive. A stop ID (151643 or 151645) must appear only at the end. Without a final stop the length must equal the limit. A disagreement never shortens the computation.
+
+The policy is `"greedy"` or `{"sample":{"seed":42,"key":17}}` with two public unsigned 32-bit integers. The reader applies the policy to the exact certified leaders. Ties use the lower ID. Sampling uses the first 20, temperature 0.7, a cumulative 0.8 cutoff within those 20 and the deterministic SHA-256 tape in `src/policy.rs`. The proof is about token IDs. The tokenizer digest is checked during model conversion.
+
+## Generate on an H100
+
+The archive includes the prepared layouts, setup and CUDA sources. Use a Linux H100 host with CUDA toolkit 13.2, cuBLAS, a C++17 compiler, make and libcrypto.so.3. Python with NumPy is needed for conversion. Supply the three BF16 shards and tokenizer.json for revision `cdbee75f17c01a7cc42f958dc650907174af0554`. All four file digests are checked. Allow 8 GiB for converted weights in addition to the checkpoint. The following commands use fresh output paths.
+
+```sh
+./demo.sh build
+python3 register.py /path/to/checkpoint work
+./demo.sh cuda
+./demo.sh prove work/weights.bin demo/history.json history.proof
+./demo.sh prove-pair work/weights.bin demo/history.json paired.proof
+```
+
+The GPU checks the commitment to the converted weights at startup. To reproduce the registration independently on a host with sufficient memory, run
+
+```sh
+cat work/weights.bin work/constants.bin | target/release/roots work/device.reg
+cmp work/device.reg demo/device.reg
+```
+
+Each square of 512 rows by 512 columns has the hidden coordinate fastest. O and Down are transposed. The tied matrix occupies the first 1485 tiles. Each of 36 layers adds 385 tiles in Q, K, V, O, Gate, Up, Down order. The padded source contains 2³² signed words. The registration binds a 16-byte domain, the source digest, 911356 bytes of integer constants including 54 signed Up corrections and one 256-byte root. The total is 911660 bytes.
+
+## Measure a prepared transaction
+
+Use the default target directory for these examples, or substitute your absolute `CARGO_TARGET_DIR`. The encode command prints live positions, response length and number of leaders. A process can reuse one prepared graph sequence for multiple requests with the same three numbers. Use different output paths on every call. The raw author emits evidence even when a response disagrees. Verify it separately.
+
+```sh
+target/release/reader encode demo/history.json work/a.ids
+target/release/reader encode demo/space.json work/b.ids
+(
+    cd build/plan
+    ./author ../../work/weights.bin ../../demo/device.reg 1024 1001 1 split \
+        ../../work/a.ids ../../work/a0.proof ../../work/b.ids ../../work/b.proof \
+        ../../work/a.ids ../../work/a1.proof ../../work/a.ids ../../work/a2.proof \
+        ../../work/a.ids ../../work/a3.proof
+)
+./demo.sh verify demo/space.json work/b.proof demo/history.json work/a3.proof
+```
+
+Each replay covers the upload, complete inference, device Fiat–Shamir, proof reductions, native opening, mapped return and one stream wait. The host enqueues a fixed sequence. Model loading, graph capture, disk I/O, encoding and independent verification are excluded. Read the host elapsed milliseconds on the replay lines. The last three history replays had medians 987.025 and 986.949 ms across two processes. Setup took 3.97 and 4.06 s. Live scratch peaked at 27385294080 bytes within a 26 GiB arena and the device allocation delta was 46315601920 bytes. Short inputs still pay for the fixed geometry. The paired mode shares the signed prefix and issues two transcript continuations.
+
+## Scope
+
+The Q40 residual, per-head QKV scales, Q12 tied embedding and 4096-unit integer attention rule define the function being checked. In the eight fixed histories of O0354 the integer head path differed from a promoted checkpoint reference on 147 of 8184 top choices. That limited comparison gives no general guarantee about free generation.
+
+Q4Head37 commits the trace, opens the model, trace and lookup table together and discloses 32 additional bit-column populations (128 bytes). The statement, fallback data and leaders are public. No zero-knowledge or whole-system security-bit claim is made. The 24-bit and 22-bit predicates price separate draws in the local analyses I0743 and I0744. The extraction assumptions, full reduction and adaptive transcript losses still require review. The paired reader checks both continuations. A capacity error, including excess unresolved candidates, unsupported integer ranges or exhaustion of a nonce search, fails the author.
+
+## Rebuild the archive from a repository checkout
+
+The archive already has the following setup. Starting from the repository, use the pinned sibling akita-cuda revision `75ff960192d10e8c86cd2250e402a1f981b55a40` available through `AKITA_CUDA`. Run in this directory before the CUDA build.
+
+```sh
+./demo.sh build
+(cd ../qwen3-proof/device && python3 -c 'import prepare; prepare.patch_source()')
+python3 stage.py
+cargo +1.99.1 build --locked --release --bin reader --message-format=json > build/reader.jsonl
+python3 prepare.py build/reader.jsonl build/plan
+python3 package.py
+```
+
+The packed file is `build/qwen3-4b.tar.gz`. Its top-level SHA256SUMS file lists the contents. The distribution keeps third-party sources with their existing notices. The pre-integration Q4Head34 control and the patches for runs through 112 use repository revision `b6d2e9112`.

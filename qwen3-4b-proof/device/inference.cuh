@@ -36,15 +36,6 @@ G void expand_weights(const S* w,double* mat,int rows,int* maxima){
         }
     }
 }
-G void restore_up(Model m,int l,double* mat){
-    int j=threadIdx.x;
-    if(j>=54)return;
-    auto e=m.c->edits[j];
-    U start=size_t(MD+l*STRIP+UM)*TILE;
-    if(e.pos<start||e.pos>=start+U(F)*H)return;
-    int i=int(e.pos-start),part=i/TILE;
-    mat[(F+part/5*K+i/K%K)*H+part%5*K+i%K]+=e.delta;
-}
 G void embed(Shape h,Model m,const U32* request,I* state,Mail* mail){
     for(int i=gid();i<T*H;i+=stride()){
         int t=i/H;
@@ -55,15 +46,6 @@ G void embed(Shape h,Model m,const U32* request,I* state,Mail* mail){
     if(!gid()){
         if(request[h.t+6]>=V||request[0]!=h.first()+1||request[1]!=h.r||
             request[2]<h.r||request[2]>T||request[3]!=(h.keep!=1))bad(&mail->err,1);
-    }
-}
-G void qkv(Trace x,int l,const double* y,Mail* m){
-    for(int i=gid();i<12*M;i+=stride()){
-        int t=i/(12*K),col=i%(12*K),k=idx(t,col);
-        I raw=I(y[i]),z=(raw+32768)>>16;
-        if(z < -32768 || z>=32768)bad(&m->err,13);
-        *x.at(Y+12*l,k)=W(z+32768);
-        *x.at(REM+12*l,k)=W(raw+32768);
     }
 }
 // The active rotary inputs are already at their restored per-head scale.
@@ -104,14 +86,80 @@ G void unpack_qkv(Trace x,Model m,int l,double* q,double* key,double* value){
         value[i]=x.read(Y+12*l+10,idx(t,col))*(1<<m.c->exp[l][40+h/4]);
     }
 }
-G void soft(Trace x,const Constants* c,int l,double* scores,Mail* m){
-    int j=threadIdx.x,t=blockIdx.x%T,head=l*32+blockIdx.x/T;
-    double* a=scores+blockIdx.x*T;
-    I obs[4];
+// F5543-F5545. logf proposes an interior trial only. Every update
+// and the two final inequalities use the exact integer table.
+template<int N> D int reduce_sum(int a){
+    int v=__reduce_add_sync(FULL,a);
+    if constexpr(N==32)return v;
+    else{
+        __shared__ int part[N/32];
+        __syncthreads();
+        if(!lane())part[threadIdx.x/32]=v;
+        __syncthreads();
+        return __reduce_add_sync(FULL,lane()<N/32?part[lane()]:0);
+    }
+}
+template<int N,int R> D int total_at(const W* lut,int (&d)[R],int mid){
+    int total=0;
     #pragma unroll
-    for(int i=0;i<4;i++){int k=i*256+j;obs[i]=k<=t?I(a[k]):-(I(1)<<46);}
-    Row row;
-    shift_row(c,obs,t,row,m);
+    for(int i=0;i<R;i++)total+=lut[min(d[i]+mid,32768)];
+    return reduce_sum<N>(total);
+}
+template<int N,int R> D int tighten(const W* lut,int (&d)[R],int units,int lo,int hi){
+    while(lo+1<hi){
+        int mid=(lo+hi)/2;
+        if(total_at<N>(lut,d,mid)>units)lo=mid;else hi=mid;
+    }
+    return hi;
+}
+
+template<int N> G void narrow_soft(Trace x,const Constants* c,int l,double* scores,Mail* m){
+    int j=threadIdx.x,t=blockIdx.x%T,head=l*32+blockIdx.x/T;
+    auto a=scores+blockIdx.x*T;
+    constexpr int R=T/N;
+    I top=INT64_MIN;
+    I obs[R];
+    #pragma unroll
+    for(int i=0;i<R;i++){
+        int k=i*N+j;
+        obs[i]=k<=t?I(a[k]):INT64_MIN;
+        top=max(top,obs[i]);
+    }
+    top=maxblock(top);
+    int d[R];
+    #pragma unroll
+    for(int i=0;i<R;i++){
+        int k=i*N+j;
+        U diff=U(top)-U(obs[i]);
+        if(k<=t&&diff>=GAP)bad(&m->err,16);
+        d[i]=k<=t?int(min(U(GAP),diff)):GAP;
+    }
+    auto lut=reinterpret_cast<const W*>(c->mass);
+    int lo=-1,hi=17230;
+    {
+        int at=0,w=total_at<N>(lut,d,0);
+        if(w<=MASS)hi=0;else lo=0;
+        #pragma unroll 1
+        for(int r=0;r<4&&lo+1<hi;r++){
+            int step=__float2int_rn(1912.f*__logf(float(max(1,w))/MASS));
+            at=max(lo+1,min(hi-1,at+step));
+            w=total_at<N>(lut,d,at);
+            if(w>MASS)lo=at;else hi=at;
+        }
+    }
+    int s=tighten<N>(lut,d,MASS,lo,hi);
+    int total=0,prev=0;
+    #pragma unroll
+    for(int i=0;i<R;i++){
+        int g=d[i]+s;
+        total+=lut[min(g,32768)];
+        prev+=g?lut[min(g-1,32768)]:MASS+1;
+        if(i*N+j<=t&&g>=GAP)bad(&m->err,16);
+    }
+    total=reduce_sum<N>(total);prev=reduce_sum<N>(prev);
+    if(top+s<INT32_MIN||top+s>INT32_MAX||total>MASS||prev<=MASS||prev-MASS-1>=BASE)
+        bad(&m->err,14);
+    Row row{int(top+s),total,prev};
     if(!j){
         x.rows[head*T+t]=row;
         int dst=idx(t,head);
@@ -120,26 +168,16 @@ G void soft(Trace x,const Constants* c,int l,double* scores,Mail* m){
         *x.at(ATT+6,dst)=W(MASS-row.total);*x.at(ATT+9,dst)=W(row.prev-MASS-1);
     }
     #pragma unroll
-    for(int i=0;i<4;i++){
-        int k=i*256+j;
-        I g=row.shift-obs[i];
-        if(k<=t&&(g<0||g>=GAP)){bad(&m->err,16);g=0;}
-        a[k]=k<=t?double(mass(c,g)+(k==t?MASS-row.total:0)):0.;
-        x.gap[(head*T+t)*T+k]=k<=t?int(g):0;
+    for(int i=0;i<R;i++){
+        int k=i*N+j,g=d[i]+s;
+        a[k]=k<=t?double(lut[min(g,32768)]+(k==t?MASS-total:0)):0.;
+        x.put_gap(head,t,k,k<=t?g:0);
     }
 }
 G void transpose_heads(const double* v,double* y){
     for(int i=gid();i<T*4096;i+=stride()){
         int t=i/4096,h=i%4096/128;
         y[i]=v[(h*T+t)*128+i%128];
-    }
-}
-G void activate(Trace x,Model m,int l,const double* gu,double* v){
-    for(int i=gid();i<F*T;i+=stride()){
-        int t=i/F,col=i%F,at=l*19*M+idx(t,col);
-        int g=int(gu[t*2*F+col]),u=int(gu[t*2*F+F+col]);
-        x.gate[at]=g;x.up[at]=u;
-        v[i]=double(I(m.activation(g))*u);
     }
 }
 G void guard_down(const double* v,const int* maxima,B* redo){
@@ -261,43 +299,128 @@ G void list_edges(Shape h,Trace x,const double* scores,const B* flag){
         __syncthreads();
     }
 }
+// Exact 2 by 2 matrix of byte projections. F5531-F5534.
+struct Left {int8_t* rows{};int* sum{};};
+struct Product {
+    Left a,x;
+    int* d;
+    int rows;
+    const S* base;
+    const Dir* dir;
+    D I read(int t,int j)const {
+        int i=2*t*rows+j,step=2*T*rows;
+        I z=I(d[i])+256*I(d[i+rows]+d[i+step])+65536*I(d[i+step+rows])
+            +128*I(a.sum[j]+x.sum[t]-128*H);
+        #pragma unroll
+        for(int k=0;k<2;k++){
+            int e=dir[t].edit[k];
+            if(e)z+=I(base[tile(j,abs(e)-1)])*(e<0?-65536:65536);
+        }
+        return z;
+    }
+};
+template<bool Weight> G void bytes_to_rows(Left dst,int rows,const S* w,const W* x){
+    int j=blockIdx.x;
+    I sum=0;
+    #pragma unroll
+    for(int k=threadIdx.x;k<H;k+=256){
+        int v=Weight?int(w[tile(j,k)]):int(x[(k/K)*M+j*K+k%K])-32768;
+        sum+=v;
+        dst.rows[j*H+k]=int8_t((v&255)-128);
+        dst.rows[(rows+j)*H+k]=int8_t(v>>8);
+    }
+    sum=all(sum);
+    if(!threadIdx.x)dst.sum[j]=int(sum);
+}
+constexpr int QROWS=6144,FROWS=2*F;
+// The edit equals ±65536, so the update can be added directly to the
+// high product. Use the complete direction, including any signed carry.
+G void edit_product(Model m,int l,int* z,const double* hv){
+    int id=blockIdx.x;
+    auto e=m.c->edits[id];
+    U start=size_t(MD+l*STRIP+UM)*TILE;
+    if(e.pos<start||e.pos>=start+U(F)*H)return;
+    int i=int(e.pos-start),part=i/TILE;
+    int j=F+part/5*K+i/K%K,c=part%5*K+i%K;
+    for(int t=threadIdx.x;t<T;t+=blockDim.x)
+        atomicAdd(z+2*FROWS*(T+t)+FROWS+j,(e.delta/65536)*int(hv[t*H+c]));
+}
+inline void gemm8(const Blas& b,int rows,int cols,int k,const int8_t* a,const int8_t* x,int* z){
+    const int one=1,zero=0;
+    Blas::test(cublasGemmEx(b.handle,CUBLAS_OP_T,CUBLAS_OP_N,rows,cols,k,
+        &one,a,CUDA_R_8I,k,x,CUDA_R_8I,k,&zero,z,CUDA_R_32I,rows,
+        CUBLAS_COMPUTE_32I,CUBLAS_GEMM_DEFAULT));
+}
+inline Product words(Program& p,const Blas& gemm,const double* hv,int l,bool ff){
+    int rows=ff?FROWS:QROWS,sid=2*l+int(ff);
+    const S* base=p.model.w+size_t(MD+l*STRIP+(ff?GM:0))*TILE;
+    Left a{p.a.get<int8_t>(2*rows*H),p.a.get<int>(rows)};
+    bytes_to_rows<true><<<rows,256,0,p.s>>>(a,rows,base,nullptr);
+    Left x{p.a.get<int8_t>(2*T*H),p.a.get<int>(T)};
+    bytes_to_rows<false><<<T,256,0,p.s>>>(x,T,nullptr,p.x.word+5*sid*M);
+    int* z=p.a.get<int>(4*rows*T);
+    gemm8(gemm,2*rows,2*T,H,a.rows,x.rows,z);
+    if(ff&&l>=34)edit_product<<<54,256,0,p.s>>>(p.model,l,z,hv);
+    return {a,x,z,rows,base,p.x.dirs+sid*T};
+}
+G void word_qkv(Trace x,int l,Product y,Mail* m){
+    for(int i=gid();i<T*QROWS;i+=stride()){
+        int t=i/QROWS,col=i%QROWS,k=idx(t,col);
+        I raw=y.read(t,col),z=(raw+32768)>>16;
+        if(z < -32768||z>=32768)bad(&m->err,13);
+        *x.at(Y+12*l,k)=W(z+32768);
+        *x.at(REM+12*l,k)=W(raw+32768);
+    }
+}
+G void word_activate(Trace x,Model m,int l,Product gu,double* v){
+    for(int i=gid();i<F*T;i+=stride()){
+        int t=i/F,col=i%F,at=l*19*M+idx(t,col);
+        I g=gu.read(t,col),u=gu.read(t,F+col);
+        x.gate[at]=int(g);x.up[at]=int(u);
+        v[i]=double(I(m.activation(int(g)))*u);
+    }
+}
 inline void infer(Program& p,const Blas& gemm,I* audit=nullptr){
     auto h=p.h;auto s=p.s;auto x=p.x;auto model=p.model;auto m=p.mail;
     Scope frame(p.a);
     GPU(cudaMemsetAsync(x.word,0,size_t(WORDS)*M*2,s));
     GPU(cudaMemsetAsync(x.high,0,size_t(WORDS-WIDE)*M,s));
     GPU(cudaMemsetAsync(x.screen,0,sizeof(Screen)*T,s));
+    GPU(cudaMemsetAsync(x.gap+A*M/2,0,A*M/8,s));
     auto state=p.a.get<I>(H*T);
     auto hv=p.a.get<double>(H*T);
     embed<<<blocks(T*H),256,0,s>>>(h,model,p.request,state,m);
     direction<true><<<T,K,0,s>>>(0,x,state,hv,m);
     {
         Scope tmp(p.a);
-        auto w=p.a.get<double>(2*F*H);
-        auto y=p.a.get<double>(2*F*T);
+        auto w=p.a.get<double>(F*H);
+        auto y=p.a.get<double>(4096*T);
         auto q=p.a.get<double>(4096*T*3);
         auto att=p.a.get<double>(32*T*T);
         auto maxima=p.a.get<int>(F);
         auto redo=p.a.get<B>(T);
         for(int l=0;l<L;l++){
             auto base=model.w+size_t(MD+STRIP*l)*TILE;
-            expand_weights<<<blocks(6144*H),256,0,s>>>(base,w,6144,nullptr);
-            gemm.product(1,6144,T,H,true,w,hv,y);
-            qkv<<<blocks(12*M),256,0,s>>>(x,l,y,m);
+            {
+                Scope part(p.a);
+                auto d=words(p,gemm,hv,l,false);
+                word_qkv<<<blocks(12*M),256,0,s>>>(x,l,d,m);
+            }
             rotate<<<40*T,128,0,s>>>(x,model,l,m);
             unpack_qkv<<<blocks(T*4096),256,0,s>>>(x,model,l,q,q+T*4096,q+2*T*4096);
             gemm.product(32,T,T,128,true,q+T*4096,q,att);
-            soft<<<32*T,256,0,s>>>(x,model.c,l,att,m);
+            narrow_soft<128><<<32*T,128,0,s>>>(x,model.c,l,att,m);
             gemm.product(32,128,T,T,false,q+2*T*4096,att,y);
             transpose_heads<<<blocks(T*4096),256,0,s>>>(y,q);
             expand_weights<<<blocks(4096*H),256,0,s>>>(base+OM*TILE,w,4096,nullptr);
             gemm.product(1,H,T,4096,false,w,q,y);
             update<<<blocks(T*H),256,0,s>>>(state,y,nullptr,nullptr,nullptr);
             direction<true><<<T,K,0,s>>>(2*l+1,x,state,hv,m);
-            expand_weights<<<blocks(2*F*H),256,0,s>>>(base+GM*TILE,w,2*F,nullptr);
-            if(l>=34)restore_up<<<1,64,0,s>>>(model,l,w);
-            gemm.product(1,2*F,T,H,true,w,hv,y);
-            activate<<<blocks(T*F),256,0,s>>>(x,model,l,y,q);
+            {
+                Scope part(p.a);
+                auto d=words(p,gemm,hv,l,true);
+                word_activate<<<blocks(T*F),256,0,s>>>(x,model,l,d,q);
+            }
             expand_weights<<<blocks(F*H),256,0,s>>>(base+DM*TILE,w,F,maxima);
             guard_down<<<T,256,0,s>>>(q,maxima,redo);
             gemm.product(1,H,T,F,false,w,q,y);

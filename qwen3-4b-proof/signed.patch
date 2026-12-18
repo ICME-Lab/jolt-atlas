@@ -1,0 +1,185 @@
+--- a/coefficient_packing.cu
++++ b/coefficient_packing.cu
+@@ -139,6 +139,57 @@
+     }
+ }
+
++__device__ __forceinline__ uint64_t signed_part(int64_t x) {
++    return x < 0 ? modulus - uint64_t(-x) : uint64_t(x);
++}
++__device__ __forceinline__ uint64_t join_parts(int64_t a, int64_t b, int64_t bias) {
++    return add(signed_part(a + bias), reduce(wide(signed_part(b + bias), uint64_t{1} << 32)));
++}
++
++// Each lane covers at most 4096 signed words. Centering the four halves
++// shares one correction. See SignedRoot.biased and SignedRoot.recombine.
++template<unsigned Stride>
++__global__ void signed_packing(PackingInput input, const Ext* weights, const Ext* tail,
++                               const Ext* blocks, uint64_t* partials, Ext* opening) {
++    if (input.prior_success && !*input.prior_success) return;
++    const unsigned lane = threadIdx.x % Stride;
++    const unsigned c = blockIdx.y * (threads / Stride) + threadIdx.x / Stride;
++    const unsigned block = blockIdx.x;
++    const size_t base = size_t(block) * input.positions * 2048 + blockIdx.y * threads + threadIdx.x;
++    const auto* source = static_cast<const int16_t*>(input.source);
++    int64_t a = 0, b = 0, d = 0, e = 0;
++    int sum = 0;
++    #pragma unroll 4
++    for (unsigned p = 0; p < input.positions; ++p) {
++        const size_t i = base + size_t(p) * 2048;
++        const int x = i < input.signed_words ? source[i] : 0;
++        const Ext w = weights[p * Stride + lane];
++        a += int64_t(x) * int(uint32_t(w.c0) ^ 0x80000000u);
++        b += int64_t(x) * int(uint32_t(w.c0 >> 32) ^ 0x80000000u);
++        d += int64_t(x) * int(uint32_t(w.c1) ^ 0x80000000u);
++        e += int64_t(x) * int(uint32_t(w.c1 >> 32) ^ 0x80000000u);
++        sum += x;
++    }
++    const int64_t bias = int64_t(sum) * (int64_t{1} << 31);
++    Ext value{join_parts(a, b, bias), join_parts(d, e, bias)};
++    #pragma unroll
++    for (unsigned step = Stride / 2; step; step /= 2) {
++        const Ext other{__shfl_down_sync(0xffffffffu, value.c0, step, Stride),
++                        __shfl_down_sync(0xffffffffu, value.c1, step, Stride)};
++        value = value + other;
++    }
++    __shared__ Ext sums[threads / 32];
++    Ext scalar{};
++    if (!lane) {
++        const size_t offset = 2 * block * input.subring + c;
++        partials[offset] = value.c0;
++        partials[offset + input.subring] = value.c1;
++        scalar = value * tail[c];
++    }
++    scalar = reduce_block(scalar, sums);
++    if (!threadIdx.x) opening[block * gridDim.y + blockIdx.y] = scalar * blocks[block];
++}
++
+ __global__ void produce_dense(PackingInput input, unsigned lanes, const Ext* weights, const Ext* tail,
+                                const Ext* blocks, uint64_t* partials, Ext* opening) {
+     if (input.prior_success && !*input.prior_success) return;
+@@ -316,7 +367,15 @@
+     axis_weights<<<(count + threads - 1) / threads, threads, 0, stream>>>(input, plan->axes, plan->weights, plan->tail, plan->blocks);
+     const auto blocks = std::min(65535u, input.blocks);
+     const unsigned stride = input.degree / input.subring;
+-    if (input.onehot_k && input.subring == 64 && stride == 16)
++    const bool narrow = input.signed_words && input.degree == 2048 && input.positions <= 4096 &&
++        blocks == input.blocks;
++    if (narrow && stride == 16)
++        signed_packing<16><<<dim3(blocks,plan->tiles),threads,0,stream>>>(input, plan->weights,
++            plan->tail, plan->blocks, plan->partials, plan->partial_opening);
++    else if (narrow && stride == 32)
++        signed_packing<32><<<dim3(blocks,plan->tiles),threads,0,stream>>>(input, plan->weights,
++            plan->tail, plan->blocks, plan->partials, plan->partial_opening);
++    else if (input.onehot_k && input.subring == 64 && stride == 16)
+         produce_onehot<64, 16><<<blocks, threads, 0, stream>>>(input, plan->weights,
+             plan->tail, plan->blocks, plan->partials, plan->partial_opening);
+     else if (input.onehot_k && input.subring == 128 && stride == 8)
+--- a/commitment.cu
++++ b/commitment.cu
+@@ -101,6 +101,8 @@
+             const size_t start = ring * t.degree;
+             if constexpr (Kind == SourceKind::Dense) {
+                 const size_t i = start + k;
++                if (signed_words && planes == 1 && decomposition.log_basis == 16)
++                    return commit_signed_residue(i < live_digits ? static_cast<const int16_t*>(coefficients)[i] : 0, p);
+                 const uint64_t x = i < live_digits ? root_coefficient(coefficients, signed_words, i) : 0;
+                 return commit_signed_residue(commit_digit(x, column % planes, decomposition), p);
+             } else {
+--- a/dense_opening.cu
++++ b/dense_opening.cu
+@@ -385,9 +385,12 @@
+         if (status != cudaSuccess) return status;
+         const auto a = matrix(input, g.d_a, g.a_rows, size_t(g.positions) * g.a_planes);
+         const auto b = matrix(input, g.d_b, g.b_rows, g.b_columns);
++        const bool split = !layout.onehot_k &&
++            g.a_bits == 16 && g.a_planes == 1 && g.positions <= 1024 && g.d_a == 2048 &&
++            commit_split_fits(g.d_a, g.positions, 32768, 3);
+         const CommitmentSchedule schedule{a, g.blocks, g.positions, {g.a_planes, g.a_bits}, 0, false,
+             b, {g.t_planes, g.t_bits}, g.slices.data(), unsigned(g.slices.size()), maps.data(), level.maps,
+-            false, 0, level.quotient_planes != 0, layout.onehot_k};
++            split, 0, level.quotient_planes != 0, layout.onehot_k};
+         return prepare_commitment(out, schedule, stream);
+     } catch (const std::bad_alloc&) {
+         return cudaErrorMemoryAllocation;
+--- a/fold_response.cu
++++ b/fold_response.cu
+@@ -19,8 +19,13 @@
+     unsigned indirect_digits{};
+ };
+
++__host__ __device__ inline bool narrow_response(const FoldResponseInput& in) {
++    return in.signed_words && in.digit_planes == 1 && in.digit_bits == 16 &&
++        in.degree == 2048 && in.term_count <= 512 * 41;
++}
++
+ // Validate the shared challenge stream once, rather than at each coefficient.
+-__global__ void validate_challenges(FoldResponseInput input, unsigned* success, const unsigned* challenge_success) {
++__global__ void validate_challenges(bool narrow, FoldResponseInput input, unsigned* success, const unsigned* challenge_success) {
+     if (challenge_success && !*challenge_success) return;
+     bool valid = true;
+     for (size_t i = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+@@ -39,11 +44,45 @@
+         if (i < input.term_count) {
+             const auto term = input.terms[i];
+             valid &= term.position < input.degree;
+-            if (input.onehot_k) valid &= term.coefficient >= -2 && term.coefficient <= 2;
++            if (input.onehot_k || narrow) valid &= term.coefficient >= -2 && term.coefficient <= 2;
+             if (input.onehot_shift) valid &= term.position % input.onehot_shift == 0;
+         }
+     }
+     if (__syncthreads_or(!valid) && !threadIdx.x) atomicExch(success, 0u);
++}
++
++// Negating -32768 needs a wider type. Every prefix of the sum fits int32
++// under the checked term count and magnitudes (SignedRoot.response).
++__global__ void signed_response(FoldResponseInput input, int64_t* response, const unsigned* success) {
++    if (!*success) return;
++    __shared__ int ring[4096];
++    const auto* src = static_cast<const int16_t*>(input.source);
++    const unsigned p = blockIdx.x;
++    const unsigned lane = threadIdx.x;
++    int z[8]{};
++    for (unsigned b = 0; b < input.blocks; ++b) {
++        const size_t base = (size_t(b) * input.positions + p) * 2048;
++        if (base >= input.signed_words) break;
++        const unsigned start = input.term_offsets[b], end = input.term_offsets[b + 1];
++        #pragma unroll
++        for (unsigned j = 0; j < 8; ++j) {
++            const unsigned i = lane + 256*j;
++            const int value = base + i < input.signed_words ? src[base+i] : 0;
++            ring[i] = -value;
++            ring[2048+i] = value;
++        }
++        __syncthreads();
++        for (unsigned t = start; t < end; ++t) {
++            const auto term = input.terms[t];
++            const unsigned i = lane + 2048 - term.position;
++            #pragma unroll
++            for (unsigned j = 0; j < 8; ++j)
++                z[j] += ring[i + 256*j] * int(term.coefficient);
++        }
++        __syncthreads();
++    }
++    #pragma unroll
++    for (unsigned j = 0; j < 8; ++j) response[size_t(p) * 2048 + lane + 256*j] = z[j];
+ }
+
+ template<bool packed, unsigned Coefficients>
+@@ -299,9 +338,14 @@
+     const unsigned blocks = unsigned(std::min<size_t>(max_blocks, (plan->count + threads - 1) / threads));
+     const size_t entries = std::max(size_t(plan->input.blocks) + 1, size_t(plan->input.term_count));
+     const unsigned checks = unsigned(std::min<size_t>(max_blocks, (entries + threads - 1) / threads));
++    const auto& in = plan->input;
++    const bool narrow = narrow_response(in);
+     begin<<<1, 1, 0, stream>>>(success, challenge_success);
+-    validate_challenges<<<checks, threads, 0, stream>>>(plan->input, success, challenge_success);
+-    const auto& in = plan->input;
++    validate_challenges<<<checks, threads, 0, stream>>>(narrow, in, success, challenge_success);
++    if (narrow) {
++        signed_response<<<in.positions, 256, 0, stream>>>(in, response, success);
++        return cudaGetLastError();
++    }
+     const dim3 onehot_grid(std::min(max_blocks, in.positions), plan->parts);
+     if (in.onehot_k && in.onehot_shift && !(in.onehot_shift % 16))
+         fold_onehot_aligned<16><<<onehot_grid, in.degree / 16, onehot_ring_tile * (in.degree / 16), stream>>>(

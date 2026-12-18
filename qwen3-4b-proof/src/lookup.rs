@@ -2,7 +2,7 @@
 //! kept separate until the inclusive or strict suffix has been formed.
 use crate::{
     column::Column,
-    gkr::{fraction_tree, Poles},
+    gkr::fraction_tree,
     lead::Advice,
     linear::{scaled, sum, Linear},
     model::*,
@@ -123,7 +123,7 @@ impl Lookup {
         let z = io.coin();
         let root = io.bytes(256)?.to_vec();
         let total = io.field()?;
-        let poles = Poles::draw(io);
+        let poles = io.guarded(false)?[0];
         let column = Column::begin(io, r, z, total)?;
         let mut kernel = E::zero();
         let mut ends = vec![];

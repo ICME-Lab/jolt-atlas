@@ -10,8 +10,8 @@ use rayon::prelude::*;
 use sha3::digest::{ExtendableOutput, XofReader};
 use sha3::{Digest, Sha3_256};
 use shake::Shake256;
-pub const MAGIC: &[u8; 8] = b"Q4Head34";
-pub const PAIR: &[u8; 8] = b"Q4Pair34";
+pub const MAGIC: &[u8; 8] = b"Q4Head37";
+pub const PAIR: &[u8; 8] = b"Q4Pair37";
 pub const MAX_PACKET: usize = 96 << 20;
 const STRIPES: usize = 1024;
 
@@ -129,7 +129,7 @@ impl<'a> Wire<'a> {
             "proof domain",
         )?;
         let mut h = Sha3_256::new();
-        h.update(if second { b"Q4Twin34" } else { MAGIC });
+        h.update(if second { b"Q4Twin37" } else { MAGIC });
         h.update(pin);
         h.update(input(r));
         Ok(Self {
@@ -183,6 +183,33 @@ impl<'a> Wire<'a> {
     }
     pub fn take(&mut self, n: usize) -> Result<Vec<E>> {
         (0..n).map(|_| self.field()).collect()
+    }
+    pub fn guarded(&mut self, early: bool) -> Result<Vec<E>> {
+        check((self.absorbed == 0) == early, "priced draw order")?;
+        let _ = self.draw(0);
+        let raw = self.bytes(16)?;
+        let nonce = &raw[..8];
+        check(
+            raw[..4] != [255; 4] && raw[4..].iter().all(|&v| v == 0),
+            "work encoding",
+        )?;
+        let (domain, bits) = if early {
+            (b"Q4Bits24", 24)
+        } else {
+            (b"Q4Hist22", 22)
+        };
+        let mut stream = expand(&[domain, &self.chain, nonce]);
+        let mut work = [0u8; 8];
+        stream.read(&mut work);
+        check(
+            u64::from_le_bytes(work) & ((1u64 << bits) - 1) == 0,
+            "work predicate",
+        )?;
+        self.absorbed = self.off;
+        stream.read(&mut self.chain);
+        let mut out = vec![E::zero(); if early { 2 } else { 1 }];
+        sample(stream, &mut out);
+        Ok(out)
     }
     pub fn draw(&mut self, n: usize) -> Vec<E> {
         let data = &self.src[self.absorbed..self.off];

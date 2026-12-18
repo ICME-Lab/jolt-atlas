@@ -171,7 +171,18 @@ G void row_witness(Trace x,Mail* mail){
     }
     for(int j=0;j<53;j++)x.word[limb_site(j,u)]=words[j];
 }
-constexpr int LEAD=12+256+8,DIRLEN=30,SCREENLEN=19;
+// F5546. One joint integer count per bit across both typed tables.
+constexpr int TOTAL_AT=12+256+8,LEAD=TOTAL_AT+128,DIRLEN=30,SCREENLEN=19;
+G void column_ones(B* head,const S* data){
+    int j=blockIdx.y;
+    I n=0;
+    for(int i=gid();i<RAD;i+=stride()){
+        n+=data[NDIG+j*RAD+i];
+        if(i<BASE)n+=data[j*BASE+i];
+    }
+    n=all(n);
+    if(!threadIdx.x)atomicAdd(reinterpret_cast<U32*>(head+TOTAL_AT)+j,U32(n));
+}
 G void sizes(Trace x,unsigned* nj){
     int i=gid();
     if(i<ROWS){
@@ -186,7 +197,7 @@ G void lead_bytes(Shape h,Trace x,B* head,Mail* m,const U* root,const unsigned* 
     const int j0=LEAD+DIRLEN*n,ed=j0+3*jump,s0=ed+4*changed,e0=s0+SCREENLEN*h.r;
     const int bytes=e0+12*min(unsigned(EDGE),x.offset[T]);
     if(!gid()){
-        store64(head,tag8("Q4Head34"));
+        store64(head,tag8("Q4Head37"));
         store32(head+8,bytes);m->public_len=bytes;
         store32(head+268,n);store32(head+272,changed);
     }
@@ -234,6 +245,8 @@ inline Keys advice(Program& p,device::Stack& trace,bool packed){
     ordinary_source<<<32768,256,0,s>>>(p.x,data);
     count_bits<16,256><<<blocks(BASE),256,0,s>>>(h,data+CNT*M);
     count_bits<20,16><<<blocks(RAD),256,0,s>>>(h+256*BASE,data+CNT*M+NDIG);
+    GPU(cudaMemsetAsync(p.head+TOTAL_AT,0,128,s));
+    column_ones<<<dim3(512,32),256,0,s>>>(p.head,data+CNT*M);
     trace.commit(s);
     auto nj=p.a.get<unsigned>(3*ROWS+1);
     sizes<<<blocks(3*ROWS+1),256,0,s>>>(p.x,nj);

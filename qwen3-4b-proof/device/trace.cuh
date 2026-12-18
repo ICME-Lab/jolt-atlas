@@ -205,9 +205,9 @@ G void tail_columns(E* table,Shape h,Trace x,Forms f){
 template<int WIDTH> G void digit_columns(E* table,Ranges r,const E* col,const E* upper){
     constexpr int n=32<<WIDTH,j=WIDTH==16?0:1;
     for(int i=gid();i<n;i+=stride()){
-        E h=fold(r.poles[1],r.poles[3],r.count[j][WIDTH+5]);
+        E u=r.count[j][WIDTH+5];
         E key=num(i&((1<<WIDTH)-1))+(j?MARK:E{});
-        table[slot(CNT*M+j*NDIG+i)]=r.tag[j]*col[i%K]*upper[i/K]*(h-key);
+        table[slot(CNT*M+j*NDIG+i)]=r.tag[j]*col[i%K]*upper[i/K]*((ONE-u)*(r.poles[0]-key-ONE)-u);
     }
 }
 template<int WIDTH> void digits(Program& p,Ranges r,E* data){

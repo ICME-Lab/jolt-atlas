@@ -610,3 +610,7 @@ import Akita.RatioReach
 import Akita.RatioDown
 import Akita.RatioSupport
 import Akita.RatioPartials
+import Akita.TriangleMask
+import Akita.TrianglePrice
+import Akita.TernaryLimit
+import Akita.TernaryDyadic

@@ -126,6 +126,7 @@ impl Moments {
         let inv = num(BASE).inverse().unwrap();
         let tu = times(&self.time, &r.time[1]);
         let tv = times(&self.time, &r.time[0]);
+        f.rotary = [r.time[1].clone(), tv.clone()];
         let su = sum(&tu);
         let sv = sum(&tv);
         for p in 0..L * 10 {
@@ -163,7 +164,7 @@ impl Moments {
             f.rank(ROT + p, tv.clone(), high);
             let power = &c.exp[48 * layer + 4 * (p % 10)..];
             let head = &c.head[256 * layer + 128 * usize::from(p % 10 >= 8)..];
-            for (t, w) in [(&r.time[1], u), (&tv, aux)] {
+            for (index, w) in [u, aux].into_iter().enumerate() {
                 for side in 0..2 {
                     let channel = (0..K)
                         .map(|k| {
@@ -174,13 +175,19 @@ impl Moments {
                             )
                         })
                         .collect();
-                    f.rope(Y + 12 * layer + p % 10, side, t.clone(), channel);
+                    f.rope(Y + 12 * layer + p % 10, 2 * index + side, channel);
                 }
             }
         }
     }
     fn energy(&self, f: &mut Linear, o: &Lookup, c: &Registration) {
         let clock = times(&self.time, &self.clock);
+        let suffix: Vec<_> = o
+            .triangle
+            .iter()
+            .map(|x| f.profile(x.suffix(&self.time)))
+            .collect();
+        let diagonal = f.profile(times(&self.time, &o.diag));
         for b in 0..10 * L {
             let (l, j) = if b < NQ {
                 (b / 8, b % 8)
@@ -209,15 +216,13 @@ impl Moments {
                     scaled(&self.lane, self.mix[0] * self.z * k),
                 );
                 for head in 0..4 {
-                    let mut col = vec![E::zero(); K];
-                    let pos = j % 4 * 128;
-                    for i in 0..128 {
-                        col[pos + i] = self.lane[head * 128 + i] * self.mix[1] * k
-                    }
-                    f.rank(
+                    let h = &o.heads[4 * b + head];
+                    let w = self.mix[1] * k;
+                    f.band(
                         ROT + 10 * l + 8 + j / 4,
-                        o.key[4 * b + head].suffix(&self.time),
-                        col,
+                        j % 4 * 128,
+                        &self.lane[head * 128..][..128],
+                        [(suffix[h.slab], w * h.key), (diagonal, w * h.diag)],
                     );
                 }
             }

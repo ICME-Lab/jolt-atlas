@@ -2,7 +2,7 @@
 //! and the Value terms through the four-source column reduction.
 use crate::{
     lead::Advice,
-    linear::{scaled, Linear},
+    linear::Linear,
     lookup::Lookup,
     model::*,
     prefix::Prefix,
@@ -127,13 +127,12 @@ impl Reads<'_> {
                     1 << r.exp[l * 48 + 40 + j],
                 );
                 for k in 0..4 {
-                    let mut channel = vec![E::zero(); K];
-                    let start = j % 4 * 128;
-                    channel[start..start + 128].copy_from_slice(&ar[k * 128..k * 128 + 128]);
-                    f.rank(
+                    let weights = o.heads[4 * h + k].value.map(|(i, w)| (i, w * v));
+                    f.band(
                         Y + 12 * l + 10 + j / 4,
-                        scaled(&o.value[h * 4 + k], v),
-                        channel,
+                        j % 4 * 128,
+                        &ar[k * 128..][..128],
+                        weights,
                     );
                 }
             }

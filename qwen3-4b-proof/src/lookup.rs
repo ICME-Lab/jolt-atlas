@@ -8,10 +8,10 @@ use crate::{
     model::*,
     prefix::Prefix,
     ranges::mark,
-    wire::{eq, num, scale, Wire},
+    wire::{dot, eq, num, scale, Wire},
     Result,
 };
-use jolt_field::{One, Zero};
+use jolt_field::Zero;
 use qwen3_akita::{Query, E};
 
 pub struct Causal {
@@ -66,12 +66,19 @@ pub struct Gate {
     pub time: [Vec<E>; 2],
     pub beta: [Vec<E>; 2],
 }
+pub struct ReadHead {
+    pub slab: usize,
+    pub key: E,
+    pub diag: E,
+    pub value: [(usize, E); 2],
+}
 pub struct Lookup {
     pub root: Vec<u8>,
     pub query: Query,
     pub gates: Vec<Gate>,
-    pub key: Vec<Causal>,
-    pub value: Vec<Vec<E>>,
+    pub triangle: Vec<Causal>,
+    pub diag: Vec<E>,
+    pub heads: Vec<ReadHead>,
     pub input: Vec<E>,
 }
 
@@ -123,9 +130,10 @@ impl Lookup {
             ends.push(end);
         }
         let mut gates = vec![];
-        let new = || (0..A).map(|_| Causal::empty(T)).collect::<Vec<_>>();
-        let mut key = new();
-        let mut weight = new();
+        let mut triangle = Vec::with_capacity(4);
+        let mut heads = Vec::with_capacity(A);
+        let mut diag = vec![];
+        let mut diag_entries = vec![];
         for (i, end) in ends.into_iter().enumerate() {
             let g = io.coin();
             let w = io.coin();
@@ -177,15 +185,17 @@ impl Lookup {
                 }
                 let labels = &h[skip..skip + count];
                 shift(f, g, first, labels, time);
-                for (b, &s) in labels.iter().enumerate() {
-                    let head = first + b;
-                    key[head].key.copy_from_slice(&k);
-                    weight[head].key.copy_from_slice(&k);
-                    for t in 0..T {
-                        let v = s * u[if t < T / 2 { T / 2 - 1 - t } else { t - T / 2 }];
-                        key[head].query[t] = -g * v;
-                        weight[head].query[t] = w * v;
-                    }
+                let slab = triangle.len();
+                triangle.push(Causal {
+                    key: k,
+                    query: (0..T)
+                        .map(|t| u[if t < T / 2 { T / 2 - 1 - t } else { t - T / 2 }])
+                        .collect(),
+                    diagonal: vec![E::zero(); T],
+                });
+                assert_eq!(heads.len(), first);
+                for &s in labels {
+                    heads.push((slab, -g * s, w * s));
                 }
             }
             if i == 4 {
@@ -193,11 +203,9 @@ impl Lookup {
                 t.resize(T, E::zero());
                 let a = eq(&x[9..]);
                 let labels = &a[44 * T..][..A];
-                for (b, &v) in labels.iter().enumerate() {
-                    key[b].diagonal = scaled(&t, -v * g);
-                    weight[b].diagonal = scaled(&t, v * w);
-                }
-                shift(f, g, 0, labels, t);
+                diag_entries = labels.iter().map(|&v| (-g * v, w * v)).collect::<Vec<_>>();
+                shift(f, g, 0, labels, t.clone());
+                diag = t;
             }
         }
         column.finish(f, z, kernel, io.coin());
@@ -210,24 +218,46 @@ impl Lookup {
         for (t, &id) in a.ids.iter().enumerate() {
             input[id] -= scale(eta * p.suffix[0] * p.time[t], 1 << 28)
         }
-        let mut value = Vec::with_capacity(A);
-        for (h, weights) in weight.into_iter().enumerate() {
-            let u = scaled(&p.time, scale(p.suffix[2 * (h / 32) + 1], 64));
-            let rows = weights.row_sums();
-            let mut tail = weights.suffix(&u);
-            for t in 0..T {
-                let v = q[t] * (q[T + 2 * h] + z * q[T + 2 * h + 1]);
-                f.goal -= rows[t] * (E::one() + z * v);
-                tail[t] = z * (tail[t] - u[t] * rows[t]) - scale(eta * u[t], MASS);
+        // F5497–F5498. Row sums need two tests per profile. The
+        // value difference loses the entire separate diagonal.
+        let projections = |v: &[E]| (sum(v), z * dot(v, &q[..T]));
+        let (ds, dt) = projections(&diag);
+        let mut paths = vec![];
+        for tri in &triangle {
+            let rows = tri.row_sums();
+            let (s, t) = projections(&rows);
+            let mut col = tri.suffix(&p.time);
+            for j in 0..T {
+                col[j] -= p.time[j] * rows[j];
             }
-            value.push(tail)
+            paths.push((s, t, f.profile(col)));
         }
+        let baseline = f.profile(p.time.clone());
+        assert_eq!((heads.len(), diag_entries.len()), (A, A));
+        let heads = heads
+            .into_iter()
+            .zip(diag_entries)
+            .enumerate()
+            .map(|(h, ((slab, key, a), (diag, b)))| {
+                let v = q[T + 2 * h] + z * q[T + 2 * h + 1];
+                let (s, t, path) = paths[slab];
+                f.goal -= a * (s + v * t) + b * (ds + v * dt);
+                let u = scale(p.suffix[2 * (h / 32) + 1], 64);
+                ReadHead {
+                    slab,
+                    key,
+                    diag,
+                    value: [(path, z * a * u), (baseline, scale(-eta * u, MASS))],
+                }
+            })
+            .collect();
         Ok(Self {
             root,
             query: column.query,
             gates,
-            key,
-            value,
+            triangle,
+            diag,
+            heads,
             input,
         })
     }

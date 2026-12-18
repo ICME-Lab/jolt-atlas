@@ -16,20 +16,30 @@ pub fn scaled(a: &[E], b: E) -> Vec<E> {
 pub fn sum(a: &[E]) -> E {
     a.iter().fold(E::zero(), |s, &x| s + x)
 }
+struct Band {
+    offset: usize,
+    channel: Vec<E>,
+    weights: [(usize, E); 2],
+}
 #[derive(Default)]
 struct Plane {
     rank: Vec<(Vec<E>, Vec<E>)>,
     sparse: Vec<(usize, E)>,
-    rope: Vec<(usize, Vec<E>, Vec<E>)>,
+    rope: Vec<(usize, Vec<E>)>,
+    bands: Vec<Band>,
 }
 pub struct Linear {
     pub goal: E,
     planes: Vec<Plane>,
+    profiles: Vec<Vec<E>>,
+    pub rotary: [Vec<E>; 2],
 }
 impl Linear {
     pub fn start() -> Self {
         Self {
             goal: E::zero(),
+            profiles: vec![],
+            rotary: Default::default(),
             planes: (0..2048).map(|_| Plane::default()).collect(),
         }
     }
@@ -44,8 +54,20 @@ impl Linear {
     pub fn sparse(&mut self, p: usize, i: usize, x: E) {
         self.planes[p].sparse.push((i, x));
     }
-    pub fn rope(&mut self, p: usize, side: usize, t: Vec<E>, k: Vec<E>) {
-        self.planes[p].rope.push((side, t, k));
+    pub fn rope(&mut self, p: usize, profile: usize, k: Vec<E>) {
+        self.planes[p].rope.push((profile, k));
+    }
+    pub fn profile(&mut self, time: Vec<E>) -> usize {
+        assert_eq!(time.len(), T);
+        self.profiles.push(time);
+        self.profiles.len() - 1
+    }
+    pub fn band(&mut self, p: usize, offset: usize, channel: &[E], weights: [(usize, E); 2]) {
+        self.planes[p].bands.push(Band {
+            offset,
+            channel: channel.to_vec(),
+            weights,
+        });
     }
     pub fn height(&mut self, a: &Advice, s: usize, t: &[E], c: &[E]) {
         assert_eq!(c.len(), H);
@@ -64,6 +86,18 @@ impl Linear {
         let col = eq(&point[..9]);
         let time = eq(&point[9..19]);
         let plane = eq(&point[19..]);
+        // F5499. Independent of layer, head and partner. Only the side
+        // and the slab time profile select the registered projection.
+        let mut phases = [[E::zero(); 64]; 4];
+        for (idx, v) in phases.iter_mut().enumerate() {
+            for (j, (&x, &w)) in self.rotary[idx / 2].iter().zip(&time).enumerate() {
+                let t = x * w;
+                for (a, &c) in v.iter_mut().zip(&r.phase[((idx % 2) * T + j) * 64..][..64]) {
+                    *a += scale(t, c);
+                }
+            }
+        }
+        let shared: Vec<_> = self.profiles.iter().map(|x| dot(x, &time)).collect();
         let weight = self
             .planes
             .into_par_iter()
@@ -76,18 +110,17 @@ impl Linear {
                 for (i, v) in u.sparse {
                     acc += time[i / K] * col[i % K] * v
                 }
-                for (side, t, k) in u.rope {
+                for (index, k) in u.rope {
                     let mut a = [E::zero(); 64];
-                    for (j, &z) in k.iter().enumerate() {
-                        a[j % 64] += z * col[j]
+                    for (i, &v) in k.iter().enumerate() {
+                        a[i % 64] += v * col[i];
                     }
-                    for (j, &v) in t.iter().enumerate() {
-                        let mut b = E::zero();
-                        for (x, &z) in a.iter().enumerate() {
-                            b += scale(z, r.phase[(side * T + j) * 64 + x])
-                        }
-                        acc += b * v * time[j];
-                    }
+                    acc += dot(&a, &phases[index]);
+                }
+                for band in u.bands {
+                    let [(i, x), (j, y)] = band.weights;
+                    acc += (x * shared[i] + y * shared[j])
+                        * dot(&band.channel, &col[band.offset..][..band.channel.len()]);
                 }
                 acc * tag
             })

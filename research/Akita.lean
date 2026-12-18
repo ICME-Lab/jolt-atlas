@@ -616,3 +616,6 @@ import Akita.TernaryLimit
 import Akita.TernaryDyadic
 import Akita.BoundedDigits
 import Akita.BalancedDigits
+import Akita.CoarseMoment
+import Akita.CoarseCells
+import Akita.CoarseLift

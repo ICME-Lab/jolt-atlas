@@ -811,3 +811,5 @@ import Akita.ZeroColumns
 import Akita.DiagonalReads
 import Akita.OrientedLabels
 import Akita.PairedScatter
+import Akita.WideColumns
+import Akita.WeightedGrid

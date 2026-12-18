@@ -1,0 +1,62 @@
+# Run these cases only after the common preflight above.
+    from concurrent.futures import ThreadPoolExecutor
+    def compile_one(arm):
+        exe='author-'+arm
+        if not run('build-'+arm,[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-constexpr',
+                '-I.',arm+'/main.cu',lib,'-lcublas','-l:libcrypto.so.3','-o',exe]):return False
+        info[exe]=digest(Path(exe))
+        return True
+    arms=list(dict.fromkeys(c['arm'] for c in cases))
+    stage=sp.Popen([sys.executable,'-B','cache.py']) if (root/'cache.py').exists() else None
+    with ThreadPoolExecutor(max_workers=min(3,threads)) as pool:
+        available=dict(zip(arms,pool.map(compile_one,arms)))
+    save('machine.json',info)
+    fingerprints={}
+    skipped=set()
+    failed=[]
+    for c in cases:
+        label,arm=c['label'],c['arm']
+        if not available[arm] or arm in skipped:continue
+        os.environ['Q3_FAULT']=str(c.get('fault',0))
+        args=['./author-'+arm,str(folder),str(root/'device.reg'),pin,*map(str,c['shape']),c['method']]
+        for i,req in enumerate(c['requests']):
+            args.extend([str(root/(req+'.ids')),str(out/f'{label}-{i}.proof')])
+        ok=run(label,args)
+        lines=(out/f'{label}.log').read_text(errors='replace').splitlines()
+        rows=[s.split() for s in lines if s.startswith('replay ')]
+        errors=[(i,r[4]) for i,r in enumerate(rows) if int(r[4])]
+        log(label,len(rows),errors,rows[-1][2:4] if rows else lines[-1:])
+        if c.get('short'):
+            assert not ok and not rows and lines[-1]=='author: joined height'
+            continue
+        if [int(r[1]) for r in rows]!=list(range(len(c['requests']))):
+            failed.append(label)
+            skipped.add(arm)
+            continue
+        invalid={i for i,r in enumerate(c['requests']) if r.startswith('bad')}
+        if not c.get('fault') and (errors!=[(i,'1') for i in sorted(invalid)] or ok!=(not invalid)):
+            failed.append(label)
+            if len(errors)==len(rows):skipped.add(arm)
+        for i,req in enumerate(c['requests']):
+            f=out/f'{label}-{i}.proof'
+            if int(rows[i][4]):
+                assert int(rows[i][3])==0 and not f.exists()
+                continue
+            assert f.stat().st_size==int(rows[i][3])
+            sha=digest(f)
+            key=label if c.get('fault') else arm+'-'+req
+            if key in fingerprints:
+                assert fingerprints[key]==sha
+                f.unlink()
+            else:
+                fingerprints[key]=sha
+                f.rename(out/(key+'.proof'))
+        save('digests.json',fingerprints)
+    if stage:
+        try:log('cache',stage.wait(timeout=10))
+        except sp.TimeoutExpired:
+            stage.kill()
+            stage.wait()
+    assert all(available.values()) and not failed,failed
+    log('complete')
+    sys.exit(0)

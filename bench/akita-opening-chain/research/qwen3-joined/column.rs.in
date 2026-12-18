@@ -1,0 +1,218 @@
+// The only free address is the first complete block after the last occurrence.
+pub const EXTERIOR: bool = @EXTERIOR@;
+pub const PROJECTED: bool = @PROJECTED@;
+pub const BLOCKS: usize = if EXTERIOR {26} else {25};
+const SL: usize = 1 << 14;
+const BELOW: i32 = 2224128;
+
+use crate::linear::Linear;
+use crate::wire::eq_at;
+
+pub struct Column {
+    pub query: Query,
+    alpha: Vec<E>,
+    pub active: bool,
+    unit: E,
+    factor: E,
+    claim: E,
+}
+fn unit(theta:E) -> (bool,E){
+    if theta.is_zero(){(false,E::one())}else{(true,theta)}
+}
+fn corner(x:&[E])->E{x.iter().copied().fold(E::one(),|v,r|v*r)}
+fn index_value(x:&[E])->E{
+    x.iter().rev().fold(E::zero(),|v,&r|v+v+r)
+}
+
+impl Alphabet {
+    pub fn joined(io:&mut Wire, shape:Shape)->Result<Self>{
+        check((256..=1024).contains(&shape.n),"joined height")?;
+        if !EXTERIOR{return Self::exchange(io,shape,None)}
+        check(io.u32(0)?==0,"exterior header")?;
+        Ok(Self{core:BELOW,tails:vec![],shift:0,expanded:0,blocks:BLOCKS})
+    }
+    fn public_labels(&self,c:&Constants,z:E,x:&[E])->Vec<E>{
+        let chi=eq(x);
+        let mut prefix=Vec::with_capacity(SIZE+1);
+        prefix.push(E::zero());
+        for &a in &chi{prefix.push(*prefix.last().unwrap()+a)}
+        (0..25).into_par_iter().map(|i|{
+            let start=i*SIZE;
+            let stop=if EXTERIOR {25*SIZE}else{self.len()};
+            if start>=stop{return E::zero()}
+            self.labels(c,z,start,stop.min(start+SIZE),&chi,&prefix)
+        }).collect()
+    }
+    // Every block in the public part is aligned, including a ragged cover.
+    // Account for the split between gap and Gate before removing the core.
+    fn public_sites(&self,x:&[E],tags:&[E],alpha:&[E],r:&[E])->(E,E){
+        let center=GAP+self.core as usize;
+        let end=if EXTERIOR {25*SIZE}else{GAP+2*self.core as usize};
+        let mut key=E::zero();
+        let mut weight=E::zero();
+        let chi=eq_at(r,x);
+        let index=index_value(x);
+        for i in 0..end/SIZE{
+            key+=tags[i]*(index+num((i*SIZE) as i64-center as i64));
+            weight+=tags[i]*alpha[i]*chi;
+        }
+        key+=tags[0]*(E::one()-x[BITS-1])*(mark()+num(center as i64));
+        if EXTERIOR{
+            weight+=tags[25]*alpha[25]*chi;
+            return (key,weight)
+        }
+        // With n>=256 the dense Gate interval and Gap end at 16.5 blocks.
+        let j=end/SIZE;
+        let half=E::one()-x[BITS-1];
+        key+=tags[j]*half*(index_value(&x[..BITS-1])+num((j*SIZE-center) as i64));
+        weight+=tags[j]*alpha[j]*half*(E::one()-r[BITS-1])*eq_at(&x[..BITS-1],&r[..BITS-1]);
+        let s=self.shift;
+        let tx=eq(&x[s..]);
+        let tr=eq(&r[s..]);
+        let low=index_value(&x[..s]);
+        let cross=eq_at(&x[..s],&r[..s]);
+        for (i,&v) in self.tails.iter().enumerate(){
+            let pos=end+(i<<s);
+            let a=pos/SIZE;
+            let b=(pos%SIZE)>>s;
+            if v==1<<30{
+                let zero=|q:&[E]|q[..s].iter().fold(E::one(),|u,&y|u*(E::one()-y));
+                let left=tags[a]*tx[b]*zero(x);
+                key+=scale(left,1<<30);
+                weight+=left*alpha[a]*tr[b]*zero(r);
+            }else{
+                key+=tags[a]*tx[b]*(num(i64::from(v))+low);
+                weight+=tags[a]*alpha[a]*tx[b]*tr[b]*cross;
+            }
+        }
+        (key,weight)
+    }
+}
+
+impl Column {
+    pub fn begin(io:&mut Wire,d:&Alphabet,total:E,c:&Constants,z:E)->Result<Column>{
+        let eta=io.coin();
+        let mut goal=total;
+        let mut point=Vec::with_capacity(BITS);
+        for _ in 0..BITS{point.push(io.round(&mut goal,[E::zero();3],2)?)}
+        let mut ends=[[E::zero();2];BLOCKS];
+        if !PROJECTED {io.fields(ends.as_flattened_mut())?;}
+        let mut values=vec![E::zero();LIMBS*BLOCKS];
+        io.fields(&mut values)?;
+        let mut alpha=if PROJECTED {vec![E::zero();BLOCKS]}else{io.draw(BLOCKS)};
+        let mut claim= -goal;
+        for (i,v) in values.as_chunks::<LIMBS>().0.iter().enumerate(){
+            let limb=|j:usize|(0..4).rev().fold(E::zero(),|s,k|scale(s,65536)+v[4*j+k]+num(32768));
+            let a=limb(0)+mark()*limb(1);
+            if PROJECTED {alpha[i]= -a}
+            else{
+                check(a==ends[i][0],"joined histogram")?;
+                claim+=(a+alpha[i])*ends[i][1];
+            }
+        }
+        let labels=d.public_labels(c,z,&point);
+        claim-=dot(&labels,&alpha[..25]);
+        let (active,unit)=unit(corner(&point));
+        Ok(Column{query:Query{point,values},alpha,active,unit,factor:eta*unit,claim})
+    }
+    pub fn sites(&self,d:&Alphabet,s:Shape,x:&[E],g:E,w:E,f:&mut Linear)->Result<()>{
+        let len=1usize<<x.len();
+        let occupied=84*s.size()+224*s.n*(s.n+1);
+        let start=(occupied%(1<<28)).div_ceil(SIZE);
+        check(start+BLOCKS<=len/SIZE,"joined slab")?;
+        let (r,h)=x.split_at(BITS);
+        let tags=eq(h);
+        let high=&tags[start..][..BLOCKS];
+        let (key,weight)=d.public_sites(r,high,&self.alpha,&self.query.point);
+        f.goal-=g*key+w*weight*self.unit.inverse().ok_or("corner unit")?;
+        if EXTERIOR{exterior_key(f,s,r,g*high[25])}
+        Ok(())
+    }
+    pub fn finish(&self,f:&mut Linear,s:Shape,z:E,kernel:E,rho:E){
+        f.goal+=rho*(self.claim-self.factor*kernel);
+        if EXTERIOR{exterior_label(f,s,&self.query.point,z,rho*self.alpha[25])}
+    }
+}
+
+// One time/channel rank per 16384-word slice. Every entry is a logical
+// unsigned word. Even the padding past the live time has a signed root.
+fn slices(f:&mut Linear,s:Shape,x:&[E],co:&[E;34]){
+    let channel=eq(&x[..10]);
+    let time=eq(&x[10..14]);
+    for (i,&a) in co.iter().enumerate(){
+        if a.is_zero(){continue}
+        let pos=i*SL;
+        let mut v=vec![E::zero();s.n];
+        for (t,&b) in time.iter().enumerate(){v[pos%s.size()/1024+t]=a*b}
+        f.goal-=scale(a,32768);
+        f.rank(s.count_end()+pos/s.size(),v,channel.clone());
+    }
+}
+fn exterior_key(f:&mut Linear,s:Shape,x:&[E],g:E){
+    let mut co=[E::zero();34];
+    for (j,a) in eq(&x[14..]).into_iter().enumerate(){
+        let w=g*a;
+        if j<15{
+            f.goal+=scale(w,i64::from(BELOW)+1);
+            co[j]= -w;
+        }else{
+            f.goal-=scale(w,8192*513-4608);
+            co[j]=scale(w,8192);
+            co[32]=scale(w,1024);
+            co[33]=w;
+        }
+        co[16+j]=scale(co[j],65536);
+    }
+    slices(f,s,x,&co);
+}
+fn exterior_label(f:&mut Linear,s:Shape,x:&[E],z:E,w:E){
+    let mut co=[E::zero();34];
+    let a=w*corner(&x[14..]);
+    f.goal-=a*(num(513)+scale(z,4100));
+    co[15]=a*(E::one()+scale(z,8));
+    co[31]=scale(co[15],65536);
+    co[32]=a*z;
+    slices(f,s,x,&co);
+}
+pub fn exterior_range(f:&mut Linear,s:Shape,x:&[E],tag:E){
+    let tags=eq(&x[14..]);
+    let start=959*s.size()/SL;
+    let at=|i:usize|tag*tags[start+i];
+    let mut co=[E::zero();34];
+    for (i,v) in co.iter_mut().enumerate(){*v=at(i)}
+    let d=at(35)-at(36);
+    co[32]+=scale(d,1024);
+    co[33]+=d-at(34);
+    f.goal-=scale(at(34),1023)-scale(at(35),512)+scale(at(36),8703);
+    slices(f,s,x,&co);
+}
+
+#[cfg(test)]
+mod joined_tests{
+    use super::*;
+    #[test]
+    fn vacant_or_live(){
+        let mut x:Vec<_>=(0..BITS).map(|i|mark()+num(i as i64+1)).collect();
+        let theta=corner(&x);
+        assert_eq!(unit(theta),(true,theta));
+        x[3]=E::zero();
+        assert_eq!(unit(corner(&x)),(false,E::one()));
+        let c=if EXTERIOR{BELOW}else{1<<21};
+        let d=Alphabet{core:c,tails:vec![-(1<<30),1<<30],shift:17,expanded:131073,blocks:BLOCKS};
+        let a=vec![mark()+num(11);BLOCKS];
+        let mut mask=vec![E::zero();BLOCKS];
+        for (b,j) in [(0,17),(0,GAP),(16,GAP),(17,0),(17,1),(24,SIZE-1),(BLOCKS-1,0)]{
+            let p:Vec<_>=(0..BITS).map(|i|num((j as i64>>i)&1)).collect();
+            mask[b]=E::one();
+            let (key,w)=d.public_sites(&p,&mask,&a,&p);
+            mask[b]=E::zero();
+            let i=b*SIZE+j;
+            let k=if i<GAP{mark()+num(i as i64)}
+                else if EXTERIOR && b==25 || !EXTERIOR && i>=d.len(){E::zero()}
+                else if EXTERIOR || i<GAP+2*c as usize {num((i-GAP) as i64-i64::from(c))}
+                else{num(i64::from(d.tail_key(i-GAP-2*c as usize)))};
+            assert_eq!(key,k);
+            assert_eq!(w,if EXTERIOR||i<d.len(){a[b]}else{E::zero()});
+        }
+    }
+}

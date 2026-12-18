@@ -1,0 +1,297 @@
+--- a/lead.cuh
++++ b/lead.cuh
+@@ -197,7 +197,7 @@
+     const int j0=LEAD+DIRLEN*n,ed=j0+3*jump,s0=ed+4*changed,e0=s0+SCREENLEN*h.r;
+     const int bytes=e0+12*min(unsigned(EDGE),x.offset[T]);
+     if(!gid()){
+-        store64(head,tag8("Q4Head37"));
++        store64(head,tag8("Q4Head38"));
+         store32(head+8,bytes);m->public_len=bytes;
+         store32(head+268,n);store32(head+272,changed);
+     }
+--- a/transcript.cuh
++++ b/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes){
+     int l=lane();
+-    U magic=m->first?tag8("Q4Twin37"):tag8("Q4Head37");
++    U magic=m->first?tag8("Q4Twin38"):tag8("Q4Head38");
+     U head=l==0?magic:l<5?pin[l-1]:0;
+     U h=sponge<5>(head,ids,bytes,6);
+     if(l<4)m->seed[l]=h;
+@@ -229,7 +229,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q4Pair37"));
++    store64(packet,tag8("Q4Pair38"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/lookup.cuh
++++ b/lookup.cuh
+@@ -171,7 +171,7 @@
+ struct Piece {
+     Kind kind;
+     int start,used,step,n,offset;
+-    const E *point{},*g{},*w{};
++    const E *point{},*g{},*w{},*mix{};
+ };
+ inline std::array<Piece,7> pieces(){
+     return {Piece{Gate,0,512,M,512*M,0},Piece{Gate,512,172,M,512*M,0},
+@@ -200,20 +200,157 @@
+         a[DB+1]=zero(theta)?ONE:reciprocal(theta,&mail->err);
+     }
+ }
+-G void weight_tag(E* v,const E* w,const E* unit){*v=zero(*unit)?E{}:*w;}
+-G void cache_column(E* out,Test a,Column col,const E* eq,const E* z){
++// I0749. d + t w interpolates directly into the remaining linear tests.
++struct Marked {
++    E *heap;
++    const E *pole;
++    int n,mode;
++    D E* weights()const{return heap+2*n;}
++    D int2* keys()const{return reinterpret_cast<int2*>(heap+3*n);}
++    D E* products()const{return heap+3*n+n/2;}
++    D void put(int i,int g,int m,E w,bool structured)const{
++        E d=*pole-E{mod(I(g)),U(m)};
++        if(!mode){
++            weights()[2*i]=w;
++            weights()[2*i+1]=d;
++            return;
++        }
++        // Every piece is warp aligned and no pair straddles a mark.
++        weights()[i]=w;keys()[i]=make_int2(g,m);
++        E v=down(w,1),other=down(d,1);
++        if(!(i&1)){
++            heap[n+i]=w*other+d*v;
++            heap[n+i+1]=d*other;
++            if(!(structured&&mode==2))products()[i/2]=w*v;
++        }
++    }
++    template<bool Packed> D E mixed(int i,E t)const{
++        if constexpr(Packed){
++            int2 k=keys()[i];
++            return *pole-E{mod(I(k.x)),U(k.y)}+t*weights()[i];
++        }else return weights()[2*i+1]+t*weights()[2*i];
++    }
++    template<bool Packed> D E cross(int i)const{
++        if constexpr(Packed)return products()[i];
++        else return weights()[4*i]*weights()[4*i+2];
++    }
++};
++template<bool Packed>
++G void cross_sum(Marked a,Suffix eq,E* out,int m,int lo,int hi){
++    E v[2]{};
++    for(int i=eq.start();i<eq.end(m);i+=eq.step()){
++        if(i>=lo&&i<hi)continue;
++        auto w=eq.at(i);
++        addto(v[0],w*a.cross<Packed>(2*i));addto(v[1],w*a.cross<Packed>(2*i+1));
++    }
++    __shared__ E tmp[2];
++    sums(v,tmp);
++    if(!threadIdx.x){
++        out[2*blockIdx.x]=eq.finish(tmp[0]);out[2*blockIdx.x+1]=eq.finish(tmp[1]);
++    }
++}
++template<bool Packed>
++G void scalar_first(Marked a,Suffix eq,const E* tag,E* out,int m){
++    E sum{},t=*tag;
++    for(int i=eq.start();i<eq.end(m);i+=eq.step()){
++        E v[4];
++        #pragma unroll
++        for(int k=0;k<4;k++){
++            v[k]=a.mixed<Packed>(4*i+k,t);
++            a.heap[a.n+4*i+k]=v[k];
++        }
++        addto(sum,eq.at(i)*((v[2]-v[0])*(v[3]-v[1])));
++    }
++    E total=all(sum);
++    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
++}
++struct Triple{
++    E k,m,p;
++    D Triple operator+(Triple y)const{return {k+y.k,m+y.m,p+y.p};}
++    D Triple operator-(Triple y)const{return {k-y.k,m-y.m,p-y.p};}
++    D E at(E a,E b)const{return a*(a*k+b*m)+b*b*p;}
++};
++// F5570–F5572. For fixed parity p, one block builds both directional
++// scans for all 512 upper rows and accounts for each split separately.
++G void row_cross(E* dst,Piece part,Rows rows,Test a,const E* unit,
++                 const E* keys,const E* time,const E* heads){
++    int laneid=threadIdx.x,p=blockIdx.y,b=part.start+blockIdx.x;
++    auto v=a.values+T*b;
++    auto q=rows.intercept+T*b;
++    auto r=rows.slope+T*b;
++    using Scan=cub::BlockScan<Triple,256,cub::BLOCK_SCAN_WARP_SCANS>;
++    __shared__ typename Scan::TempStorage temp;
++    __shared__ Triple table[2][257];
++    auto weight=keys[laneid];
++    int i=4*laneid+2*p;
++    #pragma unroll
++    for(int rev=0;rev<2;rev++){
++        E x=v[rev?T-1-i:i],y=v[rev?T-2-i:i+1];
++        Triple u{weight,weight*(x+y),weight*x*y},z{};
++        Scan(temp).InclusiveSum(u,z);
++        table[rev][laneid+1]=z;
++        if(!laneid)table[rev][0]={};
++        __syncthreads();
++    }
++    E total{};
++    #pragma unroll
++    for(int j=0;j<2;j++){
++        int t=T/2+2*laneid+j,h=T-1-t;
++        int upper=((t+1)/2+1-p)/2,drop=(t/2+2-p)/2;
++        auto x=table[0][upper].at(q[t],r[t]);
++        auto y=(table[1][256]-table[1][drop]).at(q[h],r[h]);
++        if(!j&&((t/2)&1)==p)
++            addto(x,keys[t/4]*(q[t]+r[t]*v[t])*(q[h]+r[h]*v[h-1]));
++        addto(total,time[t-T/2]*(x+y));
++    }
++    total=all(total);
++    if(!laneid)dst[2*blockIdx.x+p]=zero(*unit)?E{}:total*heads[part.offset/M+blockIdx.x];
++}
++inline E* last_scalar(Program& p,Marked a,const E* point,Piece* begin,Piece* finish,
++                     Rows rows,Test test,const E* unit,const E*& tag){
++    Scope tmp(p.a);
++    int d=bits(a.n)-1,lo=d/2,hi=d-lo,m=a.n/4,grid=blocks(m);
++    auto eq=p.a.get<E>((2<<lo)+(2<<hi));
++    suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
++    Suffix suffix{eq+(1<<(lo-1)),eq+(2<<lo)+(1<<hi),lo-1};
++    suffix.tile(m,grid);
++    auto part=p.a.get<E>(2*(grid+512));
++    int l=0,h=0,more=0;
++    if(a.mode==2)for(auto v=begin;v<finish;v++)if(v->kind==Triangle){
++        need(!more&&v->used<=512,"triangle count");
++        l=v->offset/4;h=l+v->used*M/4;more=v->used;
++        auto keys=p.eq(point+1,8),time=p.eq(point+9,9),heads=p.eq(point+18,d-18);
++        row_cross<<<dim3(more,2),256,0,p.s>>>(part+2*grid,*v,rows,test,unit,keys,time,heads);
++    }
++    if(a.mode)cross_sum<true><<<grid,256,0,p.s>>>(a,suffix,part,m,l,h);
++    else cross_sum<false><<<grid,256,0,p.s>>>(a,suffix,part,m,0,0);
++    p.total<2>(p.emit(2),part,grid+more);
++    tag=p.draw();
++    auto r=p.coins+p.nc;
++    if(a.mode)scalar_first<true><<<grid,256,0,p.s>>>(a,suffix,tag,part,m);
++    else scalar_first<false><<<grid,256,0,p.s>>>(a,suffix,tag,part,m);
++    first(p,part,grid);
++    auto v=continue_layer<1>(p,a.heap+a.n,part,d,point,eq,nullptr);
++    copy(p,p.emit(2),v,2);
++    p.draw();
++    auto next=p.grab(d+1);
++    prepend<<<1,32,0,p.s>>>(next,r,d);
++    return next;
++}
++G void weight_tag(E* v,const E* g,const E* t,const E* unit){*v=zero(*unit)?E{}:neg(*g* *t);}
++G void cache_column(Marked out,Test a,Column col,const E* eq){
+     for(int i=gid();i<CELLS;i+=stride()){
+-        out[2*i]=col.alpha[i/DICT]*col.unit[1]*eq[i%DICT];
+-        out[2*i+1]=*z-a.key(i);
+-    }
+-}
+-G void empty_sites(E* out,int n,const E* z){
+-    for(int i=gid();i<n;i+=stride()){out[2*i]=E{};out[2*i+1]=*z;}
++        E w=col.alpha[i/DICT]*col.unit[1]*eq[i%DICT];
++        out.put(i+col.start*DICT,i<GAP?i:a.keys.gate(i),i<GAP,w,false);
++    }
++}
++G void empty_sites(Marked out,int start,int end){
++    for(int i=start+gid();i<end;i+=stride())out.put(i,0,0,E{},false);
+ }
+ // Only the current slab survives past the histogram. Recreate its
+ // row-affine weights and put the first fraction directly into the heap.
+ template<Kind KindId>
+-G void local_sites(Trace x,Test a,Rows r,Piece part,E* leaf,const E* z,const E* unit){
++G void local_sites(Trace x,Test a,Rows r,Piece part,Marked leaf,const E* unit){
+     for(int i=gid();i<part.used*part.step;i+=stride()){
+         int k,t,b,g; E w;
+         if constexpr(KindId==Gate){
+@@ -235,8 +372,7 @@
+         if(zero(*unit))w={};
+         int j=part.offset+i;
+         constexpr int mark=KindId!=Gate;
+-        E key{mod(I(g)),U(mark)};
+-        leaf[2*j]=w;leaf[2*j+1]=*z-key;
++        leaf.put(j,g,mark,w,KindId==Triangle);
+     }
+ }
+ inline void fraction(Program& p,Test a,Piece* first,Piece* finish,const E* z,
+@@ -244,14 +380,16 @@
+     Scope tmp(p.a);
+     int n=first->n,depth=bits(n),end=0;
+     auto heap=p.a.get<E>(4*n);
++    int mode=std::getenv("Q4_SCAN")?2:std::getenv("Q4_FUSED")?1:0;
++    Marked dst{heap,z,n,mode};
+     for(auto m=first;m<finish;m++){
+         need(m->n==n&&m->offset==end,"mixed offset");
+         int base=m->kind==Gate?0:m->kind==Triangle?NF*M:(NF+A)*M;
+         need(start+end==base+m->start*m->step,"cache order");
+         int grid=blocks(m->step*m->used);
+-        if(m->kind==Gate)local_sites<Gate><<<grid,256,0,p.s>>>(p.x,a,rows,*m,heap+2*n,z,col.unit);
+-        else if(m->kind==Triangle)local_sites<Triangle><<<grid,256,0,p.s>>>(p.x,a,rows,*m,heap+2*n,z,col.unit);
+-        else local_sites<Diagonal><<<grid,256,0,p.s>>>(p.x,a,rows,*m,heap+2*n,z,col.unit);
++        if(m->kind==Gate)local_sites<Gate><<<grid,256,0,p.s>>>(p.x,a,rows,*m,dst,col.unit);
++        else if(m->kind==Triangle)local_sites<Triangle><<<grid,256,0,p.s>>>(p.x,a,rows,*m,dst,col.unit);
++        else local_sites<Diagonal><<<grid,256,0,p.s>>>(p.x,a,rows,*m,dst,col.unit);
+         end+=m->step*m->used;
+     }
+     need(end<=n&&start+n<=RESERVED,"cache size");
+@@ -260,14 +398,19 @@
+         col.start=(end+DICT-1)/DICT;
+         col.high=depth-BITS;
+         need((col.start+DB)*DICT<=n,"joined capacity");
+-        auto out=heap+2*n;
+-        empty_sites<<<blocks(n-end),256,0,p.s>>>(out+2*end,n-end,z);
++        // Keep hole and dictionary launches disjoint. A partial warp
++        // would also be invalid for the paired write.
++        int limit=col.start*DICT;
++        need(!(end%32)&&!((limit+CELLS)%32),"paired pads");
++        if(limit>end)empty_sites<<<blocks(limit-end),256,0,p.s>>>(dst,end,limit);
++        if(limit+CELLS<n)empty_sites<<<blocks(n-limit-CELLS),256,0,p.s>>>(dst,limit+CELLS,n);
+         auto weights=p.eq(col.r,BITS);
+-        cache_column<<<blocks(CELLS),256,0,p.s>>>(out+2*col.start*DICT,a,col,weights,z);
++        cache_column<<<blocks(CELLS),256,0,p.s>>>(dst,a,col,weights);
+     }else need(end==n,"early hole");
+-    // F5553. Both affine values are already in the final sibling pair.
+-    auto x=descend<2>(p,heap,depth);
+-    for(auto m=first;m<finish;m++)m->point=x;
++    auto point=descend<2>(p,heap,depth,true,mode!=0);
++    const E* t=nullptr;
++    auto x=last_scalar(p,dst,point,first,finish,rows,a,col.unit,t);
++    for(auto m=first;m<finish;m++){m->point=x;m->mix=t;}
+     if(last)col.point=x;
+ }
+ G void table_pairs(E* v,Model m,Test a,const E* hist,const E* z,const E* eta,Mail* mail){
+@@ -414,8 +557,8 @@
+     E *gTag{},*wTag{};
+     for(auto& t:v){
+         if(!t.offset){
+-            gTag=p.draw();auto raw=p.draw();wTag=p.grab();
+-            weight_tag<<<1,1,0,s>>>(wTag,raw,col.unit);
++            gTag=p.draw();wTag=p.grab();
++            weight_tag<<<1,1,0,s>>>(wTag,gTag,t.mix,col.unit);
+         }
+         t.g=gTag;t.w=wTag;
+         int d=bits(t.n/t.step);
+--- a/sumcheck.cuh
++++ b/sumcheck.cuh
+@@ -270,15 +270,15 @@
+     prepend<<<1,32,0,p.s>>>(next,r,n);
+     return next;
+ }
+-template<int C> E* descend(Program& p,E* heap,int depth){
++template<int C> E* descend(Program& p,E* heap,int depth,bool last=false,bool ready=false){
+     constexpr int root=C==1?2:1;
+-    for(int i=depth-1;i>=0;i--){
++    for(int i=depth-1-int(ready);i>=0;i--){
+         int m=root<<i;
+         ascend<C><<<blocks(m),256,0,p.s>>>(heap+C*m,heap+2*C*m,m);
+     }
+     copy(p,p.emit(2),heap+2,2);
+     E* point=C==1?p.draw():nullptr;
+-    for(int i=0;i<depth;i++){
++    for(int i=0;i<depth-int(last);i++){
+         auto tag=C==1?nullptr:p.draw();
+         point=descend_layer<C>(p,heap,point,i+(C==1),tag,true);
+     }

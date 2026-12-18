@@ -34,6 +34,10 @@ preamble = (here.parent/'qwen3-device/h100.py').read_text().split("if (root/'ben
 files['h100.py'] = (preamble+(here/'worker.py.in').read_text()).encode()
 if data.suffix==".json":
     batch=json.loads(data.read_bytes())
+    if any(r.get("scalar") for r in batch):
+        from gpu_trial import apply
+        apply(files,"scalar-leaf.patch")
+        files["h100.py"]=files["h100.py"].replace(b"'global']",b"'global','scan','fused']")
     if any(r.get("q8") or r.get("ff8") for r in batch):
         from gpu_trial import apply
         apply(files,"byte-gemm.patch")

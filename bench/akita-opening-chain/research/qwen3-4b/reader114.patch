@@ -1,0 +1,87 @@
+--- a/gkr.rs
++++ b/gkr.rs
+@@ -101,7 +101,7 @@
+ }
+
+ fn fraction_end(io: &mut Wire, p: E, bits: usize, root: [E; 2]) -> Result<MixedEnd> {
+-    check(bits != 0, "fraction depth")?;
++    check(bits >= 2, "fraction depth")?;
+     // Depth zero still consumes both complete unprojected children.
+     let first = io.coin();
+     let mut pair = siblings::<2>(io)?;
+@@ -110,20 +110,20 @@
+         "weighted root",
+     )?;
+     let mut point = vec![io.coin()];
+-    for _ in 1..bits {
++    for _ in 1..bits - 1 {
+         let tag = io.coin();
+         let inherited = pair.map(|t| mix(t, tag));
+         (point, pair) = weighted(io, &point, inherited, tag, E::zero())?;
+         point.insert(0, io.coin());
+     }
+-    // F5553. Reuse the new low coordinate of the endpoint.
+-    let w = line(pair[0][0], pair[1][0], point[0]);
+-    let key = p - line(pair[0][1], pair[1][1], point[0]);
+-    Ok(MixedEnd {
+-        x: point,
+-        key,
+-        weight: w,
+-    })
++    // F5567–F5569. Fix both cross products before t.
++    let cross = io.take(2)?;
++    let t = io.coin();
++    let inherited = std::array::from_fn(|j| pair[j][1] + t * (pair[j][0] + t * cross[j]));
++    let (mut x, [[l], [h]]) = weighted::<1>(io, &point, inherited, E::zero(), E::zero())?;
++    x.insert(0, io.coin());
++    let difference = p - line(l, h, x[0]);
++    Ok(MixedEnd { x, difference, t })
+ }
+
+ pub struct End {
+@@ -132,8 +132,8 @@
+ }
+ pub struct MixedEnd {
+     pub x: Vec<E>,
+-    pub key: E,
+-    pub weight: E,
++    pub difference: E,
++    pub t: E,
+ }
+
+ pub fn range_tree(io: &mut Wire, pole: E, bits: usize) -> Result<([E; 2], End)> {
+--- a/lookup.rs
++++ b/lookup.rs
+@@ -139,8 +139,8 @@
+         let mut diag_entries = vec![];
+         for (i, end) in ends.into_iter().enumerate() {
+             let g = io.coin();
+-            let w = io.coin();
+-            f.goal += g * end.key + w * end.weight;
++            let w = -(g * end.t);
++            f.goal += g * end.difference;
+             let x = &end.x;
+             if i == 4 {
+                 column.sites(f, x, g, w)?
+--- a/wire.rs
++++ b/wire.rs
+@@ -10,8 +10,8 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q4Head37";
+-pub const PAIR: &[u8; 8] = b"Q4Pair37";
++pub const MAGIC: &[u8; 8] = b"Q4Head38";
++pub const PAIR: &[u8; 8] = b"Q4Pair38";
+ pub const MAX_PACKET: usize = 96 << 20;
+ const STRIPES: usize = 1024;
+
+@@ -129,7 +129,7 @@
+             "proof domain",
+         )?;
+         let mut h = Sha3_256::new();
+-        h.update(if second { b"Q4Twin37" } else { MAGIC });
++        h.update(if second { b"Q4Twin38" } else { MAGIC });
+         h.update(pin);
+         h.update(input(r));
+         Ok(Self {

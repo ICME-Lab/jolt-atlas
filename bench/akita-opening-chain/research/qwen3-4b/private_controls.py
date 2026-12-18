@@ -77,20 +77,29 @@ def controls(fields):
     count=word(single,268)
     assert 0<count<2048 and word(single,272)>0
     start=276
-    if single.startswith((b'Q4Head36',b'Q4Head37')):
+    if single.startswith((b'Q4Head36',b'Q4Head37',b'Q4Head38')):
         edits.update({'weight':276,'column':400,'nonce-pad':h+8})
         start+=128
-    if single.startswith(b'Q4Head37'):
-        # Fixed prefix of Q4Head37. The next issuer guard starts after
+    if single.startswith((b'Q4Head37',b'Q4Head38')):
+        # Q4Head37/38 share a fixed prefix. The second guard starts after
         # 3147 fields, regardless of the public fallback length.
         idx=3147
         edits.update({'second-guard':h+16*idx,'second-pad':h+16*idx+8})
+    if single.startswith(b'Q4Head38'):
+        # Two corrections and the two scalar children at each final layer.
+        start_field=idx+1+2*18+256
+        width=lambda d:d*d+2*d+3
+        for slab,depth in enumerate([28,28,28,27,25]):
+            c=start_field+width(depth-1)
+            start_field+=width(depth)
+            for term,k in zip(['T0','T1','left','right'],[c,c+1,start_field-2,start_field-1]):
+                edits[f'slab-{slab}-{term}']=h+16*k
     change=start+count*30+sum(single[start+29:start+30*count:30])*3
     edits.update({'outside':start,'stride':start+5,'energy':start+9,'change':change,'changes':272,
                   'row-total':at-16*(61+84),'row-claim':at-16*(61+32),
                   'row-cubic':at-16*(61+38),'row-last':at-16*62})
     print('fallback and edits',count,word(single,272))
-    for i in range(1 if single.startswith((b'Q4Head34',b'Q4Head35',b'Q4Head36',b'Q4Head37')) else 3):
+    for i in range(1 if single.startswith((b'Q4Head34',b'Q4Head35',b'Q4Head36',b'Q4Head37',b'Q4Head38')) else 3):
         n=word(single,at)
         print('opening',i,'offset',at,'bytes',n)
         assert 0<n<=1<<23

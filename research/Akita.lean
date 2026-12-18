@@ -761,3 +761,7 @@ import Akita.TagQuery
 import Akita.TagPrice
 import Akita.AnswerPair
 import Akita.TagTrial
+import Akita.WalshChoose
+import Akita.WalshBuckets
+import Akita.ChoiceTrial
+import Akita.WalshTrial

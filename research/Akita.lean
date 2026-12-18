@@ -871,3 +871,7 @@ import Akita.Q4Fraction
 import Akita.Q4Path
 import Akita.Q4Split
 import Akita.Q4Branches
+import Akita.Q4Bags
+import Akita.Q4Nine
+import Akita.Q4Packing
+import Akita.Q4Cover

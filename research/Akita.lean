@@ -736,3 +736,9 @@ import Akita.OutwardPair
 import Akita.RetainRow
 import Akita.RetainPacket
 import Akita.ExactPacket
+import Akita.UsefulStep
+import Akita.HalfAddress
+import Akita.HalfWire
+import Akita.LooseGuard
+import Akita.DirectionChecks
+import Akita.HalfPacket

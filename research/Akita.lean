@@ -614,3 +614,5 @@ import Akita.TriangleMask
 import Akita.TrianglePrice
 import Akita.TernaryLimit
 import Akita.TernaryDyadic
+import Akita.BoundedDigits
+import Akita.BalancedDigits

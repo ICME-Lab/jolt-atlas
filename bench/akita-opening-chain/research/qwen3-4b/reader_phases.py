@@ -8,7 +8,7 @@ cache,cargo,reg,raw,dest=map(Path,sys.argv[1:6])
 dest.mkdir(parents=True,exist_ok=True)
 cache.mkdir(parents=True,exist_ok=True)
 src=cache/'timed'
-shutil.copytree(app/'src',src,dirs_exist_ok=True)
+shutil.copytree(Path(os.environ.get('Q4_READER',app))/'src',src,dirs_exist_ok=True)
 libs={}
 for row in map(json.loads,cargo.read_text().splitlines()):
     if row['reason']=='compiler-artifact' and row['filenames'][0].endswith('.rlib'):

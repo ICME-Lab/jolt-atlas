@@ -1,0 +1,83 @@
+schedules match including paired prefix history
+history check verified 17.475 ms 263704 bytes 1001/1001 matches boundary=true generated=true
+history check-pair verified 34.556 ms 472272 bytes 1001/1001 matches boundary=true generated=true
+schedules match including paired prefix space
+space check verified 17.203 ms 265151 bytes 1001/1001 matches boundary=true generated=true
+space check-pair verified 35.605 ms 473935 bytes 1001/1001 matches boundary=true generated=true
+tail report verified 18.343 ms 264133 bytes 1000/1001 matches boundary=true generated=false
+matched 1000 boundary True generated False first 1000 winner 334
+tail check rejected response or boundary mismatch
+early report verified 17.034 ms 212226 bytes 11/11 matches boundary=false generated=false
+matched 11 boundary False generated False first None winner 16
+early check rejected response or boundary mismatch
+sample report verified 17.396 ms 212983 bytes 1/1 matches boundary=true generated=true
+matched 1 boundary True generated True first None winner 16
+sample check verified 17.033 ms 212983 bytes 1/1 matches boundary=true generated=true
+samplelong report verified 21.290 ms 1029945 bytes 916/1001 matches boundary=true generated=false
+matched 916 boundary True generated False first 30 winner 334
+samplelong check rejected response or boundary mismatch
+fallback and edits 65 1987
+opening 0 offset 183425 bytes 80275
+edit domain
+history check rejected proof domain
+edit length
+history check rejected inconsistent header
+edit trace-root
+history check rejected work predicate
+edit direction
+history check rejected height edit
+edit public-end
+history check rejected exact edge
+edit first-field
+history check rejected work predicate
+edit middle-field
+history check rejected weighted terminal
+edit last-field
+history check rejected signed trace product
+edit weight
+history check rejected column mass
+edit column
+history check rejected column mass
+edit nonce-pad
+history check rejected work encoding
+edit outside
+history check rejected work predicate
+edit stride
+history check rejected band index
+edit energy
+history check rejected work predicate
+edit change
+history check rejected work predicate
+edit changes
+history check rejected screen scale
+edit row-total
+history check rejected private direction rows
+edit row-claim
+history check rejected private direction rows
+edit row-cubic
+history check rejected private direction rows
+edit row-last
+history check rejected private direction rows
+edit opening0
+history check rejected Invalid proof
+history check rejected truncated proof
+history check rejected trailing data
+history check rejected work encoding
+history check rejected proof domain
+history check-pair rejected paired domain
+history check-pair rejected paired frame
+history check-pair rejected trailing data
+history check-pair rejected work predicate
+history check-pair rejected work predicate
+history check-pair rejected work predicate
+history check-pair rejected truncated proof
+history check-pair rejected trailing data
+tail check rejected work predicate
+modified check rejected work predicate
+modified check rejected work predicate
+modified check rejected work predicate
+modified check rejected work predicate
+modified check rejected work predicate
+modified check rejected work predicate
+history check rejected unrecognized model root
+all controls passed

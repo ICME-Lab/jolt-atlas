@@ -1,0 +1,56 @@
+shape 1024 1001 1 pair-split
+weight_ms 1609.695
+root 32 9798746112 2154.001
+loaded 4035.126341 17876123648 36507222016
+work_index 24 0
+work_index 22 3147
+watermarks 27032023040 27385294080
+ready 67.902385 54905536512 27385294080 7734 2907907
+work_ms 25.287072 5.348320
+replay 0 1803.092763 464013 0 54905536512
+phase upload 0.016320
+phase forward 159.982971
+phase lead 92.439613
+phase range 155.525543
+phase prefix 18.033152
+phase exact 0.663232
+phase lookup 292.900452
+phase moments 42.243263
+phase matrix 30.822720
+phase trace 85.378883
+phase openings 146.780869
+phase pack 0.008320
+phase second_range 160.451355
+phase second_prefix 18.047487
+phase second_exact 0.663328
+phase second_lookup 294.016571
+phase second_moments 42.263649
+phase second_matrix 30.792801
+phase second_trace 85.367775
+phase second_openings 146.648605
+phase second_pack 0.008032
+phase return 0.017440
+work_ms 17.265088 5.465056
+replay 1 1781.076039 464742 0 54905536512
+phase upload 0.025920
+phase forward 159.794174
+phase lead 93.212128
+phase range 138.983612
+phase prefix 18.136768
+phase exact 0.669824
+phase lookup 290.206146
+phase moments 42.409760
+phase matrix 31.017153
+phase trace 85.678497
+phase openings 147.502426
+phase pack 0.008256
+phase second_range 153.102722
+phase second_prefix 18.094879
+phase second_exact 0.666592
+phase second_lookup 294.586395
+phase second_moments 42.400257
+phase second_matrix 30.930847
+phase second_trace 85.692963
+phase second_openings 147.913284
+phase second_pack 0.008064
+phase return 0.020544

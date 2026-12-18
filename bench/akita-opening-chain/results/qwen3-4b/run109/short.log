@@ -1,0 +1,24 @@
+shape 32 12 1 split
+resident 132 7 7
+weight_ms 1559.798
+root 32 9798746112 2096.290
+loaded 3872.468926 17876123648 27917287424
+work_index 24 0
+work_index 22 3147
+watermarks 27032023040 27385294080
+ready 67.490325 46315601920 27385294080 7734 2907907
+work_ms 10.855712 0.547296
+replay 0 1000.169141 208085 0 46315601920
+phase upload 0.016224
+phase forward 157.386398
+phase lead 85.943779
+phase range 146.135071
+phase prefix 18.044224
+phase exact 0.658656
+phase lookup 285.986938
+phase moments 42.237408
+phase matrix 30.689377
+phase trace 85.421471
+phase openings 147.606049
+phase pack 0.008064
+phase return 0.012352

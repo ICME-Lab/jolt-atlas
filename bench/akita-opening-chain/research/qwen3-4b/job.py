@@ -56,6 +56,16 @@ if data.suffix==".json":
         apply(files,"endpoint.patch")
         files["h100.py"]=(files["h100.py"].replace(b"'global'",b"'global','ptr'")
                           .replace(b"'-lcublas'",b"'-lcublas','-Xptxas=-v'"))
+    if any(r.get("priced") for r in batch):
+        from gpu_trial import apply
+        apply(files,"priced.patch")
+    if any(r.get("hist22") for r in batch):
+        from gpu_trial import apply
+        apply(files,"hist22.patch")
+    if any(r.get("resident") for r in batch):
+        from gpu_trial import apply
+        apply(files,"resident.patch")
+        files["h100.py"]=files["h100.py"].replace(b"'prepack']",b"'prepack','waves']")
     if any(r.get("native") or r.get("npack") or r.get("nsplit") or r.get("nfold") for r in batch):
         from gpu_trial import signed_trial
         signed_trial(files)

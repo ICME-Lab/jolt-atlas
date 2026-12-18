@@ -1,0 +1,239 @@
+--- a/main.cu
++++ b/main.cu
+@@ -53,8 +53,9 @@
+     Blas blas(s,a.get<B>(32<<20));
+     auto packet=a.get<B>(MAX_BYTES);
+     B *host{},*mapped{},*request{};
+-    GPU(cudaHostAlloc(&host,MAX_BYTES+8,cudaHostAllocMapped));
++    GPU(cudaHostAlloc(&host,MAX_BYTES+40,cudaHostAllocMapped));
+     GPU(cudaHostGetDevicePointer(&mapped,host,0));
++    price_times=reinterpret_cast<U*>(mapped+MAX_BYTES+8);
+     GPU(cudaHostAlloc(&request,REQUEST,cudaHostAllocDefault));
+     auto status=reinterpret_cast<unsigned*>(host+MAX_BYTES);
+     auto warm=reinterpret_cast<double*>(packet);
+@@ -124,6 +125,8 @@
+         g.send.run(s);mark();
+         GPU(cudaStreamSynchronize(s));
+         auto ms=elapsed(start);
++        auto stamps=reinterpret_cast<U*>(host+MAX_BYTES+8);
++        printf("work_ms %.6f %.6f\n",(stamps[1]-stamps[0])*1e-6,(stamps[3]-stamps[2])*1e-6);
+         need(idx==phases+1,"event count");
+         printf("replay %d %.6f %u %u %zu\n",(step-7)/2,ms,status[0],status[1],device::device_used()-base);
+         for(int i=0;i<phases;i++){
+--- a/transcript.cuh
++++ b/transcript.cuh
+@@ -47,7 +47,7 @@
+ }
+ G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes){
+     int l=lane();
+-    U magic=m->first?tag8("Q4Twin36"):tag8("Q4Head36");
++    U magic=m->first?tag8("Q4Twin37"):tag8("Q4Head37");
+     U head=l==0?magic:l<5?pin[l-1]:0;
+     U h=sponge<5>(head,ids,bytes,6);
+     if(l<4)m->seed[l]=h;
+@@ -101,14 +101,15 @@
+     absorbed=nf;
+     return ptr;
+ }
+-// F5550. SHAKE256("Q4Bits24" || chain || nonce_le64), with 24
+-// low work bits, a 32-byte chain and two rejection-sampled elements.
+-// Use the independent-thread search of I0203, then a warp replay.
++// F5550, F5554 and F5555. SHAKE256(tag || chain || nonce_le64).
++// One guarded query per committed prefix. The first 64 bits pay for
++// the predicate. Continue with 32 fresh bytes and field samples.
++template<int Bits> constexpr U price_tag(){return Bits==24?tag8("Q4Bits24"):tag8("Q4Hist22");}
+ D U rot_price(U x,unsigned r){return r?(x<<r)|(x>>(64-r)):x;}
+-D U price_word(const Mail* m,U nonce){
++template<int Bits> D U price_word(const Mail* m,U nonce){
+     const unsigned rot[25]={0,1,62,28,27,36,44,6,55,20,3,10,43,25,39,41,45,15,21,8,18,2,61,56,14};
+     U v[25]{};
+-    v[0]=tag8("Q4Bits24");
++    v[0]=price_tag<Bits>();
+     #pragma unroll
+     for(int j=0;j<4;j++)v[j+1]=m->seed[j];
+     v[5]=nonce;v[6]=31;v[16]=U(1)<<63;
+@@ -131,34 +132,46 @@
+     }
+     return v[0];
+ }
+-G void price_search(const Mail* m,U32* best){
++template<int Bits> G void price_search(const Mail* m,U32* best){
+     for(U i=gid();i<(U(1)<<32)-1;i+=stride()){
+         U32 seen;
+         asm volatile("ld.relaxed.gpu.global.u32 %0,[%1];":"=r"(seen):"l"(best):"memory");
+         if(i>=seen)return;
+-        if(!(price_word(m,i)&0xffffff)){
++        if(!(price_word<Bits>(m,i)&((1u<<Bits)-1))){
+             atomicMin(best,U32(i));return;
+         }
+     }
+ }
+-G void price_finish(Mail* m,const U32* best,E* coins){
++template<int Bits> G void price_finish(Mail* m,const U32* best,E* coins){
+     int l=lane();
+     U nonce=*best;
+-    U head=l==0?tag8("Q4Bits24"):l<5?m->seed[l-1]:nonce;
++    U head=l==0?price_tag<Bits>():l<5?m->seed[l-1]:nonce;
+     U v=sponge<6>(head,nullptr,0,31);
+-    if(!l&&((v&0xffffff)||nonce==0xffffffffu))bad(&m->err,71);
++    if(!l&&((v&((1u<<Bits)-1))||nonce==0xffffffffu))bad(&m->err,71);
+     if(l>=1&&l<=4)m->seed[l-1]=v;
+-    samples(v,5,reinterpret_cast<U*>(coins),4);
+-}
+-inline E* price(Program& p){
++    samples(v,5,reinterpret_cast<U*>(coins),Bits==24?4:2);
++}
++// Trial instrumentation. Two timestamps written to mapped host memory.
++inline U* price_times;
++G void price_stamp(U* clock){
++    U t;
++    asm volatile("mov.u64 %0,%%globaltimer;" : "=l"(t));
++    *clock=t;
++}
++template<int Bits=24> inline E* price(Program& p){
++    static_assert(Bits==24||Bits==22);
+     p.draw(0);
+     auto item=p.emit();
+     auto best=reinterpret_cast<U32*>(item);
+     GPU(cudaMemsetAsync(item,0,sizeof(E),p.s));
+     GPU(cudaMemsetAsync(best,255,4,p.s));
+-    price_search<<<1584,128,0,p.s>>>(p.mail,best);
+-    auto z=p.grab(2);
+-    price_finish<<<1,32,0,p.s>>>(p.mail,best,z);
++    printf("work_index %d %d\n",Bits,int(p.nf-1));
++    U* stamp=price_times+(Bits==24?0:2);
++    price_stamp<<<1,1,0,p.s>>>(stamp);
++    price_search<Bits><<<1584,128,0,p.s>>>(p.mail,best);
++    price_stamp<<<1,1,0,p.s>>>(stamp+1);
++    auto z=p.grab(Bits==24?2:1);
++    price_finish<Bits><<<1,32,0,p.s>>>(p.mail,best,z);
+     p.absorbed=p.nf;
+     return z;
+ }
+@@ -223,7 +236,7 @@
+ // kernels reuse their workspaces but append only the next suffix.
+ G void next_lane(B* packet,Mail* m){
+     if(m->err)return;
+-    store64(packet,tag8("Q4Pair36"));
++    store64(packet,tag8("Q4Pair37"));
+     store32(packet+8,m->public_len);
+     store32(packet+12,m->bytes-16);
+     m->first=m->bytes;
+--- a/lookup.cuh
++++ b/lookup.cuh
+@@ -201,24 +201,19 @@
+     }
+ }
+ G void weight_tag(E* v,const E* w,const E* unit){*v=zero(*unit)?E{}:*w;}
+-G void cache_column(Slots slots,Test a,Column col,const E* eq){
++G void cache_column(E* out,Test a,Column col,const E* eq,const E* z){
+     for(int i=gid();i<CELLS;i+=stride()){
+-        E w=col.alpha[i/DICT]*col.unit[1]*eq[i%DICT];
+-        slots.put(i,i<GAP?i:a.keys.gate(i),i<GAP,w);
+-    }
+-}
+-G void slot_leaves(E* out,int n,Slots raw,Poles z,int start){
+-    E c=z.c();
+-    for(int i=start+gid();i<n;i+=stride()){
+-        E k=raw.address(i);
+-        out[2*i]=(c-k)*raw.weight[i];out[2*i+1]=(*z.a-k)*(*z.b-k);
+-    }
++        out[2*i]=col.alpha[i/DICT]*col.unit[1]*eq[i%DICT];
++        out[2*i+1]=*z-a.key(i);
++    }
++}
++G void empty_sites(E* out,int n,const E* z){
++    for(int i=gid();i<n;i+=stride()){out[2*i]=E{};out[2*i+1]=*z;}
+ }
+ // Only the current slab survives past the histogram. Recreate its
+ // row-affine weights and put the first fraction directly into the heap.
+ template<Kind KindId>
+-G void local_sites(Trace x,Test a,Rows r,Piece part,Slots raw,E* leaf,Poles z,const E* unit){
+-    E c=z.c();
++G void local_sites(Trace x,Test a,Rows r,Piece part,E* leaf,const E* z,const E* unit){
+     for(int i=gid();i<part.used*part.step;i+=stride()){
+         int k,t,b,g; E w;
+         if constexpr(KindId==Gate){
+@@ -240,25 +235,23 @@
+         if(zero(*unit))w={};
+         int j=part.offset+i;
+         constexpr int mark=KindId!=Gate;
+-        raw.put(j,g,mark,w);
+         E key{mod(I(g)),U(mark)};
+-        leaf[2*j]=(c-key)*w;leaf[2*j+1]=(*z.a-key)*(*z.b-key);
+-    }
+-}
+-inline void fraction(Program& p,Test a,Piece* first,Piece* finish,Poles z,
++        leaf[2*j]=w;leaf[2*j+1]=*z-key;
++    }
++}
++inline void fraction(Program& p,Test a,Piece* first,Piece* finish,const E* z,
+                             Column& col,bool last,int start,Rows rows){
+     Scope tmp(p.a);
+     int n=first->n,depth=bits(n),end=0;
+     auto heap=p.a.get<E>(4*n);
+-    Slots raw{p.a.get<E>(n),p.a.get<int2>(n)};
+     for(auto m=first;m<finish;m++){
+         need(m->n==n&&m->offset==end,"mixed offset");
+         int base=m->kind==Gate?0:m->kind==Triangle?NF*M:(NF+A)*M;
+         need(start+end==base+m->start*m->step,"cache order");
+         int grid=blocks(m->step*m->used);
+-        if(m->kind==Gate)local_sites<Gate><<<grid,256,0,p.s>>>(p.x,a,rows,*m,raw,heap+2*n,z,col.unit);
+-        else if(m->kind==Triangle)local_sites<Triangle><<<grid,256,0,p.s>>>(p.x,a,rows,*m,raw,heap+2*n,z,col.unit);
+-        else local_sites<Diagonal><<<grid,256,0,p.s>>>(p.x,a,rows,*m,raw,heap+2*n,z,col.unit);
++        if(m->kind==Gate)local_sites<Gate><<<grid,256,0,p.s>>>(p.x,a,rows,*m,heap+2*n,z,col.unit);
++        else if(m->kind==Triangle)local_sites<Triangle><<<grid,256,0,p.s>>>(p.x,a,rows,*m,heap+2*n,z,col.unit);
++        else local_sites<Diagonal><<<grid,256,0,p.s>>>(p.x,a,rows,*m,heap+2*n,z,col.unit);
+         end+=m->step*m->used;
+     }
+     need(end<=n&&start+n<=RESERVED,"cache size");
+@@ -267,23 +260,21 @@
+         col.start=(end+DICT-1)/DICT;
+         col.high=depth-BITS;
+         need((col.start+DB)*DICT<=n,"joined capacity");
+-        GPU(cudaMemsetAsync(raw.weight+end,0,size_t(n-end)*sizeof(E),p.s));
+-        GPU(cudaMemsetAsync(raw.key+end,0,size_t(n-end)*sizeof(int2),p.s));
++        auto out=heap+2*n;
++        empty_sites<<<blocks(n-end),256,0,p.s>>>(out+2*end,n-end,z);
+         auto weights=p.eq(col.r,BITS);
+-        cache_column<<<blocks(CELLS),256,0,p.s>>>(raw.offset(col.start*DICT),a,col,weights);
++        cache_column<<<blocks(CELLS),256,0,p.s>>>(out+2*col.start*DICT,a,col,weights,z);
+     }else need(end==n,"early hole");
+-    if(end<n)slot_leaves<<<blocks(n-end),256,0,p.s>>>(heap+2*n,n,raw,z,end);
+-    auto r=descend<2>(p,heap,depth);
+-    auto tag=p.draw();
+-    auto x=descend_layer<1>(p,heap,r,depth,tag,false,z,raw);
++    // F5553. Both affine values are already in the final sibling pair.
++    auto x=descend<2>(p,heap,depth);
+     for(auto m=first;m<finish;m++)m->point=x;
+     if(last)col.point=x;
+ }
+-G void table_pairs(E* v,Model m,Test a,const E* hist,Poles z,const E* eta,Mail* mail){
++G void table_pairs(E* v,Model m,Test a,const E* hist,const E* z,const E* eta,Mail* mail){
+     for(int i=gid();i<CELLS;i+=stride()){
+         E key=a.key(i);
+-        auto den=(*z.a-key)*(*z.b-key);
+-        v[2*i]=hist[i];v[2*i+1]=a.label(m,i)+*eta*(z.c()-key)*reciprocal(den,&mail->err);
++        auto den=*z-key;
++        v[2*i]=hist[i];v[2*i+1]=a.label(m,i)+*eta*reciprocal(den,&mail->err);
+     }
+ }
+ G void signed_values(E* y,const void* data,bool narrow,const E* eq,int n,int groups){
+@@ -314,7 +305,7 @@
+     signed_values<<<cols*groups,256,0,p.s>>>(partial,data,true,weights,1<<depth,groups);
+     reduce_values<<<cols,256,0,p.s>>>(out,partial,groups);
+ }
+-inline Query dictionary_end(Program& p,Test a,const E* d,Poles z,const device::Stack& late,Column& col){
++inline Query dictionary_end(Program& p,Test a,const E* d,const E* z,const device::Stack& late,Column& col){
+     Scope tmp(p.a);
+     auto pairs=p.a.get<E>(2*CELLS);
+     auto eta=p.draw();
+@@ -408,7 +399,7 @@
+         Scope tmp(p.a);
+         Rows rows{p.a.get<E>(NF*T),p.a.get<E>(A*T),p.a.get<E>(A*T)};
+         auto table=bind_table(p,a,late,single,rows);
+-        Poles poles{p.draw(),p.draw(),p.draw()};
++        auto poles=price<22>(p);
+         query=dictionary_end(p,a,table,poles,late,col);
+         int start=0;
+         for(size_t i=0,j;i<v.size();i=j){

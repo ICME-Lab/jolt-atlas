@@ -1,0 +1,84 @@
+shape 1024 1001 1 split
+resident 132 7 7
+weight_ms 1569.190
+root 32 9798746112 2109.163
+loaded 3857.046133 17876123648 27917287424
+work_index 24 0
+work_index 22 3147
+watermarks 27032023040 27385294080
+ready 68.013481 46315601920 27385294080 7734 2907907
+work_ms 3.048128 2.247712
+replay 0 1007.926479 259457 0 46315601920
+phase upload 0.016864
+phase forward 160.355072
+phase lead 92.421021
+phase range 138.182755
+phase prefix 18.039583
+phase exact 0.662464
+phase lookup 291.204132
+phase moments 42.409760
+phase matrix 31.021952
+phase trace 85.655907
+phase openings 147.913086
+phase pack 0.008064
+phase return 0.013504
+work_ms 5.520064 1.213920
+replay 1 1011.907578 260477 0 46315601920
+phase upload 0.021824
+phase forward 160.611847
+phase lead 93.793854
+phase range 141.858948
+phase prefix 18.139456
+phase exact 0.665760
+phase lookup 290.570801
+phase moments 42.400318
+phase matrix 31.054144
+phase trace 85.618370
+phase openings 147.140991
+phase pack 0.008320
+phase return 0.012512
+work_ms 3.076672 2.284672
+replay 2 1009.005099 259457 0 46315601920
+phase upload 0.010720
+phase forward 160.364319
+phase lead 92.954590
+phase range 138.900131
+phase prefix 18.095648
+phase exact 0.669728
+phase lookup 291.576813
+phase moments 42.399361
+phase matrix 31.046240
+phase trace 85.608353
+phase openings 147.345154
+phase pack 0.008192
+phase return 0.012736
+work_ms 3.102144 2.301792
+replay 3 1010.706052 259457 0 46315601920
+phase upload 0.013056
+phase forward 160.295837
+phase lead 94.176003
+phase range 139.440445
+phase prefix 18.154913
+phase exact 0.667360
+phase lookup 291.737335
+phase moments 42.412224
+phase matrix 30.915009
+phase trace 85.655678
+phase openings 147.199524
+phase pack 0.008192
+phase return 0.012768
+work_ms 3.077024 2.277568
+replay 4 1009.276648 259457 0 46315601920
+phase upload 0.019680
+phase forward 160.426590
+phase lead 92.893341
+phase range 138.975815
+phase prefix 18.088991
+phase exact 0.667136
+phase lookup 291.521912
+phase moments 42.364414
+phase matrix 31.016607
+phase trace 85.628098
+phase openings 147.633347
+phase pack 0.007968
+phase return 0.012640

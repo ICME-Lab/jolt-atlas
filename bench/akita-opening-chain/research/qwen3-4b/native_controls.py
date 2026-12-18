@@ -7,7 +7,7 @@ app=here.parents[3]/'qwen3-4b-proof'
 cache,cargo,reg,packet=map(Path,sys.argv[1:])
 cache.mkdir(parents=True,exist_ok=True)
 src=cache/'timed'
-shutil.copytree(app/'src',src,dirs_exist_ok=True)
+shutil.copytree(Path(os.environ.get('Q4_READER',app))/'src',src,dirs_exist_ok=True)
 libs={}
 for row in map(json.loads,cargo.read_text().splitlines()):
     if row['reason']=='compiler-artifact' and row['filenames'][0].endswith('.rlib'):

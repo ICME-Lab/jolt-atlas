@@ -10,6 +10,8 @@ expected = [(reference / f'packed-{n}.bin').read_bytes() for n in range(2)]
 cases = json.loads((saved / 'requests.json').read_text())
 rows = []
 for case in cases:
+    if len(sys.argv) > 4 and case['id'] not in sys.argv[4:]:
+        continue
     tag = case['id']
     assert case['inputs'][:2] == ['history', 'space']
     assert case['inputs'][2:] == ['history'] * (len(case['inputs'])-2)

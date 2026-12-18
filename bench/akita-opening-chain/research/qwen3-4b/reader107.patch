@@ -1,0 +1,215 @@
+--- a/wire.rs
++++ b/wire.rs
+@@ -10,8 +10,8 @@
+ use sha3::digest::{ExtendableOutput, XofReader};
+ use sha3::{Digest, Sha3_256};
+ use shake::Shake256;
+-pub const MAGIC: &[u8; 8] = b"Q4Head34";
+-pub const PAIR: &[u8; 8] = b"Q4Pair34";
++pub const MAGIC: &[u8; 8] = b"Q4Head36";
++pub const PAIR: &[u8; 8] = b"Q4Pair36";
+ pub const MAX_PACKET: usize = 96 << 20;
+ const STRIPES: usize = 1024;
+
+@@ -129,7 +129,7 @@
+             "proof domain",
+         )?;
+         let mut h = Sha3_256::new();
+-        h.update(if second { b"Q4Twin34" } else { MAGIC });
++        h.update(if second { b"Q4Twin36" } else { MAGIC });
+         h.update(pin);
+         h.update(input(r));
+         Ok(Self {
+@@ -183,6 +183,25 @@
+     }
+     pub fn take(&mut self, n: usize) -> Result<Vec<E>> {
+         (0..n).map(|_| self.field()).collect()
++    }
++    pub fn guarded_pair(&mut self) -> Result<Vec<E>> {
++        check(self.absorbed == 0, "priced draw order")?;
++        let _ = self.draw(0);
++        let raw = self.bytes(16)?;
++        let nonce = &raw[..8];
++        check(
++            raw[..4] != [255; 4] && raw[4..].iter().all(|&v| v == 0),
++            "work encoding",
++        )?;
++        let mut stream = expand(&[b"Q4Bits24", &self.chain, nonce]);
++        let mut work = [0u8; 8];
++        stream.read(&mut work);
++        check(work[..3] == [0; 3], "work predicate")?;
++        self.absorbed = self.off;
++        stream.read(&mut self.chain);
++        let mut out = vec![E::zero(); 2];
++        sample(stream, &mut out);
++        Ok(out)
+     }
+     pub fn draw(&mut self, n: usize) -> Vec<E> {
+         let data = &self.src[self.absorbed..self.off];
+--- a/lead.rs
++++ b/lead.rs
+@@ -117,6 +117,7 @@
+     pub entries: Vec<(usize, i64)>,
+ }
+ pub struct Advice {
++    pub ones: [u32; 32],
+     pub trace: Vec<u8>,
+     pub dirs: Vec<(usize, Direction)>,
+     pub edits: [Vec<(usize, usize, i64)>; ST],
+@@ -137,6 +138,14 @@
+             outside <= ST * T && changes <= 2 * ST * T,
+             "direction counts",
+         )?;
++        let mut ones = [0u32; 32];
++        let mut total = 0u64;
++        for (j, v) in ones.iter_mut().enumerate() {
++            *v = io.u32()?;
++            check(*v <= (BASE + RAD) as u32, "column capacity")?;
++            total += u64::from(*v) << j;
++        }
++        check(total == 1 << 31, "column mass")?;
+         let mut banks = 0;
+         let mut next = 0;
+         let mut dirs = Vec::with_capacity(outside);
+@@ -231,6 +240,7 @@
+         let mut ids: Vec<usize> = request.ids().map(|x| x as usize).collect();
+         ids.resize(T, 0);
+         Ok(Self {
++            ones,
+             trace,
+             dirs,
+             edits,
+--- a/ranges.rs
++++ b/ranges.rs
+@@ -1,11 +1,10 @@
+-//! Two multiset trials on all words. Zero in the range slots occupied by
+-//! digits in the signed commitment avoids recursive histogram counting.
++//! F5546–F5551. One monic column test and one unpadded word product.
+ use crate::{
+     check,
+     gkr::{self, End},
+     linear::{scaled, sum, Linear},
+     model::*,
+-    wire::{eq, line, num, scale, Wire},
++    wire::{eq, num, scale, Wire},
+     Result,
+ };
+ use jolt_field::{One, Zero};
+@@ -20,8 +19,9 @@
+ }
+ fn digit_end(f: &mut Linear, z: &[E], end: End, tag: E, width: usize) {
+     let u = end.x[width + 5];
+-    let dummy = line(z[1], z[3], u);
+-    f.goal += tag * (end.v - line(z[0], z[2], u) + dummy);
++    let left = E::one() - u;
++    f.goal += tag * (end.v - left - u * z[1]);
++    let factor = left * (z[0] - E::one()) - u;
+     let col = eq(&end.x[..9]);
+     let neg: Vec<E> = col
+         .iter()
+@@ -45,35 +45,36 @@
+     for (j, z) in eq(&end.x[19..width + 5]).into_iter().enumerate() {
+         let key = (j * M) & ((1 << width) - 1);
+         let w = tag * z;
+-        f.signed(a, p + j, [w * (dummy - m - num(key as i64)); 4]);
+-        f.signed(b, p + j, [w; 4]);
+-        f.signed(c, p + j, [w; 4]);
++        f.signed(a, p + j, [w * (factor - left * (m + num(key as i64))); 4]);
++        f.signed(b, p + j, [w * left; 4]);
++        f.signed(c, p + j, [w * left; 4]);
+     }
+ }
+ fn combine(v: &[E]) -> E {
+     v.iter().rev().fold(E::one(), |x, &u| x * x * u)
+ }
+ impl Ranges {
+-    pub fn read(io: &mut Wire, f: &mut Linear) -> Result<Self> {
+-        let z = io.draw(4);
+-        let mut prod = [E::one(); 2];
++    pub fn read(io: &mut Wire, f: &mut Linear, ones: &[u32; 32]) -> Result<Self> {
++        let z = io.guarded_pair()?;
++        let mut product = E::one();
+         let mut ends = vec![];
+         for _ in 0..2 {
+-            let (roots, end) = gkr::range_tree(io, [z[0], z[2]], 30)?;
+-            for j in 0..2 {
+-                prod[j] *= roots[j]
+-            }
++            let (roots, end) = gkr::range_tree(io, z[0], 30)?;
++            product *= roots[0] * roots[1];
+             ends.push(end);
+         }
+         let (v, c) = gkr::count_tree(io, 16)?;
+         let (w, d) = gkr::count_tree(io, 20)?;
+-        let pad = (BASE + RAD) as u64 * u32::MAX as u64 - (1 << 31);
+-        for i in 0..2 {
+-            let p = i * 32..(i + 1) * 32;
++        check(
++            product == combine(&v[..32]) * combine(&w[..32]),
++            "word product",
++        )?;
++        for (j, &count) in ones.iter().enumerate() {
++            let k = u64::from(count);
+             check(
+-                prod[i] * gkr::pow(z[2 * i] - z[2 * i + 1], pad)
+-                    == combine(&v[p.clone()]) * combine(&w[p]),
+-                "two-alphabet product",
++                v[32 + j] * w[32 + j]
++                    == gkr::pow(z[1], (BASE + RAD) as u64 - k) * gkr::pow(z[1] - E::one(), k),
++                "binary count product",
+             )?;
+         }
+         let tag = io.draw(4);
+--- a/gkr.rs
++++ b/gkr.rs
+@@ -100,23 +100,6 @@
+     Ok((point, endpoints))
+ }
+
+-fn words_end(io: &mut Wire, z: [E; 2], bits: usize, roots: [E; 2], selector: E) -> Result<End> {
+-    check(bits >= 2, "range depth")?;
+-    let (mut point, ends) = walk(io, bits - 1, vec![selector], roots)?;
+-    // F4373-F4374. Stop just before the pole coordinate. The child
+-    // selector is still drawn after receiving both centered operands.
+-    let u = point.pop().unwrap();
+-    let v = line(z[0], z[1], u);
+-    let variance = line(z[0] * z[0], z[1] * z[1], u) - v * v;
+-    let (mut x, [[l], [h]]) = weighted(io, &point, ends, E::zero(), variance)?;
+-    let child = io.coin();
+-    x.insert(0, child);
+-    Ok(End {
+-        x,
+-        v: v - line(l, h, child),
+-    })
+-}
+-
+ fn fraction_end(io: &mut Wire, p: Poles, bits: usize, root: [E; 2]) -> Result<MixedEnd> {
+     check(bits != 0, "fraction depth")?;
+     // Depth zero still consumes both complete unprojected children.
+@@ -173,11 +156,13 @@
+     pub weight: E,
+ }
+
+-pub fn range_tree(io: &mut Wire, poles: [E; 2], bits: usize) -> Result<([E; 2], End)> {
++pub fn range_tree(io: &mut Wire, pole: E, bits: usize) -> Result<([E; 2], End)> {
+     let mut roots = [E::zero(); 2];
+     io.fields(&mut roots)?;
+     let r = io.coin();
+-    Ok((roots, words_end(io, poles, bits, roots, r)?))
++    let (x, [l, h]) = walk(io, bits - 1, vec![r], roots)?;
++    let v = pole - line(l, h, x[0]);
++    Ok((roots, End { x, v }))
+ }
+ pub fn fraction_tree(io: &mut Wire, p: Poles, bits: usize) -> Result<(E, MixedEnd)> {
+     let mut root = [E::zero(); 2];
+--- a/lib.rs
++++ b/lib.rs
+@@ -39,7 +39,7 @@
+     let mut io = wire::Wire::open(&r.pin, request, bytes, second)?;
+     let a = lead::Advice::read(&mut io, request)?;
+     let mut f = linear::Linear::start();
+-    let w = ranges::Ranges::read(&mut io, &mut f)?;
++    let w = ranges::Ranges::read(&mut io, &mut f, &a.ones)?;
+     let p = prefix::Prefix::read(&mut io, &mut f)?;
+     let e = screen::Exact::read(&mut io, &mut f, r, &a, &w)?;
+     let o = lookup::Lookup::read(&mut io, &mut f, r, &a, &p)?;

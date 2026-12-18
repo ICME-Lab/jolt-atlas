@@ -791,3 +791,6 @@ import Akita.ByteGemm
 import Akita.Carry59
 import Akita.VirtualMarks
 import Akita.FailingShift
+import Akita.BitColumns
+import Akita.GuardedHistogram
+import Akita.RootResiduals

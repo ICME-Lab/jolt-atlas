@@ -1,0 +1,58 @@
+--- a/lead.cuh
++++ b/lead.cuh
+@@ -197,7 +197,7 @@
+     const int j0=LEAD+DIRLEN*n,ed=j0+3*jump,s0=ed+4*changed,e0=s0+SCREENLEN*h.r;
+     const int bytes=e0+12*min(unsigned(EDGE),x.offset[T]);
+     if(!gid()){
+-        store64(head,tag8("Q4Head36"));
++        store64(head,tag8("Q4Head37"));
+         store32(head+8,bytes);m->public_len=bytes;
+         store32(head+268,n);store32(head+272,changed);
+     }
+--- a/main.cu
++++ b/main.cu
+@@ -34,6 +34,7 @@
+     printf("shape %d %d %d %s\n",h.t,h.r,h.keep,argv[6]);
+     cudaStream_t s;
+     GPU(cudaStreamCreateWithFlags(&s,cudaStreamNonBlocking));
++    size_guards();
+     auto base=device::device_used();
+     device::Stack model,trace,late;
+     auto m=prepare(argv[2],argv[1],s,model);
+@@ -45,7 +46,7 @@
+     GPU(cudaStreamSynchronize(s));
+     auto weights=preprocess(m,s);
+     auto persistent=device::device_used()-base;
+-    Arena a(size_t(34)<<30);
++    Arena a(size_t(26)<<30);
+     auto ids=a.get<unsigned>(T+8);
+     auto mailbox=a.get<Mail>(1);
+     Program p{h,m,allocate(a),s,a,ids,mailbox,a.get<B>(MAX_PUBLIC),a.get<E>(MAX_FIELDS),
+--- a/transcript.cuh
++++ b/transcript.cuh
+@@ -153,6 +153,16 @@
+ }
+ // Trial instrumentation. Two timestamps written to mapped host memory.
+ inline U* price_times;
++inline int price_grid[2];
++inline void size_guards(){
++    int device,sms;
++    GPU(cudaGetDevice(&device));
++    GPU(cudaDeviceGetAttribute(&sms,cudaDevAttrMultiProcessorCount,device));
++    GPU(cudaOccupancyMaxActiveBlocksPerMultiprocessor(price_grid,price_search<24>,128,0));
++    GPU(cudaOccupancyMaxActiveBlocksPerMultiprocessor(price_grid+1,price_search<22>,128,0));
++    printf("resident %d %d %d\n",sms,price_grid[0],price_grid[1]);
++    for(auto& n:price_grid)n=std::getenv("Q4_WAVES")?1584:sms*n;
++}
+ G void price_stamp(U* clock){
+     U t;
+     asm volatile("mov.u64 %0,%%globaltimer;" : "=l"(t));
+@@ -168,7 +178,7 @@
+     printf("work_index %d %d\n",Bits,int(p.nf-1));
+     U* stamp=price_times+(Bits==24?0:2);
+     price_stamp<<<1,1,0,p.s>>>(stamp);
+-    price_search<Bits><<<1584,128,0,p.s>>>(p.mail,best);
++    price_search<Bits><<<price_grid[Bits==24?0:1],128,0,p.s>>>(p.mail,best);
+     price_stamp<<<1,1,0,p.s>>>(stamp+1);
+     auto z=p.grab(Bits==24?2:1);
+     price_finish<Bits><<<1,32,0,p.s>>>(p.mail,best,z);

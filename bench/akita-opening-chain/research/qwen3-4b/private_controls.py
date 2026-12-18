@@ -76,12 +76,20 @@ def controls(fields):
            'first-field':h,'middle-field':h+8*fields,'last-field':at-1}
     count=word(single,268)
     assert 0<count<2048 and word(single,272)>0
-    change=276+count*30+sum(single[305:276+30*count:30])*3
-    edits.update({'outside':276,'stride':281,'energy':285,'change':change,'changes':272,
+    start=276
+    if single.startswith((b'Q4Head36',b'Q4Head37')):
+        edits.update({'weight':276,'column':400,'nonce-pad':h+8})
+        start+=128
+    if single.startswith(b'Q4Head37'):
+        idx=next(int(line.split()[2]) for line in (out/'packed.log').read_text().splitlines()
+                 if line.startswith('work_index 22 '))
+        edits.update({'second-guard':h+16*idx,'second-pad':h+16*idx+8})
+    change=start+count*30+sum(single[start+29:start+30*count:30])*3
+    edits.update({'outside':start,'stride':start+5,'energy':start+9,'change':change,'changes':272,
                   'row-total':at-16*(61+84),'row-claim':at-16*(61+32),
                   'row-cubic':at-16*(61+38),'row-last':at-16*62})
     print('fallback and edits',count,word(single,272))
-    for i in range(1 if single.startswith((b'Q4Head34',b'Q4Head35')) else 3):
+    for i in range(1 if single.startswith((b'Q4Head34',b'Q4Head35',b'Q4Head36',b'Q4Head37')) else 3):
         n=word(single,at)
         print('opening',i,'offset',at,'bytes',n)
         assert 0<n<=1<<23

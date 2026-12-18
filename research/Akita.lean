@@ -806,3 +806,6 @@ import Akita.AtomicCredits
 import Akita.RepeatAxis
 import Akita.SequentialReads
 import Akita.JointCuts
+import Akita.TileTags
+import Akita.ZeroColumns
+import Akita.DiagonalReads

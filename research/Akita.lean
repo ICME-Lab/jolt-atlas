@@ -831,3 +831,5 @@ import Akita.WeightedExchange
 import Akita.HeadMidpoint
 import Akita.MirrorPrice
 import Akita.CorrectionChunk
+import Akita.SwitchedTail
+import Akita.RotaryEnergy

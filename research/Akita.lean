@@ -809,3 +809,5 @@ import Akita.JointCuts
 import Akita.TileTags
 import Akita.ZeroColumns
 import Akita.DiagonalReads
+import Akita.OrientedLabels
+import Akita.PairedScatter

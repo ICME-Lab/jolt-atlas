@@ -129,55 +129,44 @@ impl Moments {
         f.rotary = [r.time[1].clone(), tv.clone()];
         let su = sum(&tu);
         let sv = sum(&tv);
+        let u0 = f.grid(&r.time[1], &r.lane[1]);
+        let v0 = f.grid(&r.time[0], &r.lane[0]);
+        let u1 = f.grid(&tu, &r.lane[1]);
+        let v1 = f.grid(&tv, &r.lane[0]);
+        f.rotary_lanes = [r.lane[1].clone(), r.lane[0].clone()];
+        let sums = |i: usize| std::array::from_fn::<_, 4, _>(|b| sum(&r.lane[i][b * 128..][..128]));
+        let (cu, cv) = (sums(1), sums(0));
         for p in 0..L * 10 {
             let layer = p / 10;
-            let mut g = vec![E::zero(); K];
-            let mut h = g.clone();
-            let mut low = g.clone();
-            let mut high = g.clone();
-            let mut aux = g.clone();
-            let u = scaled(&r.lane[1], r.plane[LOW + p]);
-            let v = scaled(&r.lane[0], r.plane[AUX + p]);
-            f.goal += half * r.plane[LOW + p];
+            let mut g = [E::zero(); 4];
+            let (mut h, mut low, mut high) = (g, g, g);
+            let mut labels = [g; 2];
+            let u = r.plane[LOW + p];
+            let v = r.plane[AUX + p];
+            f.goal += half * u;
             for a in 0..4 {
                 let j = 4 * p + a;
                 let s = self.right(j, 2);
                 let d = self.right(j, 3);
                 let step = self.right(j, 4);
                 let z = self.right(j, 5);
-                let cols = a * 128..a * 128 + 128;
-                f.goal -= su * sum(&u[cols.clone()]) * (s * (half + num(BASE)) + d * half - z)
-                    + sv * sum(&v[cols.clone()]) * z * half;
-                for k in cols {
-                    g[k] = -s * v[k];
-                    h[k] = (-s + inv * (z - d - step)) * u[k];
-                    aux[k] = s * v[k];
-                    low[k] = -d * u[k];
-                    high[k] = -z * v[k];
-                }
+                f.goal -= su * u * cu[a] * (s * (half + num(BASE)) + d * half - z)
+                    + sv * v * cv[a] * z * half;
+                g[a] = -s * v;
+                h[a] = (-s + inv * (z - d - step)) * u;
+                low[a] = -d * u;
+                high[a] = -z * v;
+                let gain = 1 << c.exp[48 * layer + 4 * (p % 10) + a];
+                labels[0][a] = scale(u, gain);
+                labels[1][a] = scale(-g[a], gain);
             }
-            f.word(AUX + p, r.time[1].clone(), u.clone());
-            f.word(AUX + p, r.time[0].clone(), v);
-            f.word(AUX + p, tv.clone(), g);
-            f.word(AUX + p, tu.clone(), h);
-            f.rank(ROT + p, tu.clone(), low);
-            f.rank(ROT + p, tv.clone(), high);
-            let power = &c.exp[48 * layer + 4 * (p % 10)..];
-            let head = &c.head[256 * layer + 128 * usize::from(p % 10 >= 8)..];
-            for (index, w) in [u, aux].into_iter().enumerate() {
-                for side in 0..2 {
-                    let channel = (0..K)
-                        .map(|k| {
-                            let sign = if side == 1 && k % 128 >= 64 { -1 } else { 1 };
-                            scale(
-                                w[k ^ (64 * side)],
-                                sign * head[k % 128] * (1 << power[k / 128]),
-                            )
-                        })
-                        .collect();
-                    f.rope(Y + 12 * layer + p % 10, 2 * index + side, channel);
-                }
-            }
+            f.rotary_tags.push(labels);
+            f.unsigned(u0, AUX + p, [u; 4]);
+            f.unsigned(v0, AUX + p, [v; 4]);
+            f.unsigned(v1, AUX + p, g);
+            f.unsigned(u1, AUX + p, h);
+            f.signed(u1, ROT + p, low);
+            f.signed(v1, ROT + p, high);
         }
     }
     fn energy(&self, f: &mut Linear, o: &Lookup, c: &Registration) {
@@ -188,6 +177,9 @@ impl Moments {
             .map(|x| f.profile(x.suffix(&self.time)))
             .collect();
         let diagonal = f.profile(times(&self.time, &o.diag));
+        f.band_lanes[0] = self.lane.clone();
+        let grid = f.grid(&self.time, &self.lane);
+        let timed = f.grid(&clock, &self.lane);
         for b in 0..10 * L {
             let (l, j) = if b < NQ {
                 (b / 8, b % 8)
@@ -197,31 +189,25 @@ impl Moments {
             let plane = 10 * l + j;
             let k = self.plane[b];
             let y = Y + 12 * l + j;
-            f.rank(y, self.time.clone(), scaled(&self.lane, self.mix[0] * k));
+            f.signed(grid, y, [self.mix[0] * k; 4]);
             let coef = self.mix[1] * self.z * k;
-            let channels = (0..K)
-                .map(|i| {
-                    let h = 4 * j + i / 128;
-                    scale(
-                        coef * self.lane[i] * self.tag[7 * (40 * l + h)],
-                        -(128i64 << (2 * c.exp[l * 48 + h])),
-                    )
-                })
-                .collect();
-            f.rank(y, clock.clone(), channels);
+            let channels = std::array::from_fn(|i| {
+                let h = 4 * j + i;
+                scale(
+                    coef * self.tag[7 * (40 * l + h)],
+                    -(128i64 << (2 * c.exp[l * 48 + h])),
+                )
+            });
+            f.signed(timed, y, channels);
             if b < NQ {
-                f.rank(
-                    ROT + plane,
-                    self.time.clone(),
-                    scaled(&self.lane, self.mix[0] * self.z * k),
-                );
+                f.signed(grid, ROT + plane, [self.mix[0] * self.z * k; 4]);
                 for head in 0..4 {
                     let h = &o.heads[4 * b + head];
                     let w = self.mix[1] * k;
                     f.band(
                         ROT + 10 * l + 8 + j / 4,
-                        j % 4 * 128,
-                        &self.lane[head * 128..][..128],
+                        j % 4,
+                        (0, head),
                         [(suffix[h.slab], w * h.key), (diagonal, w * h.diag)],
                     );
                 }
@@ -230,13 +216,10 @@ impl Moments {
     }
 }
 pub fn read(io: &mut Wire, f: &mut Linear, w: &Ranges, o: &Lookup, c: &Registration) -> Result<()> {
+    let grid = f.grid(&w.time[1], &w.lane[1]);
     for j in 0..12 * L {
         f.goal -= scale(w.plane[REM + j], 32768);
-        f.rank(
-            Y + j,
-            scaled(&w.time[1], scale(w.plane[REM + j], -BASE)),
-            w.lane[1].clone(),
-        );
+        f.signed(grid, Y + j, [scale(w.plane[REM + j], -BASE); 4]);
     }
     let tag = io.draw(7 * NY);
     let clock = io.draw(T);

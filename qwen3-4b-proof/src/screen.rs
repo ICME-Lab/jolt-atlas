@@ -11,17 +11,9 @@ use crate::{
 use jolt_field::Zero;
 use qwen3_akita::E;
 pub struct Exact {
-    pub beta: Vec<E>,
+    pub beta: Vec<(usize, E)>,
     pub col: Vec<E>,
-    pub coarse: Vec<E>,
     pub time: Vec<E>,
-}
-pub fn factored(io: &mut Wire, rows: usize, cols: usize) -> Vec<E> {
-    let v = io.draw(rows + cols);
-    let (a, b) = v.split_at(rows);
-    a.iter()
-        .flat_map(|x| b.iter().map(move |y| *x * *y))
-        .collect()
 }
 impl Exact {
     pub fn read(
@@ -31,7 +23,8 @@ impl Exact {
         a: &Advice,
         w: &Ranges,
     ) -> Result<Self> {
-        let tags = factored(io, 512, T);
+        let v = io.draw(512 + T);
+        let tag = |j: usize| v[j / T] * v[512 + j % T];
         let row = io.draw(T);
         let u = io.coin();
         let cross = io.field()?;
@@ -40,7 +33,7 @@ impl Exact {
         let mut cur = 0;
         for (t, s) in a.screens.iter().enumerate().take(a.end).skip(a.first) {
             for &(_, score) in &s.entries {
-                gate += scale(tags[cur], score);
+                gate += scale(tag(cur), score);
                 cur += 1
             }
             let b = z + num(s.step);
@@ -54,18 +47,22 @@ impl Exact {
         let mut col = eq(&point[..12]);
         col.truncate(H);
         let weights = eq(&point[12..]);
-        let mut beta = vec![E::zero(); EMB * K];
+        let mut beta = Vec::with_capacity(cur);
         let mut gain = vec![E::zero(); T];
         let mut query = gain.clone();
         let mut time = gain.clone();
-        let mut coarse: Vec<E> = (0..V)
-            .map(|j| w.plane[OUT + j / K] * w.lane[1][j % K])
-            .collect();
-        let mass = sum(&coarse);
-        let cost = coarse
-            .iter()
-            .zip(&r.radius)
-            .fold(E::zero(), |sum, (&p, &m)| sum + scale(p, m));
+        let coarse = |j: usize| w.plane[OUT + j / K] * w.lane[1][j % K];
+        let mut mass = E::zero();
+        let mut cost = E::zero();
+        for (i, part) in r.radius[..V].chunks(K).enumerate() {
+            let v = w.plane[OUT + i];
+            let lane = &w.lane[1][..part.len()];
+            mass += v * sum(lane);
+            cost += v * lane
+                .iter()
+                .zip(part)
+                .fold(E::zero(), |s, (&u, &m)| s + scale(u, m));
+        }
         f.goal += rho[0] * x + rho[1] * y;
         cur = 0;
         for t in a.first..a.end {
@@ -76,8 +73,8 @@ impl Exact {
             time[t] = -w.time[1][t];
             let mut listed = E::zero();
             for &(j, _) in &s.entries {
-                listed += coarse[j];
-                beta[j] += weights[t] * tags[cur] * rho[1];
+                listed += coarse(j);
+                beta.push((j, weights[t] * tag(cur) * rho[1]));
                 cur += 1;
             }
             f.goal += time[t]
@@ -92,12 +89,6 @@ impl Exact {
         for (j, k) in col.as_chunks::<K>().0.iter().enumerate() {
             f.rank(COARSE + j, query.clone(), k.to_vec())
         }
-        coarse.resize(EMB * K, E::zero());
-        Ok(Self {
-            beta,
-            col,
-            coarse,
-            time,
-        })
+        Ok(Self { beta, col, time })
     }
 }

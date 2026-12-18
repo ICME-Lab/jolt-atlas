@@ -781,3 +781,4 @@ import Akita.RotaryMixed
 import Akita.HeadForms
 import Akita.ReaderAxes
 import Akita.PrivateBand
+import Akita.TerminalTiles

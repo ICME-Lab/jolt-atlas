@@ -61,7 +61,7 @@ pub struct Registration {
     pub exp: Vec<u8>,
     pub head: Vec<i64>,
     pub phase: Vec<i64>,
-    pub mass: Vec<i64>,
+    pub mass: Vec<(usize, i64)>,
     pub radius: Vec<i64>,
     pub edits: Vec<(usize, i64)>,
     pub runs: Vec<(i64, i64)>,
@@ -95,7 +95,13 @@ impl Registration {
         v = &v[48 * L..];
         let head = limbs(&mut v, 256 * L);
         let phase = limbs(&mut v, 128 * T);
-        let mass = limbs(&mut v, GAP);
+        let values = limbs(&mut v, GAP);
+        let mut mass = Vec::new();
+        for (i, &m) in values.iter().enumerate() {
+            if i + 1 == GAP || m != values[i + 1] {
+                mass.push((i + 1, m));
+            }
+        }
         let radius = limbs(&mut v, EMB * K);
         let edits = (0..54)
             .map(|_| (i32le(&mut v) as u32 as usize, i32le(&mut v) as i64))

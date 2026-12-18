@@ -63,8 +63,10 @@ impl Causal {
 }
 
 pub struct Gate {
-    pub time: [Vec<E>; 2],
-    pub beta: [Vec<E>; 2],
+    pub time: Vec<E>,
+    pub col: Vec<E>,
+    pub beta: [E; 2],
+    pub tiles: Vec<E>,
 }
 pub struct ReadHead {
     pub slab: usize,
@@ -79,7 +81,7 @@ pub struct Lookup {
     pub triangle: Vec<Causal>,
     pub diag: Vec<E>,
     pub heads: Vec<ReadHead>,
-    pub input: Vec<E>,
+    pub input: Vec<(usize, E)>,
     pub eta: E,
 }
 
@@ -155,19 +157,14 @@ impl Lookup {
             if i < 2 {
                 let col = eq(&x[..9]);
                 let time = eq(&x[9..19]);
-                for &s in &h[..if i == 0 { 512 } else { 172 }] {
-                    let l = gates.len() / 19;
-                    f.goal -= w * s;
-                    let up = time
-                        .iter()
-                        .enumerate()
-                        .map(|(t, &v)| v * p.time[t] * p.suffix[2 * l + 2])
-                        .collect();
-                    gates.push(Gate {
-                        time: [time.clone(), up],
-                        beta: [scaled(&col, g * s), scaled(&col, w * s * z)],
-                    });
-                }
+                let tiles = h[..if i == 0 { 512 } else { 172 }].to_vec();
+                f.goal -= w * sum(&tiles);
+                gates.push(Gate {
+                    time,
+                    col,
+                    beta: [g, w * z],
+                    tiles,
+                });
             }
             if count != 0 {
                 let k = eq(&x[..10]);
@@ -202,10 +199,10 @@ impl Lookup {
             if i == 4 {
                 let mut t = eq(&x[..9]);
                 t.resize(T, E::zero());
-                let a = eq(&x[9..]);
-                let labels = &a[44 * T..][..A];
+                let row = eq(&x[9..19]);
+                let labels: Vec<_> = (0..A).map(|k| row[k % T] * h[44 + k / T]).collect();
                 diag_entries = labels.iter().map(|&v| (-g * v, w * v)).collect::<Vec<_>>();
-                shift(f, g, 0, labels, t.clone());
+                shift(f, g, 0, &labels, t.clone());
                 diag = t;
             }
         }
@@ -214,10 +211,12 @@ impl Lookup {
         let eta = coeff * z * z;
         f.goal += coeff * (total - other[0] - z * other[1] - z * z * z * other[2]) - eta * p.state;
         masses(f, &q, eta);
-        let mut input = vec![E::zero(); EMB * K];
-        for (t, &id) in a.ids.iter().enumerate() {
-            input[id] -= scale(eta * p.suffix[0] * p.time[t], 1 << 28)
-        }
+        let input = a
+            .ids
+            .iter()
+            .enumerate()
+            .map(|(t, &id)| (id, scale(-eta * p.suffix[0] * p.time[t], 1 << 28)))
+            .collect();
         // F5497–F5498. Row sums need two tests per profile. The
         // value difference loses the entire separate diagonal.
         let projections = |v: &[E]| (sum(v), z * dot(v, &q[..T]));

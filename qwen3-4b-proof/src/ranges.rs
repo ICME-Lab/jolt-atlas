@@ -33,23 +33,21 @@ fn digit_end(f: &mut Linear, z: &[E], end: End, tag: E, width: usize) {
     } else {
         (CNT + 4, mark())
     };
-    for (j, t) in eq(&end.x[9..width + 5])
-        .as_chunks::<T>()
-        .0
+    let t = eq(&end.x[9..19]);
+    let low: Vec<_> = t
         .iter()
         .enumerate()
-    {
-        let a = scaled(t, tag);
-        let b = a
-            .iter()
-            .enumerate()
-            .map(|(k, &v)| {
-                let key = ((j * T + k) * K) & ((1 << width) - 1);
-                v * (dummy - m - num(key as i64))
-            })
-            .collect();
-        f.rank(p + j, b, col.clone());
-        f.rank(p + j, a, neg.clone());
+        .map(|(i, &x)| scale(x, -(((i * K) & ((1 << width) - 1)) as i64)))
+        .collect();
+    let a = f.grid(&t, &col);
+    let b = f.grid(&low, &col);
+    let c = f.grid(&t, &neg);
+    for (j, z) in eq(&end.x[19..width + 5]).into_iter().enumerate() {
+        let key = (j * M) & ((1 << width) - 1);
+        let w = tag * z;
+        f.signed(a, p + j, [w * (dummy - m - num(key as i64)); 4]);
+        f.signed(b, p + j, [w; 4]);
+        f.signed(c, p + j, [w; 4]);
     }
 }
 fn combine(v: &[E]) -> E {
@@ -93,8 +91,9 @@ impl Ranges {
             r.plane.extend(scaled(&eq(&end.x[19..]), tag[2 + j]));
         }
         f.goal -= mark() * sum(&r.plane[WIDE..]);
+        let grid = f.grid(&r.time[0], &r.lane[0]);
         for p in (0..AUX).chain(HEAD..CNT).chain(BAND..BAND + STRIPS) {
-            f.word(p, scaled(&r.time[0], r.plane[p]), r.lane[0].clone());
+            f.unsigned(grid, p, [r.plane[p]; 4]);
         }
         // The last positive limb is a virtual 1023 minus its predecessor.
         // Cancel the redundant stored copy and check both endpoints.

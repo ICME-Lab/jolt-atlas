@@ -24,17 +24,37 @@ fn index(x: &[E]) -> E {
     x.iter().rev().fold(E::zero(), |v, &b| v + v + b)
 }
 fn labels(r: &Registration, z: E, x: &[E]) -> [E; DB] {
-    let chi = eq(x);
-    let mut prefix = Vec::with_capacity(DICT + 1);
-    prefix.push(E::zero());
-    for &a in &chi {
-        prefix.push(*prefix.last().unwrap() + a)
-    }
+    // F5504–F5505. No table of size K*K or shifted copy.
+    let lo = eq(&x[..9]);
+    let hi = eq(&x[9..]);
+    let scan = |v: &[E]| {
+        let mut s = Vec::with_capacity(K + 1);
+        s.push(E::zero());
+        for &a in v {
+            s.push(*s.last().unwrap() + a);
+        }
+        s
+    };
+    let a = scan(&lo);
+    let b = scan(&hi);
+    let prefix = |i: usize| {
+        let (q, r) = (i / K, i % K);
+        if r == 0 {
+            b[q]
+        } else {
+            b[q] + hi[q] * a[r]
+        }
+    };
     let mut out = [E::zero(); DB];
-    let mut old = 4097;
-    for (&v, &a) in r.mass.iter().zip(&chi) {
-        out[0] += scale(a, old) + scale(z * a, v);
-        old = v
+    let mut now = E::zero();
+    let mut next = prefix(1);
+    out[0] = scale(next, 4097);
+    for &(end, v) in &r.mass {
+        let left = prefix(end);
+        let right = prefix((end + 1).min(GAP));
+        out[0] += scale(z * (left - now) + (right - next), v);
+        now = left;
+        next = right;
     }
     let mut i = GAP;
     let mut run = r
@@ -58,7 +78,7 @@ fn labels(r: &Registration, z: E, x: &[E]) -> [E; DB] {
         let j = (i + (limit - g) as usize)
             .min(CORE)
             .min((i / DICT + 1) * DICT);
-        out[i / DICT] += scale(z * (prefix[j - i / DICT * DICT] - prefix[i % DICT]), v);
+        out[i / DICT] += scale(z * (prefix(j - i / DICT * DICT) - prefix(i % DICT)), v);
         i = j;
     }
     out

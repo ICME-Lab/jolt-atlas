@@ -3,7 +3,7 @@
 use crate::{
     check,
     lead::Advice,
-    linear::{scaled, sum, Linear},
+    linear::{sum, Linear},
     model::*,
     prefix::Prefix,
     ranges::Ranges,
@@ -190,20 +190,27 @@ pub fn read(
 
     // All three channel reads belong to the same earlier signed trace.
     f.goal += dot(&x[..TERMS], &tags);
+    let lane = f.grid(&time, &r.lane[1]);
+    let channel: Vec<_> = p
+        .channel
+        .as_chunks::<K>()
+        .0
+        .iter()
+        .map(|v| f.grid(&time, v))
+        .collect();
     for (s, &layer) in stage[..ST].iter().enumerate() {
-        let mut height = Vec::with_capacity(H);
-        for k in 0..5 {
+        for (k, &id) in channel.iter().enumerate() {
             let i = 5 * s + k;
             let lambda = layer * scale_plane(i);
-            height.extend(
-                r.lane[1]
-                    .iter()
-                    .zip(&p.channel[k * K..])
-                    .map(|(&w, &v)| tags[29] * layer * v + tags[30] * lambda * w),
-            );
-            f.word(365 + i, time.clone(), scaled(&r.lane[1], tags[31] * lambda));
+            f.signed(id, i, [tags[29] * layer; 4]);
+            f.signed(lane, i, [tags[30] * lambda; 4]);
+            f.unsigned(lane, 365 + i, [tags[31] * lambda; 4]);
         }
-        f.height(a, s, &time, &height);
+        for &(t, j, d) in &a.edits[s] {
+            let weight =
+                tags[29] * p.channel[j] + tags[30] * scale_plane(5 * s + j / K) * r.lane[1][j % K];
+            f.goal -= scale(weight * layer * time[t], d);
+        }
     }
     for (i, w) in transpose(&tags).as_chunks::<4>().0.iter().enumerate() {
         let mut c = vec![E::zero(); K];

@@ -1,12 +1,23 @@
-"""I0648. Full 4B integer decoder with g26 attention and fine-pair FFN."""
+"""I0648 and I0650. Full 4B integer decoder with g26 attention and fine-pair FFN."""
 import ctypes as ct,math,sys
 import numpy as np
 import trajectory as tr
 from trajectory import bits,bf,maxmag,integer,direction,sha,save,home,cache,model,n,names,ids
 from single import cauchy,cap,stat
 assert tr.tag=='4' and tr.args.rope_theta==5000000
-stamp='full'
-arm='g26'
+import csv,lzma
+from single import out
+mode=sys.argv[5] if len(sys.argv)>5 else 'full'
+assert mode in ('full','carry','row','head')
+stamp=mode
+arm='g26' if mode in ('full','carry') else mode
+J=2686977279
+if mode=='carry':
+    checks={(r['history'],int(r['depth'])):r for r in csv.DictReader((out/'fulllayers4.csv').open())}
+    lists={(name,kind):[] for name in names for kind in ('raw','predict')}
+    stream=lzma.open(out/'wordcounts4.csv.xz','wt',preset=3)
+    log=csv.writer(stream,lineterminator='\n')
+    log.writerow('history layer projection channel kind count min max center'.split())
 mass=4096
 p=40
 theta=np.arange(1024)[:,None]*tr.args.rope_theta**(-np.arange(0,128,2)/128)
@@ -32,6 +43,58 @@ def packed(v):
     z=bits(v,16-s.astype(int))
     assert stat(z)[-1]==0
     return z.astype('<i8')<<s,s
+def output_words(v):
+    e=np.zeros(len(v),dtype='<i8')
+    active=np.arange(len(v))
+    for power in range(16):
+        z=bits(v[active],16-power)
+        good=(z.max(1)<32768)&(z.min(1)>=-32768)&(cauchy(z,J)<2147450880)
+        e[active[good]]=power
+        active=active[~good]
+        if not len(active):break
+    assert not len(active)
+    if arm=='head':e[:]=np.repeat(e.reshape(-1,128).max(1),128)
+    z=bits(v,(16-e[:,None])).astype('<i8')
+    assert not stat(z)[2] and cauchy(z,J).max()<2147450880
+    return z,e
+def columns(z,h,w,j,i,key,lim):
+    mat=w.astype('<i8')
+    K=(mat+32768)>>16
+    if j==0:
+        lim[key+'_K']=np.count_nonzero(K)
+        lim[key+'_res_cap']=int(((cauchy(mat-(K<<16),J)+32768)>>16).max())
+        lim[key+'_K_cap']=int(cauchy(K,J).max())
+    residual=z.copy()
+    a,b=np.nonzero(K)
+    for t in np.unique(b):
+        r=a[b==t]
+        residual[:,r]-=h[:,t,None]*K[r,t]
+    t=(17*i+9*j)%1024
+    assert np.array_equal(((mat-(K<<16))@h[t]+32768)>>16,residual[t])
+    for kind,y in [('raw',z),('predict',residual)]:
+        count=np.count_nonzero((y< -32768)|(y>=32768),axis=0)
+        for r in np.flatnonzero(count):
+            col=y[:,r]
+            lo,hi=int(col.min()),int(col.max())
+            center=max(hi-32767,0)+min(lo+32768,0)
+            if hi-lo<=65535:assert lo-center>=-32768 and hi-center<32768
+            log.writerow([names[j],i,key,r,kind,count[r],lo,hi,center if hi-lo<=65535 else ''])
+        lists[names[j],kind].extend(count[count!=0].tolist())
+def price():
+    stats=[]
+    for (name,kind),nums in lists.items():
+        a=np.sort(np.array(nums,dtype='<i8'))[::-1]
+        prior=int(a.sum())
+        if kind=='raw':assert prior==sum(int(r[k+'_wide']) for r in checks.values() if r['history']==name for k in bases)
+        for m in [0,1,2,4,8,16,32,64]:
+            k=m*1024
+            t=1 if len(a)<=k else a[k]+1
+            sel=(a>=t)
+            sparse=int(a[~sel].sum())
+            cost=2*int(sel.sum())+5*sparse
+            stats.append(dict(history=name,kind=kind,slots=k,prior=prior,active=len(a),threshold=t,
+                              selected=sel.sum(),sparse=sparse,list_B=cost+4*216,best_sparse=a[k:].sum()))
+    save('wordcolumns4',stats)
 def compile_layer(i):
     data={k:bf(b,shape) for k,shape,b in tr.src(i,lambda _:True)}
     def w(k):return data['self_attn.'+k+'.weight']
@@ -48,10 +111,19 @@ def compile_layer(i):
     gain=bits(g0*26*np.stack((scale,1/scale))[:,None,:],4).astype('<i8')
     assert maxmag(gain)<32768
     lim=dict(model=model,layer=i,arm=arm,gain=maxmag(gain),gain_sha256=sha(gain),phase_sha256=sha(np.stack([cos,sin])),mass_sha256=sha(table))
-    rows=[]
+    rows=[];powers=[]
     for key in bases:
-        z,s=packed(w(key+'_proj')*before)
-        b=(cauchy(z,2686977279)+32768)>>16
+        v=w(key+'_proj')*before
+        if arm=='g26':
+            z,s=packed(v)
+            e=np.zeros(len(v),dtype='<i8')
+        else:
+            z,e=output_words(v)
+            s=np.zeros(n,dtype='u1')
+            lim[key+'_exp_sha256']=sha(e)
+            lim.update((key+'_e'+str(a),int((e==a).sum())) for a in range(16))
+        powers.append(e)
+        b=((cauchy(z,J)+32768)>>16)<<e
         lim[key+'_cap']=int(b.max());lim[key+'_shift']=int(s.max())
         lim[key+'_columns']=np.count_nonzero(s)
         lim[key+'_max']=maxmag(z)
@@ -61,7 +133,7 @@ def compile_layer(i):
     olim=int(max(cap(o,vb)))<<(p-34)
     lim['o_cap']=olim
     assert olim+2**57<2**63
-    return [w.astype(float) for w in (*rows,o,g,u,d)],gain,lim
+    return [w.astype(float) for w in (*rows,o,g,u,d)],gain,lim,powers
 def shaped(y,gain):
     assert maxmag(y)<2**23
     t=32*np.sum(y*y,axis=2)+4295
@@ -95,16 +167,21 @@ def verify(scores,v,actual):
     assert w.sum()<=mass<weight(l).sum()
     w[-1]+=mass-int(w.sum())
     assert np.array_equal(actual,w@v)
-def attention(h,weights,gain,lim,i,j,tail):
+def attention(h,weights,gain,lim,i,j,tail,powers):
     Q,K,V,O=weights[:4]
     y=[(tr.project(h,w)+32768)>>16 for w in (Q,K,V)]
     m=dict(history=names[j],depth=i+1,arm=arm)
-    for key,z,w in zip(bases,y,(Q,K,V),strict=True):
-        m[key]=maxmag(z)
+    for key,z,w,e in zip(bases,y,(Q,K,V),powers,strict=True):
+        if mode=='carry':columns(z,h,w,j,i,key,lim)
+        if arm!='g26':
+            m[key+'_word']=maxmag(z)
+            assert m[key+'_word']<32768
+        m[key]=maxmag(z<<e)
         m[key+'_wide']=stat(z)[2]
         assert m[key]<=lim[key+'_cap']
         t=(29*i+31*j)%1024
         assert np.array_equal((w[::311].astype('<i8')@h[t]+32768)>>16,z[t,::311])
+        if arm!='g26':z<<=e
     q,k,v=[a.reshape(1024,-1,128).transpose(1,0,2) for a in y]
     q,r,s,t,u=shaped(q,gain[0]);k,a,b,c,d=shaped(k,gain[1])
     m.update(rot=max(maxmag(q),maxmag(k)),head_min=min(r,a),den=max(s,b),stride=max(t,c),numerator=max(u,d))
@@ -143,53 +220,60 @@ def normalize(x,k,stage,j):
     r.update(('b'+str(i),a) for i,a in enumerate(hist))
     records.append(r)
     return h
-states=integer(tr.X*4096)<<(p-12)
-del tr.X
-supports=[[] for _ in names]
-masks=np.zeros((len(names),1<<21),dtype='<u8')
-traces=[];records=[];bounds=[];audits=[]
-for i in range(36):
-    weights,gain,lim=compile_layer(i)
-    bounds.append(lim)
-    tr.magnitudes={id(w):maxmag(w) for w in weights}
-    G,U,D=weights[-3:]
+if __name__=='__main__':
+    states=integer(tr.X*4096)<<(p-12)
+    del tr.X
+    supports=[[] for _ in names]
+    masks=np.zeros((len(names),1<<21),dtype='<u8')
+    traces=[];records=[];bounds=[];audits=[]
+    for i in range(36):
+        weights,gain,lim,powers=compile_layer(i)
+        bounds.append(lim)
+        tr.magnitudes={id(w):maxmag(w) for w in weights}
+        G,U,D=weights[-3:]
+        for j,name in enumerate(names):
+            x=states[j]
+            h=normalize(x,1024,2*i,j)
+            update,r=attention(h,weights,gain,lim,i,j,masks[j],powers)
+            mid=x+update
+            h=normalize(mid,256,2*i+1,j)
+            g=tr.project(h,G)
+            assert maxmag(g)<=2**30
+            tail=g[(g< -2224128)|(g>=4198400)]
+            supports[j].append(np.unique(tail.astype('<i4')))
+            f=tr.label(g)[1]
+            y=tr.project(h,U)
+            change,split=tr.down(y*f,D)
+            assert maxmag(change)<=tr.bound(i,'single')
+            t=(13*i+31*j)%1024;col=(17*i+7*j)%n
+            assert sum(int(u)*int(v)*int(w) for u,v,w in zip(y[t],f[t],D[col]))==int(change[t,col])
+            x[:]=mid+change
+            assert maxmag(x)<2**57
+            r.update(update=maxmag(change),gate=maxmag(g),up=maxmag(y),split=split,tail=len(tail),unique=len(supports[j][-1]),
+                state=maxmag(x),state_sha256=sha(x))
+            if mode=='carry':assert {k:str(v) for k,v in r.items()}==checks[name,i+1]
+            traces.append(r)
+            del g,f,y,change,mid,update
+        print(i+1,max(a['max_gap'] for a in traces[-8:]),sum(a['overflow'] for a in traces[-8:]),max(a['state'] for a in traces[-8:]),flush=True)
+        del weights,G,U,D
+        if i%4==3 and mode!='carry':
+            save(stamp+'layers4',traces);save(stamp+'norm4',records);save(stamp+'bounds4',bounds)
+    if mode=='carry':
+        stream.close()
+        save('wordbounds4',bounds)
+        price()
+        sys.exit()
     for j,name in enumerate(names):
-        x=states[j]
-        h=normalize(x,1024,2*i,j)
-        update,r=attention(h,weights,gain,lim,i,j,masks[j])
-        mid=x+update
-        h=normalize(mid,256,2*i+1,j)
-        g=tr.project(h,G)
-        assert maxmag(g)<=2**30
-        tail=g[(g< -2224128)|(g>=4198400)]
-        supports[j].append(np.unique(tail.astype('<i4')))
-        f=tr.label(g)[1]
-        y=tr.project(h,U)
-        change,split=tr.down(y*f,D)
-        assert maxmag(change)<=tr.bound(i,'single')
-        t=(13*i+31*j)%1024;col=(17*i+7*j)%n
-        assert sum(int(u)*int(v)*int(w) for u,v,w in zip(y[t],f[t],D[col]))==int(change[t,col])
-        x[:]=mid+change
-        assert maxmag(x)<2**57
-        r.update(update=maxmag(change),gate=maxmag(g),up=maxmag(y),split=split,tail=len(tail),unique=len(supports[j][-1]),
-            state=maxmag(x),state_sha256=sha(x))
-        traces.append(r)
-        del g,f,y,change,mid,update
-    print(i+1,max(a['max_gap'] for a in traces[-8:]),sum(a['overflow'] for a in traces[-8:]),max(a['state'] for a in traces[-8:]),flush=True)
-    del weights,G,U,D
-    if i%4==3:
-        save(stamp+'layers4',traces);save(stamp+'norm4',records);save(stamp+'bounds4',bounds)
-for j,name in enumerate(names):
-    z=states[j];h=normalize(z,1024,72,j).astype('<i4')
-    ref=np.load(cache/(name+'.npz'))['raw'][0]
-    err=z*2.**-p-ref
-    union=np.unique(np.concatenate(supports[j]))
-    gaps=np.flatnonzero(np.unpackbits(masks[j].view('u1'),bitorder='little')).astype('<i4')
-    np.save(home/f'{stamp}gaps4-{name}-{arm}.npy',gaps)
-    np.save(home/f'{stamp}keys4-{name}-{arm}.npy',union)
-    np.savez(home/f'{stamp}end4-{name}.npz',ids=ids[j],ref=ref,**{arm:h})
-    audits.append(dict(model=model,history=name,arm=arm,rel=np.sqrt(tr.magnitude(err)/tr.magnitude(ref)),
-        neg=(union<0).sum(),pos=(union>0).sum(),max_gate=maxmag(union),gap_keys=len(gaps),max_tail=gaps.max(initial=0),
-        tail_sha256=sha(union),gap_sha256=sha(gaps),state_sha256=sha(z),h_sha256=sha(h)))
-save(stamp+'norm4',records);save(stamp+'addresses4',audits)
-print('all rows',len(records)*1024,sum(r['causal'] for r in traces))
+        z=states[j];h=normalize(z,1024,72,j).astype('<i4')
+        ref=np.load(cache/(name+'.npz'))['raw'][0]
+        err=z*2.**-p-ref
+        union=np.unique(np.concatenate(supports[j]))
+        gaps=np.flatnonzero(np.unpackbits(masks[j].view('u1'),bitorder='little')).astype('<i4')
+        np.save(home/f'{stamp}gaps4-{name}-{arm}.npy',gaps)
+        np.save(home/f'{stamp}keys4-{name}-{arm}.npy',union)
+        np.savez(home/f'{stamp}end4-{name}.npz',ids=ids[j],ref=ref,**{arm:h})
+        audits.append(dict(model=model,history=name,arm=arm,rel=np.sqrt(tr.magnitude(err)/tr.magnitude(ref)),
+            neg=(union<0).sum(),pos=(union>0).sum(),max_gate=maxmag(union),gap_keys=len(gaps),max_tail=gaps.max(initial=0),
+            tail_sha256=sha(union),gap_sha256=sha(gaps),state_sha256=sha(z),h_sha256=sha(h)))
+    save(stamp+'norm4',records);save(stamp+'addresses4',audits)
+    print('all rows',len(records)*1024,sum(r['causal'] for r in traces))

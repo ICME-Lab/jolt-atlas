@@ -40,3 +40,37 @@ python3 -B "$base/score.py" "$work" "$home" 4 full g26
 ```
 
 [The integer decoder](integer.py) constructs the 4B rotary and mass tables and records their digests, projection bounds, direction bands, all shifted gap and Gate tail supports. [The exact crossing](attention.cpp) discards only terms already below the first zero weight, which stay zero at every nonnegative shift. It checks both sides of the crossing. The previous negative shift is handled by a mass above the budget at a maximum. Each group is also sampled by a separate implementation starting from the full prefix. See [O0351](../../../../research/observations/O0351-integer-four.md).
+
+## Recurrent heads at every depth
+
+Use the validation split from the [first-block runs](../qwen35-transfer/README.md) as `validation`. Use the same working directory, including the compiled-source file created by [trained.py](../qwen35-transfer/trained.py). Compile a separate library for this replay. Keep the direction library above.
+
+```sh
+python3 -B "$base/allocate.py" "$work" "$validation"
+pair="$work/first-layer/pair.cpp"
+test "$(shasum -a 256 "$pair" | cut -d' ' -f1)" = 96ebabf15b829c39ad663d6e9e43d84a62e45b978f84d95ce1bb87ba35f0fe86
+clang++ -std=c++17 -O3 -dynamiclib "$pair" -o "$home/pairs.dylib"
+python3 -B "$base/delta.py" "$work" "$home" "$reg" 08
+python3 -B "$base/score.py" "$work" "$home" 08 delta pow5 int5 int9
+python3 -B "$base/delta.py" "$work" "$home" "$reg" 08 drive
+python3 -B "$base/score.py" "$work" "$home" 08 drive common held key g16 g2 word q896
+```
+
+[The allocation](allocate.py) starts at validation token offsets 16000, 36000, 56000 and 76000, with the same text concatenation and tokenizer as the first-block sweep. [The replay](delta.py) recomputes the floating drive from each prefix. Quantize key and query directions by rounding their magnitudes and repeatedly minimizing the loss per unit of released squared norm until they fit. The clock uses cumulative Q32 ticks, a 16-bit fractional address and 257 to 511 mantissas. The innovation library also checks a sample of direct causal pair sums at every head. Preserve assertions for signed arithmetic, rounding, direction and equality of the two read scalings. See [O0352](../../../../research/observations/O0352-delta-scale.md).
+
+## Word projections and scaled Gram certificates
+
+After the `full` control, run the following in the same environment. The first pass checks every recorded layer and computes [column maps](../../results/qwen4b/wordcolumns4.csv). The next two passes check every registered row and price each head, then revisit only misses with a 128 by 128 Gram matrix. Their hashes refer to signed little-endian 64-bit weights before restoring output powers, with any g26 input shifts already restored. Only `row` and `head` need a new vocabulary replay.
+
+```sh
+python3 -B "$base/integer.py" "$work" "$home" "$reg" 4 carry
+python3 -B "$base/ceilings.py" "$work" "$home" "$reg" 4
+python3 -B "$base/gram.py" "$work" "$home" "$reg" 4
+for arm in row head
+do
+  python3 -B "$base/integer.py" "$work" "$home" "$reg" 4 "$arm"
+  python3 -B "$base/score.py" "$work" "$home" 4 "$arm" "$arm"
+done
+```
+
+[The Gram audit](gram.py) bounds all partial sums by the largest diagonal before FP64 GEMM, checks diagonals and sampled integer products, then uses Python integers for squares and ceilings. The direct [head test](ceilings.py) and the sparse fallback are described in [O0353](../../../../research/observations/O0353-word-output.md).

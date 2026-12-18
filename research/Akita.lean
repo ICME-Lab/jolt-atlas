@@ -839,3 +839,6 @@ import Akita.AlternatingRank
 import Akita.Q4Screen
 import Akita.Q4Ranking
 import Akita.Q4Request
+import Akita.Q4Digits
+import Akita.Q4Band
+import Akita.Q4Direction

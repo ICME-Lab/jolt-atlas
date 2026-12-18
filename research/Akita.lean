@@ -796,3 +796,4 @@ import Akita.GuardedHistogram
 import Akita.RootResiduals
 import Akita.SlottedCounts
 import Akita.ScalarLeaf
+import Akita.TraceGrid

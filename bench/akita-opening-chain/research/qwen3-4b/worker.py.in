@@ -14,10 +14,29 @@ stage=None
 if not good():
     stage=sp.Popen([sys.executable,'-B','register.py',checkpoint,converted],
         stdout=(out/'register.log').open('w'),stderr=sp.STDOUT)
+proofs=(root/'proofs.json').is_file()
+target='author' if proofs else 'audit'
 ok=run('compile',[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-constexpr','-I.',
-    'app/audit.cu',lib,'-lcublas','-l:libcrypto.so.3','-o','audit'])
+    'app/main.cu' if proofs else 'app/audit.cu',lib,'-lcublas','-l:libcrypto.so.3','-o',target])
 if stage:
     assert stage.wait(timeout=330)==0
     log('converted')
 assert good() and ok
-assert run('audit',['./audit',source])
+if proofs:
+    for a in json.loads((root/'proofs.json').read_bytes()):
+        cmd=['./author',source,'device.reg',*map(str,a['shape']),a['mode']]
+        seen={}
+        for i,x in enumerate(a['inputs']):
+            cmd.extend([x+'.ids',out/(a['id']+'-'+str(i)+'.bin')])
+        assert run(a['id'],cmd)
+        for i,x in enumerate(a['inputs']):
+            name=out/(a['id']+'-'+str(i)+'.bin')
+            key=digest(name)
+            if x in seen:
+                assert key==seen[x]
+                name.unlink()
+            else:
+                seen[x]=key
+                log('packet',name.name,name.stat().st_size,key)
+else:
+    assert run('audit',['./audit',source])

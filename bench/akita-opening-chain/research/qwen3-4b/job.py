@@ -31,7 +31,13 @@ files["device.reg"] = (work/"device.reg").read_bytes()
 assert hashlib.sha256(files["device.reg"]).hexdigest()==(work/"pin").read_text().strip()
 preamble = (here.parent/'qwen3-device/h100.py').read_text().split("if (root/'bench.json').is_file():")[0]
 files['h100.py'] = (preamble+(here/'worker.py.in').read_text()).encode()
-if data.is_dir():
+if data.suffix==".json":
+    batch=json.loads(data.read_bytes())
+    for row in batch:
+        for name in row['inputs']:
+            files[name+'.ids']=(work/(name+'.ids')).read_bytes()
+    files['proofs.json']=data.read_bytes()
+elif data.is_dir():
     from tokenizers import Tokenizer
     import numpy as np
     cases = []

@@ -89,7 +89,7 @@ impl Exact {
             .map(|(&x, &v)| scale(x, v))
             .collect();
         f.height(a, ST - 1, &gain, &gained);
-        for (j, k) in col.chunks_exact(K).enumerate() {
+        for (j, k) in col.as_chunks::<K>().0.iter().enumerate() {
             f.rank(COARSE + j, query.clone(), k.to_vec())
         }
         coarse.resize(EMB * K, E::zero());

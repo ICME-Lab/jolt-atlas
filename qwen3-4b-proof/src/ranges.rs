@@ -33,7 +33,12 @@ fn digit_end(f: &mut Linear, z: &[E], end: End, tag: E, width: usize) {
     } else {
         (CNT + 4, mark())
     };
-    for (j, t) in eq(&end.x[9..width + 5]).chunks_exact(T).enumerate() {
+    for (j, t) in eq(&end.x[9..width + 5])
+        .as_chunks::<T>()
+        .0
+        .iter()
+        .enumerate()
+    {
         let a = scaled(t, tag);
         let b = a
             .iter()

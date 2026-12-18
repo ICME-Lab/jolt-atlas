@@ -54,7 +54,7 @@ impl Linear {
                 self.goal -= scale(v * c[k], d)
             }
         }
-        for (i, k) in c.chunks_exact(K).enumerate() {
+        for (i, k) in c.as_chunks::<K>().0.iter().enumerate() {
             self.rank(5 * s + i, t.to_vec(), k.to_vec())
         }
     }

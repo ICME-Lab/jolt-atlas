@@ -60,12 +60,14 @@ impl Reads<'_> {
         }
         let at = |tile: usize| gamma * logical[tile / SEG] * high[tile % SEG];
         let read = |dst: &mut [E], left: usize, tag: E| {
-            for (k, z) in dst.chunks_exact_mut(K).enumerate() {
+            for (k, z) in dst.as_chunks_mut::<K>().0.iter_mut().enumerate() {
                 add(z, &lane, tag * at(left + k))
             }
         };
         let known = |src: &[E]| {
-            src.chunks_exact(K)
+            src.as_chunks::<K>()
+                .0
+                .iter()
                 .map(|v| dot(v, &lane))
                 .collect::<Vec<_>>()
         };
@@ -84,7 +86,7 @@ impl Reads<'_> {
             read(&mut coarse, 5 * b, beta(&e.coarse));
             f.goal -= fixed(&exact, 5 * b, beta(&e.beta)) + fixed(&prefix, 5 * b, beta(&o.input));
         }
-        for (i, col) in coarse.chunks_exact(K).enumerate() {
+        for (i, col) in coarse.as_chunks::<K>().0.iter().enumerate() {
             f.rank(COARSE + i, e.time.clone(), col.to_vec());
         }
         let q = dot(&ar, &w.lane[1]) * last;

@@ -67,7 +67,7 @@ fn slices(f: &mut Linear, x: &[E], coeff: &[E; 30]) {
     let col = eq(&x[..9]);
     let rows = eq(&x[9..14]);
     let mut time = vec![E::zero(); T];
-    for (block, &v) in time.chunks_exact_mut(32).zip(coeff) {
+    for (block, &v) in time.as_chunks_mut::<32>().0.iter_mut().zip(coeff) {
         for (c, &w) in block.iter_mut().zip(&rows) {
             *c = w * v
         }

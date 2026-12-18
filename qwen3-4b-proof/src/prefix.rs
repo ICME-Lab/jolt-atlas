@@ -41,7 +41,7 @@ impl Prefix {
         }
         f.goal += rho * y - total;
         let mut bank = vec![vec![E::zero(); T]; 10];
-        for s in 0..ST {
+        for (s, &level_weight) in level.iter().enumerate().take(ST) {
             let mut lambda = Vec::with_capacity(H);
             let mut add = E::zero();
             for i in 5 * s..5 * s + 5 {
@@ -59,7 +59,7 @@ impl Prefix {
             for t in 0..T {
                 let u = s * T + t;
                 let d = &a.dirs[u];
-                let w = level[s] * time[t];
+                let w = level_weight * time[t];
                 let l = r.time[1][t] * num(d.beta).inverse().ok_or("prefix scale")?;
                 f.goal += b[u] * (num(d.cross) + scale(z, d.norm)) + scale(g[u], d.improve);
                 f.goal -= scale(add * r.time[1][t], RAD - d.cap);
@@ -94,7 +94,7 @@ impl Prefix {
             }
             f.height(a, s, &left, &lambda);
             f.height(a, s, &right, &channel);
-            for (i, k) in lambda.chunks_exact(K).enumerate() {
+            for (i, k) in lambda.as_chunks::<K>().0.iter().enumerate() {
                 f.word(365 + 5 * s + i, high.clone(), k.to_vec());
             }
         }

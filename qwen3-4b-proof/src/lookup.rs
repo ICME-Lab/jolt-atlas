@@ -81,7 +81,7 @@ fn shift(f: &mut Linear, g: E, first: usize, labels: &[E], t: Vec<E>) {
         col[first + j] = g * v
     }
     f.goal -= sum(&t) * sum(&col) * (mark() - num(1 << 31));
-    for (b, w) in col.chunks_exact(K).enumerate() {
+    for (b, w) in col.as_chunks::<K>().0.iter().enumerate() {
         f.word(ATT + b, t.clone(), w.to_vec());
         f.word(ATT + 3 + b, t.clone(), scaled(w, num(BASE)));
     }

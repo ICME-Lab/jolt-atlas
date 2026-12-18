@@ -1,0 +1,85 @@
+fact	name	direct_new	new_modules_reached	new_provenance	least_linked
+F0002	Akita.linear_recovery_iff	F4549 F4550	1	F4548 F4549 F4550	1
+F0004	Akita.all_reads_iff	F4522	1	F4521 F4522 F4523	0
+F0059	Akita.Parity.lift_correct		0	F4603 F4605	0
+F0060	Akita.Parity.affine_correct		0	F4605	0
+F0354	Akita.Rotated.projection		0	F4616	1
+F0419	Akita.SmallGrid.difference		0	F4562	1
+F0420	Akita.SmallGrid.recover		0	F4562	1
+F0521	Akita.TraceProduct.partialSum	F4560	1	F4560 F4616 F4620	1
+F0809	Akita.EnergyWindow.both		1		0
+F1114	Akita.ScoreBounds.cauchy		0	F4507	0
+F1275	Akita.WarpGrid.faceResult		0	F4562	1
+F1611	Akita.VirtualLow.aligned		0	F4527	0
+F1664	Akita.LastDecision.word		0	F4941	0
+F1752	Akita.IntervalStride.recover		0	F4921	0
+F1917	Akita.SelectorSize.budget		0	F4548	1
+F1930	Akita.DigitObstruction.extent		0	F5011 F5012	1
+F1960	Akita.AttentionRows.pairs		0	F4545	1
+F2015	Akita.ReverseQuotient.address		0	F4527	0
+F2127	Akita.DerivedCommitment.extrema	F4668	4	F4668	1
+F2130	Akita.DerivedCommitment.ordinary		0	F4672	0
+F2154	Akita.DigitAxis.convolution		3	F4701 F4710	0
+F2156	Akita.DigitAxis.integer	F4703	3	F4676 F4703 F4704	0
+F2183	Akita.CommonColumns.boolean		0	F4705	0
+F2199	Akita.SharedFibers.images		0	F4548	1
+F2229	Akita.BalancedWalk.balanced		0	F4813 F4814	0
+F2327	Akita.RationalAlternative.interval		4		0
+F2328	Akita.RationalAlternative.project		4	F4728	0
+F2330	Akita.RationalAlternative.alternative	F4730	4	F4728 F4729 F4730	0
+F2331	Akita.AxisCouplings.necessary		0	F4728 F4731	0
+F2332	Akita.AxisCouplings.sufficient		0	F4731	1
+F2333	Akita.AxisCouplings.criterion		0	F4731 F4734	0
+F2527	Akita.BlockAsymmetry.lower		0	F4548	1
+F2583	Akita.NestedGram.packed		0	F4867	1
+F2719	Akita.GreedyRadius.stable	F4647 F4666	3	F4636 F4647 F4666	0
+F2721	Akita.GreedyRadius.one		3		0
+F2724	Akita.RadixAtoms.reduceCost		3		0
+F2725	Akita.RadixAtoms.vanish		3		0
+F2727	Akita.RadixAtoms.capacity		0	F4663 F4669 F4677	0
+F2728	Akita.MassPrices.priced		4		0
+F2729	Akita.MassPrices.total	F4640	4	F4640	0
+F2732	Akita.MassAxes.interval		0	F4668 F4669 F4670	0
+F2733	Akita.MassAxes.cover	F4674	4	F4673 F4674 F4683 F4689 F4693 F4708 F5054	1
+F2734	Akita.MassAxes.centered	F4699	3	F4674 F4699	1
+F2750	Akita.MassGrid.covers		0	F4942	0
+F2959	Akita.CommonMass.total	F4561	1	F4559 F4560 F4561 F4580 F4584	0
+F2962	Akita.CommonMass.project		0	F4615	0
+F2995	Akita.WideEnvelope.envelope		0	F4616	0
+F2996	Akita.PoleCache.quadratic		0	F4562	0
+F3020	Akita.VirtualSwiGLU.column		0	F4507 F4509	0
+F3028	Akita.ActivationControl.cleared		0	F4507	0
+F3054	Akita.RadiusDirection.total		0	F4765	1
+F3055	Akita.RadiusDirection.radial		0	F4767 F4773	0
+F3057	Akita.RadiusDirection.normalized		0	F4767	1
+F3098	Akita.BilinearUnits.reflection		0	F4514 F4908	1
+F3099	Akita.BilinearUnits.chord		0	F4515 F4908	1
+F3100	Akita.BilinearUnits.product		0	F4507 F4515 F4908	1
+F3136	Akita.SignedGate.frobenius		0	F4518	0
+F3138	Akita.SignedGate.intervals	F4538 F4541	1	F4538 F4541	0
+F3139	Akita.SignedGate.lift		0	F4539	0
+F3140	Akita.SignedGate.complete		0	F4539	0
+F3264	Akita.NormLattice.lattice		0	F4563 F4564 F4565	0
+F3287	Akita.VirtualValue.project		0	F4615	0
+F3307	Akita.DirectionalCover.gram	F4518	2	F4507 F4517 F4518	0
+F3459	Akita.PackedFeedback.rectangle		0	F5037 F5038	0
+F3460	Akita.PackedFeedback.project	F5039	2	F5039 F5061	0
+F3481	Akita.LaneGram.partialTime		0	F4857	0
+F3550	Akita.ObliquePair.make		0	F4937	0
+F3558	Akita.PrefixTerminal.moments	F4857	1	F4857	0
+F3559	Akita.PrefixTerminal.bound		0	F4867	1
+F3669	Akita.DirectionCover.split	F4814 F4816 F4951 F5037 F5038	14	F4814 F4816 F4947 F4949 F4951 F5034 F5035 F5036 F5037 F5038	1
+F3726	Akita.CoordinateRadius.trial		0	F4760	1
+F3727	Akita.CoordinateRadius.cap		0	F4760 F4761	1
+F3811	Akita.VocabularyRepair.largest		0	F4649	0
+F3868	Akita.AxisOffsets.columns		2	F4556 F4567	0
+F3869	Akita.AxisOffsets.along		2	F4568	0
+F3870	Akita.AxisOffsets.criterion	F4557 F4573 F4574	2	F4557 F4568 F4573 F4574	0
+F3871	Akita.AxisOffsets.rectangle		0	F4557 F4572	0
+F3872	Akita.AxisOffsets.projected	F4558	1	F4558	0
+F4089	Akita.SquaredRadius.cell		0	F4793	0
+F4109	Akita.DirectionExists.normCap		0	F4832	0
+F4208	Akita.DyadicHead.powerWord		0	F4822	0
+F4422	Akita.FinePrefix.bridge		0	F4510	0
+F4503	Akita.SwapFold.fold	F4858	1	F4833 F4858	1
+F4504	Akita.SwapFold.terminal	F4859	1	F4859	1

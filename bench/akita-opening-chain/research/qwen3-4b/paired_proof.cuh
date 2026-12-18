@@ -56,12 +56,16 @@ G void pair_histogram(PairPanel a){
         atomicAdd(h+u,1u);
     }
 }
+#include "odd_sites.cuh"
 G void class_numbers(PairPanel a){
     int last=-1,v=0;
     for(int g=0;g<=17230;g++){
         int x=a.lut[g]*8192+(g?a.lut[g-1]:MASS+1);
         if(x!=last){last=x;v++;}
         if(v>CLASSES){bad(&a.mail->err,83);v=CLASSES;}
+        int e=x/8192,d=x%8192-e;
+        if(d<0||d>3||(!d&&(v<2||a.cls[OFF+v-2]/4!=e)))bad(&a.mail->err,87);
+        a.cls[OFF+v-1]=4*e+d;
         a.cls[g]=v-1;
     }
     if(v!=CLASSES||a.lut[17230]!=0||a.lut[17229]!=1)bad(&a.mail->err,84);
@@ -92,10 +96,46 @@ G void full_rows(PairPanel a){
     runs=reduce_sum<256>(runs);
     chunks=reduce_sum<256>(chunks);
     total=reduce_sum<256>(total);
+    using Scan=cub::BlockScan<int,256>;
+    __shared__ typename Scan::TempStorage work;
+    auto code=a.cls+OFF;
+    int lo=j*WALK,hi=min(lo+WALK,CLASSES);
+    int mass=0,delta=0,prefix;
+    for(int i=lo;i<hi;i++){
+        mass+=int(code[i]/4)*count[i];
+        delta+=int(code[i]%4)*count[i];
+    }
+    Scan(work).ExclusiveSum(delta,prefix);
+    mass=reduce_sum<256>(mass);
+    delta=reduce_sum<256>(delta);
+    int fill=MASS-mass,left=2*(fill-prefix)+1;
+    OddCounts z{};
+    for(int i=lo;i<hi;i++)z.visit(code,count,i,left);
+    int extra=reduce_sum<256>(z.extra);
+    int chosen=reduce_sum<256>(z.selected);
+    int oruns=reduce_sum<256>(z.runs);
+    int bits=reduce_sum<256>(z.chunks);
+    int plain=reduce_sum<256>(z.plain);
+    int plain_bits=reduce_sum<256>(z.plain_bits);
+    int weight=reduce_sum<256>(z.weighted);
+    int partial=reduce_sum<256>(z.partial);
     if(!j){
         if(fp!=a.r.check[a.r.vi(h,t)]||active!=total)bad(&a.mail->err,85);
         auto p=a.stats+3*a.index();
         atomicAdd(p,Counter(active));atomicAdd(p+1,Counter(runs));atomicAdd(p+2,Counter(chunks));
+        int border=count[CLASSES-1],positive=active-border,kept=positive+extra;
+        if(weight!=2*MASS+1||partial!=1||fill<0||delta<=fill||
+           extra!=max(0,fill+1-delta+border)||kept>MASS+1||oruns>128||bits>174)
+            bad(&a.mail->err,86);
+        int values[ODD]={positive,border,extra,extra!=0,fill,delta-fill-1,chosen,kept,
+                         oruns,bits,plain,plain_bits,kept,oruns,bits,fill};
+        auto sums=a.stats+3*a.groups;
+        for(int i=0;i<ODD;i++){
+            auto dest=sums+a.index()*ODD+i;
+            Counter v=values[i];
+            if(i<TOP)atomicAdd(dest,v);else atomicMax(dest,v);
+            if(t==n-1&&h%8==0)sums[(a.groups+h/8)*ODD+i]=v;
+        }
     }
 }
 G void hash_counts(const void* counts,int span,U* pieces){
@@ -458,9 +498,10 @@ inline void experiment(Program& p,const Blas& gemm,Record rec,const std::string&
     int width=(h/2)*n*n,column=h/2*n;
     int span=std::min(groups,INT32_MAX/(width+column)),parts=(groups+span-1)/span;
     need(h%2==0&&groups*h==A&&h*n<=65536&&column%32==0,"paired groups");
+    int stat_size=3*groups+ODD*(groups+A/8);
     PairPanel f{rec,h,groups,width,column,span,parts,
         a.get<double>(h*n*128),a.get<double>(h*n*128),a.get<double>(2*width),
-        p.mail,lut,a.get<U32>(parts*DICT_SIZE),a.get<W>(GAP),a.get<Counter>(3*groups)};
+        p.mail,lut,a.get<U32>(parts*DICT_SIZE),a.get<W>(GAP),a.get<Counter>(stat_size)};
     device::Capture project,rows,step,histogram,counts;
     auto scores=[&](bool audit){
         unpack_heads<<<blocks(h*n*128),256,0,s>>>(f);
@@ -482,16 +523,21 @@ inline void experiment(Program& p,const Blas& gemm,Record rec,const std::string&
         histogram.run(s);step.run(s);timer.mark(2);
     }
     pair_zero<<<1,1,0,s>>>(p.mail);
-    GPU(cudaMemsetAsync(f.stats,0,3*groups*sizeof(Counter),s));
+    GPU(cudaMemsetAsync(f.stats,0,stat_size*sizeof(Counter),s));
     class_numbers<<<1,1,0,s>>>(f);
     for(int i=0;i<groups;i++){
         rows.run(s);counts.run(s);step.run(s);
     }
     timer.mark(3);
     timer.finish();
-    auto totals=device::download(f.stats,3*groups);
+    auto totals=device::download(f.stats,stat_size);
     for(int i=0;i<groups;i++)
         printf("rowcounts %d %d %llu %llu %llu\n",n,i,totals[3*i],totals[3*i+1],totals[3*i+2]);
+    for(int i=0;i<groups+A/8;i++){
+        printf("odd%s %d %d",i<groups?"counts":"sample",n,i<groups?i:8*(i-groups));
+        for(int j=0;j<ODD;j++)printf(" %llu",totals[3*groups+ODD*i+j]);
+        printf("\n");
+    }
     fflush(stdout);
     need(!device::download(p.mail,1)[0].err,"row fingerprints");
     run_pairs<false,false>(p,f,project,rows,step,timer,path);

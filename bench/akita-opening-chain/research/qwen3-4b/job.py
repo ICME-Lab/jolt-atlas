@@ -106,6 +106,14 @@ if data.suffix==".json":
         for name in row['inputs']:
             files[name+'.ids']=(work/(name+'.ids')).read_bytes()
     files['proofs.json']=data.read_bytes()
+    if batch[0].get("rank"):
+        from gpu_trial import apply
+        apply(files,"rank.patch")
+        for name in ("rank.cuh","rank_sweep.cuh"):
+            files["app/"+name]=(here/name).read_bytes()
+        apply(files,"twist.patch",native=True)
+        files["signed_twist.cuh"]=(here/"signed_twist.cuh").read_bytes()
+        files["h100.py"]=files["h100.py"].split(b"target='author' if proofs")[0]+(here/"ranks.py.in").read_bytes()
     if batch[0].get("short_grid"):
         from gpu_trial import apply
         apply(files,"range-grid.patch")
@@ -119,7 +127,7 @@ if data.suffix==".json":
         configure(tmp)
         for name in ['phase.dat','mass.dat']:files[name]=tmp[name]
         files['paired/row_shift.cuh']=(here/'support.cuh').read_bytes().split(b'PLANE=T*4096;')[1].split(b'using Counter=')[0]
-        for name in ['paired.cu','keep_panel.cuh','causal_shift.cuh','paired_proof.cuh']:
+        for name in ['paired.cu','keep_panel.cuh','causal_shift.cuh','paired_proof.cuh','odd_sites.cuh']:
             files['paired/'+name]=(here/name).read_bytes()
         files['h100.py']+=b"""
 assert run('paircompile',[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-constexpr',

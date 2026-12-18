@@ -1,0 +1,42 @@
+# I0766, I0768 and I0769. The native variants share a binary.
+assert proofs and not release
+import concurrent.futures
+requests=json.loads((root/'proofs.json').read_bytes())
+masks=sorted({a.get('arith',0) for a in requests})
+def make_arith(x):
+    tag='compile'+str(x)
+    ok=run(tag,[nvcc,'-arch=sm_90','-std=c++17','-O3','--expt-relaxed-constexpr','-I.',
+        '-Xptxas=-v','-DQ4_ARITH='+str(x&3),'-DQ4_SITES='+str(x&60),'app/main.cu',lib,'-lcublas',
+        '-l:libcrypto.so.3','-o','author'+str(x)])
+    return ok
+with concurrent.futures.ThreadPoolExecutor(max_workers=min(3,threads)) as pool:
+    status=dict(zip(masks,pool.map(make_arith,masks)))
+if stage:
+    assert stage.wait(timeout=330)==0
+assert good() and status[0]
+for x in masks:
+    if status[x]:
+        status[x]=run('math'+str(x),['./author'+str(x)])
+save('arithmetic.json',status)
+assert status[0]
+for a in requests:
+    x=a.get('arith',0)
+    if not status[x]:continue
+    cmd=['./author'+str(x),source,'device.reg',*map(str,a['shape']),a['mode']]
+    os.environ['Q4_TWIST']=str(a.get('twist',0))
+    for i,name in enumerate(a['inputs']):
+        cmd.extend([name+'.ids',out/(a['id']+'-'+str(i)+'.bin')])
+    if not run(a['id'],cmd):
+        continue
+    seen={}
+    for i,name in enumerate(a['inputs']):
+        path=out/(a['id']+'-'+str(i)+'.bin')
+        sig=digest(path)
+        if name in seen:
+            assert sig==seen[name]
+            path.unlink()
+        else:
+            seen[name]=sig
+            log('packet',path.name,path.stat().st_size,sig)
+os.environ.pop('Q4_TWIST',None)
+assert all(status.values())

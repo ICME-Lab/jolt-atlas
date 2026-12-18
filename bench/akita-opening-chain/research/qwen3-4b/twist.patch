@@ -1,0 +1,24 @@
+--- a/commitment.cu
++++ b/commitment.cu
+@@ -6,0 +7 @@
++#include <cstdlib>
+@@ -450,0 +452,2 @@
++
++#include "signed_twist.cuh"
+@@ -453,0 +457,16 @@
++    if constexpr (Negacyclic && std::is_same_v<Source, InnerLoader<SourceKind::Dense>>) {
++        if (t.degree == 2048 && t.primes == 2 && source.signed_words &&
++            source.planes == 1 && source.decomposition.log_basis == 16) {
++            const char* mode = std::getenv("Q4_TWIST");
++            if (mode && (*mode == '1' || *mode == '2')) {
++                const dim3 grid(unsigned(polynomials), t.primes);
++                const auto* src = static_cast<const int16_t*>(source.coefficients);
++                const size_t first = size_t(source.first_block) * t.width * 2048;
++                if (*mode == '2')
++                    signed_twist<true><<<grid, 128, 0, stream>>>(t, src, source.live_digits, first, polynomials, data);
++                else
++                    signed_twist<false><<<grid, 128, 0, stream>>>(t, src, source.live_digits, first, polynomials, data);
++                return;
++            }
++        }
++    }

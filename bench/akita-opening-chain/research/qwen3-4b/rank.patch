@@ -1,0 +1,193 @@
+--- a/core.cuh
++++ b/core.cuh
+@@ -18 +17,0 @@
+-using E = Ext;
+@@ -35 +34,2 @@
+-constexpr E ONE{1,0},MARK{0,1};
++#define D __device__ __forceinline__
++#include "rank.cuh"
+@@ -39 +38,0 @@
+-#define D __device__ __forceinline__
+@@ -54,0 +54,32 @@
++// F5728-F5731. Every multiplier is first converted to its magnitude.
++template<bool Small> D U word_product(U x,U32 k){
++    U a=U(U32(x))*k;
++    U b=U(U32(x>>32))*k+(a>>32);
++    U r=(b<<32)|U32(a);
++    U32 t=U32(b>>32)+1;
++    U d=Small?U(59u*t):59ull*t;
++    U w=r+d;
++    return w<r?w:w-59;
++}
++template<bool Small=false> D E scale_signed(E x,int k){
++    if(k<0)x={modulus-x.c0,modulus-x.c1};
++    U32 u=k<0?0u-U32(k):U32(k);
++    return {word_product<Small>(x.c0,u),word_product<Small>(x.c1,u)};
++}
++D E scale_gap(E x,U32 k){
++    return {word_product<true>(x.c0,k),word_product<true>(x.c1,k)};
++}
++D E use_up(E x,int k){
++#if Q4_SITES & 16
++    return scale_signed(x,k);
++#else
++    return times(x,k);
++#endif
++}
++D E use_word(E x,I k){
++#if Q4_SITES & 32
++    return scale_signed<true>(x,int(k));
++#else
++    return times(x,k);
++#endif
++}
+@@ -58,0 +90,5 @@
++#if Q4_ARITH==2
++    U a0=sub(v.c0,v.c1);
++    U d=sub(reduce(wide(v.c0,a0)),reduce(wide(v.c1,v.c1)));
++#else
++    U a0=v.c0;
+@@ -59,0 +96 @@
++#endif
+@@ -67 +104 @@
+-    return {reduce(wide(v.c0,a)),sub(0,reduce(wide(v.c1,a)))};
++    return {reduce(wide(a0,a)),sub(0,reduce(wide(v.c1,a)))};
+@@ -267 +304 @@
+-    int nf{},nc{},absorbed{};
++    int nf{},nc{},absorbed{},raw{-16};
+--- a/lookup.cuh
++++ b/lookup.cuh
+@@ -38 +38 @@
+-        E w=times(down[b*K+col],x.up[b*M+t*K+col]);
++        E w=use_up(down[b*K+col],x.up[b*M+t*K+col]);
+@@ -147 +147 @@
+-        E w=ONE+r.gate[b*T+t]*times(a.down[b*K+i%K],x.up[i]);
++        E w=ONE+r.gate[b*T+t]*use_up(a.down[b*K+i%K],x.up[i]);
+@@ -171,0 +172 @@
++        auto digits=outside(v);
+@@ -175 +176 @@
+-            raw[start+j*DICT]=S(int(W((j<4?v.c0:v.c1)>>(16*(j%4))))-32768);
++            raw[start+j*DICT]=S(int(W((j<4?digits.c0:digits.c1)>>(16*(j%4))))-32768);
+@@ -190,0 +192 @@
++    p.raw=p.nf;
+@@ -238 +240 @@
+-        E d=*pole-E{mod(I(g)),U(m)};
++        E d=(m?*pole-MARK:*pole)-num(g);
+@@ -240,0 +243,21 @@
++#if Q4_SITES & 12
++        E v=swap_one(w),other=swap_one(d);
++        bool odd=i&1;
++#if Q4_SITES & 8
++        if(structured){
++            // F5727. Only triangle gaps use this path. They share a mark.
++            int k=__shfl_xor_sync(FULL,g,1);
++            E first=g>=k?d:other,second=g>=k?other:d;
++            E b=g>=k?w:v;
++            E y=first*(odd?second:w+v);
++            if(!odd)addto(y,scale_gap(b,U32(max(g,k)-min(g,k))));
++            heap[n+i]=y;
++            return;
++        }
++#endif
++        E outer=w*other;
++        E num=outer+swap_one(outer);
++        E prod=(odd?d:w)*(odd?other:v);
++        heap[n+i]=odd?prod:num;
++        if(!odd&&!structured)products()[i/2]=prod;
++#else
+@@ -246,0 +270 @@
++#endif
+@@ -250 +274 @@
+-        return *pole-E{mod(I(k.x)),U(k.y)}+t*weights()[i];
++        return (k.y?*pole-MARK:*pole)-num(k.x)+t*weights()[i];
+@@ -375 +399 @@
+-            w=ONE+r.gate[b*T+t]*times(a.down[b*K+k],x.up[j]);
++            w=ONE+r.gate[b*T+t]*use_up(a.down[b*K+k],x.up[j]);
+--- a/main.cu
++++ b/main.cu
+@@ -84 +84 @@
+-        Output out{packet,mailbox,p.head,p.fields,p.nf,{},paired};
++        Output out{packet,mailbox,p.head,p.fields,p.nf,{},paired,p.raw};
+@@ -145,0 +146 @@
++#include "rank_sweep.cuh"
+@@ -146,0 +148 @@
++    if(argc==1)return q4::test_sweep();
+--- a/sumcheck.cuh
++++ b/sumcheck.cuh
+@@ -234,2 +234,2 @@
+-                    E base=pole*pole-times(pole,lo+hi)+num(lo*hi);
+-                    E delta=num(a*b-lo*hi)-times(pole,a+b-lo-hi);
++                    E base=pole*pole-use_word(pole,lo+hi)+num(lo*hi);
++                    E delta=num(a*b-lo*hi)-use_word(pole,a+b-lo-hi);
+@@ -302,2 +302,2 @@
+-                a[j]=pole*pole-times(pole,l+h)+num(l*h)
+-                    +r*(num(u*w-l*h)-times(pole,u+w-l-h));
++                a[j]=pole*pole-use_word(pole,l+h)+num(l*h)
++                    +r*(num(u*w-l*h)-use_word(pole,u+w-l-h));
+@@ -440 +440 @@
+-    return square-times(z,a+b)+num(a*b);
++    return square-use_word(z,a+b)+num(a*b);
+@@ -450 +450 @@
+-D E marked_product(E x){return {add(x.c1,x.c1),x.c0};}
++D E marked_product(E x){return at_mark(x);}
+--- a/transcript.cuh
++++ b/transcript.cuh
+@@ -13 +13 @@
+-template<int H> D U sponge(U header,const void* data,int count,unsigned suffix){
++template<int H,bool Fields=false> D U sponge(U header,const void* data,int count,unsigned suffix,int raw=-16){
+@@ -23 +23,6 @@
+-            else if(j<stop)v=src[j-H];
++            else if(j<stop){
++                if constexpr(Fields && Q4_ARITH==2){
++                    auto a=wire_field(static_cast<const E*>(data),(j-H)/2,raw);
++                    v=((j-H)&1)?a.c1:a.c0;
++                }else v=src[j-H];
++            }
+@@ -46,0 +52,7 @@
++#if Q4_ARITH==2
++    __syncwarp();
++    if(2*l<count){
++        E a=inside({out[2*l],out[2*l+1]});
++        out[2*l]=a.c0;out[2*l+1]=a.c1;
++    }
++#endif
+@@ -67 +79 @@
+-D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n){
++template<bool Fields=false> D void absorb_draw(Mail* m,const void* data,int bytes,E* coins,int n,int raw=-16){
+@@ -71 +83 @@
+-    U v=sponge<7>(header,data,bytes,31);
++    U v=sponge<7,Fields>(header,data,bytes,31,raw);
+@@ -77,0 +90,3 @@
++G void field_seed(Mail* m,const E* data,int bytes,E* coins,int n,int raw){
++    absorb_draw<true>(m,data,bytes,coins,n,raw);
++}
+@@ -98 +113 @@
+-        step_seed<<<1,32,0,s>>>(mail,fields+absorbed,(nf-absorbed)*16,ptr,n);
++        field_seed<<<1,32,0,s>>>(mail,fields+absorbed,(nf-absorbed)*16,ptr,n,raw-absorbed);
+@@ -171 +186 @@
+-G void stack_query(E* point,U* session,const E* low,const E* value,const E* high,const E* binding,
++G void stack_query(Ext* point,U* session,const E* low,const E* value,const E* high,const E* binding,
+@@ -174,3 +189,5 @@
+-    if(i<bits)point[i]=low[i];
+-    if(i<extra)point[bits+i]=high[i];
+-    if(session&&i<4)session[i]=reinterpret_cast<const U*>(binding)[i];
++    if(i<bits)point[i]=outside(low[i]);
++    if(i<extra)point[bits+i]=outside(high[i]);
++    if(session&&i<2){
++        Ext v=outside(binding[i]);session[2*i]=v.c0;session[2*i+1]=v.c1;
++    }
+@@ -180 +197 @@
+-    if(!i)point[bits+extra]=sum;
++    if(!i)point[bits+extra]=outside(sum);
+@@ -206,0 +224 @@
++    int raw;
+@@ -221,0 +240,7 @@
++#if Q4_ARITH==2
++    for(int i=gid();i<out.n;i+=stride()){
++        Ext v=wire_field(out.fields,i,out.raw);
++        store64(out.packet+offset+16*i,v.c0);
++        store64(out.packet+offset+16*i+8,v.c1);
++    }
++#else
+@@ -223,0 +249 @@
++#endif

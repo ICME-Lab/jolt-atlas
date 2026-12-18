@@ -755,3 +755,9 @@ import Akita.ReplyAddress
 import Akita.MaskSource
 import Akita.BinaryCost
 import Akita.DirectTrial
+import Akita.LocalExtraction
+import Akita.TagDifference
+import Akita.TagQuery
+import Akita.TagPrice
+import Akita.AnswerPair
+import Akita.TagTrial

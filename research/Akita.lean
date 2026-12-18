@@ -701,3 +701,7 @@ import Akita.SeparatedLoss
 import Akita.CeilingLoss
 import Akita.TiedReplica
 import Akita.TiedPacket
+import Akita.JointWindow
+import Akita.SlantWord
+import Akita.SlantCover
+import Akita.JointPacket

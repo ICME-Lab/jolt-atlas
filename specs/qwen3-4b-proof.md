@@ -20,3 +20,7 @@ Use the BF16 revision cdbee75f17c01a7cc42f958dc650907174af0554 and the [head rep
 6. Compare positive, mismatch, malformed, altered, policy and transcript cases. Include a self-contained offline verification example and instructions to recreate the registration and GPU measurement. Report peak allocation, packet size, verification time and exact coverage together. Treat throughput and the work-factor objective as research targets pending evidence.
 
 A changed integer function requires a separate quality comparison. Failure of a chosen proof representation should first prompt a review of the representation and its capacity.
+
+## Private direction trial
+
+Test [I0730](../research/intents/I0730-private-band.md) in a distinct transcript domain. Retain a sparse exact fallback, both public edit signs, same registration and unchanged policy. Use 14 vacant planes for 53 limbs with four groups of 128 channels per plane. Bind every row terminal to the signed commitment. Check integer lifts, exceptional and padded rows, a modified hidden word and a changed statement. Compare against the public 30-byte row and charge both the row reduction and reader. Results are conditional on the same commitment and extraction requirements as the reference.

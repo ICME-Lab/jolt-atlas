@@ -780,3 +780,4 @@ import Akita.ScreenProduct
 import Akita.RotaryMixed
 import Akita.HeadForms
 import Akita.ReaderAxes
+import Akita.PrivateBand

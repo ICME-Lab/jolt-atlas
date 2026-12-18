@@ -556,3 +556,4 @@ import Akita.RegisteredQuadratic
 import Akita.ReadingClasses
 import Akita.QuotientCorrection
 import Akita.PaddedWords
+import Akita.ProductCover

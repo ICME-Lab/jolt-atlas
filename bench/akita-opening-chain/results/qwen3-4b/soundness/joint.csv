@@ -1,0 +1,440 @@
+bits,width,loss,multiplicity,challenge_set_bits,kind,site,squeeze,outputs
+2,9,3,1,0,ProofOfWork,EvaluationBatch { level: 0 },64,1
+0,12,0,1,0,FoldResponse,FoldResponse { level: 0 },,
+11,18,1152,1,128,FoldChallengeWork,FoldChallengeWork { level: 0 },2048 8192 8256,3
+0,0,0,129,0,FoldChallengeGroup,"FoldChallengeGroup { level: 0, group: 0 }",,
+0,0,0,513,0,FoldChallengeGroup,"FoldChallengeGroup { level: 0, group: 1 }",,
+0,0,0,513,0,FoldChallengeGroup,"FoldChallengeGroup { level: 0, group: 2 }",,
+12,19,4095,1,0,ProofOfWork,RingSwitchAlpha { level: 0 },32,1
+5,12,28,1,0,ProofOfWork,Tau0Point { level: 0 },472,1
+3,10,6,1,0,ProofOfWork,Tau1Point { level: 0 },112,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 0 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 1 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 2 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 3 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 4 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 5 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 6 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 7 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 8 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 9 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 10 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 11 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 12 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 13 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 14 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 15 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 16 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 17 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 18 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 19 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 20 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 21 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 22 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 23 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 24 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 25 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 26 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 0, stage: 0, round: 27 }",32,1
+1,8,1,1,0,ProofOfWork,CompressionBinary { level: 0 },32,1
+1,8,1,1,0,ProofOfWork,Stage2Batch { level: 0 },32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 0 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 1 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 2 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 3 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 4 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 5 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 6 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 7 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 8 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 9 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 10 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 11 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 12 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 13 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 14 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 15 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 16 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 17 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 18 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 19 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 20 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 21 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 22 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 23 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 24 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 25 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 26 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 0, stage: 0, round: 27 }",32,1
+0,12,0,1,0,FoldResponse,FoldResponse { level: 1 },,
+8,15,298,1,129,FoldChallengeWork,FoldChallengeWork { level: 1 },4808,1
+0,0,0,299,0,FoldChallengeGroup,"FoldChallengeGroup { level: 1, group: 0 }",,
+9,16,511,1,0,ProofOfWork,RingSwitchAlpha { level: 1 },32,1
+5,12,24,1,0,ProofOfWork,Tau0Point { level: 1 },408,1
+3,10,4,1,0,ProofOfWork,Tau1Point { level: 1 },80,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 0 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 1 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 2 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 3 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 4 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 5 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 6 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 7 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 8 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 9 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 10 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 11 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 12 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 13 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 14 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 15 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 16 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 17 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 18 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 19 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 20 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 21 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 22 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 1, stage: 0, round: 23 }",32,1
+1,8,1,1,0,ProofOfWork,CompressionBinary { level: 1 },32,1
+1,8,1,1,0,ProofOfWork,Stage2Batch { level: 1 },32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 0 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 1 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 2 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 3 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 4 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 5 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 6 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 7 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 8 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 9 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 10 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 11 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 12 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 13 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 14 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 15 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 16 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 17 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 18 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 19 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 20 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 21 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 22 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 1, stage: 0, round: 23 }",32,1
+0,12,0,1,0,FoldResponse,FoldResponse { level: 2 },,
+7,14,68,1,128,FoldChallengeWork,FoldChallengeWork { level: 2 },1088,1
+0,0,0,69,0,FoldChallengeGroup,"FoldChallengeGroup { level: 2, group: 0 }",,
+8,15,255,1,0,ProofOfWork,RingSwitchAlpha { level: 2 },32,1
+5,12,21,1,0,ProofOfWork,Tau0Point { level: 2 },360,1
+3,10,4,1,0,ProofOfWork,Tau1Point { level: 2 },80,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 0 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 1 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 2 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 3 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 4 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 5 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 6 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 7 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 8 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 9 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 10 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 11 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 12 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 13 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 14 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 15 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 16 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 17 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 18 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 19 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 2, stage: 0, round: 20 }",32,1
+1,8,1,1,0,ProofOfWork,CompressionBinary { level: 2 },32,1
+1,8,1,1,0,ProofOfWork,Stage2Batch { level: 2 },32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 0 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 1 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 2 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 3 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 4 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 5 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 6 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 7 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 8 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 9 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 10 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 11 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 12 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 13 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 14 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 15 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 16 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 17 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 18 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 19 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 2, stage: 0, round: 20 }",32,1
+0,12,0,1,0,FoldResponse,FoldResponse { level: 3 },,
+5,12,30,1,128,FoldChallengeWork,FoldChallengeWork { level: 3 },480,1
+0,0,0,31,0,FoldChallengeGroup,"FoldChallengeGroup { level: 3, group: 0 }",,
+8,15,255,1,0,ProofOfWork,RingSwitchAlpha { level: 3 },32,1
+5,12,20,1,0,ProofOfWork,Tau0Point { level: 3 },344,1
+3,10,4,1,0,ProofOfWork,Tau1Point { level: 3 },80,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 0 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 1 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 2 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 3 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 4 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 5 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 6 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 7 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 8 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 9 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 10 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 11 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 12 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 13 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 14 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 15 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 16 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 17 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 18 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 3, stage: 0, round: 19 }",32,1
+1,8,1,1,0,ProofOfWork,CompressionBinary { level: 3 },32,1
+1,8,1,1,0,ProofOfWork,Stage2Batch { level: 3 },32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 0 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 1 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 2 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 3 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 4 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 5 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 6 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 7 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 8 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 9 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 10 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 11 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 12 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 13 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 14 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 15 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 16 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 17 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 18 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 3, stage: 0, round: 19 }",32,1
+1,8,1,1,0,ProofOfWork,ExtensionOpeningPoint { level: 4 },32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 0 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 1 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 2 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 3 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 4 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 5 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 6 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 7 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 8 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 9 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 10 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 11 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 12 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 13 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 14 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 15 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 16 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 17 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 4, stage: 0, round: 18 }",32,1
+0,12,0,1,0,FoldResponse,FoldResponse { level: 4 },,
+3,10,13,1,129,FoldChallengeWork,FoldChallengeWork { level: 4 },216,1
+0,0,0,14,0,FoldChallengeGroup,"FoldChallengeGroup { level: 4, group: 0 }",,
+8,15,255,1,0,ProofOfWork,RingSwitchAlpha { level: 4 },32,1
+5,12,19,1,0,ProofOfWork,Tau0Point { level: 4 },328,1
+3,10,4,1,0,ProofOfWork,Tau1Point { level: 4 },80,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 0 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 1 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 2 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 3 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 4 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 5 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 6 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 7 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 8 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 9 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 10 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 11 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 12 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 13 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 14 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 15 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 16 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 17 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: Stage1, level: 4, stage: 0, round: 18 }",32,1
+1,8,1,1,0,ProofOfWork,CompressionBinary { level: 4 },32,1
+1,8,1,1,0,ProofOfWork,Stage2Batch { level: 4 },32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 0 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 1 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 2 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 3 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 4 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 5 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 6 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 7 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 8 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 9 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 10 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 11 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 12 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 13 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 14 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 15 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 16 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 17 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 4, stage: 0, round: 18 }",32,1
+1,8,1,1,0,ProofOfWork,ExtensionOpeningPoint { level: 5 },32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 0 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 1 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 2 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 3 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 4 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 5 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 6 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 7 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 8 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 9 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 10 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 11 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 12 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 13 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 14 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 15 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 16 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 5, stage: 0, round: 17 }",32,1
+0,12,0,1,0,FoldResponse,FoldResponse { level: 5 },,
+4,11,16,1,128,FoldChallengeWork,FoldChallengeWork { level: 5 },3712,1
+0,0,0,17,0,FoldChallengeGroup,"FoldChallengeGroup { level: 5, group: 0 }",,
+8,15,255,1,0,ProofOfWork,RingSwitchAlpha { level: 5 },32,1
+5,12,19,1,0,ProofOfWork,Tau0Point { level: 5 },328,1
+3,10,4,1,0,ProofOfWork,Tau1Point { level: 5 },80,1
+1,8,1,1,0,ProofOfWork,L2NormMerge { level: 5 },32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 0 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 1 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 2 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 3 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 4 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 5 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 6 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 7 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 8 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 9 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 10 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 11 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 12 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 13 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 14 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 15 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 16 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 17 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 5, stage: 0, round: 18 }",32,1
+1,8,1,1,0,ProofOfWork,L2VirtualBatch { level: 5 },32,1
+1,8,1,1,0,ProofOfWork,CompressionBinary { level: 5 },32,1
+1,8,1,1,0,ProofOfWork,Stage2Batch { level: 5 },32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 0 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 1 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 2 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 3 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 4 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 5 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 6 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 7 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 8 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 9 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 10 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 11 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 12 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 13 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 14 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 15 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 16 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 17 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 5, stage: 0, round: 18 }",32,1
+1,8,1,1,0,ProofOfWork,ExtensionOpeningPoint { level: 6 },32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 0 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 1 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 2 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 3 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 4 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 5 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 6 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 7 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 8 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 9 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 10 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 11 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 12 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 13 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 14 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 15 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 16 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 6, stage: 0, round: 17 }",32,1
+0,12,0,1,0,FoldResponse,FoldResponse { level: 6 },,
+4,11,11,1,128,FoldChallengeWork,FoldChallengeWork { level: 6 },3144,1
+0,0,0,12,0,FoldChallengeGroup,"FoldChallengeGroup { level: 6, group: 0 }",,
+8,15,255,1,0,ProofOfWork,RingSwitchAlpha { level: 6 },32,1
+5,12,18,1,0,ProofOfWork,Tau0Point { level: 6 },312,1
+2,9,3,1,0,ProofOfWork,Tau1Point { level: 6 },64,1
+1,8,1,1,0,ProofOfWork,L2NormMerge { level: 6 },32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 0 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 1 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 2 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 3 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 4 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 5 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 6 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 7 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 8 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 9 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 10 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 11 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 12 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 13 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 14 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 15 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 16 }",32,1
+3,10,5,1,0,ProofOfWork,"SumcheckRound { protocol: PhysicalL2, level: 6, stage: 0, round: 17 }",32,1
+1,8,1,1,0,ProofOfWork,L2VirtualBatch { level: 6 },32,1
+1,8,1,1,0,ProofOfWork,Stage2Batch { level: 6 },32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 0 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 1 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 2 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 3 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 4 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 5 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 6 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 7 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 8 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 9 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 10 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 11 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 12 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 13 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 14 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 15 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 16 }",32,1
+2,9,3,1,0,ProofOfWork,"SumcheckRound { protocol: Stage2, level: 6, stage: 0, round: 17 }",32,1
+1,8,1,1,0,ProofOfWork,ExtensionOpeningPoint { level: 7 },32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 0 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 1 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 2 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 3 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 4 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 5 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 6 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 7 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 8 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 9 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 10 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 11 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 12 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 13 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 14 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 15 }",32,1
+2,9,2,1,0,ProofOfWork,"SumcheckRound { protocol: ExtensionOpeningReduction, level: 7, stage: 0, round: 16 }",32,1
+0,12,0,1,0,FoldResponse,FoldResponse { level: 7 },,
+3,10,7,1,128,FoldChallengeWork,FoldChallengeWork { level: 7 },2688,1
+0,0,0,8,0,FoldChallengeGroup,"FoldChallengeGroup { level: 7, group: 0 }",,

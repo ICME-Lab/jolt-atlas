@@ -1,0 +1,124 @@
+{
+  "pin": "7d186eb754fc37d88da405c70c0f9340747ab92f0e16c21c861bc5348563b153",
+  "catalog": "74e7921b271e2d7744d38f318784002d5a2b101df6e385f5096d908e244cc2e1",
+  "epoch": 6,
+  "family": "qwen3_once24_signed16_v1",
+  "arities": [
+    {
+      "num_vars": 26,
+      "num_polynomials": 1
+    },
+    {
+      "num_vars": 30,
+      "num_polynomials": 1
+    },
+    {
+      "num_vars": 32,
+      "num_polynomials": 1
+    }
+  ],
+  "lengths": [
+    4294967296,
+    156127232,
+    8878464,
+    1918848,
+    820352,
+    506368,
+    335872,
+    222208
+  ],
+  "root_bytes": [
+    256,
+    256,
+    256
+  ],
+  "frames": [
+    {
+      "name": "history",
+      "index": 0,
+      "binding": "711c82750c11cf70a8eb86a0f7b874392bfc557b4576631c91f0cc9e11dd2a42",
+      "frame": 80394,
+      "work": 421,
+      "absorbs": 886,
+      "absorbed": 88200,
+      "squeezes": 844,
+      "squeezed": 53928,
+      "permutations": 1153
+    },
+    {
+      "name": "sum",
+      "index": 0,
+      "binding": "8b364099ceafc1a5ba2e963a55a48c08dca5d3e4a99f6f8dffb7fdd5a010774f",
+      "frame": 80422,
+      "work": 421,
+      "absorbs": 886,
+      "absorbed": 88224,
+      "squeezes": 844,
+      "squeezed": 53928,
+      "permutations": 1153
+    },
+    {
+      "name": "space",
+      "index": 0,
+      "binding": "5c538eaca753b40005844c9634eb048b48a53c226daf161e71b465e470585d56",
+      "frame": 80414,
+      "work": 421,
+      "absorbs": 886,
+      "absorbed": 88224,
+      "squeezes": 844,
+      "squeezed": 53928,
+      "permutations": 1153
+    },
+    {
+      "name": "sample",
+      "index": 0,
+      "binding": "4586d648a763a3fe34477fbb9167354e75970455fa3740c7302ff3cdcd3d14ad",
+      "frame": 80453,
+      "work": 421,
+      "absorbs": 886,
+      "absorbed": 88256,
+      "squeezes": 844,
+      "squeezed": 53928,
+      "permutations": 1153
+    },
+    {
+      "name": "history-pair",
+      "index": 0,
+      "binding": "711c82750c11cf70a8eb86a0f7b874392bfc557b4576631c91f0cc9e11dd2a42",
+      "frame": 80394,
+      "work": 421,
+      "absorbs": 886,
+      "absorbed": 88200,
+      "squeezes": 844,
+      "squeezed": 53928,
+      "permutations": 1153
+    },
+    {
+      "name": "history-pair",
+      "index": 1,
+      "binding": "0813cb6d48fec7c86135d7e9914d9ac593dc477c02dc5c5ab6c08f9bd17882c3",
+      "frame": 80323,
+      "work": 421,
+      "absorbs": 886,
+      "absorbed": 88128,
+      "squeezes": 844,
+      "squeezed": 53928,
+      "permutations": 1152
+    }
+  ],
+  "all_entries": 2034,
+  "work_bits": {
+    "0": 1613,
+    "1": 21,
+    "2": 223,
+    "3": 157,
+    "4": 2,
+    "5": 8,
+    "7": 1,
+    "8": 6,
+    "9": 1,
+    "11": 1,
+    "12": 1
+  },
+  "schedule": "5ff04c566cc6b785dffc282a019097f8b6d7c08ae66ce9dcdad920b1776e50f7"
+}

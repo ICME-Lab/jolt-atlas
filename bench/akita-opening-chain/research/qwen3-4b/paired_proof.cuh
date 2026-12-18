@@ -51,7 +51,6 @@ G void unpack_heads(PairPanel a){
 }
 G void pair_histogram(PairPanel a){
     auto h=a.hit+DICT_SIZE*(a.index()/a.span);
-    int n=a.r.n;
     for(int i=gid();i<a.width+a.column;i+=stride()){
         int u=i<a.width?a.code<false>(i):a.code<true>(i-a.width);
         atomicAdd(h+u,1u);
@@ -159,7 +158,7 @@ G void row_reference(PairPanel a,const E* z,const E* row,const E* cols,
         int g=a.gap<true>(h,t,k);
         int w=a.lut[g],v=g?a.lut[g-1]:MASS+1;
         E x=num(g);
-        if(rev)addto(x,z[2]);
+        if(rev)addto(x,marked_product(z[2]));
         if(v)addto(x,times(label,w)+times(prior,v));
         if(rev&&!k)edge=x;
         else addto(sq,x*cols[p*n+(rev?n-k:k)]);

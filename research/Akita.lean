@@ -595,3 +595,6 @@ import Akita.CellMesh
 import Akita.SevenWords
 import Akita.CappedCongruence
 import Akita.IntegerCells
+import Akita.RatioDirection
+import Akita.RatioBox
+import Akita.RatioAngle

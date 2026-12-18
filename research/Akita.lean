@@ -559,3 +559,4 @@ import Akita.PaddedWords
 import Akita.ProductCover
 import Akita.ResidueQueries
 import Akita.AxisGrid
+import Akita.FiniteMoves

@@ -884,3 +884,10 @@ import Akita.Q4Readout
 import Akita.Q4Bilinear
 import Akita.Q4Coefficients
 import Akita.Q4Joined
+import Akita.Q4Scatter
+import Akita.Q4Merge
+import Akita.Q4List
+import Akita.Q4ListFault
+import Akita.Q4ListValues
+import Akita.Q4ListProduct
+import Akita.Q4Vote

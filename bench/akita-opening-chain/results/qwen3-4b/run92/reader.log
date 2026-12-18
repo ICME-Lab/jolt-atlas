@@ -1,0 +1,73 @@
+schedules match including paired prefix history
+history check verified 517.113 ms 2866286 bytes 1001/1001 matches boundary=true generated=true
+history check-pair verified 947.342 ms 3444665 bytes 1001/1001 matches boundary=true generated=true
+schedules match including paired prefix space
+space check verified 476.611 ms 2864668 bytes 1001/1001 matches boundary=true generated=true
+space check-pair verified 958.749 ms 3442868 bytes 1001/1001 matches boundary=true generated=true
+tail report verified 490.304 ms 2865982 bytes 1000/1001 matches boundary=true generated=false
+matched 1000 boundary True generated False first 1000 winner 334
+tail check rejected response or boundary mismatch
+early report verified 481.517 ms 2821476 bytes 11/11 matches boundary=false generated=false
+matched 11 boundary False generated False first None winner 16
+early check rejected response or boundary mismatch
+sample report verified 477.351 ms 2822061 bytes 1/1 matches boundary=true generated=true
+matched 1 boundary True generated True first None winner 16
+sample check verified 485.085 ms 2822061 bytes 1/1 matches boundary=true generated=true
+samplelong report verified 487.258 ms 3631980 bytes 916/1001 matches boundary=true generated=false
+matched 916 boundary True generated False first 30 winner 334
+samplelong check rejected response or boundary mismatch
+opening 0 offset 2416479 bytes 74526
+opening 1 offset 2491009 bytes 75223
+opening 2 offset 2566236 bytes 74928
+opening 3 offset 2641168 bytes 75103
+opening 4 offset 2716275 bytes 75022
+opening 5 offset 2791301 bytes 74981
+edit domain
+history check rejected proof domain
+edit length
+history check rejected inconsistent header
+edit trace-root
+history check rejected weighted terminal
+edit direction
+history check rejected predecessor crossing
+edit public-end
+history check rejected exact edge
+edit first-field
+history check rejected weighted terminal
+edit middle-field
+history check rejected weighted terminal
+edit last-field
+history check rejected signed trace product
+edit opening0
+history check rejected Invalid proof
+edit opening1
+history check rejected Invalid proof
+edit opening2
+history check rejected Invalid proof
+edit opening3
+history check rejected Invalid proof
+edit opening4
+history check rejected Invalid proof
+edit opening5
+history check rejected Invalid proof
+history check rejected truncated proof
+history check rejected trailing data
+history check rejected noncanonical field
+history check rejected proof domain
+history check-pair rejected paired domain
+history check-pair rejected paired frame
+history check-pair rejected trailing data
+history check-pair rejected weighted terminal
+history check-pair rejected weighted terminal
+history check-pair rejected weighted terminal
+history check-pair rejected truncated proof
+history check-pair rejected trailing data
+tail check rejected weighted terminal
+modified check rejected weighted terminal
+modified check rejected weighted terminal
+modified check rejected weighted terminal
+modified check rejected weighted terminal
+modified check rejected weighted terminal
+modified check rejected weighted terminal
+history check rejected unrecognized model root
+all controls passed

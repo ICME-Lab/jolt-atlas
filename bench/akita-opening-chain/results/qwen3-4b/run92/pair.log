@@ -1,0 +1,78 @@
+shape 1024 1001 1 pair-split
+weight_ms 1618.514
+root 0 11990269952 1779.206
+root 1 14802550784 1935.306
+root 2 17610637312 2096.556
+root 3 20422918144 2252.879
+loaded 4101.369491 26753368064 41875931136
+watermarks 39116894208 39116894208
+ready 66.849247 69151490048 39116894208 8043 3057575
+replay 0 2783.556837 3444665 0 69153587200
+phase upload 0.017728
+phase forward 223.512283
+phase lead 165.450943
+phase range 247.877533
+phase prefix 19.242399
+phase exact 0.703392
+phase lookup 408.364990
+phase moments 48.316383
+phase matrix 38.419392
+phase trace 150.257797
+phase openings 283.832916
+phase pack 0.022560
+phase second_range 246.890305
+phase second_prefix 19.254688
+phase second_exact 0.701824
+phase second_lookup 408.422455
+phase second_moments 48.357346
+phase second_matrix 38.454529
+phase second_trace 150.212067
+phase second_openings 285.126343
+phase second_pack 0.015680
+phase return 0.079264
+replay 1 2783.949051 3442868 0 69153587200
+phase upload 0.035584
+phase forward 223.626694
+phase lead 164.515930
+phase range 246.891449
+phase prefix 19.243967
+phase exact 0.699904
+phase lookup 408.072266
+phase moments 48.308960
+phase matrix 38.262688
+phase trace 150.274521
+phase openings 288.005859
+phase pack 0.021440
+phase second_range 246.916763
+phase second_prefix 19.239552
+phase second_exact 0.700544
+phase second_lookup 408.092682
+phase second_moments 48.308414
+phase second_matrix 38.265087
+phase second_trace 150.333115
+phase second_openings 284.021637
+phase second_pack 0.015296
+phase return 0.075456
+replay 2 2782.665429 3444665 0 69153587200
+phase upload 0.028256
+phase forward 223.361343
+phase lead 164.764633
+phase range 246.914841
+phase prefix 19.238497
+phase exact 0.702240
+phase lookup 408.352875
+phase moments 48.291809
+phase matrix 38.262432
+phase trace 150.270401
+phase openings 284.503113
+phase pack 0.021312
+phase second_range 246.857529
+phase second_prefix 19.246464
+phase second_exact 0.701600
+phase second_lookup 408.380829
+phase second_moments 48.334465
+phase second_matrix 38.266048
+phase second_trace 150.276733
+phase second_openings 285.775635
+phase second_pack 0.015232
+phase return 0.074976

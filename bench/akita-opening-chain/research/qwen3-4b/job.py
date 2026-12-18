@@ -33,6 +33,9 @@ preamble = (here.parent/'qwen3-device/h100.py').read_text().split("if (root/'ben
 files['h100.py'] = (preamble+(here/'worker.py.in').read_text()).encode()
 if data.suffix==".json":
     batch=json.loads(data.read_bytes())
+    if any(r.get("detail") for r in batch):
+        from detail import instrument
+        instrument(files)
     for row in batch:
         for name in row['inputs']:
             files[name+'.ids']=(work/(name+'.ids')).read_bytes()

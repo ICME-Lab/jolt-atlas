@@ -1,0 +1,30 @@
+variables 32
+setup 32 rounds [71, 110, 36, 146] matrix 8388608 preamble 432 binding 40 prefix 247 commitment 256
+status 32 0
+AKOPENINGLAYOUT3 32 7
+level 0 1 101611904 3 3 4 27 7 11 22 2 1 128 32
+work 0 0 0 8 12 5 3 0 0 0 0 0 1
+compression_work 1
+group 0 1 512 256 2048 256 4096 1 1 1 16 22 3 22 3
+fold 128 31 0 9 512 512 129 0 76695844 57521883 0 0 0
+slices 4 22528
+variables 31
+setup 31 rounds [71, 109, 36, 145] matrix 4194304 preamble 432 binding 40 prefix 247 commitment 256
+status 31 0
+AKOPENINGLAYOUT3 31 7
+level 0 1 63863168 3 3 4 26 7 15 22 2 1 128 32
+work 0 0 0 8 12 5 3 0 0 0 0 0 1
+compression_work 1
+group 0 1 512 256 2048 128 2048 1 1 1 16 22 3 22 3
+fold 128 31 0 9 512 512 129 0 76695844 57521883 0 0 0
+slices 8 22528
+variables 30
+setup 30 rounds [71, 108, 36, 144] matrix 2883584 preamble 432 binding 40 prefix 247 commitment 256
+status 30 0
+AKOPENINGLAYOUT3 30 7
+level 0 1 43544192 3 3 4 26 6 15 22 2 1 128 32
+work 0 0 0 9 12 5 3 0 0 0 0 0 1
+compression_work 1
+group 0 1 512 128 2048 128 1024 1 1 1 16 22 3 22 3
+fold 64 31 10 9 512 512 128 0 76695844 57521883 0 0 0
+slices 8 22528

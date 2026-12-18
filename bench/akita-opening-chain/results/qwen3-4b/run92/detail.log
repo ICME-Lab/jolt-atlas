@@ -1,0 +1,417 @@
+shape 1024 1001 1 single
+weight_ms 8086.838
+root 0 11990269952 8251.266
+root 1 14802550784 8454.077
+root 2 17610637312 8611.917
+root 3 20422918144 8769.636
+loaded 10743.909329 26753368064 41875931136
+watermarks 39116894208 39116894208
+ready 73.878428 69151490048 39116894208 8043 3057575
+replay 0 1602.690080 2866286 0 69153587200
+phase upload 0.017312
+phase forward 226.305893
+phase lead 164.742462
+phase range 247.641663
+phase prefix 19.247776
+phase exact 0.704800
+phase lookup 424.735229
+phase moments 48.277409
+phase matrix 38.443775
+phase trace 150.314117
+phase openings 282.153137
+phase pack 0.019968
+phase return 0.067552
+detail 0 activate 36 4.555680
+detail 0 att-hist 1 36.226303
+detail 0 av-gemm 36 5.826432
+detail 0 bank 1 0.386144
+detail 0 bind 1 0.046240
+detail 0 bits 1 0.081344
+detail 0 bottom 5 63.286049
+detail 0 commit 1 114.725220
+detail 0 counts 1 13.244448
+detail 0 dictionary 1 3.727488
+detail 0 digits 1 1.395360
+detail 0 direction1 36 2.917408
+detail 0 direction2 36 3.464800
+detail 0 discharge 1 4.390112
+detail 0 down-expand 36 4.217152
+detail 0 down-gemm 36 29.799204
+detail 0 early 1 0.048288
+detail 0 exact 1 0.704768
+detail 0 exterior 1 0.868736
+detail 0 ff-expand 36 6.958335
+detail 0 ff-gemm 36 57.720062
+detail 0 ff-hist 1 32.824608
+detail 0 ff-update 36 0.845632
+detail 0 four 2 27.072769
+detail 0 fraction-0 5 0.185088
+detail 0 fraction-1 5 0.158080
+detail 0 fraction-10 5 0.773664
+detail 0 fraction-11 5 0.860192
+detail 0 fraction-12 5 0.940416
+detail 0 fraction-13 5 1.030496
+detail 0 fraction-14 5 1.108224
+detail 0 fraction-15 5 1.200896
+detail 0 fraction-16 5 1.282368
+detail 0 fraction-17 5 1.399584
+detail 0 fraction-18 5 1.555840
+detail 0 fraction-19 5 1.849152
+detail 0 fraction-2 5 0.221440
+detail 0 fraction-20 5 2.322432
+detail 0 fraction-21 5 3.161248
+detail 0 fraction-22 5 4.716384
+detail 0 fraction-23 5 7.700704
+detail 0 fraction-24 5 13.536673
+detail 0 fraction-25 4 19.675425
+detail 0 fraction-26 4 36.379486
+detail 0 fraction-27 3 52.355618
+detail 0 fraction-3 5 0.292800
+detail 0 fraction-4 5 0.359008
+detail 0 fraction-5 5 0.417888
+detail 0 fraction-6 5 0.480864
+detail 0 fraction-7 5 0.547680
+detail 0 fraction-8 5 0.615744
+detail 0 fraction-9 5 0.692896
+detail 0 fraction-tree 5 34.480289
+detail 0 gaps 1 1.662048
+detail 0 guard 36 1.486464
+detail 0 halves 1 8.902720
+detail 0 hist16 1 32.965439
+detail 0 hist20 1 13.790144
+detail 0 input 1 1.576736
+detail 0 late 1 8.144448
+detail 0 leaders 1 0.845664
+detail 0 leaves 5 28.394880
+detail 0 matrix 1 38.443935
+detail 0 moments 1 48.277279
+detail 0 other 1 24.802401
+detail 0 out-expand 36 1.686656
+detail 0 out-gemm 36 12.799137
+detail 0 out-update 36 0.754368
+detail 0 pack-hist 1 0.203936
+detail 0 parents 2 69.073471
+detail 0 prefix 1 19.247776
+detail 0 product-0 2 0.063104
+detail 0 product-1 2 0.070912
+detail 0 product-10 2 0.280416
+detail 0 product-11 2 0.302816
+detail 0 product-12 2 0.330592
+detail 0 product-13 2 0.353088
+detail 0 product-14 2 0.382688
+detail 0 product-15 2 0.404640
+detail 0 product-16 2 0.436640
+detail 0 product-17 2 0.473120
+detail 0 product-18 2 0.536608
+detail 0 product-19 2 0.638400
+detail 0 product-2 2 0.095424
+detail 0 product-20 2 0.815648
+detail 0 product-21 2 1.135424
+detail 0 product-22 2 1.756768
+detail 0 product-23 2 2.960576
+detail 0 product-24 2 5.085312
+detail 0 product-25 2 8.943488
+detail 0 product-26 2 16.202496
+detail 0 product-27 2 30.172096
+detail 0 product-3 2 0.117184
+detail 0 product-4 2 0.138816
+detail 0 product-5 2 0.158592
+detail 0 product-6 2 0.183328
+detail 0 product-7 2 0.204544
+detail 0 product-8 2 0.229696
+detail 0 product-9 2 0.250944
+detail 0 product-tree 2 17.375360
+detail 0 qkv 36 1.150272
+detail 0 qkv-expand 36 2.363648
+detail 0 qkv-gemm 36 18.849022
+detail 0 quartets 1 13.462688
+detail 0 rotate 36 4.213920
+detail 0 rotations 1 75.640320
+detail 0 score-gemm 36 6.996064
+detail 0 screen-gemm 1 12.429600
+detail 0 signed 1 2.263232
+detail 0 sites 7 32.434082
+detail 0 soft 36 26.255234
+detail 0 start-trace 1 6.475648
+detail 0 states 1 23.448095
+detail 0 tails 1 1.747456
+detail 0 tied-expand 1 1.485856
+detail 0 tied-gemm 1 12.428032
+detail 0 trace-product 1 16.725952
+detail 0 transpose 36 0.917248
+detail 0 unpack 36 1.673792
+detail 0 values 1 2.469824
+detail 0 word-diff 2 7.423744
+detail 0 words 2 40.728546
+replay 1 1607.807213 2864668 0 69153587200
+phase upload 0.021920
+phase forward 227.160736
+phase lead 164.489243
+phase range 247.325089
+phase prefix 19.246241
+phase exact 0.705856
+phase lookup 424.247589
+phase moments 48.306431
+phase matrix 38.245888
+phase trace 150.289948
+phase openings 287.660461
+phase pack 0.019904
+phase return 0.064896
+detail 1 activate 36 4.591840
+detail 1 att-hist 1 36.257568
+detail 1 av-gemm 36 5.857311
+detail 1 bank 1 0.387136
+detail 1 bind 1 0.041504
+detail 1 bits 1 0.081504
+detail 1 bottom 5 63.292835
+detail 1 commit 1 114.714050
+detail 1 counts 1 12.925760
+detail 1 dictionary 1 3.726144
+detail 1 digits 1 1.395040
+detail 1 direction1 36 3.008031
+detail 1 direction2 36 3.689024
+detail 1 discharge 1 4.392768
+detail 1 down-expand 36 4.254015
+detail 1 down-gemm 36 29.836386
+detail 1 early 1 0.049312
+detail 1 exact 1 0.705600
+detail 1 exterior 1 0.876320
+detail 1 ff-expand 36 6.990304
+detail 1 ff-gemm 36 57.729412
+detail 1 ff-hist 1 32.831455
+detail 1 ff-update 36 0.872288
+detail 1 four 2 27.073824
+detail 1 fraction-0 5 0.186880
+detail 1 fraction-1 5 0.154336
+detail 1 fraction-10 5 0.763328
+detail 1 fraction-11 5 0.854976
+detail 1 fraction-12 5 0.932704
+detail 1 fraction-13 5 1.018528
+detail 1 fraction-14 5 1.102816
+detail 1 fraction-15 5 1.190944
+detail 1 fraction-16 5 1.276640
+detail 1 fraction-17 5 1.392320
+detail 1 fraction-18 5 1.547264
+detail 1 fraction-19 5 1.834624
+detail 1 fraction-2 5 0.213632
+detail 1 fraction-20 5 2.308416
+detail 1 fraction-21 5 3.144992
+detail 1 fraction-22 5 4.695392
+detail 1 fraction-23 5 7.690656
+detail 1 fraction-24 5 13.512833
+detail 1 fraction-25 4 19.653791
+detail 1 fraction-26 4 36.356609
+detail 1 fraction-27 3 52.352222
+detail 1 fraction-3 5 0.285696
+detail 1 fraction-4 5 0.345568
+detail 1 fraction-5 5 0.407456
+detail 1 fraction-6 5 0.466240
+detail 1 fraction-7 5 0.538080
+detail 1 fraction-8 5 0.607744
+detail 1 fraction-9 5 0.684896
+detail 1 fraction-tree 5 34.461918
+detail 1 gaps 1 1.662720
+detail 1 guard 36 1.518592
+detail 1 halves 1 8.899392
+detail 1 hist16 1 32.927391
+detail 1 hist20 1 13.575232
+detail 1 input 1 1.566688
+detail 1 late 1 8.137504
+detail 1 leaders 1 0.848192
+detail 1 leaves 5 28.387135
+detail 1 matrix 1 38.245567
+detail 1 moments 1 48.306625
+detail 1 other 1 24.595903
+detail 1 out-expand 36 1.719968
+detail 1 out-gemm 36 12.817887
+detail 1 out-update 36 0.782240
+detail 1 pack-hist 1 0.206880
+detail 1 parents 2 69.056961
+detail 1 prefix 1 19.246271
+detail 1 product-0 2 0.062560
+detail 1 product-1 2 0.068448
+detail 1 product-10 2 0.278208
+detail 1 product-11 2 0.302176
+detail 1 product-12 2 0.326848
+detail 1 product-13 2 0.350880
+detail 1 product-14 2 0.379424
+detail 1 product-15 2 0.401568
+detail 1 product-16 2 0.434112
+detail 1 product-17 2 0.470240
+detail 1 product-18 2 0.533888
+detail 1 product-19 2 0.632992
+detail 1 product-2 2 0.092800
+detail 1 product-20 2 0.811648
+detail 1 product-21 2 1.132576
+detail 1 product-22 2 1.755936
+detail 1 product-23 2 2.954080
+detail 1 product-24 2 5.077952
+detail 1 product-25 2 8.936448
+detail 1 product-26 2 16.244961
+detail 1 product-27 2 30.201023
+detail 1 product-3 2 0.114496
+detail 1 product-4 2 0.138016
+detail 1 product-5 2 0.156832
+detail 1 product-6 2 0.181760
+detail 1 product-7 2 0.203264
+detail 1 product-8 2 0.226048
+detail 1 product-9 2 0.248192
+detail 1 product-tree 2 17.407330
+detail 1 qkv 36 1.184704
+detail 1 qkv-expand 36 2.391136
+detail 1 qkv-gemm 36 18.877060
+detail 1 quartets 1 13.459968
+detail 1 rotate 36 4.240992
+detail 1 rotations 1 75.635262
+detail 1 score-gemm 36 7.034785
+detail 1 screen-gemm 1 12.422880
+detail 1 signed 1 2.265472
+detail 1 sites 7 32.438114
+detail 1 soft 36 26.289566
+detail 1 start-trace 1 6.475456
+detail 1 states 1 23.448065
+detail 1 tails 1 1.739840
+detail 1 tied-expand 1 1.491072
+detail 1 tied-gemm 1 12.422944
+detail 1 trace-product 1 16.727200
+detail 1 transpose 36 0.957344
+detail 1 unpack 36 1.704768
+detail 1 values 1 2.468640
+detail 1 word-diff 2 7.425728
+detail 1 words 2 40.717949
+replay 2 1607.187599 2866286 0 69153587200
+phase upload 0.018816
+phase forward 227.293152
+phase lead 165.566849
+phase range 248.412064
+phase prefix 19.239361
+phase exact 0.705344
+phase lookup 424.437225
+phase moments 48.315552
+phase matrix 38.250366
+phase trace 150.222977
+phase openings 284.615570
+phase pack 0.020320
+phase return 0.066496
+detail 2 activate 36 4.644800
+detail 2 att-hist 1 36.227039
+detail 2 av-gemm 36 5.910080
+detail 2 bank 1 0.386848
+detail 2 bind 1 0.041280
+detail 2 bits 1 0.083392
+detail 2 bottom 5 63.270241
+detail 2 commit 1 115.600098
+detail 2 counts 1 12.940448
+detail 2 dictionary 1 3.726432
+detail 2 digits 1 1.395648
+detail 2 direction1 36 2.966048
+detail 2 direction2 36 3.495744
+detail 2 discharge 1 4.389632
+detail 2 down-expand 36 4.244031
+detail 2 down-gemm 36 29.843870
+detail 2 early 1 0.047616
+detail 2 exact 1 0.705344
+detail 2 exterior 1 0.869568
+detail 2 ff-expand 36 7.032545
+detail 2 ff-gemm 36 57.725086
+detail 2 ff-hist 1 32.832191
+detail 2 ff-update 36 0.879264
+detail 2 four 2 27.279743
+detail 2 fraction-0 5 0.186048
+detail 2 fraction-1 5 0.152064
+detail 2 fraction-10 5 0.765152
+detail 2 fraction-11 5 0.852448
+detail 2 fraction-12 5 0.932608
+detail 2 fraction-13 5 1.018176
+detail 2 fraction-14 5 1.099008
+detail 2 fraction-15 5 1.188512
+detail 2 fraction-16 5 1.277856
+detail 2 fraction-17 5 1.387680
+detail 2 fraction-18 5 1.547520
+detail 2 fraction-19 5 1.834240
+detail 2 fraction-2 5 0.216224
+detail 2 fraction-20 5 2.306048
+detail 2 fraction-21 5 3.146848
+detail 2 fraction-22 5 4.690272
+detail 2 fraction-23 5 7.678464
+detail 2 fraction-24 5 13.513121
+detail 2 fraction-25 4 19.652287
+detail 2 fraction-26 4 36.350975
+detail 2 fraction-27 3 52.353149
+detail 2 fraction-3 5 0.288128
+detail 2 fraction-4 5 0.344864
+detail 2 fraction-5 5 0.413600
+detail 2 fraction-6 5 0.466784
+detail 2 fraction-7 5 0.541152
+detail 2 fraction-8 5 0.607392
+detail 2 fraction-9 5 0.681760
+detail 2 fraction-tree 5 34.455231
+detail 2 gaps 1 1.659392
+detail 2 guard 36 1.512864
+detail 2 halves 1 8.898688
+detail 2 hist16 1 32.924641
+detail 2 hist20 1 13.770176
+detail 2 input 1 1.562528
+detail 2 late 1 8.143424
+detail 2 leaders 1 0.846848
+detail 2 leaves 5 28.415615
+detail 2 matrix 1 38.250721
+detail 2 moments 1 48.315327
+detail 2 other 1 24.841152
+detail 2 out-expand 36 1.712064
+detail 2 out-gemm 36 12.829761
+detail 2 out-update 36 0.824096
+detail 2 pack-hist 1 0.207264
+detail 2 parents 2 69.393692
+detail 2 prefix 1 19.239552
+detail 2 product-0 2 0.064832
+detail 2 product-1 2 0.070240
+detail 2 product-10 2 0.280960
+detail 2 product-11 2 0.302816
+detail 2 product-12 2 0.331360
+detail 2 product-13 2 0.353056
+detail 2 product-14 2 0.381248
+detail 2 product-15 2 0.407392
+detail 2 product-16 2 0.437728
+detail 2 product-17 2 0.473344
+detail 2 product-18 2 0.535104
+detail 2 product-19 2 0.634912
+detail 2 product-2 2 0.095936
+detail 2 product-20 2 0.815616
+detail 2 product-21 2 1.138912
+detail 2 product-22 2 1.764064
+detail 2 product-23 2 2.972832
+detail 2 product-24 2 5.111008
+detail 2 product-25 2 8.999840
+detail 2 product-26 2 16.288000
+detail 2 product-27 2 30.356096
+detail 2 product-3 2 0.114656
+detail 2 product-4 2 0.137728
+detail 2 product-5 2 0.158016
+detail 2 product-6 2 0.181568
+detail 2 product-7 2 0.202752
+detail 2 product-8 2 0.228256
+detail 2 product-9 2 0.248832
+detail 2 product-tree 2 17.407681
+detail 2 qkv 36 1.178176
+detail 2 qkv-expand 36 2.401408
+detail 2 qkv-gemm 36 18.871038
+detail 2 quartets 1 13.454912
+detail 2 rotate 36 4.309984
+detail 2 rotations 1 75.576675
+detail 2 score-gemm 36 7.037506
+detail 2 screen-gemm 1 12.406976
+detail 2 signed 1 2.271232
+detail 2 sites 7 32.436413
+detail 2 soft 36 26.288223
+detail 2 start-trace 1 6.476736
+detail 2 states 1 23.439775
+detail 2 tails 1 1.738432
+detail 2 tied-expand 1 1.488352
+detail 2 tied-gemm 1 12.427072
+detail 2 trace-product 1 16.731647
+detail 2 transpose 36 0.943648
+detail 2 unpack 36 1.852000
+detail 2 values 1 2.469024
+detail 2 word-diff 2 7.450752
+detail 2 words 2 40.852577

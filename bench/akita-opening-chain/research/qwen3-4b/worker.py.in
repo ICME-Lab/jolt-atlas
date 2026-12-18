@@ -25,6 +25,10 @@ assert good() and ok
 if proofs:
     for a in json.loads((root/'proofs.json').read_bytes()):
         cmd=['./author',source,'device.reg',*map(str,a['shape']),a['mode']]
+        for key in ['detail','serial']:
+            flag='Q4_'+key.upper()
+            os.environ.pop(flag,None)
+            if a.get(key):os.environ[flag]='1'
         seen={}
         for i,x in enumerate(a['inputs']):
             cmd.extend([x+'.ids',out/(a['id']+'-'+str(i)+'.bin')])

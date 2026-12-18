@@ -769,3 +769,7 @@ import Akita.ScoreFill
 import Akita.SourceSection
 import Akita.SourceVolume
 import Akita.SourceBits
+import Akita.EdgeSpill
+import Akita.WordRow
+import Akita.EdgeTranspose
+import Akita.SpillColumns

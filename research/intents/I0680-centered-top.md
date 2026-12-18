@@ -28,3 +28,22 @@ For absolute mass exactly 2849 let a denote the first allowed bias when all weig
 | 1 | 74 | 640,043 |
 
 For the first profile the certificate contains k for each a, stored as consecutive 21-bit integers with 2²⁰ added. For each other profile take c between −11 and 11 with a=c+23t. The certificate contains just (k,v) for each c. Translating from c to a adds t to v and subtracts t from T, since 23Gₙ=24ⁿ−1. Here |t|≤64. In either case Euclidean division recovers the remaining digits and high word, including for negative k. Each numeric certificate is checked by ordinary Lean kernel reduction. The [independent calculation](../observations/O0363-centered-top.md) explains the search and the slack available in the different cases.
+
+## From the profiles to a product
+
+[F4689–F4694](../Akita/BiasBlocks.lean) pack either end by repeated interval addition. When a lower digit admits at least 24 consecutive choices, adjacent higher digits produce overlapping or touching intervals of sums. For the weight place j let its total absolute mass be Lⱼ. The ordinary lower and upper debits are 11Lⱼ plus the positive and negative masses respectively. They sum to 23Lⱼ. At h=j+13 both become 11Lⱼ. Outside the support j≤h≤j+13 both are zero. The safe interval is the signed word interval with these debits removed.
+
+[F4695–F4698](../Akita/BiasCapacity.lean) show that these intervals accommodate the numerical profiles. At total 2849 put K=L₀+L₁ and R=L₁+L₂. Every position through 14 contains [a,a+8]. The first two positions extend this interval by at least 11R and 11L₂ on each side. Position 13 has width at least 8+L₀, position 14 at least 8+K, and position 15 contains [−1428−11K,1428+11K].
+
+- If K<15, absorb the low adjustment in the first two positions, using L₂≥2835. Place T in the last position.
+- If 15≤K<2300, adjust the first position only, using R≥550. Combine the final two positions.
+- If K≥2300 and R≥7, combine the final two again, now with much more room but only 77 units needed in the first.
+- If R<7, make no low adjustment. Combine the final three, using L₀≥2843.
+
+For a smaller total, pad the analysis at place zero and remove the added contributions. This can only relax the bounds. The weights themselves do not change.
+
+## Exact statement
+
+[F4699–F4703](../Akita/CenteredAction.lean) connect the interval argument to [the actual convolution](../Akita/DigitAxis.lean). For any finite number of features, any signed weight digits of total mass at most 2849 and modulus p=2⁶⁴−59 for the output field, fix one correction vector before the input. Every vector of centered representatives has a legal fourteen-place expansion. Its corrected sixteen-place product fits the signed interval and recomposes modulo p to the exact unshifted dot product. The most significant input digit cannot be −12 because even the largest possible contribution from all lower digits would leave it below the smallest centered representative.
+
+This is an arithmetic result for a fixed layout. The static aligned image and its authentication from [I0679](I0679-bias-window.md) still need to be charged. It is important to preserve the full signed word range, the specified base, the point of recomposition and the digit convention. The field read gives no automatic guarantee for a consumer of the individual unshifted coefficients.

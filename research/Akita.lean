@@ -582,3 +582,5 @@ import Akita.BiasRecomposition
 import Akita.BiasLimit
 import Akita.BiasTemplates
 import Akita.BiasBlocks
+import Akita.BiasCapacity
+import Akita.CenteredAction

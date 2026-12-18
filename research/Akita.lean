@@ -875,3 +875,7 @@ import Akita.Q4Bags
 import Akita.Q4Nine
 import Akita.Q4Packing
 import Akita.Q4Cover
+import Akita.Q4Powers
+import Akita.Q4Raw
+import Akita.Q4State
+import Akita.Q4Even

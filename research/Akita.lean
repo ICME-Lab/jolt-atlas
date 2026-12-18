@@ -668,3 +668,13 @@ import Akita.OctalPair
 import Akita.OctalPacket
 import Akita.RadixFeatures
 import Akita.OctalAffine
+import Akita.AffineProbes
+import Akita.ProbeScale
+import Akita.ProbeSlices
+import Akita.ProbePrice
+import Akita.ProbeForms
+import Akita.ProbeUpper
+import Akita.ProbeIntegral
+import Akita.ProbeKeys
+import Akita.ProbePair
+import Akita.ProbeExact

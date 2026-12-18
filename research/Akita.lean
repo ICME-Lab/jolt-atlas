@@ -819,3 +819,5 @@ import Akita.RankThree
 import Akita.TriangleMass
 import Akita.OddTotal
 import Akita.OddCapacity
+import Akita.FoldedTwist
+import Akita.LazyTwiddle

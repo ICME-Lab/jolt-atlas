@@ -1,0 +1,10 @@
+block,arm,case,index,wall_ms,packet_B,reserved_B,error,method
+base-pair,base,badlast,9,1057.542099,0,49209671680,1,
+tagged-pair,tagged,badlast,9,1055.391223,0,49209671680,1,
+tagged-test-mini,tagged,mini,,,,,joined height,pair-single
+projected-pair,projected,badlast,9,1059.459476,0,49209671680,1,
+projected-test-mini,projected,mini,,,,,joined height,pair-single
+exterior-pair,exterior,badlast,9,1058.100422,0,49215963136,1,
+exterior-test-mini,exterior,mini,,,,,joined height,pair-single
+both-pair,both,badlast,9,1060.333181,0,49215963136,1,
+both-test-mini,both,mini,,,,,joined height,pair-single

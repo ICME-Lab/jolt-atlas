@@ -1,0 +1,13 @@
+if(h.compact)compact_product<false>(p,table);
+    else{
+        int m=h.b+9;
+        auto buf=p.a.get<E>(size_t(h.width())<<m);
+        batch<2>(p,table,h.width(),m,false,buf);
+        if(m%2)copy(p,table,buf,2*h.width());
+    }
+    GPU(cudaMemsetAsync(table+2*h.width(),0,2*(512-h.width())*sizeof(E),s));
+    auto slots=batch<2>(p,table,1,9,false);
+    auto physical_values=p.a.get<E>(h.width());
+    signed_eval(p,trace.source,h.width(),h.b+10,point,physical_values);
+    auto weights=p.eq(slots.point,9),y=p.emit();
+    slot_dot<<<1,256,0,s>>>(y,physical_values,weights,h.width());

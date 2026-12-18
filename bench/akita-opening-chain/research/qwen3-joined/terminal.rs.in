@@ -1,0 +1,33 @@
+if io.device {
+            check(!io.author && ids.len() == p.shape.trace_width(), "trace slots")?;
+            let mut goal = self.goal;
+            let n = p.shape.vars();
+            let point = (0..n+9).map(|_| io.round(&mut goal, [E::zero(); 3], 2))
+                                    .collect::<Result<Vec<_>>>()?;
+            let b = eq(&point[..10]);
+            let a = eq(&point[10..n]);
+            let mask = eq(&point[n..]);
+            let physical = io.field(E::zero())?;
+            let mut cols: Vec<_> = self.planes.par_iter().enumerate()
+                .map(|(id, coeff)| coeff.time_projection(c, id, &a))
+                .collect();
+            for (slot, &(source, j)) in p.columns.iter().enumerate() {
+                let v = scale(cols[source][j], 65536);
+                cols[CARRY + slot / K][slot % K] += v;
+            }
+            for (id, u, w) in &self.low_only {
+                let weight = dot(u, &a);
+                for (v, &k) in cols[*id].iter_mut().zip(w) {
+                    *v += weight * k
+                }
+            }
+            let (extra, coef) = ids.par_iter().enumerate().map(|(i,&id)| {
+                let mut z = crate::wire::num(center(id));
+                for &(j,d) in &p.extra[id] {
+                    z += scale(a[j / K] * b[j % K], d);
+                }
+                (mask[i]*z,mask[i]*dot(&cols[id], &b))
+            }).reduce(|| (E::zero(), E::zero()), |(u,v),(x,y)| (u+x,v+y));
+            check((physical + extra)*coef == goal, "projected trace terminal")?;
+            return Ok(Query{ point, values: vec![physical] });
+        }

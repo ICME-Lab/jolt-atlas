@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | analyzed |
+| Status | evaluated in run 87 |
 | Depends on | [Contracted matrix check](qwen3-matrix-terminal.md) |
 | Scope | Standalone CUDA author and independent Rust reader |
 
@@ -24,8 +24,8 @@ For the exterior use 34 source and three virtual slices of 16384 unsigned words 
 
 ## Evaluation
 
-- [ ] Check the exact address and sign formulas, including a zero corner and partial last rows. Account for errors separately from claims about native binding.
-- [ ] Compare five families on the same H100 with identical supplied tokens, fixed policy and warm-up exclusion. Record host checks, device phases, memory, packet lengths, independent vector and paired results.
-- [ ] Check malformed data, freshly computed inconsistent witnesses, short-height rejection, policy disagreement and both power-of-two transitions. Retain reproducible source and verification commands.
+- [x] Check the exact address and sign formulas, including a zero corner and partial last rows. Account for errors separately from claims about native binding.
+- [x] Compare five families on the same H100 with identical supplied tokens, fixed policy and warm-up exclusion. Record host checks, device phases, memory, packet lengths, independent vector and paired results.
+- [x] Check malformed data, freshly computed inconsistent witnesses, short-height rejection, policy disagreement and both power-of-two transitions. Retain reproducible source and verification commands.
 
 No speed or size threshold is assumed. This experiment excludes any new security level or model quality claim.

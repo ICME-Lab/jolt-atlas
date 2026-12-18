@@ -1,0 +1,216 @@
+arm,case,test,action,accepted,reason
+both,shape129,regenerated fault-probe1,verify-pair,0,sumcheck terminal
+both,shape129,regenerated fault-probe2,verify-pair,0,sumcheck terminal
+both,shape129,regenerated fault-probe3,verify-pair,0,sumcheck terminal
+both,shape129,regenerated fault-probe4,verify-pair,0,sumcheck terminal
+both,shape129,regenerated fault-probe5,verify-pair,0,sumcheck terminal
+both,shape129,regenerated fault-probe6,verify-pair,0,sumcheck terminal
+both,shape129,regenerated fault-probe7,verify-pair,0,sumcheck terminal
+both,shape129,regenerated fault-probe8,verify-pair,0,sumcheck terminal
+base,vfresh,valid,check-vectors,1,
+base,vfresh,flip 205723,check-vectors,0,wide count order
+base,vfresh,flip 205724,check-vectors,0,weighted terminal
+base,vfresh,flip 233692,check-vectors,0,weighted terminal
+base,vfresh,flip 302299,check-vectors,0,sumcheck terminal
+base,vfresh,flip 302300,check-vectors,0,Invalid proof
+base,vfresh,flip 526928,check-vectors,0,Invalid proof
+tagged,vfresh,swap base,check-vectors,0,device proof format
+projected,vfresh,swap base,check-vectors,0,device proof format
+exterior,vfresh,swap base,check-vectors,0,device proof format
+both,vfresh,swap base,check-vectors,0,device proof format
+base,vfresh,changed last token,check-vectors,0,weighted terminal
+base,vfresh,shorter response,check-vectors,0,QKV columns
+base,vfresh,wrong policy,check-vectors,0,leader order
+base,vfresh,trailing byte,check-vectors,0,trailing proof bytes
+base,vfresh,short packet,check-vectors,0,truncated proof
+tagged,vfresh,valid,check-vectors,1,
+tagged,vfresh,flip 205723,check-vectors,0,wide count order
+tagged,vfresh,flip 205724,check-vectors,0,weighted terminal
+tagged,vfresh,flip 233692,check-vectors,0,weighted terminal
+tagged,vfresh,flip 302299,check-vectors,0,sumcheck terminal
+tagged,vfresh,flip 302300,check-vectors,0,Invalid proof
+tagged,vfresh,flip 526946,check-vectors,0,Invalid proof
+base,vfresh,swap tagged,check-vectors,0,device proof format
+projected,vfresh,swap tagged,check-vectors,0,device proof format
+exterior,vfresh,swap tagged,check-vectors,0,device proof format
+both,vfresh,swap tagged,check-vectors,0,device proof format
+tagged,vfresh,changed last token,check-vectors,0,weighted terminal
+tagged,vfresh,shorter response,check-vectors,0,QKV columns
+tagged,vfresh,wrong policy,check-vectors,0,leader order
+tagged,vfresh,trailing byte,check-vectors,0,trailing proof bytes
+tagged,vfresh,short packet,check-vectors,0,truncated proof
+projected,vfresh,valid,check-vectors,1,
+projected,vfresh,flip 205723,check-vectors,0,wide count order
+projected,vfresh,flip 205724,check-vectors,0,weighted terminal
+projected,vfresh,flip 233692,check-vectors,0,weighted terminal
+projected,vfresh,flip 301499,check-vectors,0,sumcheck terminal
+projected,vfresh,flip 301500,check-vectors,0,Invalid proof
+projected,vfresh,flip 525993,check-vectors,0,Invalid proof
+base,vfresh,swap projected,check-vectors,0,device proof format
+tagged,vfresh,swap projected,check-vectors,0,device proof format
+exterior,vfresh,swap projected,check-vectors,0,device proof format
+both,vfresh,swap projected,check-vectors,0,device proof format
+projected,vfresh,changed last token,check-vectors,0,weighted terminal
+projected,vfresh,shorter response,check-vectors,0,QKV columns
+projected,vfresh,wrong policy,check-vectors,0,leader order
+projected,vfresh,trailing byte,check-vectors,0,trailing proof bytes
+projected,vfresh,short packet,check-vectors,0,truncated proof
+exterior,vfresh,valid,check-vectors,1,
+exterior,vfresh,flip 144252,check-vectors,0,wide count order
+exterior,vfresh,flip 144253,check-vectors,0,weighted terminal
+exterior,vfresh,flip 172221,check-vectors,0,weighted terminal
+exterior,vfresh,flip 241020,check-vectors,0,sumcheck terminal
+exterior,vfresh,flip 241021,check-vectors,0,Invalid proof
+exterior,vfresh,flip 465440,check-vectors,0,Invalid proof
+base,vfresh,swap exterior,check-vectors,0,device proof format
+tagged,vfresh,swap exterior,check-vectors,0,device proof format
+projected,vfresh,swap exterior,check-vectors,0,device proof format
+both,vfresh,swap exterior,check-vectors,0,device proof format
+exterior,vfresh,changed last token,check-vectors,0,weighted terminal
+exterior,vfresh,shorter response,check-vectors,0,QKV columns
+exterior,vfresh,wrong policy,check-vectors,0,leader order
+exterior,vfresh,trailing byte,check-vectors,0,trailing proof bytes
+exterior,vfresh,short packet,check-vectors,0,truncated proof
+both,vfresh,valid,check-vectors,1,
+both,vfresh,flip 144252,check-vectors,0,wide count order
+both,vfresh,flip 144253,check-vectors,0,weighted terminal
+both,vfresh,flip 172221,check-vectors,0,weighted terminal
+both,vfresh,flip 240188,check-vectors,0,sumcheck terminal
+both,vfresh,flip 240189,check-vectors,0,Invalid proof
+both,vfresh,flip 464477,check-vectors,0,Invalid proof
+base,vfresh,swap both,check-vectors,0,device proof format
+tagged,vfresh,swap both,check-vectors,0,device proof format
+projected,vfresh,swap both,check-vectors,0,device proof format
+exterior,vfresh,swap both,check-vectors,0,device proof format
+both,vfresh,changed last token,check-vectors,0,weighted terminal
+both,vfresh,shorter response,check-vectors,0,QKV columns
+both,vfresh,wrong policy,check-vectors,0,leader order
+both,vfresh,trailing byte,check-vectors,0,trailing proof bytes
+both,vfresh,short packet,check-vectors,0,truncated proof
+base,basefresh,valid,check,1,
+base,fresh,valid,check-pair,1,
+base,fresh,flip 205739,check-pair,0,wide count order
+base,fresh,flip 205740,check-pair,0,weighted terminal
+base,fresh,flip 233708,check-pair,0,weighted terminal
+base,fresh,flip 302315,check-pair,0,sumcheck terminal
+base,fresh,flip 302316,check-pair,0,Invalid proof
+base,fresh,flip 847887,check-pair,0,Invalid proof
+base,fresh,duplicate lane,check-pair,0,weighted terminal
+base,fresh,missing lane,check-pair,0,pair lengths
+base,fresh,short packet,check-pair,0,truncated proof
+base,p1001,valid,verify-pair,1,
+base,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+base,constant,valid,check-pair,1,
+base,last,valid,verify-pair,1,
+base,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+base,sample,valid,check-pair,1,
+base,shape129,valid,verify-pair,1,
+base,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+base,shape257,valid,verify-pair,1,
+base,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+base,shape513,valid,verify-pair,1,
+base,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+base,shape1024,valid,verify-pair,1,
+base,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+base,mini,valid,verify-pair,1,
+base,mini,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tagged,basefresh,valid,check,1,
+tagged,fresh,valid,check-pair,1,
+tagged,fresh,flip 205739,check-pair,0,wide count order
+tagged,fresh,flip 205740,check-pair,0,weighted terminal
+tagged,fresh,flip 233708,check-pair,0,weighted terminal
+tagged,fresh,flip 302315,check-pair,0,sumcheck terminal
+tagged,fresh,flip 302316,check-pair,0,Invalid proof
+tagged,fresh,flip 847903,check-pair,0,Invalid proof
+tagged,fresh,duplicate lane,check-pair,0,weighted terminal
+tagged,fresh,missing lane,check-pair,0,pair lengths
+tagged,fresh,short packet,check-pair,0,truncated proof
+tagged,p1001,valid,verify-pair,1,
+tagged,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tagged,constant,valid,check-pair,1,
+tagged,last,valid,verify-pair,1,
+tagged,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tagged,sample,valid,check-pair,1,
+tagged,shape129,valid,verify-pair,1,
+tagged,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tagged,shape257,valid,verify-pair,1,
+tagged,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tagged,shape513,valid,verify-pair,1,
+tagged,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+tagged,shape1024,valid,verify-pair,1,
+tagged,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+projected,basefresh,valid,check,1,
+projected,fresh,valid,check-pair,1,
+projected,fresh,flip 205739,check-pair,0,wide count order
+projected,fresh,flip 205740,check-pair,0,weighted terminal
+projected,fresh,flip 233708,check-pair,0,weighted terminal
+projected,fresh,flip 301515,check-pair,0,sumcheck terminal
+projected,fresh,flip 301516,check-pair,0,Invalid proof
+projected,fresh,flip 846156,check-pair,0,Invalid proof
+projected,fresh,duplicate lane,check-pair,0,weighted terminal
+projected,fresh,missing lane,check-pair,0,pair lengths
+projected,fresh,short packet,check-pair,0,truncated proof
+projected,p1001,valid,verify-pair,1,
+projected,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+projected,constant,valid,check-pair,1,
+projected,last,valid,verify-pair,1,
+projected,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+projected,sample,valid,check-pair,1,
+projected,shape129,valid,verify-pair,1,
+projected,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+projected,shape257,valid,verify-pair,1,
+projected,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+projected,shape513,valid,verify-pair,1,
+projected,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+projected,shape1024,valid,verify-pair,1,
+projected,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+exterior,basefresh,valid,check,1,
+exterior,fresh,valid,check-pair,1,
+exterior,fresh,flip 144268,check-pair,0,wide count order
+exterior,fresh,flip 144269,check-pair,0,weighted terminal
+exterior,fresh,flip 172237,check-pair,0,weighted terminal
+exterior,fresh,flip 241036,check-pair,0,sumcheck terminal
+exterior,fresh,flip 241037,check-pair,0,Invalid proof
+exterior,fresh,flip 786790,check-pair,0,Invalid proof
+exterior,fresh,duplicate lane,check-pair,0,weighted terminal
+exterior,fresh,missing lane,check-pair,0,pair lengths
+exterior,fresh,short packet,check-pair,0,truncated proof
+exterior,p1001,valid,verify-pair,1,
+exterior,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+exterior,constant,valid,check-pair,1,
+exterior,last,valid,verify-pair,1,
+exterior,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+exterior,sample,valid,check-pair,1,
+exterior,shape129,valid,verify-pair,1,
+exterior,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+exterior,shape257,valid,verify-pair,1,
+exterior,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+exterior,shape513,valid,verify-pair,1,
+exterior,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+exterior,shape1024,valid,verify-pair,1,
+exterior,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+both,basefresh,valid,check,1,
+both,fresh,valid,check-pair,1,
+both,fresh,flip 144268,check-pair,0,wide count order
+both,fresh,flip 144269,check-pair,0,weighted terminal
+both,fresh,flip 172237,check-pair,0,weighted terminal
+both,fresh,flip 240204,check-pair,0,sumcheck terminal
+both,fresh,flip 240205,check-pair,0,Invalid proof
+both,fresh,flip 784951,check-pair,0,Invalid proof
+both,fresh,duplicate lane,check-pair,0,weighted terminal
+both,fresh,missing lane,check-pair,0,pair lengths
+both,fresh,short packet,check-pair,0,truncated proof
+both,p1001,valid,verify-pair,1,
+both,p1001,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+both,constant,valid,check-pair,1,
+both,last,valid,verify-pair,1,
+both,last,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+both,sample,valid,check-pair,1,
+both,shape129,valid,verify-pair,1,
+both,shape129,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+both,shape257,valid,verify-pair,1,
+both,shape257,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+both,shape513,valid,verify-pair,1,
+both,shape513,strict mismatch,check-pair,0,response does not reproduce under this policy and limit
+both,shape1024,valid,verify-pair,1,
+both,shape1024,strict mismatch,check-pair,0,response does not reproduce under this policy and limit

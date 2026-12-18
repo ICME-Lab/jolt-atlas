@@ -1,0 +1,11 @@
+auto physical_values=p.a.get<E>(M);
+    matrix_eval<<<M,256,0,s>>>(physical_values,w,col);
+    concatenate<<<1,32,0,s>>>(point,cols.point,rows.point);
+    auto slots=p.a.get<E>(2048);
+    slot_products<<<4,256,0,s>>>(slots,p.model,q,a,table,physical_values);
+    auto high=batch<2>(p,slots,1,10,false);
+    copy(p,point+20,high.point,10);
+    auto weights=p.eq(high.point,10),v=p.emit();
+    slot_dot<<<1,256,0,s>>>(v,physical_values,weights,M);
+    query={point,v};
+    slot_tags<<<blocks(READS),256,0,s>>>(q,a,table,p.draw(),weights,slots);

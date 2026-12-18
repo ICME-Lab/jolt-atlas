@@ -726,3 +726,13 @@ import Akita.SharpProduct
 import Akita.WeightProjection
 import Akita.TernaryGain
 import Akita.TernaryProjection
+import Akita.KeepPrice
+import Akita.JumpPrice
+import Akita.ForcedBudget
+import Akita.Palette
+import Akita.DenseProfile
+import Akita.DenseExamples
+import Akita.OutwardPair
+import Akita.RetainRow
+import Akita.RetainPacket
+import Akita.ExactPacket

@@ -844,3 +844,6 @@ import Akita.Q4Band
 import Akita.Q4Direction
 import Akita.Q4Gate
 import Akita.Q4Head
+import Akita.Q4Mass
+import Akita.Q4Attention
+import Akita.Q4Semantics

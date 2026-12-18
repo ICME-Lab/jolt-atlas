@@ -630,3 +630,9 @@ import Akita.ShiftCell
 import Akita.RatioKeys
 import Akita.RatioReader
 import Akita.RatioBand
+import Akita.NearComparison
+import Akita.NearRatio
+import Akita.NearTable
+import Akita.NearProjection
+import Akita.NearLift
+import Akita.NearPacket

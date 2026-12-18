@@ -124,5 +124,6 @@ def rows():
         print(name, packet(pair * 512))
 
 
-intervals()
-rows()
+if __name__ == "__main__":
+    intervals()
+    rows()

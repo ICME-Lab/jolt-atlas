@@ -746,3 +746,8 @@ import Akita.EdgeAddress
 import Akita.EdgeEnergy
 import Akita.EdgeCell
 import Akita.EdgePacket
+import Akita.JointRound
+import Akita.JointCount
+import Akita.JointBlend
+import Akita.EdgePair
+import Akita.EdgeTrial

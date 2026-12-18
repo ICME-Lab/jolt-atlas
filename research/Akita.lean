@@ -650,3 +650,8 @@ import Akita.InnerEnds
 import Akita.InnerOrder
 import Akita.InnerTie
 import Akita.InnerSharp
+import Akita.AddressWindow
+import Akita.WindowWidth
+import Akita.WindowPair
+import Akita.WindowLift
+import Akita.WindowPacket

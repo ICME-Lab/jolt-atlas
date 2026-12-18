@@ -16,7 +16,9 @@ for row in map(json.loads,cargo.read_text().splitlines()):
 p=src/'lib.rs'
 code=p.read_text().splitlines()
 lines=[]
-labels=['wire','lead','ranges','prefix','screen','lookup','moments','matrix','trace','openings']
+labels=['wire','lead','ranges','prefix','screen','lookup','moments','matrix','rows','trace','openings']
+if 'rows::read(' not in p.read_text():
+    labels.remove('rows')
 started=False
 i=0
 for line in code:

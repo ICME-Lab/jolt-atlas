@@ -1,5 +1,5 @@
 #pragma once
-#include "matrix.cuh"
+#include "rows.cuh"
 
 namespace q4 {
 constexpr int NSIGNED=1<<30;
@@ -7,20 +7,36 @@ struct Forms {
     Ranges r; Prefix a; Exact e; Test test; Coeff o; Moments m; Projection q;
 };
 D int slot(int i){return 2*(i/4)+(i&1)+((i&2)?NSIGNED/2:0);}
-G void state_columns(E* table,Trace x,Shape h,const Constants* c,Forms f){
+// F5494. A row covers one 512-channel plane. Direction changes and
+// the last read stay at their exact channel indices.
+struct StateRow {
+    E x,y,lambda,carry,dir,jump;
+};
+G void state_rows(StateRow* out,Trace x,Forms f,RowCheck c){
+    auto a=f.a;auto r=f.r;
+    for(int i=gid();i<365*T;i+=stride()){
+        int p=i/T,s=p/5,t=i%T,u=s*T+t;
+        const auto& d=x.dirs[u];
+        E u0=c.axis[u],l=(r.plane[WIDE+p]+r.plane[WIDE+365+p])*u0;
+        E rt=r.time[0][t];
+        out[i]={r.plane[p]*rt,r.plane[365+p]*rt,c.tags[30]*l,c.tags[31]*l,
+            u0*c.tags[29],a.row[ST*T+u]*(num(d.d-d.a)-*a.z)};
+    }
+}
+G void state_columns(E* table,Trace x,Shape h,const Constants* c,Forms f,const StateRow* rows){
     auto a=f.a;auto r=f.r;auto q=f.q;
     for(int i=gid();i<365*M;i+=stride()){
         int p=i/M,s=p/5,j=i%K,t=i%M/K,k=p%5*K+j,u=s*T+t;
         const auto& d=x.dirs[u];
-        E lam=a.lambda(r,p,t,j);
-        E channel=a.channel[k],w=a.level[s]*a.time[t]*channel;
-        E v=r.at(p,t,j)-*a.z*lam+*a.rho*w*a.row[u];
-        addto(v,a.jump(d,k,u)*(num(d.d-d.a)-*a.z));
-        addto(v,*f.o.eta*w*(num(d.d)-*a.z));
-        addto(v,q.stage[p*T+t]*q.col[j]);
+        const auto& row=rows[i/K];
+        E b=r.lane[0][j],l=r.lane[1][j];
+        E v=row.x*b+row.lambda*l+row.dir*a.channel[k]+q.stage[p*T+t]*q.col[j];
+        for(int z=0;z<d.nj;z++)if(k==d.j[z]){
+            addto(v,times(row.jump,2*d.v[z]));break;
+        }
         if(s==ST-1&&t>=h.first()&&t<h.t)addto(v,times(f.e.y(t)*f.e.col[k],c->gain[k]));
         table[slot(i)]=v;
-        table[slot(365*M+i)]=r.at(365+p,t,j)-times(lam,d.alpha());
+        table[slot(365*M+i)]=row.y*b+row.carry*l;
     }
 }
 G void scatter_bank(E* table,Trace x,Ranges r,Prefix a){
@@ -49,38 +65,69 @@ G void key_suffix(Coeff o,Moments m){
         }
     }
 }
-// F5491. Each numerator coefficient is returned to the original
-// component and its signed partner with the public phase.
-G void rotation_columns(E* table,const Constants* c,Forms f){
+// F5493, F5495, F5496. The two range slabs use independent
+// channel maps. Their time factors and each head multiplier are
+// constant across both halves of a rotary pair.
+struct RotationRow {
+    E a,b,aux1,aux0,rot0,rot1,y,rem,energy,read[4];
+};
+G void rotation_rows(RotationRow* rows,const Constants* c,Forms f){
     auto r=f.r;auto m=f.m;
-    for(int i=gid();i<NMOM*M;i+=stride()){
-        int p=i/M,l=p/10,b=p%10,t=i%M/K,k=i%K,j=p*4+k/128,h=j%40;
-        int y=12*l+b;
-        int unit=b<8?8*l+b:NQUERY+2*l+b-8;
-        E test=m.time[t],w=test*m.lane[k]*m.plane[unit];
+    for(int i=gid();i<NMOM*4*T;i+=stride()){
+        int p=i/(4*T),l=p/10,b=p%10,t=i/4%T,j=p*4+i%4,h=j%40;
+        int y=12*l+b,unit=b<8?8*l+b:NQUERY+2*l+b-8;
+        E test=m.time[t],w=test*m.plane[unit];
         E s=test*m.right(j,2),d=test*m.right(j,3),step=test*m.right(j,4),z=test*m.right(j,5);
-        E u=r.plane[LOW+p]*r.time[1][t],v=r.plane[AUX+p]*r.time[0][t];
-        E a=u*r.lane[1][k],e=v*r.lane[0][k];
-        E aux=(ONE-s)*(a+e)+times(a*(z-d-step),INV_RADIX);
-        table[slot(AUX*M+i)]=aux;
-        E input=a+s*e,partner=u*r.lane[1][k^64]+s*v*r.lane[0][k^64];
+        E t0=r.time[0][t],t1=r.time[1][t],u=r.plane[LOW+p]*t1,v=r.plane[AUX+p]*t0;
         int power=c->exp[l][h];
-        I gain=I(c->head[l][b>=8][k%128])*(1<<power);
-        E coef=r.at(Y+y,t,k)-times(r.at(REM+y,t,k),BASE);
-        addto(coef,times(input,gain*c->phase[0][t][k%64]));
-        addto(coef,times(partner,gain*c->phase[1][t][k%64]*(k%128<64?1:-1)));
-        addto(coef,w*(m.mix[0]-times(m.mix[1]*(*m.z)*m.scale(j,t,0),I(128)<<(2*power))));
-        table[slot((Y+y)*M+i%M)]=coef;
-        E rot=r.at(ROT+p,t,k)-d*a-z*e;
-        if(b<8)addto(rot,m.mix[0]*(*m.z)*w);
+        auto& row=rows[i];
+        row.a=u;
+        row.b=s*v;
+        row.aux1=u*(ONE-s+times(z-d-step,INV_RADIX));
+        row.aux0=v*(ONE-s);
+        row.rot0=r.plane[ROT+p]*t0-z*v;
+        row.rot1=d*u;
+        row.y=r.plane[Y+y]*t0;
+        row.rem=times(r.plane[REM+y]*t1,BASE);
+        row.energy=w*(m.mix[0]-times(m.mix[1]*(*m.z)*m.scale(j,t,0),I(128)<<(2*power)));
+        if(b<8)row.read[0]=m.mix[0]*(*m.z)*w;
         else{
-            int q=l*8+(b-8)*4+k/128;
-            E acc{};
+            int q=l*8+(b-8)*4+i%4;
+            E k=m.mix[1]*m.plane[q];
             #pragma unroll
-            for(int v=0;v<4;v++)addto(acc,f.o.wq[(4*q+v)*T+t]*m.lane[128*v+k%128]);
-            addto(rot,m.mix[1]*m.plane[q]*acc);
+            for(int a=0;a<4;a++)row.read[a]=k*f.o.wq[(4*q+a)*T+t];
         }
-        table[slot(ROT*M+i)]=rot;
+    }
+}
+G void rotation_columns(E* table,const Constants* c,Forms f,const RotationRow* rows){
+    auto r=f.r;auto m=f.m;
+    for(int i=gid();i<NMOM*M/2;i+=stride()){
+        int block=i/64,p=block/(4*T),l=p/10,b=p%10,t=block/4%T,x=i%64;
+        int y=12*l+b,k=block%4*128+x,h=b*4+block%4;
+        const auto& row=rows[block];
+        E u[2]={r.lane[1][k],r.lane[1][k+64]};
+        E v[2]={r.lane[0][k],r.lane[0][k+64]};
+        E input[2]={row.a*u[0]+row.b*v[0],row.a*u[1]+row.b*v[1]};
+        int power=c->exp[l][h];
+        I cos=c->phase[0][t][x],sin=c->phase[1][t][x];
+        #pragma unroll
+        for(int a=0;a<2;a++){
+            int pos=block*128+x+64*a,ch=k+64*a;
+            I gain=I(c->head[l][b>=8][x+64*a])*(1<<power);
+            table[slot(AUX*M+pos)]=row.aux1*u[a]+row.aux0*v[a];
+            E lane=m.lane[ch];
+            E coef=row.y*v[a]-row.rem*u[a]+row.energy*lane;
+            addto(coef,times(input[a],gain*cos));
+            addto(coef,times(input[1-a],gain*(a?-sin:sin)));
+            table[slot((Y+y)*M+pos%M)]=coef;
+            E rot=row.rot0*v[a]-row.rot1*u[a];
+            if(b<8)addto(rot,row.read[0]*lane);
+            else{
+                #pragma unroll
+                for(int j=0;j<4;j++)addto(rot,row.read[j]*m.lane[128*j+x+64*a]);
+            }
+            table[slot(ROT*M+pos)]=rot;
+        }
     }
 }
 G void value_columns(E* table,Forms f){
@@ -199,19 +246,33 @@ G void quartets(const S* source,E* table,E* partial,const E* r){
 G void two_halves(E* table,const E* r){
     for(int i=gid();i<NSIGNED/2;i+=stride())table[i]=fold(table[i],table[i+NSIGNED/2],*r);
 }
+G void band_columns(E* table,Ranges r,RowCheck c){
+    for(int i=gid();i<STRIPS*M;i+=stride()){
+        int p=i/M,t=i%M/K,k=i%K,j=4*p+k/128,s=k%128;
+        E tag=r.at(BAND+p,t,k);
+        if(s<ST)addto(tag,c.limbs[j]*c.axis[s*T+t]);
+        table[slot(BAND*M+i)]=tag;
+    }
+}
 inline Query trace_end(Program& p,Forms f,const S* src){
     Scope tmp(p.a);
+    auto check=private_rows(p,f.r,f.a,f.o);
     auto s=p.s;auto table=p.a.get<E>(NSIGNED);
-    state_columns<<<32768,256,0,s>>>(table,p.x,p.h,p.model.c,f);
+    auto state=p.a.get<StateRow>(365*T);
+    auto rotation=p.a.get<RotationRow>(NMOM*4*T);
+    state_rows<<<blocks(365*T),256,0,s>>>(state,p.x,f,check);
+    state_columns<<<32768,256,0,s>>>(table,p.x,p.h,p.model.c,f,state);
     key_suffix<<<blocks(A),256,0,s>>>(f.o,f.m);
-    rotation_columns<<<32768,256,0,s>>>(table,p.model.c,f);
+    rotation_rows<<<blocks(NMOM*4*T),256,0,s>>>(rotation,p.model.c,f);
+    rotation_columns<<<32768,256,0,s>>>(table,p.model.c,f,rotation);
     value_columns<<<32768,256,0,s>>>(table,f);
     head_columns<<<32768,256,0,s>>>(table,f);
     tail_columns<<<32768,256,0,s>>>(table,p.h,p.x,f);
     scatter_bank<<<8192,K,0,s>>>(table,p.x,f.r,f.a);
+    band_columns<<<blocks(STRIPS*M),256,0,s>>>(table,f.r,check);
     digits<16>(p,f.r,table);digits<20>(p,f.r,table);
     for(int k=0;k<2;k++)
-        GPU(cudaMemsetAsync(table+(NSIGNED/2)*k+(CNT+68)*M/2,0,sizeof(E)*((2048-CNT-68)*M/2),s));
+        GPU(cudaMemsetAsync(table+(NSIGNED/2)*k+(BAND+STRIPS)*M/2,0,sizeof(E)*((2048-BAND-STRIPS)*M/2),s));
     auto parts=p.a.get<E>(2*32768);
     start_trace<<<32768,256,0,s>>>(src,table,parts);
     p.total<2>(p.emit(2),parts,32768);

@@ -47,7 +47,7 @@ D void samples(U v,int first,U* out,int count){
 }
 G void start_seed(Mail* m,const U* pin,const unsigned* ids,int bytes){
     int l=lane();
-    U magic=m->first?tag8("Q4Twin32"):tag8("Q4Head32");
+    U magic=m->first?tag8("Q4Twin33"):tag8("Q4Head33");
     U head=l==0?magic:l<5?pin[l-1]:0;
     U h=sponge<5>(head,ids,bytes,6);
     if(l<4)m->seed[l]=h;
@@ -170,7 +170,7 @@ G void pack_result(Output out){
 // kernels reuse their workspaces but append only the next suffix.
 G void next_lane(B* packet,Mail* m){
     if(m->err)return;
-    store64(packet,tag8("Q4Pair32"));
+    store64(packet,tag8("Q4Pair33"));
     store32(packet+8,m->public_len);
     store32(packet+12,m->bytes-16);
     m->first=m->bytes;

@@ -10,6 +10,7 @@ pub mod moments;
 pub mod policy;
 pub mod prefix;
 pub mod ranges;
+pub mod rows;
 pub mod screen;
 pub mod wire;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
@@ -39,7 +40,7 @@ fn lane(r: &Registration, request: &Request, bytes: &[u8], second: bool) -> Resu
     let a = lead::Advice::read(&mut io, request)?;
     let mut f = linear::Linear::start();
     let w = ranges::Ranges::read(&mut io, &mut f)?;
-    let p = prefix::Prefix::read(&mut io, &mut f, &a, &w)?;
+    let p = prefix::Prefix::read(&mut io, &mut f)?;
     let e = screen::Exact::read(&mut io, &mut f, r, &a, &w)?;
     let o = lookup::Lookup::read(&mut io, &mut f, r, &a, &p)?;
     moments::read(&mut io, &mut f, &w, &o, r)?;
@@ -52,6 +53,7 @@ fn lane(r: &Registration, request: &Request, bytes: &[u8], second: bool) -> Resu
         lookup: &o,
     }
     .check(&mut io, &mut f)?;
+    rows::read(&mut io, &mut f, &a, &w, &p, o.eta)?;
     let trace = f.finish(&mut io, r)?;
     io.verify_groups([
         (&r.small, &o.root, o.query),

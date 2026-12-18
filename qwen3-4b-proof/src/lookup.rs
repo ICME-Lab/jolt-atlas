@@ -80,6 +80,7 @@ pub struct Lookup {
     pub diag: Vec<E>,
     pub heads: Vec<ReadHead>,
     pub input: Vec<E>,
+    pub eta: E,
 }
 
 fn shift(f: &mut Linear, g: E, first: usize, labels: &[E], t: Vec<E>) {
@@ -213,7 +214,6 @@ impl Lookup {
         let eta = coeff * z * z;
         f.goal += coeff * (total - other[0] - z * other[1] - z * z * z * other[2]) - eta * p.state;
         masses(f, &q, eta);
-        p.tail(a, f, -eta);
         let mut input = vec![E::zero(); EMB * K];
         for (t, &id) in a.ids.iter().enumerate() {
             input[id] -= scale(eta * p.suffix[0] * p.time[t], 1 << 28)
@@ -259,6 +259,7 @@ impl Lookup {
             diag,
             heads,
             input,
+            eta,
         })
     }
 }

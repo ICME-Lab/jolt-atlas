@@ -93,7 +93,7 @@ impl Ranges {
             r.plane.extend(scaled(&eq(&end.x[19..]), tag[2 + j]));
         }
         f.goal -= mark() * sum(&r.plane[WIDE..]);
-        for p in (0..AUX).chain(HEAD..CNT) {
+        for p in (0..AUX).chain(HEAD..CNT).chain(BAND..BAND + STRIPS) {
             f.word(p, scaled(&r.time[0], r.plane[p]), r.lane[0].clone());
         }
         // The last positive limb is a virtual 1023 minus its predecessor.

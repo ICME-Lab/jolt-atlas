@@ -71,10 +71,8 @@ impl Linear {
     }
     pub fn height(&mut self, a: &Advice, s: usize, t: &[E], c: &[E]) {
         assert_eq!(c.len(), H);
-        for (j, &v) in t.iter().enumerate() {
-            for (k, d) in a.dir(s, j).edits() {
-                self.goal -= scale(v * c[k], d)
-            }
+        for &(j, k, d) in &a.edits[s] {
+            self.goal -= scale(t[j] * c[k], d)
         }
         for (i, k) in c.as_chunks::<K>().0.iter().enumerate() {
             self.rank(5 * s + i, t.to_vec(), k.to_vec())

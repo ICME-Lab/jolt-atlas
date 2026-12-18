@@ -5,7 +5,8 @@ namespace q4 {
 // F5482–F5485. Only one factor contains the uncommitted Q40 state.
 // Each projection is fixed before any challenge used to combine it.
 struct Prefix {
-    const E *z,*row;
+    const E *z;
+    E *row;
     E *inv;
     const E *time,*channel,*level,*rho;
     E *suffix;
@@ -17,9 +18,11 @@ struct Prefix {
         return {};
     }
 };
-G void divided(Prefix a,Ranges r,Trace x,Mail* m){
-    for(int u=gid();u<ST*T;u+=stride())
+G void divided(Prefix a,Ranges r,Trace x,Mail* m,const E* eq){
+    for(int u=gid();u<ROWS;u+=stride()){
         a.inv[u]=r.time[1][u%T]*reciprocal(num(x.dirs[u].beta()),&m->err);
+        a.row[u]=a.z[1]*eq[u];a.row[ROWS+u]=a.z[2]*eq[u];
+    }
 }
 G void prefix_pairs(E* out,E* part,Trace x,Ranges r,Prefix a){
     E acc{};
@@ -49,9 +52,13 @@ G void suffix(Prefix a){
     for(int i=ST-1;i>=0;i--){addto(acc,a.level[i]);a.suffix[i]=acc;}
 }
 inline Prefix directions(Program& p,Ranges r){
-    Prefix a{p.draw(),p.draw(2*ST*T),p.a.get<E>(ST*T),nullptr,nullptr,nullptr,nullptr,nullptr};
+    Prefix a{p.draw(20),p.a.get<E>(2*ROWS),p.a.get<E>(ST*T),nullptr,nullptr,nullptr,nullptr,nullptr};
     auto s=p.s;
-    divided<<<blocks(ST*T),256,0,s>>>(a,r,p.x,p.mail);
+    {
+        Scope tmp(p.a);
+        auto q=p.eq(a.z+3,17);
+        divided<<<blocks(ST*T),256,0,s>>>(a,r,p.x,p.mail,q);
+    }
     E* point;
     {
         Scope tmp(p.a);

@@ -125,28 +125,85 @@ template<int BITS,int SHARDS> G void count_bits(const unsigned* h,S* data){
 G void ordinary_source(Trace x,S* data){
     for(int i=gid();i<(1<<30);i+=stride())data[i]=S(int(x.word[i])-32768);
 }
-constexpr int LEAD=12+256,DIRLEN=30,SCREENLEN=19;
+// I0730, F5500-F5503. Four 128-stage groups in each spare plane.
+constexpr int BAND=CNT+68,STRIPS=14,ROWS=ST*T;
+constexpr I M24=1<<24,SMALL_EPS=I(H)*EPS_FACTOR*M24;
+static_assert(BAND+STRIPS<=2048);
+D bool regular(const Dir& d){
+    if(d.k<8||d.k>20||d.nj)return false;
+    int64_t m=I(1)<<d.k;
+    return d.c>1+(m*BASE/2-BASE+m-2)/(m-1);
+}
+D int limb_site(int j,int u){return (BAND+j/4)*M+u%T*K+(j%4)*128+u/T;}
+D void two(W* w,I v,int step){w[0]=W(v%step);w[1]=W(v/step);}
+D void three(W* w,I v){w[0]=W(v);w[1]=W((v>>16)&15);w[2]=W(v>>20);}
+D void four(W* w,I v){w[0]=W(v);w[1]=W(v>>16);w[2]=W((v>>32)&4095);w[3]=W(v>>44);}
+D I cut_words(W* w,I t,int upper){
+    I h=SMALL_EPS/t,v=SMALL_EPS%t;
+    if(!v&&!upper){--h;v=t;}
+    I l=upper?(M24*v+t-1)/t:(M24*v-1)/t;
+    I rem=upper?t*l-M24*v:M24*v-t*l-1;
+    two(w,h,511);two(w+2,l,511);
+    three(w+4,v);three(w+7,rem);
+    return M24*h+l;
+}
+G void row_witness(Trace x,Mail* mail){
+    int u=gid();if(u>=ROWS)return;
+    W words[53]{};
+    const auto& d=x.dirs[u];
+    U iv=reciprocal(num(d.beta()),&mail->err).c0;
+    for(int k=0;k<4;k++)words[19+k]=W(iv>>(16*k));
+    if(regular(d)){
+        I m=I(1)<<d.k;
+        words[d.k-8]=1;
+        words[13]=W(d.c-1);words[14]=W(d.c-2-(m*BASE/2-BASE+m-2)/(m-1));
+        words[15]=W(d.c/2);
+        for(int k=0;k<3;k++)words[16+k]=W(d.d>>(16*k));
+        I R=I(H)<<((u/T&1)?16:20);
+        I cap=(u/T&1)?168428799LL:2686977279LL;
+        I slack=cap-d.norm;
+        I P=cut_words(words+33,d.d,1),G0=cut_words(words+43,d.a,0);
+        // Wide intermediates protect invalid witnesses before bad() is observed.
+        Z v=Z(d.d)*(R-d.norm)-2*Z(d.cross)-P;
+        Z w=(d.d-d.a)*(R+d.norm)+G0-P-v;
+        if(slack<0||slack>=1<<26||v<0||v>=Z(1)<<60||w<0||w>=Z(1)<<60)bad(&mail->err,25);
+        two(words+23,slack,1024);four(words+25,I(v));four(words+29,I(w));
+    }
+    for(int j=0;j<53;j++)x.word[limb_site(j,u)]=words[j];
+}
+constexpr int LEAD=12+256+8,DIRLEN=30,SCREENLEN=19;
 G void sizes(Trace x,unsigned* nj){
     int i=gid();
-    if(i<=ST*T)nj[i]=i==ST*T?0:x.dirs[i].nj;
+    if(i<ROWS){
+        const auto& d=x.dirs[i];
+        nj[i]=!regular(d);nj[i+ROWS]=d.nj;
+        nj[i+2*ROWS]=(d.edit[0]!=0)+(d.edit[1]!=0);
+    }
+    if(!i)nj[3*ROWS]=0;
 }
 G void lead_bytes(Shape h,Trace x,B* head,Mail* m,const U* root,const unsigned* nj){
-    const int j0=LEAD+DIRLEN*ST*T,s0=j0+3*nj[ST*T],e0=s0+SCREENLEN*h.r;
+    const int n=nj[ROWS],jump=nj[ROWS*2]-n,changed=nj[ROWS*3]-nj[ROWS*2];
+    const int j0=LEAD+DIRLEN*n,ed=j0+3*jump,s0=ed+4*changed,e0=s0+SCREENLEN*h.r;
     const int bytes=e0+12*min(unsigned(EDGE),x.offset[T]);
     if(!gid()){
-        store64(head,tag8("Q4Head32"));
+        store64(head,tag8("Q4Head33"));
         store32(head+8,bytes);m->public_len=bytes;
+        store32(head+268,n);store32(head+272,changed);
     }
     if(gid()<32)store64(head+12+8*gid(),root[gid()]);
     if(bytes>MAX_PUBLIC){if(!gid())bad(&m->err,24);return;}
-    for(int i=gid();i<ST*T;i+=stride()){
+    for(int i=gid();i<ROWS;i+=stride()){
         const auto& d=x.dirs[i];
-        auto w=head+LEAD+i*DIRLEN;
-        w[0]=d.k;store32(w+1,d.c);store32(w+5,d.norm);
-        store64(w+9,d.cross);store64(w+17,d.improve);
-        store16(w+25,d.edit[0]);store16(w+27,d.edit[1]);w[29]=d.nj;
+        for(int k=0;k<2;k++)if(d.edit[k]){
+            unsigned key=i|((abs(d.edit[k])-1)<<17)|((d.edit[k]<0)<<29);
+            store32(head+ed+4*(nj[2*ROWS+i]-nj[2*ROWS]+k),key);
+        }
+        if(regular(d))continue;
+        auto w=head+LEAD+nj[i]*DIRLEN;
+        store32(w,i);w[4]=d.k;store32(w+5,d.c);store32(w+9,d.norm);
+        store64(w+13,d.cross);store64(w+21,d.improve);w[29]=d.nj;
         for(int j=0;j<d.nj;j++){
-            auto q=head+j0+3*(nj[i]+j);
+            auto q=head+j0+3*(nj[ROWS+i]-n+j);
             store16(q,d.j[j]);q[2]=B(d.v[j]);
         }
     }
@@ -165,6 +222,7 @@ inline Keys advice(Program& p,device::Stack& trace,bool packed){
     auto s=p.s;
     Keys keys{p.a.get<int>(NEG+POS)};
     exterior(p,keys);
+    row_witness<<<blocks(ROWS),256,0,s>>>(p.x,p.mail);
     Scope tmp(p.a);
     auto h=p.a.get<unsigned>(256*BASE+16*RAD);
     auto data=static_cast<S*>(trace.source);
@@ -177,9 +235,9 @@ inline Keys advice(Program& p,device::Stack& trace,bool packed){
     count_bits<16,256><<<blocks(BASE),256,0,s>>>(h,data+CNT*M);
     count_bits<20,16><<<blocks(RAD),256,0,s>>>(h+256*BASE,data+CNT*M+NDIG);
     trace.commit(s);
-    auto nj=p.a.get<unsigned>(ST*T+1);
-    sizes<<<blocks(ST*T+1),256,0,s>>>(p.x,nj);
-    scan(p,nj,ST*T+1);
+    auto nj=p.a.get<unsigned>(3*ROWS+1);
+    sizes<<<blocks(3*ROWS+1),256,0,s>>>(p.x,nj);
+    scan(p,nj,3*ROWS+1);
     lead_bytes<<<2048,256,0,s>>>(p.h,p.x,p.head,p.mail,trace.image.public_payload,nj);
     return keys;
 }

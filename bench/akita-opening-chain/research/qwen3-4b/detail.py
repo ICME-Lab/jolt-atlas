@@ -61,6 +61,6 @@ def instrument(files):
     after('lookup',{'other(p,a)':'other','ff_hist<<<':'ff-hist','att_hist<<<':'att-hist',
         'pack_hist<<<':'pack-hist','late.commit':'late','query=dictionary_end':'dictionary',
         'occurrences<<<':'sites','fractions<<<':'leaves','auto x=descend_layer':'bottom'})
-    after('trace',{'state_columns<<<':'states','rotation_columns<<<':'rotations','value_columns<<<':'values',
+    after('trace',{'auto check=private_rows':'private-rows','state_columns<<<':'states','rotation_columns<<<':'rotations','value_columns<<<':'values',
         'tail_columns<<<':'tails','digits<16>':'digits','start_trace<<<':'start-trace',
         'quartets<<<':'quartets','two_halves<<<':'halves','batch<2>(p,table':'trace-product'})

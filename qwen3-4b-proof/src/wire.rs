@@ -10,8 +10,8 @@ use rayon::prelude::*;
 use sha3::digest::{ExtendableOutput, XofReader};
 use sha3::{Digest, Sha3_256};
 use shake::Shake256;
-pub const MAGIC: &[u8; 8] = b"Q4Head32";
-pub const PAIR: &[u8; 8] = b"Q4Pair32";
+pub const MAGIC: &[u8; 8] = b"Q4Head33";
+pub const PAIR: &[u8; 8] = b"Q4Pair33";
 pub const MAX_PACKET: usize = 96 << 20;
 const STRIPES: usize = 1024;
 
@@ -129,7 +129,7 @@ impl<'a> Wire<'a> {
             "proof domain",
         )?;
         let mut h = Sha3_256::new();
-        h.update(if second { b"Q4Twin32" } else { MAGIC });
+        h.update(if second { b"Q4Twin33" } else { MAGIC });
         h.update(pin);
         h.update(input(r));
         Ok(Self {

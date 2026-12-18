@@ -18,7 +18,6 @@ pub struct Direction {
     pub beta: i64,
     pub cap: i64,
     pub bank: Option<usize>,
-    pub edit: [i16; 2],
     pub jumps: Vec<(usize, i64)>,
 }
 impl Direction {
@@ -69,13 +68,16 @@ impl Direction {
             h == 0 || 2 * h * (p * n + r) - h * h * (n + target) + eps + h * improve as i128 > 0,
             "predecessor crossing",
         )?;
-        let edit = [io.i16()?, io.i16()?];
-        let [j, l] = edit.map(|v| v.unsigned_abs() as usize);
-        check(j <= H && l <= H && (l == 0 || j > 0 && j < l), "edit index")?;
         let count = io.u8()? as usize;
         check(
             count <= 64 && (count == 0 || a != 0) && (count != 0 || improve == 0),
             "jump count",
+        )?;
+        check(
+            !(8..=20).contains(&k)
+                || c == (m * BASE / 2 - BASE + m - 2) / (m - 1) + 1
+                || count != 0,
+            "redundant fallback",
         )?;
         Ok(Self {
             d,
@@ -87,16 +89,8 @@ impl Direction {
             beta,
             cap,
             bank,
-            edit,
             jumps: vec![(0, 0); count],
         })
-    }
-    pub fn edits(&self) -> impl Iterator<Item = (usize, i64)> + '_ {
-        self.edit
-            .iter()
-            .copied()
-            .filter(|&j| j != 0)
-            .map(|j| (j.unsigned_abs() as usize - 1, BASE * i64::from(j.signum())))
     }
     fn fill(&mut self, io: &mut Wire) -> Result<()> {
         let mut lo = 0;
@@ -124,7 +118,8 @@ pub struct Screen {
 }
 pub struct Advice {
     pub trace: Vec<u8>,
-    pub dirs: Vec<Direction>,
+    pub dirs: Vec<(usize, Direction)>,
+    pub edits: [Vec<(usize, usize, i64)>; ST],
     pub screens: Vec<Screen>,
     pub ids: Vec<usize>,
     pub first: usize,
@@ -136,12 +131,43 @@ impl Advice {
         let size = io.u32()? as usize;
         check(size <= 64 << 20, "public size")?;
         let trace = io.bytes(256)?.to_vec();
+        let outside = io.u32()? as usize;
+        let changes = io.u32()? as usize;
+        check(
+            outside <= ST * T && changes <= 2 * ST * T,
+            "direction counts",
+        )?;
         let mut banks = 0;
-        let mut dirs = (0..ST * T)
-            .map(|i| Direction::read(io, i / T, &mut banks))
-            .collect::<Result<Vec<_>>>()?;
-        for d in &mut dirs {
+        let mut next = 0;
+        let mut dirs = Vec::with_capacity(outside);
+        for _ in 0..outside {
+            let u = io.u32()? as usize;
+            check((next..ST * T).contains(&u), "fallback order")?;
+            dirs.push((u, Direction::read(io, u / T, &mut banks)?));
+            next = u + 1;
+        }
+        for (_, d) in &mut dirs {
             d.fill(io)?
+        }
+        let mut edits: [Vec<(usize, usize, i64)>; ST] = std::array::from_fn(|_| Vec::new());
+        let mut prev = None;
+        let mut run = 0;
+        for _ in 0..changes {
+            let rec = io.u32()? as usize;
+            let u = rec & ((1 << 17) - 1);
+            let j = (rec >> 17) & 4095;
+            check(
+                rec >> 30 == 0 && u < ST * T && j < H && prev.is_none_or(|p| p < (u, j)),
+                "height edit",
+            )?;
+            run = if prev.is_some_and(|p: (usize, usize)| p.0 == u) {
+                run + 1
+            } else {
+                1
+            };
+            check(run <= 2, "height edit count")?;
+            edits[u / T].push((u % T, j, if rec >> 29 != 0 { -BASE } else { BASE }));
+            prev = Some((u, j));
         }
         let first = request.prompt.len() - 1;
         let end = request.live();
@@ -207,14 +233,12 @@ impl Advice {
         Ok(Self {
             trace,
             dirs,
+            edits,
             screens,
             ids,
             first,
             end,
             report: request.report(predictions)?,
         })
-    }
-    pub fn dir(&self, s: usize, t: usize) -> &Direction {
-        &self.dirs[s * T + t]
     }
 }

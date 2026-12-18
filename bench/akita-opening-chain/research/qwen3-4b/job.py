@@ -47,6 +47,10 @@ if data.suffix==".json":
         apply(files,"weighted-lanes.patch")
         files["h100.py"]=files["h100.py"].replace(b"'-lcublas'",b"'-lcublas','-Xptxas=-v'")
         files["h100.py"]=files["h100.py"].replace(b"'pairfold','grid32']",b"'pairfold','grid32','scalars','ratios','firsts','ends']")
+    if any(r.get("credit") or r.get("packed48") or r.get("onlygate") or r.get("onlygap") or r.get("limbdot") or r.get("rowdot") for r in batch):
+        from gpu_trial import apply
+        apply(files,"credit.patch")
+        files["h100.py"]=files["h100.py"].replace(b"'firsts','ends']",b"'firsts','ends','credit','packed48','onlygate','onlygap','limbdot','rowdot']")
     if any(r.get("q8") or r.get("ff8") for r in batch):
         from gpu_trial import apply
         apply(files,"byte-gemm.patch")
@@ -102,6 +106,14 @@ if data.suffix==".json":
         for name in row['inputs']:
             files[name+'.ids']=(work/(name+'.ids')).read_bytes()
     files['proofs.json']=data.read_bytes()
+    if batch[0].get('support'):
+        from long_setup import configure
+        tmp=files.copy()
+        configure(tmp)
+        for name in ['phase.dat','mass.dat']:files[name]=tmp[name]
+        files["app/support.cuh"]=(here/"support.cuh").read_bytes()
+        files["app/main.cu"]=files["app/main.cu"].replace(b'int main(int argc,char** argv) try {',b'#include "support.cuh"\nint main(int argc,char** argv) try {\n    if(argc==3)return q4::support(argc,argv);')
+        files['h100.py']+=b'\nassert run("support",["./author",source,out])\n'
     if batch[0].get('long'):
         from long_setup import configure
         configure(files)

@@ -1,0 +1,186 @@
+--- a/matrix.cuh
++++ b/matrix.cuh
+@@ -51,10 +51,10 @@
+             u=warp(u);
+         }else if(b<XR){
+             beta=i-XC*K<V?r.plane[OUT+b-XC]*r.lane[1][j]:E{};
+-            u=project(m,(b-XC)*5,j,coords+VC*H);
++            u=project(m,(b-XC)*5,j,coords+VC*H,false,a.limbdot);
+         }else if(b<XG){
+             beta=e.beta[i-XR*K];
+-            u=project(m,(b-XR)*5,j,e.col);
++            u=project(m,(b-XR)*5,j,e.col,false,a.limbdot);
+         }else if(b<XI){
+             int k=b-XG;
+             beta=o.gate_beta[k*K+j];
+@@ -65,7 +65,7 @@
+             if(k%2)v=a.down[k/2*K+j];
+         }else if(b<XV){
+             beta=ids.at(i-XI*K);
+-            u=project(m,(b-XI)*5,j,a.prefix.channel);
++            u=project(m,(b-XI)*5,j,a.prefix.channel,false,a.limbdot);
+         }else{
+             int head=(b-XV)*4+j/128;
+             auto w=o.value+head*T;
+--- a/lookup.cuh
++++ b/lookup.cuh
+@@ -7,9 +7,27 @@
+ D int out_tile(int b){return MD+STRIP*(b/8)+OM+5*(b%8);}
+ // One warp evaluates a row of five adjacent physical tiles. The two
+ // signed components of the correction get the same projection as the row.
+-D E project(Model m,int tile,int row,const E* c,bool repair=false){
++D E project(Model m,int tile,int row,const E* c,bool repair=false,bool limbdot=false){
+     E v{};
+-    for(int b=0;b<5;b++){
++    if(limbdot){
++        I a=0,h=0,d=0,k=0,ws=0;
++        #pragma unroll 1
++        for(int b=0;b<5;b++){
++            auto w=m.w+size_t(tile+b)*TILE+row*K;
++            #pragma unroll 4
++            for(int j=lane();j<K;j+=32){
++                E t=c[b*K+j];int u=w[j];
++                a+=I(int(U32(t.c0)^0x80000000u))*u;
++                h+=I(int(U32(t.c0>>32)^0x80000000u))*u;
++                d+=I(int(U32(t.c1)^0x80000000u))*u;
++                k+=I(int(U32(t.c1>>32)^0x80000000u))*u;
++                ws+=u;
++            }
++        }
++        I bias=ws*2147483648LL;
++        v={add(mod(a+bias),reduce(wide(mod(h+bias),1ull<<32))),
++           add(mod(d+bias),reduce(wide(mod(k+bias),1ull<<32)))};
++    }else for(int b=0;b<5;b++){
+         auto w=m.w+size_t(tile+b)*TILE+row*K;
+         #pragma unroll 4
+         for(int j=lane();j<K;j+=32)addto(v,times(c[b*K+j],w[j]));
+@@ -27,6 +45,7 @@
+     Prefix prefix;
+     Keys keys;
+     E *masses,*down,*values,*z;
++    bool limbdot;
+     D E ff(int b,int t)const{return prefix.time[t]*prefix.suffix[b/19*2+2];}
+     D E att(int head,int t)const{return times(prefix.time[t]*prefix.suffix[head/32*2+1],64);}
+     D E* tags(int head,int t)const{return masses+2*(t*A+head);}
+@@ -44,13 +63,13 @@
+     }
+ };
+ inline Test make_test(Program& p,Prefix prefix,Keys keys){
+-    return {prefix,keys,factored(p,T,2*A),p.a.get<E>((NF+NO)*K),p.a.get<E>(A*T),nullptr};
++    return {prefix,keys,factored(p,T,2*A),p.a.get<E>((NF+NO)*K),p.a.get<E>(A*T),nullptr,std::getenv("Q4_LIMBDOT")!=nullptr};
+ }
+ G void down_rows(Model m,Test a){
+     for(int i=gid()/32;i<(NF+NO)*K;i+=stride()/32){
+         int b=i/K;
+         int tile=b<NF?ff_tile(b)+DM:out_tile(b-NF);
+-        E v=project(m,tile,i%K,a.prefix.channel);
++        E v=project(m,tile,i%K,a.prefix.channel,false,a.limbdot);
+         if(!lane())a.down[i]=v;
+     }
+ }
+@@ -92,6 +111,24 @@
+     }
+     sums(y,out+3*blockIdx.x);
+ }
++G void att_dot(E* out,Trace x,const Constants* c,Test a){
++    E y[3]{};
++    for(int i=gid()/32;i<A*T;i+=stride()/32){
++        int t=i%T,b=i/T;
++        E v{};
++        for(int k=lane();k<=t;k+=32){
++            int n=mass(c,x.read_gap(b,t,k)-1);
++            if(n)addto(v,times(a.values[b*T+k]-a.values[i],n));
++        }
++        v=warp(v);
++        if(!lane()){
++            auto r=x.rows[i];auto tags=a.tags(b,t);
++            addto(y[0],num(r.prev));addto(y[1],num(r.total)+times(tags[0],r.prev)+a.att(b,t)*v);
++            addto(y[2],times(tags[1],r.total));
++        }
++    }
++    sums(y,out+3*blockIdx.x);
++}
+ inline void other(Program& p,Test& a){
+     Scope tmp(p.a);
+     auto s=p.s;
+@@ -99,7 +136,8 @@
+     out_values<<<4096,256,0,s>>>(p.x,p.model.c,a);
+     auto part=p.a.get<E>(3*65536);
+     ff_other<<<32768,256,0,s>>>(part,p.x,p.model);
+-    att_other<<<32768,256,0,s>>>(part+3*32768,p.x,p.model.c,a);
++    if(std::getenv("Q4_ROWDOT"))att_dot<<<32768,256,0,s>>>(part+3*32768,p.x,p.model.c,a);
++    else att_other<<<32768,256,0,s>>>(part+3*32768,p.x,p.model.c,a);
+     p.total<3>(p.emit(3),part,65536);
+     a.z=p.draw();
+ }
+@@ -115,14 +153,48 @@
+         r.intercept[i]=ONE+*a.z*(q[0]+*a.z*q[1])-slope*a.values[i];
+     }
+ }
+-G void ff_hist(Trace x,Test a,Bins bin,Rows r){
++// The three streams of F5617 can linearize in different orders.
++struct WeightedBins {
++    Bins b;
++    int gateMode,gapMode;
++    D void put(int i,E v)const{
++        int mode=i<GAP?gapMode:gateMode;
++        if(!mode){b.put(i,v);return;}
++        auto p=b.data+4*i;
++        if(mode==1){
++            Word a=atomicAdd(p,Word(v.c0)),c=atomicAdd(p+1,Word(v.c1));
++            Word f=Word(a+v.c0<a)|(Word(c+v.c1<c)<<32);
++            if(f)atomicAdd(p+2,f);
++        }else{
++            constexpr Word mask=(1ull<<48)-1;
++            Word u=v.c0&mask,w=v.c1&mask,h=(v.c0>>48)|((v.c1>>48)<<32);
++            Word a=atomicAdd(p,u),c=atomicAdd(p+1,w),d=atomicAdd(p+2,h);
++            Word f=Word(a+u<a)|(Word(c+w<c)<<16)|(Word(U32(d+h)<U32(d))<<32)|(Word(d+h<d)<<48);
++            if(f)atomicAdd(p+3,f);
++        }
++    }
++    D static U recover(Word low,Word hi,Word credits){
++        U sum=low+(hi<<48);
++        return reduce({sum,(hi>>16)+credits+(sum<low)});
++    }
++    D E at(int i)const{
++        int mode=i<GAP?gapMode:gateMode;
++        if(!mode)return b.at(i);
++        auto p=b.data+4*i;
++        if(mode==1)return {reduce({p[0],U32(p[2])}),reduce({p[1],p[2]>>32})};
++        Word cross=(p[3]>>32)&65535;
++        Word a=U32(p[2])+(cross<<32),c=(p[2]>>32)+((p[3]>>48)<<32)-cross;
++        return {recover(p[0],a,p[3]&65535),recover(p[1],c,(p[3]>>16)&65535)};
++    }
++};
++G void ff_hist(Trace x,Test a,WeightedBins bin,Rows r){
+     for(int i=gid();i<NF*M;i+=stride()){
+         int b=i/M,t=i%M/K,g=x.gate[i];
+         E w=ONE+r.gate[b*T+t]*times(a.down[b*K+i%K],x.up[i]);
+         bin.put(a.keys.index(g),w);
+     }
+ }
+-G void att_hist(Trace x,Test a,Bins bin,Rows r){
++G void att_hist(Trace x,Test a,WeightedBins bin,Rows r){
+     for(int i=gid();i<A*M;i+=stride()){
+         int b=i/M,k=i%T,t=i%M/T+T/2;
+         if(k>t){k=T-1-k;t=T-1-t;}
+@@ -138,7 +210,7 @@
+         bin.put(g,w);
+     }
+ }
+-G void pack_hist(Test a,Model m,Bins bin,E* hist,S* raw,E* sums_out){
++G void pack_hist(Test a,Model m,WeightedBins bin,E* hist,S* raw,E* sums_out){
+     E total{};
+     for(int i=gid();i<CELLS;i+=stride()){
+         E v=bin.at(i);hist[i]=v;
+@@ -155,7 +227,9 @@
+     auto hist=p.a.get<E>(CELLS);
+     Scope tmp(p.a);
+     auto s=p.s;
+-    auto bin=empty(p,CELLS,single);
++    int mode=single?0:(std::getenv("Q4_PACKED48")?2:(std::getenv("Q4_CREDIT")?1:0));
++    WeightedBins bin{empty(p,CELLS,single),std::getenv("Q4_ONLYGAP")?0:mode,
++        std::getenv("Q4_ONLYGATE")?0:mode};
+     prepare_weights<<<blocks(A*T),256,0,s>>>(r,a);
+     ff_hist<<<32768,256,0,s>>>(p.x,a,bin,r);
+     att_hist<<<32768,256,0,s>>>(p.x,a,bin,r);

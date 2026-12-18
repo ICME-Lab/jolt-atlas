@@ -742,3 +742,7 @@ import Akita.HalfWire
 import Akita.LooseGuard
 import Akita.DirectionChecks
 import Akita.HalfPacket
+import Akita.EdgeAddress
+import Akita.EdgeEnergy
+import Akita.EdgeCell
+import Akita.EdgePacket

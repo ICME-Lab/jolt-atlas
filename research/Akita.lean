@@ -879,3 +879,8 @@ import Akita.Q4Powers
 import Akita.Q4Raw
 import Akita.Q4State
 import Akita.Q4Even
+import Akita.Q4Prefix
+import Akita.Q4Readout
+import Akita.Q4Bilinear
+import Akita.Q4Coefficients
+import Akita.Q4Joined

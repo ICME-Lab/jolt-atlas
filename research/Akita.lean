@@ -842,3 +842,5 @@ import Akita.Q4Request
 import Akita.Q4Digits
 import Akita.Q4Band
 import Akita.Q4Direction
+import Akita.Q4Gate
+import Akita.Q4Head

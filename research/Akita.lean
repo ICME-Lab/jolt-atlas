@@ -598,3 +598,7 @@ import Akita.IntegerCells
 import Akita.RatioDirection
 import Akita.RatioBox
 import Akita.RatioAngle
+import Akita.RatioPenalty
+import Akita.RatioScale
+import Akita.RatioComparison
+import Akita.RatioTies

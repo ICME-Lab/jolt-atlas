@@ -626,3 +626,7 @@ import Akita.RatioFold
 import Akita.SymmetricPrice
 import Akita.SymmetricSums
 import Akita.SymmetricSharp
+import Akita.ShiftCell
+import Akita.RatioKeys
+import Akita.RatioReader
+import Akita.RatioBand

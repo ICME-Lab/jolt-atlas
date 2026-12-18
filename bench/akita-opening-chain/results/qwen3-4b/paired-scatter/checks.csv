@@ -1,0 +1,9 @@
+mode,instances,packed_sites,product,tile,query,key
+honest,16,3872,1,1,1,1
+zero,16,3872,1,1,1,1
+cancel,16,3872,1,1,1,1
+wrong,16,3872,0,1,1,1
+future,16,3872,0,1,1,1
+cross,16,3872,1,0,1,1
+unknownq,16,3872,1,1,0,1
+unknownk,16,3872,1,1,1,0

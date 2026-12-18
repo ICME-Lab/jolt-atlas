@@ -1,0 +1,4 @@
+prime 18446744073709551557
+nonresidue 2
+seed 762
+cut_trials 1566

@@ -1,0 +1,887 @@
+rank	left	right	score	same_outline	shared_steps
+1	F0050	F3213	2.780868	1	Nat.Prime.dvd_mul Nat.prime_dvd_prime_iff_eq Nat.prime_two Tactic.ReduceModChar.CharP.isInt_of_mod Tactic.ReduceModChar.CharP.isNat_pow ZMod.charP lucas_primality
+2	F0050	F3701	2.780868	1	Nat.Prime.dvd_mul Nat.prime_dvd_prime_iff_eq Nat.prime_two Tactic.ReduceModChar.CharP.isInt_of_mod Tactic.ReduceModChar.CharP.isNat_pow ZMod.charP lucas_primality
+3	F3213	F3701	2.780868	1	Nat.Prime.dvd_mul Nat.prime_dvd_prime_iff_eq Nat.prime_two Tactic.ReduceModChar.CharP.isInt_of_mod Tactic.ReduceModChar.CharP.isNat_pow ZMod.charP lucas_primality
+4	F1892	F1961	2.653873	1	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self Fintype.complete GroupWithZero.toNoZeroSMulDivisors Module.Projective.of_free Module.finrank_fintype_fun_eq_card Module.free_of_finite_type_torsion_free' Nat.le_of_lt Nat.le_refl commRing_strongRankCondition eq_of_heq noConfusion_of_Nat
+5	F1601	F2900	2.108315	1	Equiv.apply_symm_apply Fin.cons_zero Fin.tail_cons Finset.card_map Finset.mem_map Fintype.card_congr
+6	F1961	F2527	2.027785	0	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self GroupWithZero.toNoZeroSMulDivisors LinearMap.finrank_le_finrank_of_injective Module.Projective.of_free Module.free_of_finite_type_torsion_free' RingHomCompTriple.ids commRing_strongRankCondition injective_iff_map_eq_zero
+7	F2059	F2519	1.847632	0	WithBot.addLeftMono WithBot.charZero WithBot.zeroLEOneClass
+8	F0015	F2649	1.802311	0	Polynomial.mem_degreeLT Polynomial.natDegree_le_of_dvd Polynomial.natDegree_lt_iff_degree_lt
+9	F1917	F2519	1.738163	0	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self GroupWithZero.toNoZeroSMulDivisors Module.Projective.of_free Module.finrank_pi Module.free_of_finite_type_torsion_free' commRing_strongRankCondition
+10	F2250	F2625	1.735273	0	AlgHom.algHomClass NonUnitalAlgSemiHomClass.toDistribMulActionSemiHomClass NonUnitalAlgSemiHomClass.toMulHomClass
+11	F1917	F2518	1.680107	0	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self GroupWithZero.toNoZeroSMulDivisors Module.Projective.of_free Module.finrank_pi Module.free_of_finite_type_torsion_free' RingHomSurjective.ids commRing_strongRankCondition
+12	F1923	F2174	1.656118	0	Eq.ge Finset.eq_of_subset_of_card_le Finset.not_subset
+13	F1241	F2354	1.643852	0	IsStrictOrderedRing.noZeroDivisors StarOrderedRing.toExistsAddOfLE
+14	F2519	F2527	1.597933	0	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self GroupWithZero.toNoZeroSMulDivisors Module.Projective.of_free Module.finrank_pi Module.free_of_finite_type_torsion_free' commRing_strongRankCondition
+15	F1789	F1902	1.576278	0	max_eq_left max_eq_right min_eq_left min_eq_right
+16	F2060	F2519	1.553667	0	WithBot.addLeftMono WithBot.charZero WithBot.zeroLEOneClass
+17	F3878	F4497	1.549934	0	DivisionRing.isSimpleRing RingHom.injective add_right_cancel div_eq_iff map_div₀
+18	F2815	F2833	1.505590	0	Real.exp_add Real.exp_le_exp Real.exp_log Real.exp_nat_mul Real.log_two_lt_d9
+19	F1919	F2527	1.499565	0	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self GroupWithZero.toNoZeroSMulDivisors Module.Projective.of_free Module.free_of_finite_type_torsion_free' commRing_strongRankCondition
+20	F2816	F2833	1.452013	0	Real.exp_add Real.exp_log Real.exp_nat_mul Real.exp_neg Real.exp_pos add_pos'
+21	F2401	F2408	1.440344	0	CharP.char_is_prime Finite.of_fintype Nat.ModEq.eq_of_lt_of_lt expChar_prime frobenius_def
+22	F1388	F1892	1.437338	0	Fintype.complete Nat.le_of_lt Nat.le_refl eq_of_heq noConfusion_of_Nat
+23	F1919	F2519	1.435606	0	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self GroupWithZero.toNoZeroSMulDivisors Module.Projective.of_free Module.free_of_finite_type_torsion_free' commRing_strongRankCondition
+24	F2595	F2598	1.434768	0	add_sub_add_left_eq_sub sub_smul
+25	F0447	F2733	1.434749	0	Fin.cons_succ Fin.cons_zero Fin.isEmpty' Fin.sum_univ_succ Finset.univ_eq_empty
+26	F0282	F2645	1.411280	0	LinearOrderedCommMonoidWithZero.toPosMulStrictMono Nat.mul_lt_mul_left
+27	F0015	F2625	1.373809	0	AlgHom.algHomClass AlgHomClass.toRingHomClass NonUnitalAlgSemiHomClass.toDistribMulActionSemiHomClass
+28	F1388	F1961	1.373294	0	Fintype.complete Nat.le_of_lt Nat.le_refl eq_of_heq noConfusion_of_Nat
+29	F2111	F2198	1.367270	0	Fin.append_left Fin.append_right Fin.sum_univ_add
+30	F0713	F0851	1.329166	0	Nat.le_sqrt' Nat.sqrt_lt'
+31	F1005	F1516	1.326267	0	Nat.add_zero Nat.div_eq_of_lt Nat.mul_add_div
+32	F1892	F1919	1.319785	0	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self GroupWithZero.toNoZeroSMulDivisors Module.Projective.of_free Module.free_of_finite_type_torsion_free' commRing_strongRankCondition
+33	F0092	F0147	1.303324	0	Finset.card_le_card_of_injOn Finset.card_powersetCard Finset.mem_powersetCard Function.Injective.injOn
+34	F1368	F2349	1.301932	0	Finset.induction_on Finset.mem_insert_of_mem Finset.mem_insert_self Finset.sum_insert
+35	F1601	F3911	1.289012	1	Finset.card_map Finset.mem_map Fintype.card_congr
+36	F1917	F1961	1.281489	0	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self GroupWithZero.toNoZeroSMulDivisors Module.Projective.of_free Module.free_of_finite_type_torsion_free' commRing_strongRankCondition
+37	F1919	F2518	1.268599	0	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self GroupWithZero.toNoZeroSMulDivisors Module.Projective.of_free Module.free_of_finite_type_torsion_free' commRing_strongRankCondition
+38	F0002	F2199	1.261965	0	LinearMap.ext RingHomSurjective.ids
+39	F1919	F1961	1.260979	0	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self GroupWithZero.toNoZeroSMulDivisors Module.Projective.of_free Module.free_of_finite_type_torsion_free' commRing_strongRankCondition
+40	F1368	F2090	1.258521	0	Finset.induction_on Finset.mem_insert_of_mem Finset.mem_insert_self
+41	F1190	F1507	1.234881	0	Or.elim neg_ne_zero
+42	F1042	F2486	1.219479	0	Finset.sup_le MvPolynomial.totalDegree_C MvPolynomial.totalDegree_finset_sum MvPolynomial.totalDegree_mul
+43	F0155	F2597	1.196698	0	SMulCommClass.smul_comm SemilinearMapClass.toMulActionSemiHomClass map_smul one_smul smulCommClass_self smul_smul
+44	F1961	F2518	1.187381	0	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self GroupWithZero.toNoZeroSMulDivisors Module.Projective.of_free Module.free_of_finite_type_torsion_free' RingHomCompTriple.ids commRing_strongRankCondition
+45	F1892	F2519	1.180452	0	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self GroupWithZero.toNoZeroSMulDivisors Module.Projective.of_free Module.free_of_finite_type_torsion_free' commRing_strongRankCondition
+46	F0404	F1426	1.177968	0	Nat.add_mul_div_left Nat.add_mul_mod_self_left Nat.div_eq_of_lt Nat.mod_eq_of_lt
+47	F1930	F2283	1.173130	0	Finset.mem_Icc Int.card_Icc
+48	F0098	F1248	1.172089	0	Polynomial.natDegree_C Polynomial.natDegree_X Polynomial.natDegree_add_le Polynomial.natDegree_mul_le Polynomial.natDegree_one Polynomial.natDegree_sub_C Polynomial.natDegree_sum_le_of_forall_le
+49	F2157	F2576	1.146706	0	Finset.mem_Icc Nat.card_Icc
+50	F0404	F1425	1.139293	0	Nat.add_mul_div_left Nat.add_mul_mod_self_left Nat.div_eq_of_lt Nat.mod_eq_of_lt
+51	F1961	F2519	1.127854	0	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self GroupWithZero.toNoZeroSMulDivisors Module.Projective.of_free Module.free_of_finite_type_torsion_free' commRing_strongRankCondition
+52	F2833	F3560	1.118569	0	Real.exp_log Real.exp_neg Real.exp_pos Real.log_two_lt_d9
+53	F0015	F2250	1.111068	0	AlgHom.algHomClass NonUnitalAlgSemiHomClass.toDistribMulActionSemiHomClass
+54	F2900	F3911	1.092563	1	Finset.card_map Finset.mem_map Fintype.card_congr
+55	F0316	F2201	1.091644	0	AddHom.mk.congr_simp LinearMap.mk.congr_simp
+56	F0330	F1042	1.087591	0	Finset.sup_le MvPolynomial.totalDegree_C MvPolynomial.totalDegree_finset_sum MvPolynomial.totalDegree_mul
+57	F0002	F2518	1.077814	0	LinearMap.mem_range_self RingHomCompTriple.ids RingHomSurjective.ids
+58	F1836	F2972	1.068839	0	Finset.Nonempty.card_pos Finset.filter.congr_simp IsOrderedRing.toIsOrderedAddMonoid LinearOrderedCommMonoidWithZero.toPosMulStrictMono MvPolynomial.schwartz_zippel_totalDegree div_le_div_iff₀
+59	F0316	F1389	1.068154	0	AddHom.mk.congr_simp LinearMap.mk.congr_simp
+60	F2815	F2851	1.049315	0	Real.add_one_le_exp Real.exp_le_exp Real.log_two_lt_d9
+61	F1917	F2184	1.047865	0	Module.finrank_pi commRing_strongRankCondition finrank_top
+62	F1346	F1426	1.043326	0	Nat.add_mul_div_left Nat.add_mul_mod_self_left Nat.div_eq_of_lt Nat.mod_eq_of_lt
+63	F1892	F2518	1.043127	0	Finite.of_fintype FiniteDimensional.finiteDimensional_pi' FiniteDimensional.finiteDimensional_self GroupWithZero.toNoZeroSMulDivisors Module.Projective.of_free Module.free_of_finite_type_torsion_free' commRing_strongRankCondition
+64	F1389	F2201	1.043003	0	AddHom.mk.congr_simp LinearMap.mk.congr_simp
+65	F1917	F2162	1.039029	0	LinearMap.finrank_range_add_finrank_ker RingHomSurjective.ids commRing_strongRankCondition
+66	F2401	F2409	1.029882	0	AddMonoidHomClass.toAddHomClass CharP.char_is_prime Finite.of_fintype expChar_prime frobenius_def map_add
+67	F2090	F2349	1.025000	0	Finset.induction_on Finset.mem_insert_of_mem Finset.mem_insert_self
+68	F0098	F1852	1.010503	0	Polynomial.natDegree_C Polynomial.natDegree_add_le Polynomial.natDegree_mul_le Polynomial.natDegree_one Polynomial.natDegree_prod_le Polynomial.natDegree_sub_le
+69	F1438	F2525	1.010362	0	Multiset.mem_toFinset Multiset.toFinset_card_le Polynomial.card_roots' Polynomial.mem_roots
+70	F0404	F1346	1.009072	0	Nat.add_mul_div_left Nat.add_mul_mod_self_left Nat.div_eq_of_lt Nat.mod_eq_of_lt
+71	F1346	F1425	1.009072	0	Nat.add_mul_div_left Nat.add_mul_mod_self_left Nat.div_eq_of_lt Nat.mod_eq_of_lt
+72	F1438	F3186	0.993084	0	Multiset.mem_toFinset Multiset.toFinset_card_le Polynomial.card_roots' Polynomial.mem_roots
+73	F2459	F2569	0.984243	0	Finset.prod_mul_distrib Multiset.map_add Multiset.prod_add
+74	F0155	F2595	0.967656	0	SMulCommClass.smul_comm smulCommClass_self
+75	F0050	F3214	0.964272	0	Tactic.ReduceModChar.CharP.isInt_of_mod Tactic.ReduceModChar.CharP.isNat_pow ZMod.charP
+76	F3214	F3701	0.964272	0	Tactic.ReduceModChar.CharP.isInt_of_mod Tactic.ReduceModChar.CharP.isNat_pow ZMod.charP
+77	F1878	F2294	0.963535	0	Nat.div_mul_le_self Nat.mod_add_div Nat.mod_lt
+78	F2833	F2851	0.958657	0	Real.exp_le_exp Real.log_nonneg Real.log_two_lt_d9
+79	F0098	F0680	0.957540	0	Polynomial.natDegree_X Polynomial.natDegree_prod_le Polynomial.natDegree_sub_C
+80	F2459	F2464	0.954936	0	Multiset.card_replicate Multiset.card_sum
+81	F0330	F2486	0.946530	0	Finset.sup_le MvPolynomial.totalDegree_C MvPolynomial.totalDegree_X MvPolynomial.totalDegree_finset_sum MvPolynomial.totalDegree_mul
+82	F0589	F1789	0.945479	0	abs_of_neg max_eq_left max_eq_right
+83	F0027	F2202	0.926007	0	Pi.single_eq_of_ne Pi.single_eq_same
+84	F2218	F2274	0.924303	0	Fintype.card_le_of_injective ZMod.card
+85	F1919	F2162	0.914736	0	FiniteDimensional.finiteDimensional_submodule LinearMap.mem_ker commRing_strongRankCondition
+86	F2633	F3640	0.909933	0	DivisionRing.isSimpleRing Function.Injective.ne RingHom.injective expChar_prime
+87	F0195	F1499	0.904587	0	List.mem_cons_of_mem true_or
+88	F2076	F2844	0.903174	0	Int.ediv_mul_le Int.lt_ediv_add_one_mul_self
+89	F0377	F2557	0.880007	0	Finset.card_image_le Finset.mem_image
+90	F2162	F2527	0.873946	0	LinearMap.finrank_le_finrank_of_injective RingHomCompTriple.ids commRing_strongRankCondition
+91	F2245	F3570	0.873222	0	MonoidHomClass.toOneHomClass map_neg map_one sub_neg_eq_add
+92	F2471	F2486	0.864381	0	MvPolynomial.totalDegree_mul MvPolynomial.totalDegree_pow MvPolynomial.totalDegree_sub
+93	F0447	F2488	0.842001	0	Fin.cons_succ Fin.cons_zero
+94	F1902	F2258	0.841183	0	min_eq_left min_eq_right
+95	F0098	F2520	0.833474	0	Polynomial.natDegree_C Polynomial.natDegree_X Polynomial.natDegree_add_le Polynomial.natDegree_mul_le Polynomial.natDegree_one Polynomial.natDegree_sub_le
+96	F2087	F2525	0.824957	1	Multiset.mem_toFinset Multiset.toFinset_card_le Polynomial.card_roots' Polynomial.mem_roots
+97	F2816	F3560	0.822357	0	Real.exp_log Real.exp_neg Real.exp_pos
+98	F2162	F2518	0.820223	0	RingHomCompTriple.ids RingHomSurjective.ids Subtype.ext Subtype.property commRing_strongRankCondition
+99	F0330	F2972	0.811630	0	Finset.filter.congr_simp Finset.sup_le IsOrderedRing.toIsOrderedAddMonoid MvPolynomial.schwartz_zippel_totalDegree MvPolynomial.totalDegree_finset_sum div_le_div_of_nonneg_right
+100	F2087	F3186	0.810850	1	Multiset.mem_toFinset Multiset.toFinset_card_le Polynomial.card_roots' Polynomial.mem_roots
+101	F0589	F1902	0.809843	0	max_eq_left max_eq_right
+102	F0100	F3694	0.804614	0	Fin.sum_univ_succ Fin.val_eq_zero Finset.univ_unique
+103	F2815	F3560	0.802973	0	Real.exp_log Real.log_two_lt_d9
+104	F1438	F2087	0.797872	0	Multiset.mem_toFinset Multiset.toFinset_card_le Polynomial.card_roots' Polynomial.mem_roots
+105	F0014	F2597	0.796093	0	IsUnit.mul_val_inv SemilinearMapClass.toMulActionSemiHomClass map_smul one_smul smul_smul smul_sub
+106	F2518	F2671	0.795529	0	LinearMap.finrank_range_of_inj Module.finrank_pi RingHomSurjective.ids commRing_strongRankCondition
+107	F2214	F2274	0.791782	0	Fintype.card_fun Fintype.card_le_of_injective ZMod.card
+108	F2518	F2672	0.784554	0	LinearMap.finrank_range_of_inj Module.finrank_pi RingHomSurjective.ids commRing_strongRankCondition
+109	F0155	F2164	0.780962	0	SemilinearMapClass.toMulActionSemiHomClass map_smul one_smul smulCommClass_self smul_smul
+110	F1836	F2487	0.777463	0	Finset.filter.congr_simp IsOrderedRing.toIsOrderedAddMonoid LinearOrderedCommMonoidWithZero.toZeroLeOneClass MvPolynomial.schwartz_zippel_totalDegree
+111	F1917	F2167	0.768477	0	commRing_strongRankCondition finrank_top
+112	F1852	F2520	0.757843	0	Polynomial.natDegree_C Polynomial.natDegree_add_le Polynomial.natDegree_mul_le Polynomial.natDegree_one Polynomial.natDegree_sub_le
+113	F2095	F2270	0.750119	0	Fin.isEmpty' Finset.card_singleton Finset.univ_eq_empty Finset.univ_unique
+114	F2090	F2459	0.743332	0	Finset.induction_on Finset.prod_insert
+115	F2614	F3491	0.736667	1	Algebra.to_smulCommClass LinearMap.sum_apply
+116	F1412	F2257	0.735387	0	min_le_left min_le_right
+117	F1961	F2162	0.734898	0	LinearMap.finrank_le_finrank_of_injective RingHomCompTriple.ids commRing_strongRankCondition
+118	F1789	F2258	0.731360	0	min_eq_left min_eq_right
+119	F1523	F1836	0.730708	0	Finset.filter.congr_simp IsOrderedRing.toIsOrderedAddMonoid LinearOrderedCommMonoidWithZero.toPosMulStrictMono LinearOrderedCommMonoidWithZero.toZeroLeOneClass div_le_div_iff₀
+120	F2733	F3699	0.727934	0	Fin.isEmpty' Fin.sum_univ_succ Finset.univ_eq_empty pow_succ'
+121	F2401	F3640	0.727541	0	AddMonoidHomClass.toAddHomClass expChar_prime frobenius_def map_add map_pow
+122	F0014	F2660	0.721048	0	dif_pos dite_congr
+123	F0447	F3699	0.716061	0	Fin.isEmpty' Fin.sum_univ_succ Finset.univ_eq_empty
+124	F0330	F2198	0.708586	0	Fin.append_left Fin.append_right
+125	F0589	F2715	0.704111	0	max_eq_left max_eq_right
+126	F2167	F2184	0.698309	0	commRing_strongRankCondition finrank_top
+127	F2187	F2459	0.697706	0	Finset.prod_mul_distrib Finset.prod_pow_eq_pow_sum
+128	F2488	F2733	0.695928	0	Fin.cons_succ Fin.cons_zero
+129	F0680	F1419	0.694926	0	EuclideanDomain.toNontrivial Polynomial.natDegree_X Polynomial.natDegree_sub_C
+130	F2141	F4501	0.693296	0	add_comm eq_sub_iff_add_eq
+131	F2283	F2409	0.692892	0	Finset.card_image_iff Finset.mem_image
+132	F1902	F2715	0.688960	0	max_eq_left max_eq_right
+133	F2407	F3640	0.688487	0	expChar_prime frobenius_def map_pow
+134	F0002	F0033	0.682920	0	RingHomCompTriple.ids RingHomSurjective.ids
+135	F2163	F2518	0.670013	0	LinearMap.finiteDimensional_range RingHomSurjective.ids Subtype.property commRing_strongRankCondition
+136	F0377	F2292	0.669591	0	Finset.card_biUnion_le Finset.mem_biUnion
+137	F2527	F2671	0.669378	0	Module.finrank_pi commRing_strongRankCondition injective_iff_map_eq_zero
+138	F1814	F2184	0.668981	0	Module.finrank_pi Submodule.subset_span
+139	F0562	F2483	0.664059	0	Bool.not_false Bool.not_true
+140	F2409	F3640	0.662859	0	AddMonoidHomClass.toAddHomClass expChar_prime frobenius_def map_add
+141	F2527	F2672	0.660143	0	Module.finrank_pi commRing_strongRankCondition injective_iff_map_eq_zero
+142	F0014	F2162	0.657497	0	LinearMap.mem_ker RingHomSurjective.ids Subtype.ext Subtype.property
+143	F0064	F0589	0.655250	0	max_eq_left max_eq_right
+144	F1523	F2972	0.654816	1	Finset.filter.congr_simp Fintype.card_fun Fintype.card_pos IsOrderedRing.toIsOrderedAddMonoid LinearOrderedCommMonoidWithZero.toPosMulStrictMono Nontrivial.to_nonempty div_le_div_iff₀
+145	F0868	F1852	0.652299	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le Polynomial.natDegree_one Polynomial.natDegree_sub_le
+146	F0868	F2520	0.652299	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le Polynomial.natDegree_one Polynomial.natDegree_sub_le
+147	F3056	F3071	0.652071	0	Real.sq_sqrt div_self mul_pos_of_neg_of_neg
+148	F0143	F2816	0.643042	0	Real.exp_nat_mul Real.exp_neg Real.exp_pos
+149	F0033	F2162	0.642963	0	RingHomCompTriple.ids RingHomSurjective.ids
+150	F2270	F2899	0.642849	0	Fin.isEmpty' Subsingleton.elim
+151	F0064	F1902	0.641150	0	max_eq_left max_eq_right
+152	F0064	F2833	0.641009	0	abs_of_nonpos le_total max_eq_left max_eq_right
+153	F0309	F2525	0.639168	0	Multiset.toFinset_card_le Polynomial.card_roots'
+154	F1516	F2354	0.638240	0	Nat.div_div_eq_div_mul Nat.div_eq_of_lt
+155	F0680	F1248	0.634653	0	EuclideanDomain.toNontrivial Polynomial.natDegree_X Polynomial.natDegree_sub_C
+156	F2095	F2272	0.630911	0	Fin.isEmpty' Finset.univ_eq_empty Finset.univ_unique
+157	F2600	F3493	0.628764	0	Finset.card_le_univ Finset.sum_filter Nat.add_le_add_left smul_eq_mul
+158	F0309	F3186	0.628238	0	Multiset.toFinset_card_le Polynomial.card_roots'
+159	F2408	F3640	0.625691	0	expChar_prime frobenius_def
+160	F0593	F2920	0.624871	0	abs_of_nonpos le_abs_self le_total neg_le_abs
+161	F0330	F2111	0.623635	0	Fin.append_left Fin.append_right
+162	F1248	F1852	0.622877	0	Polynomial.natDegree_C Polynomial.natDegree_add_le Polynomial.natDegree_mul_le Polynomial.natDegree_one
+163	F1930	F2576	0.620563	0	Finset.card_le_card_of_injOn Finset.mem_Icc
+164	F2487	F2972	0.619783	0	Finset.filter.congr_simp IsOrderedRing.toIsOrderedAddMonoid MvPolynomial.schwartz_zippel_totalDegree div_le_div_of_nonneg_right
+165	F0032	F2162	0.618656	0	RingHomCompTriple.ids RingHomSurjective.ids
+166	F3599	F3623	0.618490	0	Polynomial.coeff_X_mul Polynomial.coeff_X_pow Polynomial.coeff_add
+167	F0309	F1438	0.618183	0	Multiset.toFinset_card_le Polynomial.card_roots'
+168	F3057	F3071	0.614911	0	Real.sqrt_pos_of_pos div_pos
+169	F1426	F2354	0.614111	0	Nat.add_mul_div_left Nat.div_eq_of_lt
+170	F0143	F2833	0.609077	0	Real.exp_nat_mul Real.exp_neg Real.exp_pos
+171	F2095	F2210	0.609071	0	Fin.isEmpty' Finset.univ_eq_empty
+172	F2519	F2654	0.609023	0	LinearEquiv.injective RingHomInvPair.ids
+173	F1789	F2715	0.599011	0	max_eq_left max_eq_right
+174	F0447	F2095	0.597890	0	Fin.isEmpty' Finset.univ_eq_empty
+175	F0447	F2210	0.597890	0	Fin.isEmpty' Finset.univ_eq_empty
+176	F2164	F2597	0.597596	0	SemilinearMapClass.toMulActionSemiHomClass map_smul one_smul smulCommClass_self smul_smul
+177	F2270	F2900	0.596624	0	Fin.isEmpty' Subsingleton.elim
+178	F1171	F2139	0.596450	0	LT.lt.ne lt_trichotomy
+179	F0589	F2833	0.595662	0	max_eq_left max_eq_right
+180	F0404	F2354	0.593949	0	Nat.add_mul_div_left Nat.div_eq_of_lt
+181	F1425	F2354	0.593949	0	Nat.add_mul_div_left Nat.div_eq_of_lt
+182	F2163	F2184	0.590754	0	Submodule.smul_mem commRing_strongRankCondition
+183	F1248	F1419	0.590611	0	EuclideanDomain.toNontrivial Polynomial.natDegree_X Polynomial.natDegree_sub_C
+184	F0014	F0027	0.589061	0	Pi.single_eq_of_ne smul_zero
+185	F1902	F2833	0.582845	0	max_eq_left max_eq_right
+186	F0098	F0868	0.581909	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le Polynomial.natDegree_one Polynomial.natDegree_sub_le
+187	F0330	F2487	0.581616	0	Finset.filter.congr_simp IsOrderedRing.toIsOrderedAddMonoid MvPolynomial.schwartz_zippel_totalDegree div_le_div_of_nonneg_right
+188	F1915	F1948	0.572375	0	if_false lt_or_gt_of_ne
+189	F3598	F3624	0.572164	0	Polynomial.coeff_C Polynomial.coeff_add tsub_self
+190	F0155	F2185	0.569547	0	Finset.smul_sum SemilinearMapClass.toMulActionSemiHomClass map_smul
+191	F2459	F2651	0.569147	0	Fin.isLt Nat.le_of_lt_succ Nat.sub_add_cancel
+192	F2086	F3570	0.566443	0	MonoidHomClass.toOneHomClass map_neg map_one map_pow
+193	F2520	F3183	0.566289	0	Polynomial.natDegree_C Polynomial.natDegree_X Polynomial.natDegree_add_le Polynomial.natDegree_mul_le
+194	F2248	F3241	0.560715	0	AddMonoidHomClass.toAddHomClass MonoidHomClass.toOneHomClass map_add map_one map_pow
+195	F1198	F2410	0.558615	0	isReduced_of_noZeroDivisors pow_ne_zero
+196	F1199	F2410	0.558615	0	isReduced_of_noZeroDivisors pow_ne_zero
+197	F0064	F1789	0.557442	0	max_eq_left max_eq_right
+198	F0064	F2715	0.557442	0	max_eq_left max_eq_right
+199	F0015	F2163	0.556190	0	Submodule.sub_mem Subtype.property
+200	F2248	F3622	0.554518	0	AddMonoidHomClass.toAddHomClass MonoidHomClass.toOneHomClass map_add map_one map_pow
+201	F0002	F2162	0.552555	0	RingHomCompTriple.ids RingHomSurjective.ids
+202	F0155	F2163	0.551099	0	SemilinearMapClass.toMulActionSemiHomClass map_smul smulCommClass_self smul_smul
+203	F1248	F3183	0.550815	0	EuclideanDomain.toNontrivial Polynomial.natDegree_C Polynomial.natDegree_X Polynomial.natDegree_add_le Polynomial.natDegree_mul_le
+204	F0092	F2576	0.549708	0	Finset.card_filter_add_card_filter_not Finset.card_le_card_of_injOn
+205	F0014	F4052	0.546671	0	dif_neg dif_pos
+206	F2167	F2518	0.544556	0	Module.finrank_self commRing_strongRankCondition
+207	F2294	F2954	0.543641	0	Nat.div_lt_iff_lt_mul Nat.mod_lt
+208	F0098	F1419	0.541970	0	Polynomial.natDegree_X Polynomial.natDegree_sub_C
+209	F0868	F2910	0.541234	0	Nat.add_le_add_left Nat.le_add_right
+210	F0014	F4053	0.540630	0	dif_neg dif_pos
+211	F2248	F2484	0.537780	0	AddMonoidHomClass.toAddHomClass MonoidHomClass.toOneHomClass map_add map_one map_pow
+212	F1917	F2671	0.536698	0	Module.finrank_pi RingHomSurjective.ids commRing_strongRankCondition
+213	F2259	F2332	0.532403	0	Fintype.sum_prod_type Fintype.sum_sum_type
+214	F1917	F2672	0.529294	0	Module.finrank_pi RingHomSurjective.ids commRing_strongRankCondition
+215	F0308	F1862	0.529248	0	Finset.card_insert_of_notMem Finset.card_singleton
+216	F0681	F2485	0.526482	0	Finset.prod_eq_zero Finset.prod_ne_zero_iff
+217	F1346	F2354	0.526061	0	Nat.add_mul_div_left Nat.div_eq_of_lt
+218	F1329	F3493	0.520306	0	Finset.filter_mem_eq_inter Finset.sum_filter
+219	F0868	F1248	0.514352	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le Polynomial.natDegree_one
+220	F2468	F2651	0.514282	0	Fin.isLt Nat.le_of_lt_succ Nat.sub_add_cancel
+221	F2349	F4052	0.513243	0	Finset.mem_insert implies_true
+222	F2272	F3464	0.512113	0	dvd_sub eq_of_heq
+223	F1346	F2465	0.511229	0	Nat.add_mul_div_left Nat.mod_lt
+224	F1373	F2484	0.508668	0	MvPolynomial.eval_C MvPolynomial.eval_X
+225	F1789	F2833	0.506750	0	max_eq_left max_eq_right
+226	F2715	F2833	0.506750	0	max_eq_left max_eq_right
+227	F1523	F2487	0.506259	0	Finset.filter.congr_simp IsOrderedRing.toIsOrderedAddMonoid LinearOrderedCommMonoidWithZero.toZeroLeOneClass
+228	F2465	F2954	0.505915	0	Nat.div_lt_iff_lt_mul Nat.mod_lt
+229	F0098	F3183	0.505180	1	Polynomial.natDegree_C Polynomial.natDegree_X Polynomial.natDegree_add_le Polynomial.natDegree_mul_le
+230	F0309	F2087	0.504744	0	Multiset.toFinset_card_le Polynomial.card_roots'
+231	F3598	F3621	0.502759	0	Polynomial.coeff_C Polynomial.coeff_add tsub_self
+232	F2087	F2468	0.497695	0	Polynomial.eval_one Polynomial.eval_pow Polynomial.eval_zero
+233	F2470	F2484	0.497506	0	map_pow map_prod
+234	F2637	F3067	0.495723	0	div_eq_mul_inv inv_pow
+235	F0064	F3865	0.494653	0	le_total mul_le_mul_of_nonpos_left
+236	F2095	F2733	0.494166	0	Fin.isEmpty' Finset.univ_eq_empty
+237	F2210	F2733	0.494166	0	Fin.isEmpty' Finset.univ_eq_empty
+238	F0157	F2164	0.492812	0	SemilinearMapClass.toMulActionSemiHomClass map_smul one_smul smul_smul
+239	F1346	F2558	0.492356	0	Nat.mod_add_div Nat.mod_eq_of_lt Nat.mod_lt
+240	F0033	F2518	0.491498	0	RingHomCompTriple.ids RingHomSurjective.ids
+241	F2294	F2465	0.491235	0	Nat.div_lt_iff_lt_mul Nat.mod_lt
+242	F0100	F2639	0.489612	0	inv_pow isReduced_of_noZeroDivisors pow_ne_zero
+243	F2568	F4432	0.489384	0	Finset.sum_insert Finset.sum_singleton or_self
+244	F1389	F3694	0.486862	0	Fin.sum_univ_succ Finset.univ_unique
+245	F3599	F3625	0.486469	0	Polynomial.X_mul_C Polynomial.coeff_C_zero Polynomial.coeff_add
+246	F2086	F2245	0.485654	0	MonoidHomClass.toOneHomClass map_neg map_one
+247	F1368	F2459	0.485411	0	Finset.induction_on Finset.sum_insert
+248	F2410	F2470	0.483655	0	isReduced_of_noZeroDivisors mul_ne_zero pow_ne_zero
+249	F1366	F1369	0.480554	0	add_right_cancel mul_eq_zero
+250	F2095	F3699	0.478943	0	Fin.isEmpty' Finset.univ_eq_empty
+251	F2210	F3699	0.478943	0	Fin.isEmpty' Finset.univ_eq_empty
+252	F1198	F2490	0.478521	0	isReduced_of_noZeroDivisors pow_ne_zero
+253	F1199	F2490	0.478521	0	isReduced_of_noZeroDivisors pow_ne_zero
+254	F2568	F3624	0.477507	0	Finset.sum_singleton tsub_self tsub_zero
+255	F2210	F2272	0.475485	0	Fin.isEmpty' Finset.univ_eq_empty
+256	F0426	F2792	0.475378	0	Even.pow_nonneg even_two_mul
+257	F2404	F2568	0.473974	0	tsub_self tsub_zero
+258	F0032	F2518	0.472917	0	RingHomCompTriple.ids RingHomSurjective.ids
+259	F1919	F2163	0.472288	0	FiniteDimensional.finiteDimensional_submodule commRing_strongRankCondition
+260	F0447	F2272	0.466756	0	Fin.isEmpty' Finset.univ_eq_empty
+261	F3241	F3622	0.466292	0	AddMonoidHomClass.toAddHomClass MonoidHomClass.toOneHomClass map_add map_one map_pow
+262	F2095	F2637	0.465809	0	Fin.isEmpty' Finset.univ_eq_empty
+263	F2210	F2270	0.465809	0	Fin.isEmpty' Finset.univ_eq_empty
+264	F2210	F2637	0.465809	0	Fin.isEmpty' Finset.univ_eq_empty
+265	F0447	F2900	0.462071	0	Fin.cons_zero Fin.isEmpty'
+266	F0157	F2597	0.461855	0	SemilinearMapClass.toMulActionSemiHomClass map_smul one_smul smul_smul
+267	F1924	F3071	0.459645	0	Finset.mem_erase div_self
+268	F1171	F2577	0.457500	0	LT.lt.ne lt_trichotomy
+269	F0447	F2270	0.457258	0	Fin.isEmpty' Finset.univ_eq_empty
+270	F0447	F2637	0.457258	0	Fin.isEmpty' Finset.univ_eq_empty
+271	F0868	F1853	0.456692	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le Polynomial.natDegree_sub_le
+272	F0488	F1198	0.454315	0	isReduced_of_noZeroDivisors pow_ne_zero
+273	F0488	F1199	0.454315	0	isReduced_of_noZeroDivisors pow_ne_zero
+274	F0489	F1198	0.454315	0	isReduced_of_noZeroDivisors pow_ne_zero
+275	F0489	F1199	0.454315	0	isReduced_of_noZeroDivisors pow_ne_zero
+276	F0490	F1198	0.454315	0	isReduced_of_noZeroDivisors pow_ne_zero
+277	F0490	F1199	0.454315	0	isReduced_of_noZeroDivisors pow_ne_zero
+278	F0491	F1198	0.454315	0	isReduced_of_noZeroDivisors pow_ne_zero
+279	F0491	F1199	0.454315	0	isReduced_of_noZeroDivisors pow_ne_zero
+280	F2816	F2851	0.454038	0	IsStrictOrderedRing.toCharZero Real.add_one_le_exp
+281	F2484	F3241	0.452217	0	AddMonoidHomClass.toAddHomClass MonoidHomClass.toOneHomClass map_add map_one map_pow
+282	F0426	F2262	0.450917	0	Even.pow_nonneg even_two_mul
+283	F2484	F3622	0.447219	0	AddMonoidHomClass.toAddHomClass MonoidHomClass.toOneHomClass map_add map_one map_pow
+284	F2410	F2490	0.439915	0	isReduced_of_noZeroDivisors pow_ne_zero
+285	F2633	F3878	0.437459	0	DivisionRing.isSimpleRing RingHom.injective
+286	F2404	F3624	0.435031	0	tsub_self tsub_zero
+287	F0330	F1373	0.434139	0	MvPolynomial.eval_C MvPolynomial.eval_X
+288	F0014	F0157	0.431353	0	SemilinearMapClass.toMulActionSemiHomClass map_smul one_smul smul_smul
+289	F2377	F2954	0.429973	0	Nat.div_lt_iff_lt_mul Nat.mod_lt
+290	F2637	F3699	0.429899	0	Fin.isEmpty' Finset.univ_eq_empty mul_eq_zero
+291	F0868	F2486	0.428298	0	Nat.add_le_add_left sup_of_le_right
+292	F0750	F1814	0.426432	0	Fintype.card_le_of_injective Function.Embedding.injective
+293	F1853	F2520	0.423124	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le Polynomial.natDegree_sub_le
+294	F2163	F2597	0.421704	0	SemilinearMapClass.toMulActionSemiHomClass map_smul smulCommClass_self smul_smul
+295	F0417	F0868	0.421382	0	Polynomial.natDegree_one Polynomial.natDegree_sub_le
+296	F2568	F3621	0.419584	0	Finset.sum_singleton tsub_self tsub_zero
+297	F0488	F2410	0.417662	0	isReduced_of_noZeroDivisors pow_ne_zero
+298	F0489	F2410	0.417662	0	isReduced_of_noZeroDivisors pow_ne_zero
+299	F0490	F2410	0.417662	0	isReduced_of_noZeroDivisors pow_ne_zero
+300	F0491	F2410	0.417662	0	isReduced_of_noZeroDivisors pow_ne_zero
+301	F2294	F2377	0.417496	0	Nat.div_lt_iff_lt_mul Nat.mod_lt
+302	F1927	F3699	0.417402	0	eq_neg_of_add_eq_zero_left mul_eq_zero
+303	F0562	F4439	0.416735	0	Bool.not_true Bool.true_eq_false
+304	F1185	F1853	0.409650	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le
+305	F2084	F3572	0.408641	0	IsUnit.mul_right_inj mul_left_comm
+306	F2248	F3570	0.408545	0	MonoidHomClass.toOneHomClass map_one map_pow
+307	F0092	F1815	0.408200	0	Finset.card_erase_of_mem Finset.mem_erase add_comm
+308	F2270	F3624	0.407987	0	tsub_zero zero_tsub
+309	F0560	F2349	0.407768	0	Finset.induction_on implies_true
+310	F1905	F3699	0.406284	0	NormMulClass.toNoZeroDivisors mul_eq_zero
+311	F1790	F1905	0.403350	0	NormMulClass.toNoZeroDivisors mul_eq_zero
+312	F1814	F2518	0.403016	0	Finite.of_fintype Module.finrank_pi Subtype.property
+313	F1198	F2470	0.402387	0	isReduced_of_noZeroDivisors pow_ne_zero
+314	F1199	F2470	0.402387	0	isReduced_of_noZeroDivisors pow_ne_zero
+315	F2262	F2792	0.399744	0	Even.pow_nonneg even_two_mul
+316	F1790	F1948	0.399661	0	Finset.mem_erase Finset.sum_erase_add
+317	F2184	F2527	0.399293	0	Module.finrank_pi commRing_strongRankCondition
+318	F0014	F2163	0.397601	0	RingHomSurjective.ids SemilinearMapClass.toMulActionSemiHomClass Subtype.property map_smul smul_smul
+319	F0100	F1389	0.396304	0	Fin.sum_univ_succ Finset.univ_unique
+320	F2294	F2558	0.395368	0	Nat.mod_add_div Nat.mod_lt
+321	F2349	F2459	0.395342	0	Finset.induction_on Finset.sum_insert
+322	F0593	F2918	0.393883	0	abs_of_nonpos neg_le_abs
+323	F2486	F2972	0.393135	0	Finset.sup_le MvPolynomial.totalDegree_finset_sum
+324	F0147	F1836	0.391839	0	Finset.card_le_card_of_injOn Function.Injective.injOn
+325	F1198	F2639	0.391550	0	isReduced_of_noZeroDivisors pow_ne_zero
+326	F1199	F2639	0.391550	0	isReduced_of_noZeroDivisors pow_ne_zero
+327	F2633	F4497	0.390718	0	DivisionRing.isSimpleRing RingHom.injective
+328	F0417	F1852	0.390409	0	Polynomial.natDegree_one Polynomial.natDegree_sub_le
+329	F0417	F2520	0.390409	0	Polynomial.natDegree_one Polynomial.natDegree_sub_le
+330	F1852	F3183	0.389838	0	Polynomial.natDegree_C Polynomial.natDegree_add_le Polynomial.natDegree_mul_le
+331	F0969	F2669	0.388723	0	if_false if_true
+332	F2377	F2465	0.388524	0	Nat.div_lt_iff_lt_mul Nat.mod_lt
+333	F1248	F2647	0.387640	0	Polynomial.natDegree_mul_le Polynomial.natDegree_sum_le_of_forall_le
+334	F2272	F2733	0.385782	0	Fin.isEmpty' Finset.univ_eq_empty
+335	F0308	F1247	0.385132	0	MonoidHomClass.toOneHomClass Polynomial.eval_one map_one
+336	F0330	F2484	0.384517	0	MvPolynomial.eval_C MvPolynomial.eval_X
+337	F2184	F2519	0.382262	0	Module.finrank_pi commRing_strongRankCondition
+338	F2404	F3621	0.382261	0	tsub_self tsub_zero
+339	F1366	F1790	0.382170	1	add_right_cancel mul_eq_zero
+340	F2733	F2900	0.381910	0	Fin.cons_zero Fin.isEmpty'
+341	F1814	F1917	0.380684	0	Finite.of_fintype Module.finrank_pi
+342	F2095	F3311	0.379266	0	Finset.card_singleton Finset.univ_unique
+343	F1346	F2294	0.379197	0	Nat.mod_add_div Nat.mod_lt
+344	F1917	F2199	0.378789	0	Finite.of_fintype RingHomSurjective.ids
+345	F2211	F2733	0.378362	0	Fin.sum_univ_succ pow_succ'
+346	F2092	F2529	0.378137	0	SemilinearMapClass.toAddHomClass map_add
+347	F2270	F2733	0.377932	0	Fin.isEmpty' Finset.univ_eq_empty
+348	F2637	F2733	0.377932	0	Fin.isEmpty' Finset.univ_eq_empty
+349	F0098	F1853	0.377464	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le Polynomial.natDegree_sub_le
+350	F0969	F2187	0.374733	0	if_false if_true
+351	F2272	F3699	0.373898	0	Fin.isEmpty' Finset.univ_eq_empty
+352	F2139	F2577	0.373547	0	LT.lt.ne lt_trichotomy
+353	F1815	F2111	0.372602	0	Fintype.card_coe Subtype.ext Subtype.property
+354	F1898	F3699	0.371624	0	NormMulClass.toNoZeroDivisors mul_eq_zero
+355	F2086	F2248	0.369162	0	MonoidHomClass.toOneHomClass map_one map_pow
+356	F1790	F1898	0.368941	0	NormMulClass.toNoZeroDivisors mul_eq_zero
+357	F3598	F3623	0.368816	0	Polynomial.coeff_X_mul Polynomial.coeff_add
+358	F0092	F1836	0.366963	0	Finset.card_le_card_of_injOn Function.Injective.injOn
+359	F2211	F3699	0.366706	0	Fin.sum_univ_succ pow_succ'
+360	F2270	F3699	0.366289	0	Fin.isEmpty' Finset.univ_eq_empty
+361	F1961	F2671	0.364449	0	commRing_strongRankCondition injective_iff_map_eq_zero
+362	F2272	F2637	0.363644	0	Fin.isEmpty' Finset.univ_eq_empty
+363	F0098	F2647	0.362727	0	Polynomial.natDegree_mul_le Polynomial.natDegree_sum_le_of_forall_le
+364	F0681	F1498	0.362152	0	EuclideanDomain.toNontrivial Finset.prod_ne_zero_iff
+365	F0144	F3751	0.362148	0	Finset.sum_range_succ' le_refl
+366	F2092	F2530	0.361288	0	SemilinearMapClass.toAddHomClass map_add
+367	F1878	F2558	0.360642	0	Nat.mod_add_div Nat.mod_lt
+368	F2410	F2639	0.359961	0	isReduced_of_noZeroDivisors pow_ne_zero
+369	F1961	F2672	0.359421	0	commRing_strongRankCondition injective_iff_map_eq_zero
+370	F0100	F1198	0.359080	0	isReduced_of_noZeroDivisors pow_ne_zero
+371	F0100	F1199	0.359080	0	isReduced_of_noZeroDivisors pow_ne_zero
+372	F2270	F3621	0.358497	0	tsub_zero zero_tsub
+373	F0488	F2490	0.357778	0	isReduced_of_noZeroDivisors pow_ne_zero
+374	F0489	F2490	0.357778	0	isReduced_of_noZeroDivisors pow_ne_zero
+375	F0490	F2490	0.357778	0	isReduced_of_noZeroDivisors pow_ne_zero
+376	F0491	F2490	0.357778	0	isReduced_of_noZeroDivisors pow_ne_zero
+377	F0014	F1814	0.357032	0	Function.Embedding.injective Subtype.property
+378	F1815	F1948	0.356958	0	Finset.mem_erase Finset.sum_erase_add
+379	F1198	F2468	0.356923	0	isReduced_of_noZeroDivisors pow_ne_zero
+380	F1199	F2468	0.356923	0	isReduced_of_noZeroDivisors pow_ne_zero
+381	F2270	F2637	0.356244	0	Fin.isEmpty' Finset.univ_eq_empty
+382	F0868	F1185	0.356167	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le
+383	F1200	F2518	0.355913	0	IsCancelMulZero.toIsRightCancelMulZero mul_right_cancel₀
+384	F0868	F2087	0.355444	0	Polynomial.natDegree_add_le Polynomial.natDegree_one
+385	F0417	F3598	0.351515	0	Polynomial.coeff_sub zero_sub
+386	F2184	F2671	0.351422	0	Module.finrank_pi commRing_strongRankCondition
+387	F1790	F2363	0.351073	0	Finset.mem_erase add_right_cancel
+388	F1814	F2527	0.349971	0	Finite.of_fintype Module.finrank_pi
+389	F3311	F3694	0.349632	0	Finset.card_singleton Finset.univ_unique
+390	F0098	F0417	0.348279	0	Polynomial.natDegree_one Polynomial.natDegree_sub_le
+391	F1426	F2211	0.347630	0	Nat.add_mul_mod_self_left Nat.mod_eq_of_lt
+392	F2184	F2672	0.346574	0	Module.finrank_pi commRing_strongRankCondition
+393	F0679	F2046	0.346156	0	Polynomial.eval_C Polynomial.eval_prod
+394	F1346	F1878	0.345891	0	Nat.mod_add_div Nat.mod_lt
+395	F3241	F3570	0.343544	0	MonoidHomClass.toOneHomClass map_one map_pow
+396	F2095	F3694	0.342705	0	Finset.card_singleton Finset.univ_unique
+397	F1369	F1790	0.342205	0	add_right_cancel mul_eq_zero
+398	F2187	F2669	0.340816	0	if_false if_true
+399	F2519	F2671	0.340369	0	Module.finrank_pi commRing_strongRankCondition
+400	F3570	F3622	0.339747	0	MonoidHomClass.toOneHomClass map_one map_pow
+401	F0764	F2899	0.337797	0	Finset.mem_union_left Finset.mem_union_right
+402	F2184	F2518	0.337793	0	Module.finrank_pi commRing_strongRankCondition
+403	F0014	F2164	0.336505	0	SemilinearMapClass.toMulActionSemiHomClass map_smul one_smul smul_smul
+404	F0404	F2211	0.336217	0	Nat.add_mul_mod_self_left Nat.mod_eq_of_lt
+405	F1425	F2211	0.336217	0	Nat.add_mul_mod_self_left Nat.mod_eq_of_lt
+406	F2519	F2672	0.335673	0	Module.finrank_pi commRing_strongRankCondition
+407	F2468	F3622	0.335129	0	Polynomial.eval_C Polynomial.eval_pow map_pow
+408	F1814	F2519	0.335044	0	Finite.of_fintype Module.finrank_pi
+409	F3640	F3878	0.334746	0	DivisionRing.isSimpleRing RingHom.injective
+410	F2111	F2162	0.334249	0	Subtype.ext Subtype.property
+411	F0319	F1326	0.333539	0	EuclideanDomain.toNontrivial neg_add_cancel
+412	F0766	F2899	0.330528	0	Finset.mem_union_left Finset.mem_union_right
+413	F0100	F2410	0.330110	0	isReduced_of_noZeroDivisors pow_ne_zero
+414	F2561	F2669	0.330096	0	if_false if_true
+415	F1185	F1852	0.329987	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le
+416	F1185	F2520	0.329987	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le
+417	F1185	F3183	0.329987	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le
+418	F0593	F2715	0.329632	0	or_false or_true
+419	F2484	F3570	0.329492	0	MonoidHomClass.toOneHomClass map_one map_pow
+420	F1852	F2087	0.329317	0	Polynomial.natDegree_add_le Polynomial.natDegree_one
+421	F2087	F2520	0.329317	0	Polynomial.natDegree_add_le Polynomial.natDegree_one
+422	F1815	F4501	0.329081	0	add_comm eq_div_iff
+423	F3640	F4497	0.329016	0	DivisionRing.isSimpleRing MonoidWithZeroHomClass.toZeroHomClass RingHom.injective
+424	F0014	F2518	0.328311	0	RingHomSurjective.ids Subtype.ext Subtype.property
+425	F2410	F2468	0.328128	0	isReduced_of_noZeroDivisors pow_ne_zero
+426	F3598	F3625	0.326461	0	Polynomial.coeff_C_zero Polynomial.coeff_add
+427	F1790	F3699	0.323105	0	NormMulClass.toNoZeroDivisors mul_eq_zero
+428	F1790	F1815	0.321390	0	Finset.mem_erase Finset.sum_erase_add
+429	F2187	F2561	0.318217	0	if_false if_true
+430	F2163	F2529	0.317771	0	SemilinearMapClass.toAddHomClass SemilinearMapClass.toMulActionSemiHomClass map_add map_smul
+431	F2470	F2490	0.316884	0	isReduced_of_noZeroDivisors pow_ne_zero
+432	F1185	F1248	0.314596	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le
+433	F1248	F2087	0.313957	0	Polynomial.natDegree_add_le Polynomial.natDegree_one
+434	F2094	F2519	0.313075	0	Finite.of_fintype RingHomInvPair.ids
+435	F2248	F2625	0.310459	0	AddMonoidHomClass.toAddHomClass map_add map_pow
+436	F2086	F3241	0.310427	0	MonoidHomClass.toOneHomClass map_one map_pow
+437	F0562	F3311	0.310334	0	Finset.card_singleton Finset.univ_unique
+438	F2490	F2639	0.308350	0	isReduced_of_noZeroDivisors pow_ne_zero
+439	F2086	F3622	0.306996	0	MonoidHomClass.toOneHomClass map_one map_pow
+440	F0562	F2095	0.304186	0	Finset.card_singleton Finset.univ_unique
+441	F1070	F2639	0.303924	0	Nat.mul_comm pow_mul
+442	F0330	F1836	0.303616	0	Finset.filter.congr_simp IsOrderedRing.toIsOrderedAddMonoid MvPolynomial.schwartz_zippel_totalDegree
+443	F2163	F2530	0.303612	0	SemilinearMapClass.toAddHomClass SemilinearMapClass.toMulActionSemiHomClass map_add map_smul
+444	F0593	F4431	0.301511	0	or_false or_true
+445	F0488	F2470	0.300854	0	isReduced_of_noZeroDivisors pow_ne_zero
+446	F0489	F2470	0.300854	0	isReduced_of_noZeroDivisors pow_ne_zero
+447	F0490	F2470	0.300854	0	isReduced_of_noZeroDivisors pow_ne_zero
+448	F0491	F2470	0.300854	0	isReduced_of_noZeroDivisors pow_ne_zero
+449	F0096	F2468	0.300303	0	Polynomial.eval_C Polynomial.eval_finset_sum Polynomial.eval_one
+450	F2257	F2918	0.300005	0	min_le_left zero_sub
+451	F1906	F1926	0.299904	0	Finset.sum_eq_single_of_mem Finset.sum_eq_zero Ne.symm
+452	F1917	F2246	0.299484	0	Finite.of_fintype GroupWithZero.toNoZeroSMulDivisors
+453	F2529	F2625	0.299370	0	SemilinearMapClass.toAddHomClass map_add
+454	F1391	F2637	0.298271	0	Or.resolve_right mul_eq_zero
+455	F2715	F4431	0.297856	0	or_false or_true
+456	F1346	F2211	0.297787	0	Nat.add_mul_mod_self_left Nat.mod_eq_of_lt
+457	F2086	F2484	0.297729	0	MonoidHomClass.toOneHomClass map_one map_pow
+458	F2248	F3621	0.294945	0	AddMonoidHomClass.toAddHomClass MonoidHomClass.toOneHomClass map_add map_one
+459	F1919	F2246	0.294691	0	Finite.of_fintype GroupWithZero.toNoZeroSMulDivisors
+460	F2199	F2518	0.294594	0	Finite.of_fintype RingHomSurjective.ids
+461	F0098	F1185	0.294378	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le
+462	F0096	F0679	0.294195	0	Polynomial.eval_C Polynomial.eval_prod
+463	F0098	F2087	0.293780	0	Polynomial.natDegree_add_le Polynomial.natDegree_one
+464	F2248	F3640	0.293614	0	AddMonoidHomClass.toAddHomClass map_add map_pow
+465	F1853	F3183	0.293404	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le
+466	F0488	F2639	0.292752	0	isReduced_of_noZeroDivisors pow_ne_zero
+467	F0489	F2639	0.292752	0	isReduced_of_noZeroDivisors pow_ne_zero
+468	F0490	F2639	0.292752	0	isReduced_of_noZeroDivisors pow_ne_zero
+469	F0491	F2639	0.292752	0	isReduced_of_noZeroDivisors pow_ne_zero
+470	F1949	F2705	0.292404	0	Finset.sum_eq_single Ne.symm
+471	F2092	F2625	0.292321	0	SemilinearMapClass.toAddHomClass map_add
+472	F2164	F2561	0.291727	0	one_smul pow_succ'
+473	F1922	F2033	0.290351	0	IsLeftCancelAdd.addLeftStrictMono_of_addLeftMono Nat.zero_le
+474	F2270	F3311	0.290057	0	Finset.card_singleton Finset.univ_unique
+475	F1389	F2303	0.290009	0	Finset.sum_singleton Finset.univ_unique
+476	F0096	F2046	0.287864	0	Polynomial.eval_C Polynomial.eval_prod
+477	F2468	F3625	0.286201	0	Polynomial.eval_finset_sum Polynomial.eval_zero
+478	F2530	F2625	0.286031	0	SemilinearMapClass.toAddHomClass map_add
+479	F2162	F2671	0.284889	0	RingHomSurjective.ids commRing_strongRankCondition
+480	F0157	F2163	0.284416	0	SemilinearMapClass.toMulActionSemiHomClass map_smul smul_smul
+481	F0100	F2490	0.282779	0	isReduced_of_noZeroDivisors pow_ne_zero
+482	F0093	F4210	0.282234	0	Nat.ge_of_not_lt Nat.zero_le
+483	F2468	F2490	0.281081	0	isReduced_of_noZeroDivisors pow_ne_zero
+484	F0764	F3625	0.281046	0	Finset.mem_union_left Finset.mem_union_right
+485	F2162	F2672	0.280958	0	RingHomSurjective.ids commRing_strongRankCondition
+486	F0562	F3694	0.280419	0	Finset.card_singleton Finset.univ_unique
+487	F1248	F1853	0.279720	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le
+488	F2470	F2485	0.275824	0	Finset.prod_ne_zero_iff mul_ne_zero
+489	F2246	F2527	0.275322	0	Finite.of_fintype GroupWithZero.toNoZeroSMulDivisors
+490	F0766	F3625	0.274998	0	Finset.mem_union_left Finset.mem_union_right
+491	F1815	F2162	0.274451	0	Subtype.ext Subtype.property
+492	F2248	F2401	0.272753	0	AddMonoidHomClass.toAddHomClass map_add map_pow
+493	F0123	F2211	0.271848	0	Fin.ext Fin.isLt
+494	F1917	F2163	0.269157	0	RingHomSurjective.ids commRing_strongRankCondition
+495	F0123	F2377	0.268844	0	Fin.ext Fin.isLt
+496	F0100	F0488	0.268475	0	isReduced_of_noZeroDivisors pow_ne_zero
+497	F0100	F0489	0.268475	0	isReduced_of_noZeroDivisors pow_ne_zero
+498	F0100	F0490	0.268475	0	isReduced_of_noZeroDivisors pow_ne_zero
+499	F0100	F0491	0.268475	0	isReduced_of_noZeroDivisors pow_ne_zero
+500	F0096	F1080	0.267768	0	Polynomial.eval_add Polynomial.eval_finset_sum
+501	F0488	F2468	0.266862	0	isReduced_of_noZeroDivisors pow_ne_zero
+502	F0489	F2468	0.266862	0	isReduced_of_noZeroDivisors pow_ne_zero
+503	F0490	F2468	0.266862	0	isReduced_of_noZeroDivisors pow_ne_zero
+504	F0491	F2468	0.266862	0	isReduced_of_noZeroDivisors pow_ne_zero
+505	F2092	F2163	0.265738	0	SemilinearMapClass.toAddHomClass map_add
+506	F3730	F4432	0.264953	0	Finset.subset_univ Finset.sum_insert Finset.sum_le_sum_of_subset_of_nonneg Finset.sum_singleton
+507	F1815	F3625	0.264194	0	Finset.card_pos Finset.not_nonempty_iff_eq_empty
+508	F2246	F2519	0.263579	0	Finite.of_fintype GroupWithZero.toNoZeroSMulDivisors
+509	F2211	F2377	0.262514	0	Fin.ext Fin.isLt
+510	F2270	F3694	0.262096	0	Finset.card_singleton Finset.univ_unique
+511	F2625	F3241	0.261064	0	AddMonoidHomClass.toAddHomClass map_add map_pow
+512	F2470	F2639	0.259291	0	isReduced_of_noZeroDivisors pow_ne_zero
+513	F0562	F1862	0.258685	0	Bool.true_eq_false Finset.card_singleton
+514	F2625	F3622	0.258179	0	AddMonoidHomClass.toAddHomClass map_add map_pow
+515	F1247	F3622	0.255546	0	MonoidHomClass.toOneHomClass Polynomial.eval_C Polynomial.eval_add map_one
+516	F2111	F2518	0.255509	0	Subtype.ext Subtype.property
+517	F0868	F3183	0.255098	0	Polynomial.natDegree_add_le Polynomial.natDegree_mul_le
+518	F1853	F2648	0.251778	0	Polynomial.natDegree_add_le Polynomial.natDegree_sub_le
+519	F0123	F4431	0.251566	0	Fin.ext Fin.isLt
+520	F2484	F2625	0.250385	0	AddMonoidHomClass.toAddHomClass map_add map_pow
+521	F2090	F2248	0.250102	0	MonoidHomClass.toOneHomClass map_one
+522	F1815	F3071	0.249436	0	Finset.mem_erase Finset.sum_div
+523	F0096	F1247	0.248764	0	Polynomial.eval_C Polynomial.eval_add Polynomial.eval_one
+524	F1080	F3624	0.248514	0	Polynomial.eval_add Polynomial.eval_finset_sum
+525	F0014	F2111	0.248263	0	Subtype.ext Subtype.property
+526	F3241	F3621	0.248018	0	AddMonoidHomClass.toAddHomClass MonoidHomClass.toOneHomClass map_add map_one
+527	F3241	F3640	0.246899	0	AddMonoidHomClass.toAddHomClass map_add map_pow
+528	F0014	F2654	0.246245	0	AddMonoidHomClass.toZeroHomClass SemilinearMapClass.toMulActionSemiHomClass map_smul
+529	F2529	F2582	0.245844	0	Algebra.to_smulCommClass SemilinearMapClass.toMulActionSemiHomClass map_smul
+530	F2211	F4431	0.245643	0	Fin.ext Fin.isLt
+531	F0100	F0562	0.244491	0	Finset.univ_unique not_false
+532	F3622	F3640	0.244170	0	AddMonoidHomClass.toAddHomClass map_add map_pow
+533	F2940	F3056	0.244013	0	lt_trans mul_pos_of_neg_of_neg
+534	F2377	F4431	0.242928	0	Fin.ext Fin.isLt
+535	F1247	F2248	0.242845	0	MonoidHomClass.toOneHomClass map_one
+536	F1892	F2246	0.242314	0	Finite.of_fintype GroupWithZero.toNoZeroSMulDivisors
+537	F2529	F3491	0.242146	0	Algebra.to_smulCommClass SemilinearMapClass.toMulActionSemiHomClass map_smul
+538	F2087	F3622	0.240776	0	Polynomial.eval_add Polynomial.eval_pow
+539	F0442	F4439	0.238219	0	Fintype.card_le_of_injective Nat.pow_le_pow_right
+540	F2484	F3621	0.237873	0	AddMonoidHomClass.toAddHomClass MonoidHomClass.toOneHomClass map_add map_one
+541	F0100	F2470	0.237788	0	isReduced_of_noZeroDivisors pow_ne_zero
+542	F2484	F3640	0.236800	0	AddMonoidHomClass.toAddHomClass map_add map_pow
+543	F0442	F1814	0.235328	0	Fintype.card_fun Fintype.card_le_of_injective Nat.pow_le_pow_right
+544	F2246	F2518	0.232917	0	Finite.of_fintype GroupWithZero.toNoZeroSMulDivisors
+545	F2263	F3730	0.232822	0	Finset.sum_insert Finset.sum_singleton
+546	F0096	F1081	0.232809	0	Polynomial.eval_add Polynomial.eval_finset_sum
+547	F0562	F2270	0.232637	0	Finset.card_singleton Finset.univ_unique
+548	F2625	F3640	0.232453	0	AddMonoidHomClass.toAddHomClass map_add map_pow
+549	F1961	F2246	0.231518	0	Finite.of_fintype GroupWithZero.toNoZeroSMulDivisors
+550	F1961	F4431	0.230796	0	neg_neg noConfusion_of_Nat
+551	F2468	F2639	0.229995	0	isReduced_of_noZeroDivisors pow_ne_zero
+552	F2401	F3241	0.229357	0	AddMonoidHomClass.toAddHomClass map_add map_pow
+553	F1434	F2899	0.228834	0	Finset.mem_image_of_mem Finset.mem_union_left
+554	F1248	F2248	0.228410	0	MonoidHomClass.toOneHomClass map_one
+555	F2090	F2245	0.227738	0	MonoidHomClass.toOneHomClass map_one
+556	F2568	F3730	0.227340	0	Finset.sum_insert Finset.sum_singleton
+557	F2401	F3622	0.226822	0	AddMonoidHomClass.toAddHomClass map_add map_pow
+558	F1434	F2035	0.226413	0	Finset.mem_image_of_mem Finset.mem_union_left
+559	F1814	F2094	0.223624	0	Finite.of_fintype Fintype.card_fun Fintype.card_le_of_injective
+560	F1906	F2637	0.223189	0	Finset.card_range ite_self
+561	F2272	F2303	0.221916	0	Finset.sum_singleton Finset.univ_unique
+562	F0308	F2248	0.221515	0	MonoidHomClass.toOneHomClass map_one
+563	F1247	F2090	0.221130	0	MonoidHomClass.toOneHomClass map_one
+564	F1247	F2245	0.221130	0	MonoidHomClass.toOneHomClass map_one
+565	F2401	F2484	0.219975	0	AddMonoidHomClass.toAddHomClass map_add map_pow
+566	F0169	F2137	0.219164	0	and_false and_true
+567	F0169	F3037	0.219164	0	and_false and_true
+568	F0170	F2137	0.219164	0	and_false and_true
+569	F0170	F3037	0.219164	0	and_false and_true
+570	F0868	F2648	0.218906	0	Polynomial.natDegree_add_le Polynomial.natDegree_sub_le
+571	F2163	F2671	0.217777	0	RingHomSurjective.ids commRing_strongRankCondition
+572	F1247	F2087	0.217511	0	Polynomial.eval_add Polynomial.eval_one
+573	F2248	F2469	0.217449	0	MonoidHomClass.toOneHomClass map_one
+574	F1329	F2600	0.217269	0	Finset.sum_filter Nat.sub_add_cancel
+575	F2470	F3640	0.216094	0	map_pow mul_ne_zero
+576	F1081	F3624	0.216069	0	Polynomial.eval_add Polynomial.eval_finset_sum
+577	F2401	F2625	0.215937	0	AddMonoidHomClass.toAddHomClass map_add map_pow
+578	F2163	F2672	0.214772	0	RingHomSurjective.ids commRing_strongRankCondition
+579	F2111	F3640	0.212924	0	Subtype.property sq
+580	F0064	F2920	0.211136	0	abs_of_nonpos le_total
+581	F0100	F2468	0.210922	0	isReduced_of_noZeroDivisors pow_ne_zero
+582	F0680	F3183	0.210803	0	EuclideanDomain.toNontrivial Polynomial.natDegree_X
+583	F2163	F2625	0.210384	0	SemilinearMapClass.toAddHomClass map_add
+584	F2090	F3241	0.210310	0	MonoidHomClass.toOneHomClass map_one
+585	F2245	F3241	0.210310	0	MonoidHomClass.toOneHomClass map_one
+586	F1815	F2518	0.209798	0	Subtype.ext Subtype.property
+587	F1248	F2090	0.207986	0	MonoidHomClass.toOneHomClass map_one
+588	F1248	F2245	0.207986	0	MonoidHomClass.toOneHomClass map_one
+589	F2090	F3622	0.207986	0	MonoidHomClass.toOneHomClass map_one
+590	F2245	F3622	0.207986	0	MonoidHomClass.toOneHomClass map_one
+591	F0169	F1009	0.207769	0	and_false and_true
+592	F0170	F1009	0.207769	0	and_false and_true
+593	F1389	F2272	0.206517	0	Finset.sum_singleton Finset.univ_unique
+594	F2272	F2899	0.206027	0	Fin.isEmpty' Finset.sum_singleton
+595	F1926	F3948	0.204897	0	Finset.sum_eq_single_of_mem Ne.symm
+596	F1933	F3865	0.204867	0	LT.lt.trans_le le_total
+597	F0096	F2087	0.204582	0	Polynomial.eval_add Polynomial.eval_one
+598	F1247	F3241	0.204207	0	MonoidHomClass.toOneHomClass map_one
+599	F2263	F2568	0.204129	0	Finset.sum_insert Finset.sum_singleton
+600	F0014	F1815	0.203848	0	Subtype.ext Subtype.property
+601	F1814	F4439	0.203803	0	Fintype.card_le_of_injective Nat.pow_le_pow_right
+602	F2090	F2246	0.203695	0	MonoidHomClass.toOneHomClass map_one
+603	F1852	F2648	0.202816	0	Polynomial.natDegree_add_le Polynomial.natDegree_sub_le
+604	F2520	F2648	0.202816	0	Polynomial.natDegree_add_le Polynomial.natDegree_sub_le
+605	F2248	F3623	0.202813	0	MonoidHomClass.toOneHomClass map_one
+606	F0064	F0593	0.202729	0	abs_of_nonpos le_total
+607	F0308	F2090	0.201707	0	MonoidHomClass.toOneHomClass map_one
+608	F0308	F2245	0.201707	0	MonoidHomClass.toOneHomClass map_one
+609	F2090	F2484	0.201707	0	MonoidHomClass.toOneHomClass map_one
+610	F2090	F3570	0.201707	0	MonoidHomClass.toOneHomClass map_one
+611	F2245	F2484	0.201707	0	MonoidHomClass.toOneHomClass map_one
+612	F2263	F4432	0.199736	0	Finset.sum_insert Finset.sum_singleton
+613	F2090	F2469	0.198005	0	MonoidHomClass.toOneHomClass map_one
+614	F2245	F2469	0.198005	0	MonoidHomClass.toOneHomClass map_one
+615	F1248	F3623	0.197955	0	MonoidHomClass.toOneHomClass le_refl map_one
+616	F1247	F2246	0.197784	0	MonoidHomClass.toOneHomClass map_one
+617	F1419	F3183	0.196174	0	EuclideanDomain.toNontrivial Polynomial.natDegree_X
+618	F1247	F2484	0.195855	0	MonoidHomClass.toOneHomClass map_one
+619	F1247	F3570	0.195855	0	MonoidHomClass.toOneHomClass map_one
+620	F0093	F2600	0.193638	0	Fintype.card_pos smul_eq_mul
+621	F1906	F3037	0.193534	0	Finset.sum_eq_single_of_mem Finset.sum_filter Ne.symm
+622	F1247	F2469	0.192259	0	MonoidHomClass.toOneHomClass map_one
+623	F1248	F3241	0.192069	0	MonoidHomClass.toOneHomClass map_one
+624	F2833	F2920	0.191936	0	abs_of_nonpos le_total
+625	F3570	F3640	0.190941	0	map_pow pow_mul
+626	F0096	F3624	0.190850	0	Polynomial.eval_add Polynomial.eval_finset_sum
+627	F2137	F3037	0.190550	0	and_false and_true
+628	F1434	F3625	0.190390	0	Finset.mem_image_of_mem Finset.mem_union_left
+629	F1248	F3622	0.189946	0	MonoidHomClass.toOneHomClass map_one
+630	F1814	F2111	0.188349	0	Fintype.card_le_of_injective Subtype.property
+631	F2246	F3241	0.188107	0	MonoidHomClass.toOneHomClass map_one
+632	F0308	F3241	0.186271	0	MonoidHomClass.toOneHomClass map_one
+633	F1248	F2246	0.186028	0	MonoidHomClass.toOneHomClass map_one
+634	F2246	F3622	0.186028	0	MonoidHomClass.toOneHomClass map_one
+635	F1926	F3037	0.185146	0	Finset.sum_eq_single_of_mem Ne.symm
+636	F2090	F3623	0.184678	0	MonoidHomClass.toOneHomClass map_one
+637	F2245	F3623	0.184678	0	MonoidHomClass.toOneHomClass map_one
+638	F0593	F2833	0.184294	0	abs_of_nonpos le_total
+639	F0308	F1248	0.184213	0	MonoidHomClass.toOneHomClass map_one
+640	F0308	F3622	0.184213	0	MonoidHomClass.toOneHomClass map_one
+641	F1248	F2484	0.184213	0	MonoidHomClass.toOneHomClass map_one
+642	F1248	F3570	0.184213	0	MonoidHomClass.toOneHomClass map_one
+643	F1790	F1926	0.183585	0	Finset.mem_erase Ne.symm
+644	F2469	F3241	0.182852	0	MonoidHomClass.toOneHomClass map_one
+645	F3037	F3948	0.181747	0	Finset.sum_eq_single_of_mem Ne.symm
+646	F1006	F1926	0.180982	0	Finset.sum_eq_single_of_mem Ne.symm
+647	F0098	F2648	0.180930	0	Polynomial.natDegree_add_le Polynomial.natDegree_sub_le
+648	F1248	F2469	0.180831	0	MonoidHomClass.toOneHomClass map_one
+649	F2469	F3622	0.180831	0	MonoidHomClass.toOneHomClass map_one
+650	F1009	F2137	0.180643	0	and_false and_true
+651	F1009	F3037	0.180643	0	and_false and_true
+652	F0308	F2246	0.180413	0	MonoidHomClass.toOneHomClass map_one
+653	F2246	F2484	0.180413	0	MonoidHomClass.toOneHomClass map_one
+654	F2246	F3570	0.180413	0	MonoidHomClass.toOneHomClass map_one
+655	F1247	F3623	0.179319	0	MonoidHomClass.toOneHomClass map_one
+656	F2377	F2459	0.179077	0	Fin.isLt pow_mul
+657	F0308	F2484	0.178652	0	MonoidHomClass.toOneHomClass map_one
+658	F0308	F3570	0.178652	0	MonoidHomClass.toOneHomClass map_one
+659	F1006	F3948	0.177660	0	Finset.sum_eq_single_of_mem Ne.symm
+660	F1790	F1924	0.177134	0	Finset.mem_erase Ne.symm
+661	F2246	F2469	0.177101	0	MonoidHomClass.toOneHomClass map_one
+662	F1247	F2086	0.176975	0	MonoidHomClass.toOneHomClass map_one
+663	F0308	F2469	0.175373	0	MonoidHomClass.toOneHomClass map_one
+664	F2469	F2484	0.175373	0	MonoidHomClass.toOneHomClass map_one
+665	F2469	F3570	0.175373	0	MonoidHomClass.toOneHomClass map_one
+666	F2086	F3640	0.173964	0	MonoidWithZeroHomClass.toZeroHomClass Ne.symm map_pow
+667	F2086	F3623	0.173473	0	MonoidHomClass.toOneHomClass MonoidWithZeroHomClass.toZeroHomClass map_one
+668	F1247	F2468	0.172601	0	Polynomial.eval_C Polynomial.eval_one
+669	F3905	F3945	0.171536	0	Ne.symm mul_ne_zero
+670	F3241	F3623	0.170545	0	MonoidHomClass.toOneHomClass map_one
+671	F2053	F3905	0.170519	0	eq_of_heq mul_ne_zero
+672	F2090	F3621	0.169615	0	MonoidHomClass.toOneHomClass map_one
+673	F2245	F3621	0.169615	0	MonoidHomClass.toOneHomClass map_one
+674	F1248	F2086	0.166455	0	MonoidHomClass.toOneHomClass map_one
+675	F2246	F3623	0.165181	0	MonoidHomClass.toOneHomClass map_one
+676	F1247	F3621	0.164693	0	MonoidHomClass.toOneHomClass map_one
+677	F0308	F3623	0.163569	0	MonoidHomClass.toOneHomClass map_one
+678	F2484	F3623	0.163569	0	MonoidHomClass.toOneHomClass map_one
+679	F3570	F3623	0.163569	0	MonoidHomClass.toOneHomClass map_one
+680	F2086	F2246	0.163021	0	MonoidHomClass.toOneHomClass map_one
+681	F0308	F2086	0.161430	0	MonoidHomClass.toOneHomClass map_one
+682	F1906	F3948	0.161121	0	Finset.sum_eq_single_of_mem Ne.symm
+683	F2469	F3623	0.160567	0	MonoidHomClass.toOneHomClass map_one
+684	F1006	F3037	0.160534	0	Finset.sum_eq_single_of_mem Ne.symm
+685	F2248	F3635	0.160242	0	AddMonoidHomClass.toAddHomClass map_add
+686	F2248	F3637	0.160242	0	AddMonoidHomClass.toAddHomClass map_add
+687	F2086	F2469	0.158467	0	MonoidHomClass.toOneHomClass map_one
+688	F1248	F3621	0.154904	0	MonoidHomClass.toOneHomClass map_one
+689	F0132	F2359	0.153446	0	Finset.prod_const Fintype.card_pi
+690	F2246	F3621	0.151708	0	MonoidHomClass.toOneHomClass map_one
+691	F0308	F3621	0.150228	0	MonoidHomClass.toOneHomClass map_one
+692	F3570	F3621	0.150228	0	MonoidHomClass.toOneHomClass map_one
+693	F2469	F3621	0.147470	0	MonoidHomClass.toOneHomClass map_one
+694	F1949	F3945	0.147159	0	Ne.symm mul_ne_zero
+695	F2705	F3640	0.147022	0	Ne.symm sq
+696	F1006	F1906	0.142316	0	Finset.sum_eq_single_of_mem Ne.symm
+697	F0015	F3640	0.139543	0	MonoidWithZeroHomClass.toZeroHomClass Subtype.property
+698	F3669	F3879	0.138296	0	Int.ediv_nonneg Int.emod_add_mul_ediv Int.emod_lt_of_pos Int.emod_nonneg
+699	F1394	F2359	0.137623	0	Finset.prod_const Fintype.card_pi
+700	F2025	F3879	0.136534	0	Int.ediv_nonneg Int.emod_add_mul_ediv Int.emod_lt_of_pos Int.emod_nonneg
+701	F2086	F3621	0.135746	0	MonoidHomClass.toOneHomClass map_one
+702	F3241	F3635	0.134747	0	AddMonoidHomClass.toAddHomClass map_add
+703	F3241	F3637	0.134747	0	AddMonoidHomClass.toAddHomClass map_add
+704	F3640	F3945	0.133913	0	Ne.symm mul_ne_zero
+705	F3622	F3635	0.133257	0	AddMonoidHomClass.toAddHomClass map_add
+706	F3622	F3637	0.133257	0	AddMonoidHomClass.toAddHomClass map_add
+707	F1193	F2359	0.132144	0	Finset.prod_const Fintype.card_pi
+708	F0132	F1394	0.130889	0	Finset.prod_const Fintype.card_pi
+709	F2359	F4056	0.130542	0	Finset.prod_const Fintype.card_pi
+710	F1949	F3905	0.130339	0	Ne.symm mul_ne_zero
+711	F2484	F3635	0.129235	0	AddMonoidHomClass.toAddHomClass map_add
+712	F2484	F3637	0.129235	0	AddMonoidHomClass.toAddHomClass map_add
+713	F2359	F4439	0.129032	0	Finset.prod_const Fintype.card_pi
+714	F2094	F2274	0.128662	0	Fintype.card_fun Fintype.card_le_of_injective
+715	F2625	F3635	0.126863	0	AddMonoidHomClass.toAddHomClass map_add
+716	F2625	F3637	0.126863	0	AddMonoidHomClass.toAddHomClass map_add
+717	F0132	F1193	0.125678	0	Finset.prod_const Fintype.card_pi
+718	F2025	F3669	0.124177	0	Int.ediv_nonneg Int.emod_add_mul_ediv Int.emod_lt_of_pos Int.emod_nonneg
+719	F0132	F4056	0.124154	0	Finset.prod_const Fintype.card_pi
+720	F0132	F4439	0.122719	0	Finset.prod_const Fintype.card_pi
+721	F1855	F4212	0.122563	0	neg_zero zero_sub
+722	F2248	F2409	0.121757	0	AddMonoidHomClass.toAddHomClass map_add
+723	F2409	F3635	0.121757	0	AddMonoidHomClass.toAddHomClass map_add
+724	F2409	F3637	0.121757	0	AddMonoidHomClass.toAddHomClass map_add
+725	F1938	F3879	0.121398	0	Int.ediv_nonneg Int.emod_add_mul_ediv Int.emod_lt_of_pos Int.emod_nonneg
+726	F0093	F2576	0.120771	0	Nat.zero_le smul_eq_mul
+727	F3640	F3905	0.118607	0	Ne.symm mul_ne_zero
+728	F2094	F2214	0.118281	0	Fintype.card_fun Fintype.card_le_of_injective
+729	F2137	F3621	0.116994	0	Finset.sum_singleton and_true
+730	F0442	F2094	0.116259	0	Fintype.card_fun Fintype.card_le_of_injective
+731	F1855	F2573	0.115530	0	neg_zero zero_sub
+732	F2163	F3640	0.113491	0	Subtype.property map_add
+733	F0442	F2274	0.113237	0	Fintype.card_fun Fintype.card_le_of_injective
+734	F2401	F3635	0.111455	0	AddMonoidHomClass.toAddHomClass map_add
+735	F2401	F3637	0.111455	0	AddMonoidHomClass.toAddHomClass map_add
+736	F1394	F4056	0.111352	0	Finset.prod_const Fintype.card_pi
+737	F1854	F4212	0.110749	0	neg_zero zero_sub
+738	F1938	F3669	0.110410	0	Int.ediv_nonneg Int.emod_add_mul_ediv Int.emod_lt_of_pos Int.emod_nonneg
+739	F1394	F4439	0.110064	0	Finset.prod_const Fintype.card_pi
+740	F2573	F4212	0.109262	0	neg_zero zero_sub
+741	F1938	F2025	0.109003	0	Int.ediv_nonneg Int.emod_add_mul_ediv Int.emod_lt_of_pos Int.emod_nonneg
+742	F0464	F2053	0.108848	0	mul_ne_zero sub_mul
+743	F3621	F3635	0.108673	0	AddMonoidHomClass.toAddHomClass map_add
+744	F3621	F3637	0.108673	0	AddMonoidHomClass.toAddHomClass map_add
+745	F1193	F4056	0.106918	0	Finset.prod_const Fintype.card_pi
+746	F1193	F4439	0.105682	0	Finset.prod_const Fintype.card_pi
+747	F4056	F4439	0.104401	0	Finset.prod_const Fintype.card_pi
+748	F1854	F2573	0.104393	0	neg_zero zero_sub
+749	F0442	F2214	0.104101	0	Fintype.card_fun Fintype.card_le_of_injective
+750	F1815	F2971	0.102771	0	Finset.card_pos Finset.prod_const
+751	F1815	F2359	0.102616	0	Finset.prod_const Fintype.card_pi
+752	F2409	F3241	0.102385	0	AddMonoidHomClass.toAddHomClass map_add
+753	F1949	F3640	0.101752	0	Ne.symm mul_ne_zero
+754	F2409	F3622	0.101254	0	AddMonoidHomClass.toAddHomClass map_add
+755	F0330	F1523	0.099889	0	Finset.filter.congr_simp IsOrderedRing.toIsOrderedAddMonoid
+756	F2409	F2484	0.098197	0	AddMonoidHomClass.toAddHomClass map_add
+757	F0132	F1815	0.097595	0	Finset.prod_const Fintype.card_pi
+758	F1814	F2274	0.096877	0	Fintype.card_fun Fintype.card_le_of_injective
+759	F2409	F2625	0.096395	0	AddMonoidHomClass.toAddHomClass map_add
+760	F2485	F3640	0.094159	0	MonoidWithZeroHomClass.toZeroHomClass mul_ne_zero
+761	F2088	F2639	0.093967	0	one_pow pow_mul
+762	F1814	F2214	0.089061	0	Fintype.card_fun Fintype.card_le_of_injective
+763	F0330	F4497	0.088045	0	DivisionRing.isSimpleRing MonoidWithZeroHomClass.toZeroHomClass
+764	F1394	F1815	0.087531	0	Finset.prod_const Fintype.card_pi
+765	F2094	F2377	0.086894	0	Fintype.card_fun pow_mul
+766	F2625	F3621	0.086036	0	AddMonoidHomClass.toAddHomClass map_add
+767	F1815	F2205	0.085108	0	Fintype.card_fun Fintype.card_pi
+768	F1193	F1815	0.084046	0	Finset.prod_const Fintype.card_pi
+769	F1815	F4056	0.083027	0	Finset.prod_const Fintype.card_pi
+770	F2409	F3621	0.082574	0	AddMonoidHomClass.toAddHomClass map_add
+771	F1815	F4439	0.082067	0	Finset.prod_const Fintype.card_pi
+772	F3621	F3640	0.081368	0	AddMonoidHomClass.toAddHomClass map_add
+773	F0525	F3879	0.080825	0	Int.emod_add_mul_ediv Int.emod_lt_of_pos Int.emod_nonneg
+774	F1523	F1814	0.080346	0	EuclideanDomain.toNontrivial Fintype.card_fun Fintype.card_pos
+775	F0330	F3640	0.078396	0	DivisionRing.isSimpleRing MonoidWithZeroHomClass.toZeroHomClass
+776	F1933	F2833	0.076672	0	add_comm le_total
+777	F2401	F3621	0.075587	0	AddMonoidHomClass.toAddHomClass map_add
+778	F0525	F3669	0.073510	0	Int.emod_add_mul_ediv Int.emod_lt_of_pos Int.emod_nonneg
+779	F0525	F2025	0.072573	0	Int.emod_add_mul_ediv Int.emod_lt_of_pos Int.emod_nonneg
+780	F1247	F3182	0.069789	0	Polynomial.eval_C Polynomial.eval_add
+781	F1814	F2972	0.069386	0	Fintype.card_fun Fintype.card_pos
+782	F0096	F3182	0.065641	0	Polynomial.eval_C Polynomial.eval_add
+783	F3182	F3622	0.065641	0	Polynomial.eval_C Polynomial.eval_add
+784	F0157	F2529	0.064924	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+785	F0525	F1938	0.064528	0	Int.emod_add_mul_ediv Int.emod_lt_of_pos Int.emod_nonneg
+786	F0155	F2529	0.062031	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+787	F0157	F2185	0.062031	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+788	F0157	F2530	0.062031	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+789	F2185	F2529	0.062031	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+790	F0157	F2206	0.060802	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+791	F2206	F2529	0.060802	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+792	F0155	F2530	0.059267	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+793	F2185	F2530	0.059267	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+794	F0155	F2206	0.058093	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+795	F2185	F2206	0.058093	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+796	F2206	F2530	0.058093	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+797	F0157	F2582	0.057727	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+798	F0157	F3491	0.056858	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+799	F2185	F2582	0.055155	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+800	F2530	F2582	0.055155	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+801	F0155	F3491	0.054325	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+802	F2185	F3491	0.054325	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+803	F2530	F3491	0.054325	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+804	F2206	F2582	0.054062	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+805	F2206	F3491	0.053249	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+806	F1147	F1486	0.052409	0	EuclideanDomain.toNontrivial zero_sub
+807	F0157	F2654	0.051632	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+808	F2529	F2654	0.051632	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+809	F0157	F2060	0.051129	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+810	F2060	F2529	0.051129	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+811	F2164	F2529	0.050648	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+812	F0096	F3622	0.050410	0	Polynomial.eval_C Polynomial.eval_add
+813	F0155	F2654	0.049332	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+814	F2185	F2654	0.049332	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+815	F2530	F2654	0.049332	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+816	F0155	F2060	0.048850	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+817	F2060	F2185	0.048850	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+818	F2060	F2530	0.048850	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+819	F2164	F2185	0.048392	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+820	F2164	F2530	0.048392	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+821	F2206	F2654	0.048354	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+822	F2060	F2206	0.047883	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+823	F1254	F3730	0.047805	0	Finset.subset_univ Finset.sum_le_sum_of_subset_of_nonneg
+824	F1255	F3730	0.047805	0	Finset.subset_univ Finset.sum_le_sum_of_subset_of_nonneg
+825	F1815	F2267	0.047613	0	Fintype.card_fun pow_add
+826	F2529	F2597	0.047467	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+827	F2164	F2206	0.047433	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+828	F2582	F2654	0.045908	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+829	F2060	F2582	0.045460	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+830	F2185	F2597	0.045352	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+831	F2530	F2597	0.045352	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+832	F2654	F3491	0.045218	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+833	F2164	F2582	0.045033	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+834	F2060	F3491	0.044777	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+835	F2206	F2597	0.044453	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+836	F2164	F3491	0.044356	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+837	F0014	F2529	0.044332	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+838	F0525	F3705	0.044205	0	Int.emod_lt_of_pos Int.emod_nonneg
+839	F2163	F2185	0.043593	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+840	F2163	F2206	0.042729	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+841	F0014	F2185	0.042357	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+842	F0014	F2530	0.042357	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+843	F2582	F2597	0.042205	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+844	F2597	F3491	0.041570	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+845	F0014	F2206	0.041518	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+846	F1254	F4432	0.041011	0	Finset.subset_univ Finset.sum_le_sum_of_subset_of_nonneg
+847	F1255	F4432	0.041011	0	Finset.subset_univ Finset.sum_le_sum_of_subset_of_nonneg
+848	F2060	F2654	0.040661	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+849	F2163	F2582	0.040568	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+850	F2164	F2654	0.040279	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+851	F2163	F3491	0.039958	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+852	F2060	F2164	0.039886	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+853	F0014	F3491	0.038824	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+854	F2706	F3730	0.038145	0	Finset.subset_univ Finset.sum_le_sum_of_subset_of_nonneg
+855	F2597	F2654	0.037749	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+856	F2060	F2597	0.037381	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+857	F1254	F2033	0.036964	0	Finset.sum_le_sum_of_subset_of_nonneg Nat.zero_le
+858	F1255	F2033	0.036964	0	Finset.sum_le_sum_of_subset_of_nonneg Nat.zero_le
+859	F1254	F2706	0.036805	0	Finset.subset_univ Finset.sum_le_sum_of_subset_of_nonneg
+860	F1255	F2706	0.036805	0	Finset.subset_univ Finset.sum_le_sum_of_subset_of_nonneg
+861	F2163	F2654	0.036285	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+862	F2060	F2163	0.035931	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+863	F2033	F2578	0.035825	0	Finset.sum_le_sum_of_subset_of_nonneg Nat.zero_le
+864	F0526	F3879	0.034945	0	Int.emod_add_mul_ediv Int.emod_lt_of_pos
+865	F0014	F2060	0.034912	0	SemilinearMapClass.toMulActionSemiHomClass map_smul
+866	F2706	F4432	0.032725	0	Finset.subset_univ Finset.sum_le_sum_of_subset_of_nonneg
+867	F2033	F2577	0.032215	0	Finset.sum_le_sum_of_subset_of_nonneg Nat.zero_le
+868	F0526	F3669	0.031782	0	Int.emod_add_mul_ediv Int.emod_lt_of_pos
+869	F1254	F2578	0.031530	0	Finset.sum_le_sum_of_subset_of_nonneg Nat.zero_le
+870	F1255	F2578	0.031530	0	Finset.sum_le_sum_of_subset_of_nonneg Nat.zero_le
+871	F0526	F2025	0.031377	0	Int.emod_add_mul_ediv Int.emod_lt_of_pos
+872	F3705	F3879	0.030638	0	Int.emod_lt_of_pos Int.emod_nonneg
+873	F2033	F2579	0.030585	0	Finset.sum_le_sum_of_subset_of_nonneg Nat.zero_le
+874	F1254	F1815	0.028486	0	Finset.subset_univ Fintype.card_fun
+875	F1255	F1815	0.028486	0	Finset.subset_univ Fintype.card_fun
+876	F2033	F2576	0.028407	0	Finset.sum_le_sum_of_subset_of_nonneg Nat.zero_le
+877	F1254	F2577	0.028353	0	Finset.sum_le_sum_of_subset_of_nonneg Nat.zero_le
+878	F1255	F2577	0.028353	0	Finset.sum_le_sum_of_subset_of_nonneg Nat.zero_le
+879	F0526	F1938	0.027899	0	Int.emod_add_mul_ediv Int.emod_lt_of_pos
+880	F3669	F3705	0.027865	0	Int.emod_lt_of_pos Int.emod_nonneg
+881	F2025	F3705	0.027510	0	Int.emod_lt_of_pos Int.emod_nonneg
+882	F1254	F2579	0.026918	0	Finset.sum_le_sum_of_subset_of_nonneg Nat.zero_le
+883	F1255	F2579	0.026918	0	Finset.sum_le_sum_of_subset_of_nonneg Nat.zero_le
+884	F1254	F2576	0.025002	0	Finset.sum_le_sum_of_subset_of_nonneg Nat.zero_le
+885	F1255	F2576	0.025002	0	Finset.sum_le_sum_of_subset_of_nonneg Nat.zero_le
+886	F1938	F3705	0.024460	0	Int.emod_lt_of_pos Int.emod_nonneg

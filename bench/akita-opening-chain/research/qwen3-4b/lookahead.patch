@@ -145,7 +145,7 @@
 +        point=p.draw();
 +        quartets<<<32768,256,0,s>>>(src,table,parts,point);
 +        p.total<2>(p.emit(2),parts,32768);
-+        if(tail)field_fold<true><<<32768,256,0,s>>>(table,table,NSIGNED/4,p.draw(),parts);
++        if(tail)field_fold<true><<<32768,256,0,s>>>(table,table,NSIGNED/2,p.draw(),parts);
 +        else two_halves<<<32768,256,0,s>>>(table,p.draw());
 +    }
 +    if(tail)trace_fused(p,table,parts);

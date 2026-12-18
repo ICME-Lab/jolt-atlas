@@ -42,6 +42,11 @@ if data.suffix==".json":
         from gpu_trial import apply
         apply(files,"lookahead.patch")
         files["h100.py"]=files["h100.py"].replace(b"'scan','fused']",b"'scan','fused','ahead','pairfold','grid32']")
+    if any(r.get("scalars") or r.get("ratios") or r.get("firsts") or r.get("ends") for r in batch):
+        from gpu_trial import apply
+        apply(files,"weighted-lanes.patch")
+        files["h100.py"]=files["h100.py"].replace(b"'-lcublas'",b"'-lcublas','-Xptxas=-v'")
+        files["h100.py"]=files["h100.py"].replace(b"'pairfold','grid32']",b"'pairfold','grid32','scalars','ratios','firsts','ends']")
     if any(r.get("q8") or r.get("ff8") for r in batch):
         from gpu_trial import apply
         apply(files,"byte-gemm.patch")

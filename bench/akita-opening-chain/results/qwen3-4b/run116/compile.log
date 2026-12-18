@@ -1,0 +1,871 @@
+ptxas info    : 60 bytes gmem
+ptxas info    : Compiling entry function '_ZN2q411sum_columnsILi8EEEvPN10akita_cuda3ExtEPKS2_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411sum_columnsILi8EEEvPN10akita_cuda3ExtEPKS2_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 66 registers, used 1 barriers, 1024 bytes smem
+ptxas info    : Compile time = 64.357 ms
+ptxas info    : Compiling entry function '_ZN2q413digit_columnsILi20EEEvPN10akita_cuda3ExtENS_6RangesEPKS2_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413digit_columnsILi20EEEvPN10akita_cuda3ExtENS_6RangesEPKS2_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 34 registers, used 0 barriers
+ptxas info    : Compile time = 17.524 ms
+ptxas info    : Compiling entry function '_ZN2q413digit_columnsILi16EEEvPN10akita_cuda3ExtENS_6RangesEPKS2_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413digit_columnsILi16EEEvPN10akita_cuda3ExtENS_6RangesEPKS2_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 16.688 ms
+ptxas info    : Compiling entry function '_ZN2q45pairsILi3EEEvPN10akita_cuda3ExtEPKS2_iS5_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q45pairsILi3EEEvPN10akita_cuda3ExtEPKS2_iS5_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+ptxas info    : Compile time = 15.913 ms
+ptxas info    : Compiling entry function '_ZN2q415product_messageILi3EEEvPN10akita_cuda3ExtEPKS2_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q415product_messageILi3EEEvPN10akita_cuda3ExtEPKS2_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 62 registers, used 1 barriers, 384 bytes smem
+ptxas info    : Compile time = 54.914 ms
+ptxas info    : Compiling entry function '_ZN2q412price_finishILi22EEEvPNS_4MailEPKjPN10akita_cuda3ExtE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412price_finishILi22EEEvPNS_4MailEPKjPN10akita_cuda3ExtE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 12.342 ms
+ptxas info    : Compiling entry function '_ZN2q411price_queueILi22EEEvPKNS_4MailEPj' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411price_queueILi22EEEvPKNS_4MailEPj
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 77 registers, used 0 barriers
+ptxas info    : Compile time = 11.300 ms
+ptxas info    : Compiling entry function '_ZN2q45pairsILi4EEEvPN10akita_cuda3ExtEPKS2_iS5_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q45pairsILi4EEEvPN10akita_cuda3ExtEPKS2_iS5_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+ptxas info    : Compile time = 20.043 ms
+ptxas info    : Compiling entry function '_ZN2q411close_layerILi2EEEvPN10akita_cuda3ExtEPKS2_S5_S5_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411close_layerILi2EEEvPN10akita_cuda3ExtEPKS2_S5_S5_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 54 registers, used 0 barriers
+ptxas info    : Compile time = 22.664 ms
+ptxas info    : Compiling entry function '_ZN2q410next_pairsILi2ELNS_6SourceE0EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410next_pairsILi2ELNS_6SourceE0EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 96 registers, used 1 barriers, 288 bytes smem
+ptxas info    : Compile time = 130.020 ms
+ptxas info    : Compiling entry function '_ZN2q49dual_nextILi2ELNS_6SourceE0EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49dual_nextILi2ELNS_6SourceE0EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 72 registers, used 1 barriers, 288 bytes smem
+ptxas info    : Compile time = 91.399 ms
+ptxas info    : Compiling entry function '_ZN2q416first_differenceILi2EEEvPN10akita_cuda3ExtEPKS2_iS5_NS_6SuffixE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q416first_differenceILi2EEEvPN10akita_cuda3ExtEPKS2_iS5_NS_6SuffixE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 78 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 40.111 ms
+ptxas info    : Compiling entry function '_ZN2q410dual_firstILi2EEEvPN10akita_cuda3ExtEPKS2_iS5_NS_6SuffixE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410dual_firstILi2EEEvPN10akita_cuda3ExtEPKS2_iS5_NS_6SuffixE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 37.528 ms
+ptxas info    : Compiling entry function '_ZN2q46ascendILi2EEEvPN10akita_cuda3ExtEPKS2_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q46ascendILi2EEEvPN10akita_cuda3ExtEPKS2_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+ptxas info    : Compile time = 13.083 ms
+ptxas info    : Compiling entry function '_ZN2q411sum_columnsILi2EEEvPN10akita_cuda3ExtEPKS2_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411sum_columnsILi2EEEvPN10akita_cuda3ExtEPKS2_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 16.032 ms
+ptxas info    : Compiling entry function '_ZN2q411sum_columnsILi3EEEvPN10akita_cuda3ExtEPKS2_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411sum_columnsILi3EEEvPN10akita_cuda3ExtEPKS2_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 1 barriers, 384 bytes smem
+ptxas info    : Compile time = 22.582 ms
+ptxas info    : Compiling entry function '_ZN2q412count_leavesILi20EEEvPN10akita_cuda3ExtEPKS2_PKs' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412count_leavesILi20EEEvPN10akita_cuda3ExtEPKS2_PKs
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 0 barriers
+ptxas info    : Compile time = 5.214 ms
+ptxas info    : Compiling entry function '_ZN2q412count_leavesILi16EEEvPN10akita_cuda3ExtEPKS2_PKs' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412count_leavesILi16EEEvPN10akita_cuda3ExtEPKS2_PKs
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 28 registers, used 0 barriers
+ptxas info    : Compile time = 12.046 ms
+ptxas info    : Compiling entry function '_ZN2q412price_finishILi24EEEvPNS_4MailEPKjPN10akita_cuda3ExtE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412price_finishILi24EEEvPNS_4MailEPKjPN10akita_cuda3ExtE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 12.323 ms
+ptxas info    : Compiling entry function '_ZN2q411price_queueILi24EEEvPKNS_4MailEPj' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411price_queueILi24EEEvPKNS_4MailEPj
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 77 registers, used 0 barriers
+ptxas info    : Compile time = 11.257 ms
+ptxas info    : Compiling entry function '_ZN2q416first_differenceILi1EEEvPN10akita_cuda3ExtEPKS2_iS5_NS_6SuffixE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q416first_differenceILi1EEEvPN10akita_cuda3ExtEPKS2_iS5_NS_6SuffixE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 29.381 ms
+ptxas info    : Compiling entry function '_ZN2q410dual_firstILi1EEEvPN10akita_cuda3ExtEPKS2_iS5_NS_6SuffixE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410dual_firstILi1EEEvPN10akita_cuda3ExtEPKS2_iS5_NS_6SuffixE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 32.714 ms
+ptxas info    : Compiling entry function '_ZN2q46ascendILi1EEEvPN10akita_cuda3ExtEPKS2_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q46ascendILi1EEEvPN10akita_cuda3ExtEPKS2_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 12.574 ms
+ptxas info    : Compiling entry function '_ZN2q411close_layerILi1EEEvPN10akita_cuda3ExtEPKS2_S5_S5_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411close_layerILi1EEEvPN10akita_cuda3ExtEPKS2_S5_S5_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 42 registers, used 0 barriers
+ptxas info    : Compile time = 9.204 ms
+ptxas info    : Compiling entry function '_ZN2q410next_pairsILi1ELNS_6SourceE0EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410next_pairsILi1ELNS_6SourceE0EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 70 registers, used 1 barriers, 288 bytes smem
+ptxas info    : Compile time = 75.934 ms
+ptxas info    : Compiling entry function '_ZN2q49dual_nextILi1ELNS_6SourceE0EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49dual_nextILi1ELNS_6SourceE0EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 1 barriers, 288 bytes smem
+ptxas info    : Compile time = 57.683 ms
+ptxas info    : Compiling entry function '_ZN2q410next_pairsILi1ELNS_6SourceE1EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410next_pairsILi1ELNS_6SourceE1EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 64 registers, used 1 barriers, 288 bytes smem
+ptxas info    : Compile time = 72.030 ms
+ptxas info    : Compiling entry function '_ZN2q410next_pairsILi1ELNS_6SourceE2EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410next_pairsILi1ELNS_6SourceE2EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 74 registers, used 1 barriers, 288 bytes smem
+ptxas info    : Compile time = 133.037 ms
+ptxas info    : Compiling entry function '_ZN2q49dual_nextILi1ELNS_6SourceE1EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49dual_nextILi1ELNS_6SourceE1EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 1 barriers, 288 bytes smem
+ptxas info    : Compile time = 70.068 ms
+ptxas info    : Compiling entry function '_ZN2q49dual_nextILi1ELNS_6SourceE2EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49dual_nextILi1ELNS_6SourceE2EEEvPN10akita_cuda3ExtES4_PKS3_NS_9WordSliceEiS6_S6_NS_6SuffixES6_S6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 66 registers, used 1 barriers, 288 bytes smem
+ptxas info    : Compile time = 86.981 ms
+ptxas info    : Compiling entry function '_ZN2q411sum_columnsILi1EEEvPN10akita_cuda3ExtEPKS2_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411sum_columnsILi1EEEvPN10akita_cuda3ExtEPKS2_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 1 barriers, 128 bytes smem
+ptxas info    : Compile time = 9.148 ms
+ptxas info    : Compiling entry function '_ZN2q414activate_tableEPKNS_9ConstantsEPs' for 'sm_90'
+ptxas info    : Function properties for _ZN2q414activate_tableEPKNS_9ConstantsEPs
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 14 registers, used 0 barriers
+ptxas info    : Compile time = 1.955 ms
+ptxas info    : Compiling entry function '_ZN2q410field_foldILb1EEEvPN10akita_cuda3ExtEPKS2_iS5_S3_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410field_foldILb1EEEvPN10akita_cuda3ExtEPKS2_iS5_S3_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 58 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 53.451 ms
+ptxas info    : Compiling entry function '_ZN2q410grid_writeILb0EEEvPKsPN10akita_cuda3ExtEPKS4_S7_S5_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410grid_writeILb0EEEvPKsPN10akita_cuda3ExtEPKS4_S7_S5_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+ptxas info    : Compile time = 24.749 ms
+ptxas info    : Compiling entry function '_ZN2q410grid_writeILb1EEEvPKsPN10akita_cuda3ExtEPKS4_S7_S5_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410grid_writeILb1EEEvPKsPN10akita_cuda3ExtEPKS4_S7_S5_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 54 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 51.806 ms
+ptxas info    : Compiling entry function '_ZN2q410trace_gridINS_7InFieldEEEvPKsPKN10akita_cuda3ExtEPS5_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410trace_gridINS_7InFieldEEEvPKsPKN10akita_cuda3ExtEPS5_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 84 registers, used 1 barriers, 1024 bytes smem
+ptxas info    : Compile time = 83.619 ms
+ptxas info    : Compiling entry function '_ZN2q410trace_gridINS_7InLimbsEEEvPKsPKN10akita_cuda3ExtEPS5_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410trace_gridINS_7InLimbsEEEvPKsPKN10akita_cuda3ExtEPS5_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 124 registers, used 1 barriers, 1024 bytes smem
+ptxas info    : Compile time = 104.685 ms
+ptxas info    : Compiling entry function '_ZN2q412band_columnsEPN10akita_cuda3ExtENS_6RangesENS_8RowCheckE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412band_columnsEPN10akita_cuda3ExtENS_6RangesENS_8RowCheckE
+    72 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers, 72 bytes cumulative stack size
+ptxas info    : Compile time = 13.670 ms
+ptxas info    : Compiling entry function '_ZN2q415product_messageILi2EEEvPN10akita_cuda3ExtEPKS2_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q415product_messageILi2EEEvPN10akita_cuda3ExtEPKS2_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 52 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 26.039 ms
+ptxas info    : Compiling entry function '_ZN2q45pairsILi2EEEvPN10akita_cuda3ExtEPKS2_iS5_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q45pairsILi2EEEvPN10akita_cuda3ExtEPKS2_iS5_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 11.207 ms
+ptxas info    : Compiling entry function '_ZN2q410field_foldILb0EEEvPN10akita_cuda3ExtEPKS2_iS5_S3_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410field_foldILb0EEEvPN10akita_cuda3ExtEPKS2_iS5_S3_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 58 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 52.346 ms
+ptxas info    : Compiling entry function '_ZN2q410grid_crossEPN10akita_cuda3ExtEPKS1_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410grid_crossEPN10akita_cuda3ExtEPKS1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 4.005 ms
+ptxas info    : Compiling entry function '_ZN2q411grid_secondEPN10akita_cuda3ExtEPKS1_S4_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411grid_secondEPN10akita_cuda3ExtEPKS1_S4_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 42 registers, used 0 barriers
+ptxas info    : Compile time = 19.700 ms
+ptxas info    : Compiling entry function '_ZN2q410grid_firstEPN10akita_cuda3ExtEPKS1_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410grid_firstEPN10akita_cuda3ExtEPKS1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 24 registers, used 0 barriers
+ptxas info    : Compile time = 1.904 ms
+ptxas info    : Compiling entry function '_ZN2q410two_halvesEPN10akita_cuda3ExtEPKS1_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410two_halvesEPN10akita_cuda3ExtEPKS1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 6.065 ms
+ptxas info    : Compiling entry function '_ZN2q48quartetsEPKsPN10akita_cuda3ExtES4_PKS3_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q48quartetsEPKsPN10akita_cuda3ExtES4_PKS3_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 42.659 ms
+ptxas info    : Compiling entry function '_ZN2q411start_traceEPKsPKN10akita_cuda3ExtEPS3_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411start_traceEPKsPKN10akita_cuda3ExtEPS3_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 44 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 22.186 ms
+ptxas info    : Compiling entry function '_ZN2q412tail_columnsEPN10akita_cuda3ExtENS_5ShapeENS_5TraceENS_5FormsE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412tail_columnsEPN10akita_cuda3ExtENS_5ShapeENS_5TraceENS_5FormsE
+    72 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 52 registers, used 0 barriers, 72 bytes cumulative stack size
+ptxas info    : Compile time = 194.817 ms
+ptxas info    : Compiling entry function '_ZN2q412head_columnsEPN10akita_cuda3ExtENS_5FormsE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412head_columnsEPN10akita_cuda3ExtENS_5FormsE
+    72 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 168 registers, used 0 barriers, 72 bytes cumulative stack size
+ptxas info    : Compile time = 462.243 ms
+ptxas info    : Compiling entry function '_ZN2q413value_columnsEPN10akita_cuda3ExtENS_5FormsE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413value_columnsEPN10akita_cuda3ExtENS_5FormsE
+    72 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 54 registers, used 0 barriers, 72 bytes cumulative stack size
+ptxas info    : Compile time = 37.452 ms
+ptxas info    : Compiling entry function '_ZN2q416rotation_columnsEPN10akita_cuda3ExtEPKNS_9ConstantsENS_5FormsEPKNS_11RotationRowE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q416rotation_columnsEPN10akita_cuda3ExtEPKNS_9ConstantsENS_5FormsEPKNS_11RotationRowE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 80 registers, used 0 barriers
+ptxas info    : Compile time = 148.419 ms
+ptxas info    : Compiling entry function '_ZN2q413rotation_rowsEPNS_11RotationRowEPKNS_9ConstantsENS_5FormsE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413rotation_rowsEPNS_11RotationRowEPKNS_9ConstantsENS_5FormsE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 78 registers, used 0 barriers
+ptxas info    : Compile time = 175.106 ms
+ptxas info    : Compiling entry function '_ZN2q410key_suffixENS_5CoeffENS_7MomentsE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410key_suffixENS_5CoeffENS_7MomentsE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 0 barriers
+ptxas info    : Compile time = 22.219 ms
+ptxas info    : Compiling entry function '_ZN2q412scatter_bankEPN10akita_cuda3ExtENS_5TraceENS_6RangesENS_6PrefixE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412scatter_bankEPN10akita_cuda3ExtENS_5TraceENS_6RangesENS_6PrefixE
+    72 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 44 registers, used 0 barriers, 72 bytes cumulative stack size
+ptxas info    : Compile time = 31.945 ms
+ptxas info    : Compiling entry function '_ZN2q413state_columnsEPN10akita_cuda3ExtENS_5TraceENS_5ShapeEPKNS_9ConstantsENS_5FormsEPKNS_8StateRowE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413state_columnsEPN10akita_cuda3ExtENS_5TraceENS_5ShapeEPKNS_9ConstantsENS_5FormsEPKNS_8StateRowE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 0 barriers
+ptxas info    : Compile time = 46.365 ms
+ptxas info    : Compiling entry function '_ZN2q410state_rowsEPNS_8StateRowENS_5TraceENS_5FormsENS_8RowCheckE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410state_rowsEPNS_8StateRowENS_5TraceENS_5FormsENS_8RowCheckE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 62 registers, used 0 barriers
+ptxas info    : Compile time = 32.446 ms
+ptxas info    : Compiling entry function '_ZN2q49row_limbsENS_8RowCheckEPN10akita_cuda3ExtE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49row_limbsENS_8RowCheckEPN10akita_cuda3ExtE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 38 registers, used 0 barriers
+ptxas info    : Compile time = 30.703 ms
+ptxas info    : Compiling entry function '_ZN2q49fold_rowsEPN10akita_cuda3ExtEPKS1_S4_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49fold_rowsEPN10akita_cuda3ExtEPKS1_S4_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 6.423 ms
+ptxas info    : Compiling entry function '_ZN2q49row_roundEPN10akita_cuda3ExtEPKS1_NS_8RowCheckEi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49row_roundEPN10akita_cuda3ExtEPKS1_NS_8RowCheckEi
+    560 bytes stack frame, 1108 bytes spill stores, 648 bytes spill loads
+ptxas info    : Used 255 registers, used 1 barriers, 560 bytes cumulative stack size, 384 bytes smem
+ptxas info    : Compile time = 1852.223 ms
+ptxas info    : Compiling entry function '_ZN2q47row_sumEPN10akita_cuda3ExtEPKS1_NS_8RowCheckE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q47row_sumEPN10akita_cuda3ExtEPKS1_NS_8RowCheckE
+    248 bytes stack frame, 348 bytes spill stores, 332 bytes spill loads
+ptxas info    : Used 255 registers, used 1 barriers, 248 bytes cumulative stack size, 512 bytes smem
+ptxas info    : Compile time = 722.298 ms
+ptxas info    : Compiling entry function '_ZN2q412channel_rowsEPN10akita_cuda3ExtENS_5TraceENS_6RangesENS_6PrefixE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412channel_rowsEPN10akita_cuda3ExtENS_5TraceENS_6RangesENS_6PrefixE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 66 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 76.678 ms
+ptxas info    : Compiling entry function '_ZN2q411scalar_rowsEPN10akita_cuda3ExtENS_5TraceENS_6RangesENS_6PrefixEPKS1_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411scalar_rowsEPN10akita_cuda3ExtENS_5TraceENS_6RangesENS_6PrefixEPKS1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 160 registers, used 0 barriers
+ptxas info    : Compile time = 52.645 ms
+ptxas info    : Compiling entry function '_ZN2q414project_valuesENS_10ProjectionENS_5CoeffEPKNS_9ConstantsE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q414project_valuesENS_10ProjectionENS_5CoeffEPKNS_9ConstantsE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 16.993 ms
+ptxas info    : Compiling entry function '_ZN2q414project_inputsENS_10ProjectionENS_5ShapeENS_6RangesENS_5CoeffE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q414project_inputsENS_10ProjectionENS_5ShapeENS_6RangesENS_5CoeffE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 58 registers, used 0 barriers
+ptxas info    : Compile time = 63.710 ms
+ptxas info    : Compiling entry function '_ZN2q412opened_tilesEPN10akita_cuda3ExtEPKS1_PKNS_9ConstantsENS_10ProjectionES2_S4_S4_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412opened_tilesEPN10akita_cuda3ExtEPKS1_PKNS_9ConstantsENS_10ProjectionES2_S4_S4_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 24 registers, used 0 barriers
+ptxas info    : Compile time = 13.352 ms
+ptxas info    : Compiling entry function '_ZN2q414matrix_columnsEPN10akita_cuda3ExtENS_5ModelEPKS1_S5_S5_NS_5ExactENS_6PrefixE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q414matrix_columnsEPN10akita_cuda3ExtENS_5ModelEPKS1_S5_S5_NS_5ExactENS_6PrefixE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 42 registers, used 0 barriers
+ptxas info    : Compile time = 43.070 ms
+ptxas info    : Compiling entry function '_ZN2q411split_readsEPN10akita_cuda3ExtEPKS1_S4_S4_S4_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411split_readsEPN10akita_cuda3ExtEPKS1_S4_S4_S4_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 11.690 ms
+ptxas info    : Compiling entry function '_ZN2q411active_rowsEPN10akita_cuda3ExtEPKS1_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411active_rowsEPN10akita_cuda3ExtEPKS1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 5.015 ms
+ptxas info    : Compiling entry function '_ZN2q411matrix_rowsEPN10akita_cuda3ExtES2_NS_5TraceENS_5ModelENS_6RangesENS_5ExactENS_4TestENS_5CoeffENS_4BinsEPKS1_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411matrix_rowsEPN10akita_cuda3ExtES2_NS_5TraceENS_5ModelENS_6RangesENS_5ExactENS_4TestENS_5CoeffENS_4BinsEPKS1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 50 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 135.279 ms
+ptxas info    : Compiling entry function '_ZN2q411coordinatesEPN10akita_cuda3ExtENS_5ShapeENS_5TraceENS_6RangesENS_5CoeffE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411coordinatesEPN10akita_cuda3ExtENS_5ShapeENS_5TraceENS_6RangesENS_5CoeffE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 18.932 ms
+ptxas info    : Compiling entry function '_ZN2q410input_rowsENS_5ShapeENS_4TestENS_5CoeffEPKjNS_4BinsE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410input_rowsENS_5ShapeENS_4TestENS_5CoeffEPKjNS_4BinsE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 11.469 ms
+ptxas info    : Compiling entry function '_ZN2q45polarILb1EEEvPN10akita_cuda3ExtES3_NS_5TraceEPKNS_9ConstantsENS_7MomentsE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q45polarILb1EEEvPN10akita_cuda3ExtES3_NS_5TraceEPKNS_9ConstantsENS_7MomentsE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 38 registers, used 0 barriers
+ptxas info    : Compile time = 22.632 ms
+ptxas info    : Compiling entry function '_ZN2q45polarILb0EEEvPN10akita_cuda3ExtES3_NS_5TraceEPKNS_9ConstantsENS_7MomentsE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q45polarILb0EEEvPN10akita_cuda3ExtES3_NS_5TraceEPKNS_9ConstantsENS_7MomentsE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 1 barriers, 384 bytes smem
+ptxas info    : Compile time = 48.596 ms
+ptxas info    : Compiling entry function '_ZN2q49pad_headsEPN10akita_cuda3ExtEPKS1_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49pad_headsEPN10akita_cuda3ExtEPKS1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 14 registers, used 0 barriers
+ptxas info    : Compile time = 1.352 ms
+ptxas info    : Compiling entry function '_ZN2q413head_productsEPN10akita_cuda3ExtENS_5TraceEPKNS_9ConstantsENS_6RangesENS_7MomentsE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413head_productsEPN10akita_cuda3ExtENS_5TraceEPKNS_9ConstantsENS_6RangesENS_7MomentsE
+    72 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 99 registers, used 0 barriers, 72 bytes cumulative stack size
+ptxas info    : Compile time = 147.747 ms
+ptxas info    : Compiling entry function '_ZN2q48prefixesEPN10akita_cuda3ExtENS_5TraceENS_5CoeffE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q48prefixesEPN10akita_cuda3ExtENS_5TraceENS_5CoeffE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 52 registers, used 0 barriers
+ptxas info    : Compile time = 15.278 ms
+ptxas info    : Compiling entry function '_ZN2q49dischargeENS_4TestENS_5CoeffEPKN10akita_cuda3ExtE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49dischargeENS_4TestENS_5CoeffEPKN10akita_cuda3ExtE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 68 registers, used 0 barriers
+ptxas info    : Compile time = 70.067 ms
+ptxas info    : Compiling entry function '_ZN2q414diagonal_coeffENS_5PieceENS_5CoeffEi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q414diagonal_coeffENS_5PieceENS_5CoeffEi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+ptxas info    : Compile time = 36.322 ms
+ptxas info    : Compiling entry function '_ZN2q414triangle_coeffENS_5PieceENS_5CoeffEi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q414triangle_coeffENS_5PieceENS_5CoeffEi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 44 registers, used 0 barriers
+ptxas info    : Compile time = 45.281 ms
+ptxas info    : Compiling entry function '_ZN2q410gate_coeffENS_4TestENS_5PieceENS_5CoeffEi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410gate_coeffENS_4TestENS_5PieceENS_5CoeffEi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+ptxas info    : Compile time = 57.658 ms
+ptxas info    : Compiling entry function '_ZN2q413reduce_valuesEPN10akita_cuda3ExtEPKS1_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413reduce_valuesEPN10akita_cuda3ExtEPKS1_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 11.843 ms
+ptxas info    : Compiling entry function '_ZN2q413signed_valuesEPN10akita_cuda3ExtEPKvbPKS1_ii' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413signed_valuesEPN10akita_cuda3ExtEPKvbPKS1_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 17.963 ms
+ptxas info    : Compiling entry function '_ZN2q411table_pairsEPN10akita_cuda3ExtENS_5ModelENS_4TestEPKS1_S6_S6_PNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411table_pairsEPN10akita_cuda3ExtENS_5ModelENS_4TestEPKS1_S6_S6_PNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 19.232 ms
+ptxas info    : Compiling entry function '_ZN2q411local_sitesILNS_4KindE2EEEvNS_5TraceENS_4TestENS_4RowsENS_5PieceENS_6MarkedEPKN10akita_cuda3ExtE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411local_sitesILNS_4KindE2EEEvNS_5TraceENS_4TestENS_4RowsENS_5PieceENS_6MarkedEPKN10akita_cuda3ExtE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 52 registers, used 0 barriers
+ptxas info    : Compile time = 24.671 ms
+ptxas info    : Compiling entry function '_ZN2q411local_sitesILNS_4KindE1EEEvNS_5TraceENS_4TestENS_4RowsENS_5PieceENS_6MarkedEPKN10akita_cuda3ExtE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411local_sitesILNS_4KindE1EEEvNS_5TraceENS_4TestENS_4RowsENS_5PieceENS_6MarkedEPKN10akita_cuda3ExtE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 52 registers, used 0 barriers
+ptxas info    : Compile time = 26.232 ms
+ptxas info    : Compiling entry function '_ZN2q411local_sitesILNS_4KindE0EEEvNS_5TraceENS_4TestENS_4RowsENS_5PieceENS_6MarkedEPKN10akita_cuda3ExtE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411local_sitesILNS_4KindE0EEEvNS_5TraceENS_4TestENS_4RowsENS_5PieceENS_6MarkedEPKN10akita_cuda3ExtE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 0 barriers
+ptxas info    : Compile time = 27.506 ms
+ptxas info    : Compiling entry function '_ZN2q411empty_sitesENS_6MarkedEii' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411empty_sitesENS_6MarkedEii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 34 registers, used 0 barriers
+ptxas info    : Compile time = 13.543 ms
+ptxas info    : Compiling entry function '_ZN2q412cache_columnENS_6MarkedENS_4TestENS_6ColumnEPKN10akita_cuda3ExtE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412cache_columnENS_6MarkedENS_4TestENS_6ColumnEPKN10akita_cuda3ExtE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 54 registers, used 0 barriers
+ptxas info    : Compile time = 27.015 ms
+ptxas info    : Compiling entry function '_ZN2q410weight_tagEPN10akita_cuda3ExtEPKS1_S4_S4_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410weight_tagEPN10akita_cuda3ExtEPKS1_S4_S4_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 4.771 ms
+ptxas info    : Compiling entry function '_ZN2q412scalar_firstILb0EEEvNS_6MarkedENS_6SuffixEPKN10akita_cuda3ExtEPS4_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412scalar_firstILb0EEEvNS_6MarkedENS_6SuffixEPKN10akita_cuda3ExtEPS4_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 62 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 45.602 ms
+ptxas info    : Compiling entry function '_ZN2q412scalar_firstILb1EEEvNS_6MarkedENS_6SuffixEPKN10akita_cuda3ExtEPS4_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412scalar_firstILb1EEEvNS_6MarkedENS_6SuffixEPKN10akita_cuda3ExtEPS4_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 64 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 69.248 ms
+ptxas info    : Compiling entry function '_ZN2q49cross_sumILb0EEEvNS_6MarkedENS_6SuffixEPN10akita_cuda3ExtEiii' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49cross_sumILb0EEEvNS_6MarkedENS_6SuffixEPN10akita_cuda3ExtEiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 1 barriers, 288 bytes smem
+ptxas info    : Compile time = 48.637 ms
+ptxas info    : Compiling entry function '_ZN2q49cross_sumILb1EEEvNS_6MarkedENS_6SuffixEPN10akita_cuda3ExtEiii' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49cross_sumILb1EEEvNS_6MarkedENS_6SuffixEPN10akita_cuda3ExtEiii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 50 registers, used 1 barriers, 288 bytes smem
+ptxas info    : Compile time = 41.926 ms
+ptxas info    : Compiling entry function '_ZN2q49row_crossEPN10akita_cuda3ExtENS_5PieceENS_4RowsENS_4TestEPKS1_S7_S7_S7_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49row_crossEPN10akita_cuda3ExtENS_5PieceENS_4RowsENS_4TestEPKS1_S7_S7_S7_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 116 registers, used 1 barriers, 25632 bytes smem
+ptxas info    : Compile time = 227.187 ms
+ptxas info    : Compiling entry function '_ZN2q411dual_scalarENS_6MarkedENS_6SuffixEPKN10akita_cuda3ExtEPS3_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411dual_scalarENS_6MarkedENS_6SuffixEPKN10akita_cuda3ExtEPS3_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 64 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 53.963 ms
+ptxas info    : Compiling entry function '_ZN2q411column_tagsEPN10akita_cuda3ExtEPKS1_S4_PNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411column_tagsEPN10akita_cuda3ExtEPKS1_S4_PNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 34 registers, used 0 barriers
+ptxas info    : Compile time = 35.303 ms
+ptxas info    : Compiling entry function '_ZN2q49pack_histENS_4TestENS_5ModelENS_4BinsEPN10akita_cuda3ExtEPsS5_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49pack_histENS_4TestENS_5ModelENS_4BinsEPN10akita_cuda3ExtEPsS5_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 26.622 ms
+ptxas info    : Compiling entry function '_ZN2q48att_histENS_5TraceENS_4TestENS_4BinsENS_4RowsE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q48att_histENS_5TraceENS_4TestENS_4BinsENS_4RowsE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 15.311 ms
+ptxas info    : Compiling entry function '_ZN2q47ff_histENS_5TraceENS_4TestENS_4BinsENS_4RowsE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q47ff_histENS_5TraceENS_4TestENS_4BinsENS_4RowsE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 10.358 ms
+ptxas info    : Compiling entry function '_ZN2q415prepare_weightsENS_4RowsENS_4TestE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q415prepare_weightsENS_4RowsENS_4TestE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 42 registers, used 0 barriers
+ptxas info    : Compile time = 31.339 ms
+ptxas info    : Compiling entry function '_ZN2q49att_otherEPN10akita_cuda3ExtENS_5TraceEPKNS_9ConstantsENS_4TestE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49att_otherEPN10akita_cuda3ExtENS_5TraceEPKNS_9ConstantsENS_4TestE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 46 registers, used 1 barriers, 384 bytes smem
+ptxas info    : Compile time = 40.764 ms
+ptxas info    : Compiling entry function '_ZN2q48ff_otherEPN10akita_cuda3ExtENS_5TraceENS_5ModelE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q48ff_otherEPN10akita_cuda3ExtENS_5TraceENS_5ModelE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 22 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 9.150 ms
+ptxas info    : Compiling entry function '_ZN2q410out_valuesENS_5TraceEPKNS_9ConstantsENS_4TestE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410out_valuesENS_5TraceEPKNS_9ConstantsENS_4TestE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+ptxas info    : Compile time = 19.744 ms
+ptxas info    : Compiling entry function '_ZN2q49down_rowsENS_5ModelENS_4TestE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49down_rowsENS_5ModelENS_4TestE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 44 registers, used 0 barriers
+ptxas info    : Compile time = 19.893 ms
+ptxas info    : Compiling entry function '_ZN2q412edge_weightsENS_4BinsENS_5ExactE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412edge_weightsENS_4BinsENS_5ExactE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 0 barriers
+ptxas info    : Compile time = 8.292 ms
+ptxas info    : Compiling entry function '_ZN2q413collect_edgesENS_5TraceEPKN10akita_cuda3ExtENS_5ExactENS_4BinsE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413collect_edgesENS_5TraceEPKN10akita_cuda3ExtENS_5ExactENS_4BinsE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 0 barriers
+ptxas info    : Compile time = 10.176 ms
+ptxas info    : Compiling entry function '_ZN2q413joined_scoresEPN10akita_cuda3ExtENS_5ShapeENS_5TraceENS_5ModelEPKS1_NS_5ExactE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413joined_scoresEPN10akita_cuda3ExtENS_5ShapeENS_5TraceENS_5ModelEPKS1_NS_5ExactE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+ptxas info    : Compile time = 24.443 ms
+ptxas info    : Compiling entry function '_ZN2q411cross_scoreEPN10akita_cuda3ExtENS_5TraceENS_5ModelEPKS1_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411cross_scoreEPN10akita_cuda3ExtENS_5TraceENS_5ModelEPKS1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 21.431 ms
+ptxas info    : Compiling entry function '_ZN2q47factorsEPN10akita_cuda3ExtEPKS1_iii' for 'sm_90'
+ptxas info    : Function properties for _ZN2q47factorsEPN10akita_cuda3ExtEPKS1_iii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 0 barriers
+ptxas info    : Compile time = 7.539 ms
+ptxas info    : Compiling entry function '_ZN2q411narrow_softILi128EEEvNS_5TraceEPKNS_9ConstantsEiPdPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411narrow_softILi128EEEvNS_5TraceEPKNS_9ConstantsEiPdPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 51 registers, used 1 barriers, 272 bytes smem
+ptxas info    : Compile time = 37.463 ms
+ptxas info    : Compiling entry function '_ZN2q49directionILb1EEEviNS_5TraceEPKlPdPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49directionILb1EEEviNS_5TraceEPKlPdPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 64 registers, used 1 barriers, 11040 bytes smem
+ptxas info    : Compile time = 120.926 ms
+ptxas info    : Compiling entry function '_ZN2q413word_activateENS_5TraceENS_5ModelEiNS_7ProductEPd' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413word_activateENS_5TraceENS_5ModelEiNS_7ProductEPd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 7.573 ms
+ptxas info    : Compiling entry function '_ZN2q48word_qkvENS_5TraceEiNS_7ProductEPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q48word_qkvENS_5TraceEiNS_7ProductEPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 5.110 ms
+ptxas info    : Compiling entry function '_ZN2q413bytes_to_rowsILb0EEEvNS_4LeftEiPKsPKt' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413bytes_to_rowsILb0EEEvNS_4LeftEiPKsPKt
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 9.012 ms
+ptxas info    : Compiling entry function '_ZN2q413bytes_to_rowsILb1EEEvNS_4LeftEiPKsPKt' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413bytes_to_rowsILb1EEEvNS_4LeftEiPKsPKt
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 9.153 ms
+ptxas info    : Compiling entry function '_ZN2q412edit_productENS_5ModelEiPiPKd' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412edit_productENS_5ModelEiPiPKd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers
+ptxas info    : Compile time = 2.871 ms
+ptxas info    : Compiling entry function '_ZN2q410list_edgesENS_5ShapeENS_5TraceEPKdPKh' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410list_edgesENS_5ShapeENS_5TraceEPKdPKh
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 39 registers, used 1 barriers, 2208 bytes smem
+ptxas info    : Compile time = 6.282 ms
+ptxas info    : Compiling entry function '_ZN2q46prefixENS_5ShapeENS_5TraceEPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q46prefixENS_5ShapeENS_5TraceEPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers
+ptxas info    : Compile time = 5.437 ms
+ptxas info    : Compiling entry function '_ZN2q44gapsENS_5ShapeENS_5TraceENS_5ModelEPKdPhPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q44gapsENS_5ShapeENS_5TraceENS_5ModelEPKdPhPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 17.184 ms
+ptxas info    : Compiling entry function '_ZN2q47leadersENS_5ShapeENS_5TraceEPKdS3_PdPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q47leadersENS_5ShapeENS_5TraceEPKdS3_PdPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 95.684 ms
+ptxas info    : Compiling entry function '_ZN2q413readout_inputENS_5ShapeENS_5TraceENS_5ModelEPd' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413readout_inputENS_5ShapeENS_5TraceENS_5ModelEPd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 0 barriers
+ptxas info    : Compile time = 6.949 ms
+ptxas info    : Compiling entry function '_ZN2q46updateEPlPKdPKsS2_PKh' for 'sm_90'
+ptxas info    : Function properties for _ZN2q46updateEPlPKdPKsS2_PKh
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 8.723 ms
+ptxas info    : Compiling entry function '_ZN2q410guard_downEPKdPKiPh' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410guard_downEPKdPKiPh
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 1 barriers, 2048 bytes smem
+ptxas info    : Compile time = 8.307 ms
+ptxas info    : Compiling entry function '_ZN2q415transpose_headsEPKdPd' for 'sm_90'
+ptxas info    : Function properties for _ZN2q415transpose_headsEPKdPd
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers
+ptxas info    : Compile time = 4.549 ms
+ptxas info    : Compiling entry function '_ZN2q410unpack_qkvENS_5TraceENS_5ModelEiPdS2_S2_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410unpack_qkvENS_5TraceENS_5ModelEiPdS2_S2_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 7.725 ms
+ptxas info    : Compiling entry function '_ZN2q46rotateENS_5TraceENS_5ModelEiPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q46rotateENS_5TraceENS_5ModelEiPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 34 registers, used 1 barriers, 288 bytes smem
+ptxas info    : Compile time = 33.632 ms
+ptxas info    : Compiling entry function '_ZN2q45embedENS_5ShapeENS_5ModelEPKjPlPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q45embedENS_5ShapeENS_5ModelEPKjPlPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 20 registers, used 0 barriers
+ptxas info    : Compile time = 3.463 ms
+ptxas info    : Compiling entry function '_ZN2q414expand_weightsEPKsPdiPi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q414expand_weightsEPKsPdiPi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 14.444 ms
+ptxas info    : Compiling entry function '_ZN2q49bank_packENS_5TraceE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49bank_packENS_5TraceE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 0 barriers
+ptxas info    : Compile time = 2.736 ms
+ptxas info    : Compiling entry function '_ZN2q412bank_indicesENS_5TraceEPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412bank_indicesENS_5TraceEPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 1 barriers, 1184 bytes smem
+ptxas info    : Compile time = 4.747 ms
+ptxas info    : Compiling entry function '_ZN2q46suffixENS_6PrefixE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q46suffixENS_6PrefixE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 24 registers, used 0 barriers
+ptxas info    : Compile time = 8.284 ms
+ptxas info    : Compiling entry function '_ZN2q46extendEPN10akita_cuda3ExtEPKS1_ii' for 'sm_90'
+ptxas info    : Function properties for _ZN2q46extendEPN10akita_cuda3ExtEPKS1_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 34 registers, used 0 barriers
+ptxas info    : Compile time = 22.713 ms
+ptxas info    : Compiling entry function '_ZN2q410pad_prefixEPN10akita_cuda3ExtEPKS1_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410pad_prefixEPN10akita_cuda3ExtEPKS1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers
+ptxas info    : Compile time = 1.754 ms
+ptxas info    : Compiling entry function '_ZN2q412prefix_pairsEPN10akita_cuda3ExtES2_NS_5TraceENS_6RangesENS_6PrefixE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412prefix_pairsEPN10akita_cuda3ExtES2_NS_5TraceENS_6RangesENS_6PrefixE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 44 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 36.971 ms
+ptxas info    : Compiling entry function '_ZN2q47dividedENS_6PrefixENS_6RangesENS_5TraceEPNS_4MailEPKN10akita_cuda3ExtE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q47dividedENS_6PrefixENS_6RangesENS_5TraceEPNS_4MailEPKN10akita_cuda3ExtE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+ptxas info    : Compile time = 19.033 ms
+ptxas info    : Compiling entry function '_ZN2q412plane_weightEPN10akita_cuda3ExtEPKS1_S4_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q412plane_weightEPN10akita_cuda3ExtEPKS1_S4_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 13.376 ms
+ptxas info    : Compiling entry function '_ZN2q410pair_curveEPN10akita_cuda3ExtENS_9WordSliceEiNS_6SuffixEPKS1_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410pair_curveEPN10akita_cuda3ExtENS_9WordSliceEiNS_6SuffixEPKS1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 64 registers, used 1 barriers, 432 bytes smem
+ptxas info    : Compile time = 65.362 ms
+ptxas info    : Compiling entry function '_ZN2q410four_wordsEPN10akita_cuda3ExtENS_9WordSliceEiPKS1_' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410four_wordsEPN10akita_cuda3ExtENS_9WordSliceEiPKS1_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+ptxas info    : Compile time = 17.294 ms
+ptxas info    : Compiling entry function '_ZN2q415word_differenceEPN10akita_cuda3ExtENS_9WordSliceEiNS_6SuffixE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q415word_differenceEPN10akita_cuda3ExtENS_9WordSliceEiNS_6SuffixE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 48 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 24.857 ms
+ptxas info    : Compiling entry function '_ZN2q47prependEPN10akita_cuda3ExtEPKS1_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q47prependEPN10akita_cuda3ExtEPKS1_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 12 registers, used 0 barriers
+ptxas info    : Compile time = 1.144 ms
+ptxas info    : Compiling entry function '_ZN2q414selected_roundEPN10akita_cuda3ExtEPKS1_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q414selected_roundEPN10akita_cuda3ExtEPKS1_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 1 barriers, 288 bytes smem
+ptxas info    : Compile time = 32.159 ms
+ptxas info    : Compiling entry function '_ZN2q48suffixesEPN10akita_cuda3ExtEPKS1_ii' for 'sm_90'
+ptxas info    : Function properties for _ZN2q48suffixesEPN10akita_cuda3ExtEPKS1_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 44 registers, used 0 barriers
+ptxas info    : Compile time = 18.083 ms
+ptxas info    : Compiling entry function '_ZN2q411move_fieldsEPN10akita_cuda3ExtEPKS1_i' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411move_fieldsEPN10akita_cuda3ExtEPKS1_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 3.361 ms
+ptxas info    : Compiling entry function '_ZN2q410count_bitsILi20ELi16EEEvPKjPs' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410count_bitsILi20ELi16EEEvPKjPs
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 0 barriers
+ptxas info    : Compile time = 5.494 ms
+ptxas info    : Compiling entry function '_ZN2q410count_bitsILi16ELi256EEEvPKjPs' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410count_bitsILi16ELi256EEEvPKjPs
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 29 registers, used 0 barriers
+ptxas info    : Compile time = 8.556 ms
+ptxas info    : Compiling entry function '_ZN2q49histogramILi20ELi16EEEvNS_5TraceEPjPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49histogramILi20ELi16EEEvNS_5TraceEPjPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 13 registers, used 0 barriers
+ptxas info    : Compile time = 2.676 ms
+ptxas info    : Compiling entry function '_ZN2q49histogramILi16ELi256EEEvNS_5TraceEPjPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49histogramILi16ELi256EEEvNS_5TraceEPjPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 14 registers, used 0 barriers
+ptxas info    : Compile time = 1.859 ms
+ptxas info    : Compiling entry function '_ZN2q410lead_bytesENS_5ShapeENS_5TraceEPhPNS_4MailEPKmPKj' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410lead_bytesENS_5ShapeENS_5TraceEPhPNS_4MailEPKmPKj
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+ptxas info    : Compile time = 19.126 ms
+ptxas info    : Compiling entry function '_ZN2q45sizesENS_5TraceEPj' for 'sm_90'
+ptxas info    : Function properties for _ZN2q45sizesENS_5TraceEPj
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 26 registers, used 0 barriers
+ptxas info    : Compile time = 6.276 ms
+ptxas info    : Compiling entry function '_ZN2q411column_onesEPhPKs' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411column_onesEPhPKs
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 1 barriers, 256 bytes smem
+ptxas info    : Compile time = 9.429 ms
+ptxas info    : Compiling entry function '_ZN2q411row_witnessENS_5TraceEPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411row_witnessENS_5TraceEPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 80 registers, used 0 barriers
+ptxas info    : Compile time = 35.702 ms
+ptxas info    : Compiling entry function '_ZN2q415ordinary_sourceENS_5TraceEPs' for 'sm_90'
+ptxas info    : Function properties for _ZN2q415ordinary_sourceENS_5TraceEPs
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 28 registers, used 0 barriers
+ptxas info    : Compile time = 3.200 ms
+ptxas info    : Compiling entry function '_ZN2q411count_wordsEPKtiPj' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411count_wordsEPKtiPj
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 26 registers, used 1 barriers
+ptxas info    : Compile time = 14.134 ms
+ptxas info    : Compiling entry function '_ZN2q411encode_tailENS_5TraceENS_4KeysEPKiS3_PNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411encode_tailENS_5TraceENS_4KeysEPKiS3_PNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 0 barriers
+ptxas info    : Compile time = 10.328 ms
+ptxas info    : Compiling entry function '_ZN2q411select_tailENS_5TraceEPiS1_PNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411select_tailENS_5TraceEPiS1_PNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 16 registers, used 0 barriers
+ptxas info    : Compile time = 2.199 ms
+ptxas info    : Compiling entry function '_ZN2q413return_packetEPKhPKNS_4MailEPhPj' for 'sm_90'
+ptxas info    : Function properties for _ZN2q413return_packetEPKhPKNS_4MailEPhPj
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 12 registers, used 0 barriers
+ptxas info    : Compile time = 2.044 ms
+ptxas info    : Compiling entry function '_ZN2q49next_laneEPhPNS_4MailE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49next_laneEPhPNS_4MailE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 24 registers, used 0 barriers
+ptxas info    : Compile time = 1.793 ms
+ptxas info    : Compiling entry function '_ZN2q411pack_resultENS_6OutputE' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411pack_resultENS_6OutputE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 30 registers, used 0 barriers
+ptxas info    : Compile time = 12.315 ms
+ptxas info    : Compiling entry function '_ZN2q411stack_queryEPN10akita_cuda3ExtEPmPKS1_S5_S5_S5_iii' for 'sm_90'
+ptxas info    : Function properties for _ZN2q411stack_queryEPN10akita_cuda3ExtEPmPKS1_S5_S5_S5_iii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 44 registers, used 1 barriers, 512 bytes smem
+ptxas info    : Compile time = 31.692 ms
+ptxas info    : Compiling entry function '_ZN2q44bulkEPNS_4MailEPN10akita_cuda3ExtEi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q44bulkEPNS_4MailEPN10akita_cuda3ExtEi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 15.036 ms
+ptxas info    : Compiling entry function '_ZN2q49step_seedEPNS_4MailEPKviPN10akita_cuda3ExtEi' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49step_seedEPNS_4MailEPKviPN10akita_cuda3ExtEi
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 31 registers, used 0 barriers
+ptxas info    : Compile time = 15.037 ms
+ptxas info    : Compiling entry function '_ZN2q49seal_leadEPKNS_4MailEPKmPm' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49seal_leadEPKNS_4MailEPKmPm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 7.827 ms
+ptxas info    : Compiling entry function '_ZN2q47stripesEPKNS_4MailEPKhPm' for 'sm_90'
+ptxas info    : Function properties for _ZN2q47stripesEPKNS_4MailEPKhPm
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 0 barriers
+ptxas info    : Compile time = 12.056 ms
+ptxas info    : Compiling entry function '_ZN2q410start_seedEPNS_4MailEPKmPKji' for 'sm_90'
+ptxas info    : Function properties for _ZN2q410start_seedEPNS_4MailEPKmPKji
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 9.603 ms
+ptxas info    : Compiling entry function '_ZN2q49expand_eqEPN10akita_cuda3ExtEPKS1_ii' for 'sm_90'
+ptxas info    : Function properties for _ZN2q49expand_eqEPN10akita_cuda3ExtEPKS1_ii
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 32 registers, used 0 barriers
+ptxas info    : Compile time = 17.928 ms
+ptxas info    : Compiling entry function '_ZN3cub16_V_300200_SM_9006detail6select23DeviceSelectSweepKernelINS2_10policy_hubIiNS0_8NullTypeEiLb0ELNS0_10SelectImplE0EE10Policy1000EPiPS5_S9_S9_NS0_13ScanTileStateIiLb1EEES5_N4cuda3std3__48equal_toIvEEiNS2_19streaming_context_tIlLb1EEELS6_0EEEvT0_T1_T2_T3_T4_T5_T6_T7_iT8_NS1_7vsmem_tE' for 'sm_90'
+ptxas info    : Function properties for _ZN3cub16_V_300200_SM_9006detail6select23DeviceSelectSweepKernelINS2_10policy_hubIiNS0_8NullTypeEiLb0ELNS0_10SelectImplE0EE10Policy1000EPiPS5_S9_S9_NS0_13ScanTileStateIiLb1EEES5_N4cuda3std3__48equal_toIvEEiNS2_19streaming_context_tIlLb1EEELS6_0EEEvT0_T1_T2_T3_T4_T5_T6_T7_iT8_NS1_7vsmem_tE
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 1 barriers, 26112 bytes smem
+ptxas info    : Compile time = 115.222 ms
+ptxas info    : Compiling entry function '_ZN3cub16_V_300200_SM_9006detail10radix_sort29DeviceRadixSortOnesweepKernelINS1_5radix10policy_hubIiNS0_8NullTypeEjE10Policy1000ELNS0_9SortOrderE0EiS6_jiiNS1_21identity_decomposer_tEEEvPT5_SC_PT3_PKSD_PT1_PKSH_PT2_PKSL_T4_iiT6_' for 'sm_90'
+ptxas info    : Function properties for _ZN3cub16_V_300200_SM_9006detail10radix_sort29DeviceRadixSortOnesweepKernelINS1_5radix10policy_hubIiNS0_8NullTypeEjE10Policy1000ELNS0_9SortOrderE0EiS6_jiiNS1_21identity_decomposer_tEEEvPT5_SC_PT3_PKSD_PT1_PKSH_PT2_PKSL_T4_iiT6_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 56 registers, used 1 barriers, 31744 bytes smem
+ptxas info    : Compile time = 63.889 ms
+ptxas info    : Compiling entry function '_ZN3cub16_V_300200_SM_9006detail10radix_sort33DeviceRadixSortExclusiveSumKernelINS1_5radix10policy_hubIiNS0_8NullTypeEjE10Policy1000EjEEvPT0_' for 'sm_90'
+ptxas info    : Function properties for _ZN3cub16_V_300200_SM_9006detail10radix_sort33DeviceRadixSortExclusiveSumKernelINS1_5radix10policy_hubIiNS0_8NullTypeEjE10Policy1000EjEEvPT0_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 24 registers, used 1 barriers, 1184 bytes smem
+ptxas info    : Compile time = 3.122 ms
+ptxas info    : Compiling entry function '_ZN3cub16_V_300200_SM_9006detail10radix_sort30DeviceRadixSortHistogramKernelINS1_5radix10policy_hubIiNS0_8NullTypeEjE10Policy1000ELNS0_9SortOrderE0EijNS1_21identity_decomposer_tEEEvPT2_PKT1_SB_iiT3_' for 'sm_90'
+ptxas info    : Function properties for _ZN3cub16_V_300200_SM_9006detail10radix_sort30DeviceRadixSortHistogramKernelINS1_5radix10policy_hubIiNS0_8NullTypeEjE10Policy1000ELNS0_9SortOrderE0EijNS1_21identity_decomposer_tEEEvPT2_PKT1_SB_iiT3_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 40 registers, used 1 barriers, 4096 bytes smem
+ptxas info    : Compile time = 17.375 ms
+ptxas info    : Compiling entry function '_ZN3cub16_V_300200_SM_9006detail10radix_sort31DeviceRadixSortSingleTileKernelINS1_5radix10policy_hubIiNS0_8NullTypeEjE10Policy1000ELNS0_9SortOrderE0EiS6_jNS1_21identity_decomposer_tEEEvPKT1_PSB_PKT2_PSF_T3_iiT4_' for 'sm_90'
+ptxas info    : Function properties for _ZN3cub16_V_300200_SM_9006detail10radix_sort31DeviceRadixSortSingleTileKernelINS1_5radix10policy_hubIiNS0_8NullTypeEjE10Policy1000ELNS0_9SortOrderE0EiS6_jNS1_21identity_decomposer_tEEEvPKT1_PSB_PKT2_PSF_T3_iiT4_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 112 registers, used 1 barriers, 33856 bytes smem
+ptxas info    : Compile time = 36.612 ms
+ptxas info    : Compiling entry function '_ZN3cub16_V_300200_SM_9006detail4scan16DeviceScanKernelINS2_10policy_hubIjjjjN4cuda3std3__44plusIvEEE10Policy1000EPjSC_NS0_13ScanTileStateIjLb1EEES9_NS1_10InputValueIjSC_EEjjLb0EjEEvT0_T1_T2_iT3_T4_T5_' for 'sm_90'
+ptxas info    : Function properties for _ZN3cub16_V_300200_SM_9006detail4scan16DeviceScanKernelINS2_10policy_hubIjjjjN4cuda3std3__44plusIvEEE10Policy1000EPjSC_NS0_13ScanTileStateIjLb1EEES9_NS1_10InputValueIjSC_EEjjLb0EjEEvT0_T1_T2_iT3_T4_T5_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 64 registers, used 1 barriers, 12304 bytes smem
+ptxas info    : Compile time = 38.729 ms
+ptxas info    : Compiling entry function '_ZN3cub16_V_300200_SM_9006detail4scan20DeviceScanInitKernelINS0_13ScanTileStateIjLb1EEEEEvT_i' for 'sm_90'
+ptxas info    : Function properties for _ZN3cub16_V_300200_SM_9006detail4scan20DeviceScanInitKernelINS0_13ScanTileStateIjLb1EEEEEvT_i
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 12 registers, used 0 barriers
+ptxas info    : Compile time = 1.357 ms
+ptxas info    : Compiling entry function '_ZN3cub16_V_300200_SM_9006detail4scan23DeviceCompactInitKernelINS0_13ScanTileStateIiLb1EEEPiEEvT_iT0_' for 'sm_90'
+ptxas info    : Function properties for _ZN3cub16_V_300200_SM_9006detail4scan23DeviceCompactInitKernelINS0_13ScanTileStateIiLb1EEEPiEEvT_iT0_
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 12 registers, used 0 barriers
+ptxas info    : Compile time = 1.474 ms
+ptxas info    : Compiling entry function '_ZN3cub16_V_300200_SM_9006detail11EmptyKernelIvEEvv' for 'sm_90'
+ptxas info    : Function properties for _ZN3cub16_V_300200_SM_9006detail11EmptyKernelIvEEvv
+    0 bytes stack frame, 0 bytes spill stores, 0 bytes spill loads
+ptxas info    : Used 4 registers, used 0 barriers
+ptxas info    : Compile time = 0.458 ms

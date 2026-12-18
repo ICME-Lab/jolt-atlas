@@ -1,0 +1,62 @@
+control verified 35.647 ms 409796 bytes 1001/1001 matches boundary=true generated=true
+control last three history replays, sorted 1433.647488 1434.722871 1435.871732 median 1434.722871
+fold verified 29.303 ms 409796 bytes 1001/1001 matches boundary=true generated=true
+fold last three history replays, sorted 1335.366245 1337.515245 1338.384776 median 1337.515245
+again verified 29.256 ms 409796 bytes 1001/1001 matches boundary=true generated=true
+again last three history replays, sorted 1430.334832 1436.599118 1438.883728 median 1436.599118
+repeat verified 29.260 ms 409796 bytes 1001/1001 matches boundary=true generated=true
+repeat last three history replays, sorted 1335.648441 1336.098038 1337.327127 median 1336.098038
+row 0 limb 0 rejected signed trace product
+row 0 limb 1 rejected signed trace product
+row 0 limb 2 rejected signed trace product
+row 0 limb 3 rejected signed trace product
+row 0 limb 4 rejected signed trace product
+row 0 limb 5 rejected signed trace product
+row 0 limb 6 rejected signed trace product
+row 0 limb 7 rejected signed trace product
+row 0 limb 8 rejected signed trace product
+row 0 limb 9 rejected signed trace product
+row 0 limb 10 rejected signed trace product
+row 0 limb 11 rejected signed trace product
+row 0 limb 12 rejected signed trace product
+row 0 limb 13 rejected signed trace product
+row 0 limb 14 rejected signed trace product
+row 0 limb 15 rejected signed trace product
+row 0 limb 16 rejected signed trace product
+row 0 limb 17 rejected signed trace product
+row 0 limb 18 rejected signed trace product
+row 0 limb 19 rejected signed trace product
+row 0 limb 20 rejected signed trace product
+row 0 limb 21 rejected signed trace product
+row 0 limb 22 rejected signed trace product
+row 0 limb 23 rejected signed trace product
+row 0 limb 24 rejected signed trace product
+row 0 limb 25 rejected signed trace product
+row 0 limb 26 rejected signed trace product
+row 0 limb 27 rejected signed trace product
+row 0 limb 28 rejected signed trace product
+row 0 limb 29 rejected signed trace product
+row 0 limb 30 rejected signed trace product
+row 0 limb 31 rejected signed trace product
+row 0 limb 32 rejected signed trace product
+row 0 limb 33 rejected signed trace product
+row 0 limb 34 rejected signed trace product
+row 0 limb 35 rejected signed trace product
+row 0 limb 36 rejected signed trace product
+row 0 limb 37 rejected signed trace product
+row 0 limb 38 rejected signed trace product
+row 0 limb 39 rejected signed trace product
+row 0 limb 40 rejected signed trace product
+row 0 limb 41 rejected signed trace product
+row 0 limb 42 rejected signed trace product
+row 0 limb 43 rejected signed trace product
+row 0 limb 44 rejected signed trace product
+row 0 limb 45 rejected signed trace product
+row 0 limb 46 rejected signed trace product
+row 0 limb 47 rejected signed trace product
+row 0 limb 48 rejected signed trace product
+row 0 limb 49 rejected signed trace product
+row 0 limb 50 rejected signed trace product
+row 0 limb 51 rejected signed trace product
+row 0 limb 52 rejected signed trace product
+distinct early roots 54

@@ -36,6 +36,9 @@ if data.suffix==".json":
     if any(r.get("detail") for r in batch):
         from detail import instrument
         instrument(files)
+    if any(a.get("limbs") or a.get("fold59") for a in batch):
+        from trial import experiments
+        experiments(files,batch)
     for row in batch:
         for name in row['inputs']:
             files[name+'.ids']=(work/(name+'.ids')).read_bytes()

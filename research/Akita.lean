@@ -560,3 +560,5 @@ import Akita.ProductCover
 import Akita.ResidueQueries
 import Akita.AxisGrid
 import Akita.FiniteMoves
+import Akita.WeightBoxes
+import Akita.ContrastBoxes

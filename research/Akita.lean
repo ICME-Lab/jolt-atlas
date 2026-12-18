@@ -850,3 +850,6 @@ import Akita.Q4Semantics
 import Akita.Q4Early
 import Akita.Q4Projection
 import Akita.Q4Aux
+import Akita.Q4Tape
+import Akita.Q4Checks
+import Akita.Q4Trees

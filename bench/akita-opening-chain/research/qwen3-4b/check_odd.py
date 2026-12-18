@@ -22,7 +22,7 @@ def read(path):
 
 
 def tail(gaps):
-    out=[0]*8
+    out=[0]*13
     out[6]=int(gaps[0]<17230)
     out[7]=sum(g<=17230 for g in gaps)
     group=[(x-17231,(x-17231)*(x-17232)//2) for x in gaps]
@@ -30,7 +30,7 @@ def tail(gaps):
         w=1<<k
         group=[(a+c,b+d) for (a,b),(c,d) in zip(group[::2],group[1::2])]
         if w==2: continue
-        for s,q in group:
+        for ix,(s,q) in enumerate(group):
             h=w-1
             m=(s+1)//h
             if m<0 or s<0 or m*(s+1)-h*m*(m+1)//2<q:continue
@@ -42,6 +42,10 @@ def tail(gaps):
                 assert 0<=z<=s and (not c or z<s+1-h*c)
                 out[4]+=int(c>=65536)
                 out[5]+=int(z>=65536)
+                if ix+1<len(group):
+                    out[10]+=1
+                    out[11]+=int(c<=56919 and z<65536)
+                    out[12]+=int(c<32768 and z<65536)
     return out
 
 
@@ -55,7 +59,8 @@ def expected(root):
             data=t.extractfile(f"{n}-4096.gaps").read()
             for i,raw in enumerate(struct.iter_unpack(f"<{n}i",data)):
                 h=odd[n,8*i][4]
-                cuts[n,8*i]=x=tail(raw)+[h.bit_count(),(h+1).bit_count()]
+                cuts[n,8*i]=x=tail(raw)
+                x[8:10]=[h.bit_count(),(h+1).bit_count()]
                 assert x[7]==sum(odd[n,8*i][:2])
             assert i==143
             u=list(zip(*(v for (k,i),v in cuts.items() if k==n)))
@@ -65,6 +70,9 @@ def expected(root):
                 assert sum(u[k])==int(refs[4<<k]["selected"])
             assert sum(u[4])==int(refs[8]["center_wide"])
             assert sum(u[5])==int(refs[8]["slack_wide"])
+            row=next(r for r in read(root/"odd/switched.csv") if int(r["tokens"])==n and r["width"]=="8")
+            for j,name in enumerate(("passing","covered","narrow")):
+                assert sum(u[10+j])==int(row[name])
     return odd,cuts
 
 
@@ -93,7 +101,7 @@ def main():
         group[n,i]=v
     assert checks["oddsample"]==odd and checks["tailsample"]==cuts
     print("matched all sampled tapes, block tests and row counts, unchanged 12 proof payloads")
-    tailnames=["pass4","pass8","pass16","pass32","wide_center8","wide_slack8","first","all","fill_bits","joint_chunks"]
+    tailnames=["pass4","pass8","pass16","pass32","wide_center8","wide_slack8","first","all","fill_bits","joint_chunks","prior8","available8","narrow8"]
     rows=[]
     for r in read(dest/"rowcounts.csv"):
         n,i=int(r["n"]),int(r["group"])
@@ -146,6 +154,41 @@ def main():
         print(n,"copies/row",round(copies/a,4),"saved words %",round(100*(1-d["split_words"]/d["pair_words"]),3),
               "coverage8 %",round(100*d["covered8"]/d["causal"],3),"net %",round(100*d["nominal8"]/d["causal"],3))
     write(dest/"odd-rows.csv",out)
+    bands=[]
+    for line in (dest/"paired.log").read_text().splitlines():
+        if not line.startswith("cover8 "):continue
+        n,b,h,eligible,passing,covered,narrow,active,gain,winners=map(int,line.split()[1:])
+        groups=1152//h
+        causal=1152*sum(range(256*b+1,256*b+257))
+        assert eligible==1152*sum(t//8 for t in range(256*b,256*b+256))
+        assert 0<=narrow<=covered<=passing<=eligible and 8*passing+active<=causal
+        assert 0<=winners<=groups and eligible%groups==0
+        fixed=168*covered-64*eligible
+        assert max(0,fixed)<=gain<=104*winners*(eligible//groups)
+        bands.append(dict(n=n,start=b*256,heads=h,groups=groups,causal=causal,blocks=eligible,
+                          passed=passing,covered=covered,narrow=narrow,pairs=active,fixed=fixed,
+                          by_group=gain,winners=winners,reference_bits=17*causal))
+    sizes=[]
+    for row in out:
+        n=row["n"]
+        data=[r for r in bands if r["n"]==n]
+        assert [r["start"] for r in data]==list(range(0,n,256))
+        total=lambda k:sum(r[k] for r in data)
+        for k,v in zip(("passed","covered","narrow","pairs","causal"),
+                       ("prior8","available8","narrow8","pairs","causal")):
+            assert total(k)==row[v]
+        fixed=total("fixed")
+        prefix=sum(max(0,r["fixed"]) for r in data)
+        adaptive=total("by_group")
+        assert max(0,fixed)<=prefix<=adaptive
+        bits=total("reference_bits")
+        sizes.append(dict(n=n,blocks=total("blocks"),passed=total("passed"),covered=total("covered"),
+                          narrow=total("narrow"),reference_bits=bits,fixed=fixed,by_window=prefix,
+                          by_group=adaptive,tiles=total("groups"),winners=total("winners")))
+        print(n,"bits saved, fixed / window / group %",*[round(100*x/bits,3) for x in (fixed,prefix,adaptive)])
+    assert len(bands)==sum(r["n"]//256 for r in out)
+    write(dest/"bands.csv",bands)
+    write(dest/"cover.csv",sizes)
 
 
 if __name__=="__main__":

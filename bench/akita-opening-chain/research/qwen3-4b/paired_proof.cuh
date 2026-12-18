@@ -72,11 +72,11 @@ G void class_numbers(PairPanel a){
 }
 // I0278 and I0502. Test each consecutive group on the exact score tape.
 // Width-eight also recovers the first passing integer from the root.
-constexpr int MEAS=10;
+constexpr int MEAS=13,WINDOW=256,STEPS=4;
 D I slack_at(I s,I q,I c,int width){
     return c*(s+1)-q-(width-1)*(c*(c+1)/2);
 }
-D void count_tail(int* values,Mail* m,int g){
+D void count_tail(int* values,Mail* m,int g,int available){
     int s=g-17231;
     I q=I(s)*(s-1)/2;
     #pragma unroll
@@ -95,6 +95,12 @@ D void count_tail(int* values,Mail* m,int g){
             I slack=slack_at(s,q,c,w);
             if(c<0||slack<0||slack>s||(c&&slack_at(s,q,c-1,w)>=0))bad(&m->err,89);
             values[4]+=c>=65536;values[5]+=slack>=65536;
+            // I0774. Keep the block containing the anchor outside this test.
+            if(available>=8){
+                values[10]++;
+                values[11]+=c<=56919&&slack<65536;
+                values[12]+=c<32768&&slack<65536;
+            }
         }
     }
 }
@@ -109,7 +115,7 @@ G void full_rows(PairPanel a){
     for(int off=0;off<=t;off+=256){
         int k=off+j;
         int g=k<=t?a.gap<true>(h,t,k):0;
-        count_tail(area,a.mail,g);
+        count_tail(area,a.mail,g,t-k);
         if(k>t)continue;
         if(k==0)area[6]+=g<17230;
         area[7]+=g<=17230;
@@ -154,7 +160,7 @@ G void full_rows(PairPanel a){
     int weight=reduce_sum<256>(z.weighted);
     int partial=reduce_sum<256>(z.partial);
     #pragma unroll
-    for(int i=0;i<8;i++)area[i]=reduce_sum<256>(area[i]);
+    for(int i=0;i<MEAS;i++)area[i]=reduce_sum<256>(area[i]);
     if(!j){
         if(fp!=a.r.check[a.r.vi(h,t)]||active!=total)bad(&a.mail->err,85);
         auto p=a.stats+3*a.index();
@@ -174,7 +180,10 @@ G void full_rows(PairPanel a){
         }
         area[8]=__popc(fill);area[9]=__popc(fill+1);
         auto tail=sums+ODD*(a.groups+A/8);
-        if(area[7]!=active)bad(&a.mail->err,90);
+        if(area[7]!=active||area[10]>t/8||area[11]>area[10]||area[12]>area[11])bad(&a.mail->err,90);
+        auto band=tail+MEAS*(a.groups+A/8)+STEPS*(a.index()*(n/WINDOW)+t/WINDOW);
+        for(int i=0;i<3;i++)atomicAdd(band+i,Counter(area[10+i]));
+        atomicAdd(band+3,Counter(active));
         for(int i=0;i<MEAS;i++){
             atomicAdd(tail+a.index()*MEAS+i,Counter(area[i]));
             if(t==n-1&&h%8==0)tail[(a.groups+h/8)*MEAS+i]=area[i];
@@ -541,7 +550,7 @@ inline void experiment(Program& p,const Blas& gemm,Record rec,const std::string&
     int width=(h/2)*n*n,column=h/2*n;
     int span=std::min(groups,INT32_MAX/(width+column)),parts=(groups+span-1)/span;
     need(h%2==0&&groups*h==A&&h*n<=65536&&column%32==0,"paired groups");
-    int stat_size=3*groups+(ODD+MEAS)*(groups+A/8);
+    int stat_size=3*groups+(ODD+MEAS)*(groups+A/8)+STEPS*groups*(n/WINDOW);
     PairPanel f{rec,h,groups,width,column,span,parts,
         a.get<double>(h*n*128),a.get<double>(h*n*128),a.get<double>(2*width),
         p.mail,lut,a.get<U32>(parts*DICT_SIZE),a.get<W>(GAP),a.get<Counter>(stat_size)};
@@ -586,6 +595,19 @@ inline void experiment(Program& p,const Blas& gemm,Record rec,const std::string&
         printf("tail%s %d %d",i<groups?"counts":"sample",n,i<groups?i:8*(i-groups));
         for(int j=0;j<MEAS;j++)printf(" %llu",totals[begin+MEAS*i+j]);
         printf("\n");
+    }
+    auto bands=totals.data()+begin+MEAS*(groups+A/8);
+    for(int w=0;w<n/WINDOW;w++){
+        Counter z[STEPS]{},gain=0,winners=0;
+        Counter complete=Counter(h)*(WINDOW/2)*(2*w*(WINDOW/8)+WINDOW/8-1);
+        for(int i=0;i<groups;i++){
+            auto band=bands+STEPS*(i*(n/WINDOW)+w);
+            for(int j=0;j<STEPS;j++)z[j]+=band[j];
+            need(band[0]<=complete&&band[1]<=band[0]&&band[2]<=band[1],"coverage band");
+            if(168*band[1]>64*complete){gain+=168*band[1]-64*complete;winners++;}
+        }
+        printf("cover8 %d %d %d %llu %llu %llu %llu %llu %llu %llu\n",n,w,h,
+               groups*complete,z[0],z[1],z[2],z[3],gain,winners);
     }
     fflush(stdout);
     need(!device::download(p.mail,1)[0].err,"row fingerprints");

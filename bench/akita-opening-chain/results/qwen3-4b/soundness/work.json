@@ -1,0 +1,139 @@
+{
+  "field_order": 340282366920938461286658806734041124249,
+  "work": 18446744073709551616,
+  "verifier_reserve": 16384,
+  "work_checks": 421,
+  "eligible": 400,
+  "extension_fields": 7716,
+  "bytes_after_lead": 123744,
+  "head_ledger": {
+    "bits24": [
+      2147483648
+    ],
+    "words30": [
+      871,
+      871
+    ],
+    "count16": [
+      438
+    ],
+    "count20": [
+      626
+    ],
+    "ranges": [
+      1
+    ],
+    "prefix": [
+      78
+    ],
+    "screen": [
+      50
+    ],
+    "lookup": [
+      5
+    ],
+    "hist22": [
+      971571199
+    ],
+    "column": [
+      37
+    ],
+    "fraction28": [
+      786,
+      786,
+      786
+    ],
+    "fraction27": [
+      731
+    ],
+    "fraction25": [
+      627
+    ],
+    "lookup_end": [
+      1
+    ],
+    "moments": [
+      61
+    ],
+    "matrix": [
+      91
+    ],
+    "rows": [
+      70
+    ],
+    "trace": [
+      60
+    ],
+    "high": [
+      8
+    ],
+    "binding": []
+  },
+  "first_disputes": 1657,
+  "all_trees": 6522,
+  "guard_ceilings": {
+    "bits24": 128,
+    "hist22": 232
+  },
+  "head": {
+    "elements": 20868,
+    "outer_calls": 5906,
+    "pair_allowance_used": 15552,
+    "plain": 462,
+    "completion": 7344,
+    "application": 3119056966,
+    "ideal_single_bits": "96.461537244",
+    "ideal_chronological_pair_bits": "192.923074488"
+  },
+  "separate_proposal": {
+    "elements": 20915,
+    "outer_calls": 5913,
+    "pair_allowance_used": 15566,
+    "plain": 477,
+    "completion": 7359,
+    "application": 3119056981,
+    "ideal_single_bits": "96.461537237",
+    "ideal_chronological_pair_bits": "192.923074474"
+  },
+  "without_common": {
+    "single": {
+      "residual_at_2_64": "56.142019005",
+      "half": {
+        "at": 733367170088229442428143980030261044,
+        "log2": "119.142019005"
+      },
+      "one": {
+        "at": 1466734340176458884856287960060522088,
+        "log2": "120.142019005"
+      }
+    },
+    "pair": {
+      "residual_at_2_64": "113.284038010",
+      "half": {
+        "at": 1466734340176458884856287960060505704,
+        "log2": "120.142019005"
+      },
+      "one": {
+        "at": 2074275596275900948326407492140990154,
+        "log2": "120.642019005"
+      }
+    }
+  },
+  "sufficient_comparisons": {
+    "100": {
+      "residual": 36,
+      "common_single": 268435223,
+      "common_pair": 268435455
+    },
+    "120": {
+      "residual": 56,
+      "common_single": 23,
+      "common_pair": 150
+    },
+    "121": {
+      "residual": 57,
+      "common_single": -105,
+      "common_pair": -83
+    }
+  }
+}

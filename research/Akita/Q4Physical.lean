@@ -43,8 +43,8 @@ nor a full tree multiset is assumed.
 theorem reduce {P : Ω → Prop} (o : Q4Forest.ordered s.b) (w : Ω) (a : Input s f P w)
     (paid : Low s.q w → charge s f w=applied s w) : Q4End.Input s P w := by
   obtain ⟨p,c,l,q⟩ := a
-  have g := (Q4Forest.guards _ w l.b o.1).mpr c.denom
-  have b : Q4Body.Wire s.b w := ⟨c.range,c.prefixCheck,c.vote,g,c.heads⟩
+  have g := (Q4Forest.guards _ w l.b.toLinks o.1).mpr c.denom
+  have b : Q4Body.Wire s.b w := ⟨⟨c.prefixCheck,c.vote,g,c.heads⟩,c.range⟩
   refine ⟨p,⟨b,c.row,c.product⟩,
     ⟨l.b,l.h,l.m,l.p,l.r,evaluation _ _ _ l.file,fun t => ?_⟩,q⟩
   rw [Q4Signed.residual,l.file.2.1]

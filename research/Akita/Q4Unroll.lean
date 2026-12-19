@@ -9,6 +9,11 @@ noncomputable section
 variable {Ω : Type*} {k : ℕ}
 variable (s : Lane k Ω)
 def Initial (P : Ω → Prop) (w : Ω) := P w ∧ Wire s w ∧ Layout s w
+def Common (P : Ω → Prop) (w : Ω) := P w ∧ Later s w ∧ Links s w
+
+def restrict {P : Ω → Prop} {w : Ω} (h : Initial s P w) : Common s P w :=
+  ⟨h.1,h.2.1.toLater,h.2.2.toLinks⟩
+
 def Scored (w : Ω) := Q4List.Moments (s.r.a w) ∧ Q4List.Scores (s.r.a w)
 def Lines (w : Ω) := Q4Implicit.base s.pr w=0 ∧ Q4Implicit.discrepancy s.pr w=0
 def Front (w : Ω) := Q4Words.valid (s.r.b.z w) ∧ Q4Prior.All (s.r.a w) (s.pr.d w) ∧ Scored s w
@@ -26,7 +31,7 @@ keywords: [head, lookup, single lane, common prefix, late scalar]
 The seven moment tests are recovered on the same histories as the
 lookup, with the vote residual and the projected state retained.
 -/
-theorem back (r : Ready s P) (ok : ∀ w, S w → Initial s P w ∧ early s w ∧
+theorem back (r : Shared s P) (ok : ∀ w, S w → Common s P w ∧ early s w ∧
     Q4Body.residual s w=0) : Cost (Q E) 971572089 S (Back s) := by
   let B := fun w => S w ∧ Q4Moments.earlier s.m w=0 ∧ Q4Twist.Clear (s.r.a w)
   have h : Cost (Q E) 61 S B := by
@@ -49,7 +54,7 @@ keywords: [exact screen, residual, previous line, fixed reports]
 The first operand itself is unnecessary for these two steps.
 Recover the earlier scalar, the right operand, and all score tests.
 -/
-theorem screen (r : Ready s P) (ok : ∀ w, S w → Initial s P w ∧ vote s w=0) :
+theorem screen (r : Shared s P) (ok : ∀ w, S w → Common s P w ∧ vote s w=0) :
     Cost (Q E) 51 S (fun w => Scored s w ∧ Lines s w) := by
   have e := Q4Vote.cost s.v r.vote (A:=S) (fun w g => (ok w g).1.2.2.list)
     (fun w g => ⟨(ok w g).1.2.1.vote,(ok w g).2⟩)
@@ -71,7 +76,7 @@ theorem front (r : Ready s P) (ok : ∀ w, S w → Initial s P w ∧ FromLate s 
     Cost (Q E) 2147484648 S (Front s) := by
   let B := fun w => S w ∧ Scored s w ∧ Lines s w
   have g : Cost (Q E) 51 S B := Q4Merge.keep
-    (screen s r (S:=S) fun w t => ⟨(ok w t).1,(ok w t).2.2⟩) (fun _ t => t)
+    (screen s r.toShared (S:=S) fun w t => ⟨restrict s (ok w t).1,(ok w t).2.2⟩) (fun _ t => t)
   have f : Cost (Q E) 77 B (Q4Implicit.recovered s.pr) := by
     apply Q4Implicit.cost s.pr r.pr
     intro w t
@@ -96,7 +101,7 @@ keywords: [full trace, physical direction rows, rotary, verified, common candida
 At this point every use of shortness is justified by the
 recovered range statement, with the same early table everywhere.
 -/
-theorem checked (w : Ω) (l : Layout s w) (a : Headers s w) (b : Back s w)
+theorem checked (w : Ω) (l : Links s w) (a : Headers s w) (b : Back s w)
     (f : Front s w) : Verified s w := by
   obtain ⟨u,h,p,q⟩ := f
   have rot := Q4Twist.all l.auth.1 u l.rotary b.1
@@ -120,13 +125,13 @@ theorem cost (r : Ready s P) (ok : ∀ w, S w → Initial s P w ∧ Headers s w 
   let A := fun w => S w ∧ early s w
   let B := fun w => A w ∧ Back s w
   have u : Cost (Q E) 971572089 A B := Q4Merge.keep
-    (back s r (S:=A) (fun w t => ⟨(ok w t.1).1,t.2,(ok w t.1).2.2⟩)) (fun _ t => t)
+    (back s r.toShared (S:=A) (fun w t => ⟨restrict s (ok w t.1).1,t.2,(ok w t.1).2.2⟩)) (fun _ t => t)
   have f := front s r (S:=B) (fun w t => ⟨(ok w t.1.1).1,t.2.2⟩)
   apply (u.chain (Q4Merge.keep f (fun _ t => t))).map
   intro w h bad
   by_cases e : early s w
   · refine ⟨⟨h,e⟩,fun t => bad fun _ => ?_⟩
-    have v := checked s w (ok w h).1.2.2 (ok w h).2.1 t.1.2 t.2
+    have v := checked s w (ok w h).1.2.2.toLinks (ok w h).2.1 t.1.2 t.2
     exact ⟨v,Q4Semantics.semantic _ _ _ v⟩
   exact (bad (fun x => (e x).elim)).elim
 

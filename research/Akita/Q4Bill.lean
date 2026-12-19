@@ -45,7 +45,7 @@ The subtracted state uses the corrected first operand. Before
 adding the matrix, the others reconstruct exactly the scalar
 used to start the earlier reduction.
 -/
-theorem body (w : Ω) (l : Q4Body.Layout s.b w) :
+theorem body (w : Ω) (l : Q4Body.Links s.b w) :
     Q4Implicit.beforeScreen s.b.pr w+(screen s w+lookup s w+heads s w)-
       eta s w*Q4Implicit.posted s.b.pr w=Q4Body.residual s.b w := by
   have q := l.beforeHead
@@ -63,7 +63,7 @@ keywords: [corrected projections, signed accumulator, return to matrix, posted c
 The actual four weight evaluations suffice to restore the
 matrix residual. Both untrusted matrix scalars remain in place.
 -/
-theorem restore (w : Ω) (l : Q4Body.Layout s.b w) (p : prior s w)
+theorem restore (w : Ω) (l : Q4Body.Links s.b w) (p : prior s w)
     (m : Q4Low.linked s.t s.q.model s.edits w) (v : Low s.q w) :
     Q4Return.restored s.b.pr (eta s) (later s) w=Q4Route.residual s.t w := by
   rw [Q4Return.restored,later,matrix,Q4Low.terminal _ _ _ _ m v.2,Q4Route.residual,p]

@@ -80,7 +80,7 @@ theorem rows (r : Ready s P) (ok : ∀ w, S w → Input s P w) :
   apply f.map
   intro w g bad
   have l := (ok w g.1).2.2.1
-  exact ⟨g,fun t => bad ⟨(restore s w l.b l.p l.m g.2.1).symm.trans t.1,t.2⟩⟩
+  exact ⟨g,fun t => bad ⟨(restore s w l.b.toLinks l.p l.m g.2.1).symm.trans t.1,t.2⟩⟩
 
 /--
 id: F6239

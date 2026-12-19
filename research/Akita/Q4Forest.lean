@@ -64,7 +64,7 @@ keywords: [actual trees, denominator guard, occurrence coverage, authenticated l
 With the displayed concrete layout the only additional guard at
 the fraction roots is the actual nonzero denominator check.
 -/
-theorem guards (w : Ω) (l : Q4Body.Layout s w) (o : s.r.b.d=layout) :
+theorem guards (w : Ω) (l : Q4Body.Links s w) (o : s.r.b.d=layout) :
     Q4Late.guards s.r.b w ↔ ∀ j, (s.r.b.q w j).2≠0 := by
   refine ⟨fun h => h.2,fun h => ⟨?_,h⟩⟩
   rw [Q4Bags.cover,o]

@@ -23,7 +23,7 @@ structure Slot (v : Mode) (r : Request) (m : Network k) where
   trace : Compare p.trace T
   hist : Compare p.hist T
   tag : p.mode=v
-  rules : replay v p
+  rules : replay v p ∨ Local (protocol p)
 
 def regular {f : Format} {W : Type} (u : Policy f W) : Prop :=
   (∀ (w : W) i t (a : Finset (f.Answer i)), (∀ x ∈ a, (u.rule i t w).bad x) →
@@ -66,11 +66,14 @@ id: F6733
 from: [I0813, F6691, F6692]
 keywords: [signed replay, early and late cuts, active candidate, protocol equations]
 
-A slot can choose either set of transcript equations. The
-difference in the initial witness relation is retained.
+A slot can supply the two local implications directly or derive
+them from the replay equations. The difference in the initial
+witness relation is retained.
 -/
 theorem localRules : Local (scheme c) := by
-  obtain ⟨Ω,I,t,s,h⟩ := c.rules
+  rcases c.rules with h|a
+  case inr => exact a
+  obtain ⟨Ω,I,t,s,h⟩ := h
   cases v with
   | head => exact Q4ProtocolPay.original c.p s c.tag h
   | revised =>

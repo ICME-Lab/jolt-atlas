@@ -966,3 +966,7 @@ import Akita.Q4Store
 import Akita.Q4Prices
 import Akita.Q4Upgrade
 import Akita.Q4Blocks
+import Akita.Q4Axes
+import Akita.Q4CountIndex
+import Akita.Q4DigitGrid
+import Akita.Q4CountPay

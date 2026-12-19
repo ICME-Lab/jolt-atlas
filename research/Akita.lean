@@ -970,3 +970,7 @@ import Akita.Q4Axes
 import Akita.Q4CountIndex
 import Akita.Q4DigitGrid
 import Akita.Q4CountPay
+import Akita.Q4Report
+import Akita.Q4Public
+import Akita.Q4Double
+import Akita.Q4System

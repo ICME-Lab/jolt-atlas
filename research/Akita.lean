@@ -980,3 +980,9 @@ import Akita.Q4Guarded
 import Akita.Q4Target
 import Akita.Q4PairWork
 import Akita.Q4Ledger
+import Akita.Q4Delta
+import Akita.Q4Fit
+import Akita.Q4Partial
+import Akita.Q4Residual
+import Akita.Q4Variety
+import Akita.Q4Envelope

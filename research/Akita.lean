@@ -1047,3 +1047,6 @@ import Akita.Q4HistoryPay
 import Akita.Q4ProjectPay
 import Akita.Q4CubicPay
 import Akita.Q4LookupPay
+import Akita.Q4LedgerPay
+import Akita.Q4PayWire
+import Akita.Q4ProtocolPay

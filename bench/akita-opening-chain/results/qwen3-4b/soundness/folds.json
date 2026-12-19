@@ -1,0 +1,131 @@
+{
+  "levels": [
+    {
+      "level": 0,
+      "blocks": [
+        128,
+        512,
+        512
+      ],
+      "dimension": [
+        64,
+        64,
+        128
+      ],
+      "mu": 28,
+      "tensor": 0,
+      "ordinary_sites": 61,
+      "ordinary_units": "172543/4096"
+    },
+    {
+      "level": 1,
+      "blocks": [
+        298
+      ],
+      "dimension": [
+        128
+      ],
+      "mu": 24,
+      "tensor": 0,
+      "ordinary_sites": 53,
+      "ordinary_units": "18559/512"
+    },
+    {
+      "level": 2,
+      "blocks": [
+        68
+      ],
+      "dimension": [
+        64
+      ],
+      "mu": 21,
+      "tensor": 0,
+      "ordinary_sites": 47,
+      "ordinary_units": "8199/256"
+    },
+    {
+      "level": 3,
+      "blocks": [
+        30
+      ],
+      "dimension": [
+        64
+      ],
+      "mu": 20,
+      "tensor": 0,
+      "ordinary_sites": 45,
+      "ordinary_units": "7839/256"
+    },
+    {
+      "level": 4,
+      "blocks": [
+        13
+      ],
+      "dimension": [
+        128
+      ],
+      "mu": 19,
+      "tensor": 19,
+      "ordinary_sites": 63,
+      "ordinary_units": "10039/256"
+    },
+    {
+      "level": 5,
+      "blocks": [
+        16
+      ],
+      "dimension": [
+        128
+      ],
+      "mu": 19,
+      "tensor": 18,
+      "ordinary_sites": 64,
+      "ordinary_units": "10167/256"
+    },
+    {
+      "level": 6,
+      "blocks": [
+        11
+      ],
+      "dimension": [
+        128
+      ],
+      "mu": 18,
+      "tensor": 18,
+      "ordinary_sites": 61,
+      "ordinary_units": "9743/256"
+    },
+    {
+      "level": 7,
+      "blocks": [
+        7
+      ],
+      "dimension": [
+        128
+      ],
+      "mu": 0,
+      "tensor": 17,
+      "ordinary_sites": 18,
+      "ordinary_units": "9"
+    }
+  ],
+  "q": 340282366920938461286658806734041124249,
+  "unfiltered_64": 361715808335458406596740595030299770880,
+  "unfiltered_128": 1046949673839956231392050469602223718400,
+  "ordinary_units": "1093671/4096",
+  "ordinary_sites": 412,
+  "fold_coordinates": 1595,
+  "cheap_gates": 391,
+  "tree0": 2156599200817152,
+  "two_cut_tree": 8626396803268608,
+  "suffix_units_upper": 2007,
+  "revised_units_upper": 9368,
+  "cutoff": 41,
+  "untouched": 351,
+  "short_exponent": 702,
+  "linear_units": 232,
+  "linear_exponent": 120.14201900487242,
+  "residual_at_64": 56.142019004872424,
+  "extra_linear_units_for_120": 23,
+  "extra_linear_units_for_100": 268435223
+}

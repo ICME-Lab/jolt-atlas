@@ -1038,3 +1038,12 @@ import Akita.Q4ReadPlanes
 import Akita.Q4FreePlanes
 import Akita.Q4StageExtra
 import Akita.Q4PriceStart
+import Akita.Q4ScorePay
+import Akita.Q4LinearHead
+import Akita.Q4HeadBalance
+import Akita.Q4InnerPay
+import Akita.Q4SlotPay
+import Akita.Q4HistoryPay
+import Akita.Q4ProjectPay
+import Akita.Q4CubicPay
+import Akita.Q4LookupPay

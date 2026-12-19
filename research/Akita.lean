@@ -961,3 +961,8 @@ import Akita.Q4First
 import Akita.Q4LastTag
 import Akita.Q4Interim
 import Akita.Q4Revised
+import Akita.Q4Payable
+import Akita.Q4Store
+import Akita.Q4Prices
+import Akita.Q4Upgrade
+import Akita.Q4Blocks

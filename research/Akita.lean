@@ -926,3 +926,7 @@ import Akita.Q4Ranges
 import Akita.Q4Late
 import Akita.Q4Body
 import Akita.Q4Unroll
+import Akita.Q4Matrix
+import Akita.Q4Contract
+import Akita.Q4Route
+import Akita.Q4Patch

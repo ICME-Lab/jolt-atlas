@@ -986,3 +986,10 @@ import Akita.Q4Partial
 import Akita.Q4Residual
 import Akita.Q4Variety
 import Akita.Q4Envelope
+import Akita.Q4WordPlane
+import Akita.Q4WordBook
+import Akita.Q4Direct
+import Akita.Q4Complement
+import Akita.Q4Region
+import Akita.Q4Wide
+import Akita.Q4Remit

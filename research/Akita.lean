@@ -1065,3 +1065,11 @@ import Akita.Q4Output
 import Akita.Q4Experiment
 import Akita.Q4Reduced
 import Akita.Q4SoundReport
+import Akita.Q4Digest
+import Akita.Q4Expansion
+import Akita.Q4Exposure
+import Akita.Q4Prediction
+import Akita.Q4Completion
+import Akita.Q4Forward
+import Akita.Q4HashCost
+import Akita.Q4Compressed

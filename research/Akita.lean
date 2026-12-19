@@ -1060,3 +1060,8 @@ import Akita.Q4Admission
 import Akita.Q4Overhead
 import Akita.Q4Measure
 import Akita.Q4Budget
+import Akita.Q4Evidence
+import Akita.Q4Output
+import Akita.Q4Experiment
+import Akita.Q4Reduced
+import Akita.Q4SoundReport

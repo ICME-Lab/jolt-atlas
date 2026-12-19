@@ -911,3 +911,13 @@ import Akita.Q4Degree
 import Akita.Q4Cubic
 import Akita.Q4Stage
 import Akita.Q4RowProbe
+import Akita.Q4Prior
+import Akita.Q4Pairing
+import Akita.Q4RowFold
+import Akita.Q4Bits
+import Akita.Q4Index
+import Akita.Q4Contraction
+import Akita.Q4Triple
+import Akita.Q4Seeds
+import Akita.Q4Implicit
+import Akita.Q4Return

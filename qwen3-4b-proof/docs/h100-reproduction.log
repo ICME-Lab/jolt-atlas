@@ -1,0 +1,203 @@
+name, memory.total [MiB], driver_version
+NVIDIA H100 80GB HBM3, 81559 MiB, 595.112.07
+Build cuda_13.2.r13.2/compiler.37953736_0
+2.5.4
+3035e01c2cfdc99ee63aeda3b6432e93e8e3b16bcfcf39a42efd1d526f922fc3 c1f089e4444959c864cbfa1b61f636bb82dffa1549d745a1c602d9d9dcda3eba
+PREPARED
+COMPILED
+shape 1024 1001 1 split
+weight_ms 1752.872
+root 32 9784066048 2300.652
+loaded 2888.359727 17882415104 27917287424
+watermarks 27031535616 27387391488
+ready 83.846068 45902462976 27387391488 7734 2907902
+replay 0 874.416544 259407 0 45902462976
+phase upload 0.012032
+phase forward 141.861313
+phase lead 93.692383
+phase range 125.649918
+phase prefix 16.606144
+phase exact 0.631936
+phase lookup 219.137985
+phase moments 41.377918
+phase matrix 27.915264
+phase trace 61.861919
+phase openings 145.632187
+phase pack 0.008256
+phase return 0.013888
+registration_ms 123.043
+verified 45.538 ms 259407 bytes 1001/1001 matches boundary=true generated=true
+8b809092f0e77b129d4690ecfc7f4bfafcc5dc8a9cf84ea1ddcc46c1b8147f93  history.proof
+8b809092f0e77b129d4690ecfc7f4bfafcc5dc8a9cf84ea1ddcc46c1b8147f93  demo/history.proof
+1024 1001 1
+1024 1001 1
+shape 1024 1001 1 split
+weight_ms 1969.317
+root 32 9784066048 2517.028
+loaded 2971.724912 17882415104 27917287424
+watermarks 27031535616 27387391488
+ready 83.239370 45902462976 27387391488 7734 2907902
+replay 0 874.073917 259407 0 45902462976
+phase upload 0.012000
+phase forward 141.666946
+phase lead 92.859550
+phase range 125.654045
+phase prefix 16.608065
+phase exact 0.632640
+phase lookup 218.805252
+phase moments 41.389889
+phase matrix 27.821953
+phase trace 61.896065
+phase openings 146.688187
+phase pack 0.008128
+phase return 0.013152
+replay 1 877.808300 260519 0 45902462976
+phase upload 0.025344
+phase forward 141.434402
+phase lead 92.155235
+phase range 131.758530
+phase prefix 16.646433
+phase exact 0.630080
+phase lookup 217.364990
+phase moments 41.539776
+phase matrix 28.119360
+phase trace 62.187744
+phase openings 145.913605
+phase pack 0.008096
+phase return 0.012800
+replay 2 878.710841 259407 0 45902462976
+phase upload 0.015552
+phase forward 142.149887
+phase lead 93.882942
+phase range 126.282913
+phase prefix 16.645248
+phase exact 0.631296
+phase lookup 219.865402
+phase moments 41.544514
+phase matrix 27.998880
+phase trace 62.200191
+phase openings 147.454590
+phase pack 0.008064
+phase return 0.012512
+replay 3 875.207402 259407 0 45902462976
+phase upload 0.023840
+phase forward 142.047546
+phase lead 92.962624
+phase range 125.819901
+phase prefix 16.608320
+phase exact 0.632832
+phase lookup 219.597794
+phase moments 41.569118
+phase matrix 28.008928
+phase trace 62.152542
+phase openings 145.751556
+phase pack 0.008096
+phase return 0.012320
+replay 4 875.313415 259407 0 45902462976
+phase upload 0.013408
+phase forward 141.532257
+phase lead 93.609154
+phase range 125.664093
+phase prefix 16.602753
+phase exact 0.630400
+phase lookup 219.068359
+phase moments 41.389793
+phase matrix 27.895712
+phase trace 61.900833
+phase openings 146.963165
+phase pack 0.008224
+phase return 0.015968
+registration_ms 120.893
+verified 46.211 ms 260519 bytes 1001/1001 matches boundary=true generated=true
+verified 40.801 ms 259407 bytes 1001/1001 matches boundary=true generated=true
+SECOND
+shape 1024 1001 1 split
+weight_ms 1817.857
+root 32 9784066048 2363.279
+loaded 2862.429373 17882415104 27917287424
+watermarks 27031535616 27387391488
+ready 81.823451 45902462976 27387391488 7734 2907902
+replay 0 874.024211 259407 0 45902462976
+phase upload 0.012320
+phase forward 141.703430
+phase lead 93.245216
+phase range 125.665535
+phase prefix 16.601088
+phase exact 0.632640
+phase lookup 219.054749
+phase moments 41.360607
+phase matrix 27.794432
+phase trace 61.855202
+phase openings 146.060135
+phase pack 0.008160
+phase return 0.016384
+replay 1 877.679604 260519 0 45902462976
+phase upload 0.010240
+phase forward 141.624771
+phase lead 92.802078
+phase range 131.557251
+phase prefix 16.603712
+phase exact 0.629952
+phase lookup 216.905350
+phase moments 41.380062
+phase matrix 27.816095
+phase trace 61.847713
+phase openings 146.471161
+phase pack 0.008288
+phase return 0.013184
+replay 2 878.492298 259407 0 45902462976
+phase upload 0.010816
+phase forward 141.316193
+phase lead 94.121567
+phase range 126.269821
+phase prefix 16.637377
+phase exact 0.630432
+phase lookup 219.915039
+phase moments 41.540031
+phase matrix 28.107328
+phase trace 62.118526
+phase openings 147.794815
+phase pack 0.008096
+phase return 0.012864
+replay 3 876.421990 259407 0 45902462976
+phase upload 0.014336
+phase forward 141.981216
+phase lead 92.998207
+phase range 125.830658
+phase prefix 16.599487
+phase exact 0.632128
+phase lookup 219.552353
+phase moments 41.532352
+phase matrix 28.121920
+phase trace 62.205826
+phase openings 146.908539
+phase pack 0.008160
+phase return 0.013312
+replay 4 876.467673 259407 0 45902462976
+phase upload 0.025920
+phase forward 142.068390
+phase lead 93.366814
+phase range 126.277184
+phase prefix 16.653025
+phase exact 0.632576
+phase lookup 219.843292
+phase moments 41.542686
+phase matrix 28.018400
+phase trace 62.138401
+phase openings 145.860703
+phase pack 0.008064
+phase return 0.012704
+registration_ms 120.266
+verified 45.070 ms 260519 bytes 1001/1001 matches boundary=true generated=true
+verified 38.856 ms 259407 bytes 1001/1001 matches boundary=true generated=true
+8b809092f0e77b129d4690ecfc7f4bfafcc5dc8a9cf84ea1ddcc46c1b8147f93  work/a0.proof
+8b809092f0e77b129d4690ecfc7f4bfafcc5dc8a9cf84ea1ddcc46c1b8147f93  work/a1.proof
+8b809092f0e77b129d4690ecfc7f4bfafcc5dc8a9cf84ea1ddcc46c1b8147f93  work/a2.proof
+8b809092f0e77b129d4690ecfc7f4bfafcc5dc8a9cf84ea1ddcc46c1b8147f93  work/a3.proof
+ec2ad67420f385996671dc00055de8fb6c72ebab47d756c59b287ef98e4b899f  work/b.proof
+8b809092f0e77b129d4690ecfc7f4bfafcc5dc8a9cf84ea1ddcc46c1b8147f93  work/second-a0.proof
+8b809092f0e77b129d4690ecfc7f4bfafcc5dc8a9cf84ea1ddcc46c1b8147f93  work/second-a1.proof
+8b809092f0e77b129d4690ecfc7f4bfafcc5dc8a9cf84ea1ddcc46c1b8147f93  work/second-a2.proof
+8b809092f0e77b129d4690ecfc7f4bfafcc5dc8a9cf84ea1ddcc46c1b8147f93  work/second-a3.proof
+ec2ad67420f385996671dc00055de8fb6c72ebab47d756c59b287ef98e4b899f  work/second-b.proof
+ec2ad67420f385996671dc00055de8fb6c72ebab47d756c59b287ef98e4b899f  demo/space.proof

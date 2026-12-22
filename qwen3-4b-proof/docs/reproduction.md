@@ -19,6 +19,8 @@ The [offline check][offline] accepted all five examples and rejected three subst
 
 Use Linux, an H100 80 GB, CUDA Toolkit 13.2 with cuBLAS, a C++17 compiler, GNU Make, patch, libcrypto.so.3 and NumPy. From the repository root, enter `qwen3-4b-proof`. Run the following with fresh output paths.
 
+If your SSH shell cannot find `nvcc` and CUDA is installed under `/usr/local/cuda`, run `export PATH="/usr/local/cuda/bin:$PATH"` first.
+
 ```sh
 ./demo.sh prepare
 ./demo.sh cuda
@@ -37,6 +39,10 @@ On a host with enough memory, independently recompute the registration and compa
 cat work/weights.bin work/constants.bin | target/release/roots work/device.reg
 cmp work/device.reg demo/device.reg
 ```
+
+## Independent H100 reproduction
+
+The [replay log](h100-reproduction.log) comes from a clean export of just `qwen3-proof` and `qwen3-4b-proof` at `bce2b08cc` on a RunPod H100 80 GB. Both newly generated proofs matched the bundled `history` and `space` SHA-256 digests. Two fresh processes measured median warm history times of 875.31 ms (1,143.59 TPS) and 876.47 ms (1,142.08 TPS). CPU verification of the last history proof in each process took 40.80 ms and 38.86 ms after registration. This host did not reproduce the 19.19 ms CPU result from Run 122.
 
 ## Timed replay
 

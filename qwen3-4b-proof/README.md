@@ -2,6 +2,10 @@
 
 The research release checks a supplied prompt and response under a fixed integer model. One request can cover 1024 source positions including prefill and the final prediction. On one H100 80GB HBM3 the supplied history takes about 877 ms for 1001 predictions after setup, or 1141 predictions/s. Its single proof is 259407 bytes. The long-context experiments use a different, incomplete statement.
 
+## Documentation
+
+- [Architecture](docs/architecture.md) · [Proof protocol](docs/protocol.md) · [Soundness](docs/security.md)
+- [H100 benchmarks](docs/benchmarks.md) · [Integer model quality](docs/quantization.md) · [Reproduction](docs/reproduction.md)
 ## Verify the included examples
 
 Run these commands in `qwen3-4b-proof`. At the top of the distribution, `./demo.sh check` also works directly. Rustup with Rust 1.99.1 installed, Python 3.11 or newer, Bash, tar and a host C toolchain are required. The distribution includes the locked Cargo sources, Akita archive, registration and five example proofs. Verification works offline without a model checkpoint or CUDA. The repository checkout needs access to its locked dependencies on first build.

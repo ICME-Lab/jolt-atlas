@@ -2,7 +2,7 @@
 
 ## CPU verification
 
-Install Rust 1.99.1 via rustup, Python 3.11 or later, Bash, tar and a host C toolchain. Start in `qwen3-4b-proof`. A checkout needs the locked dependencies on the first build. The packaged distribution supports offline verification without CUDA or weights.
+Install Rust 1.99.1 via rustup, Python 3.11 or later, Bash, curl, tar and a host C toolchain. Start in `qwen3-4b-proof`. A checkout needs the locked dependencies on the first build. The packaged distribution supports offline verification without CUDA or weights.
 
 The commands check the package, verify both formats for the mathematics prompt and print a report for `sum`, a short question asking for 19 + 23.
 
@@ -17,26 +17,19 @@ The [offline check][offline] accepted all five examples and rejected three subst
 
 ## GPU setup and proving
 
-Use Linux, an H100, CUDA Toolkit 13.2 with cuBLAS, a C++17 compiler, make, libcrypto.so.3 and NumPy. Stay in `qwen3-4b-proof`. For a checkout, set `AKITA_CUDA` to the sibling akita-cuda repository at `75ff960192d10e8c86cd2250e402a1f981b55a40`. Skip the next block for the pre-staged archive.
+Use Linux, an H100 80 GB, CUDA Toolkit 13.2 with cuBLAS, a C++17 compiler, GNU Make, patch, libcrypto.so.3 and NumPy. From the repository root, enter `qwen3-4b-proof`. Run the following with fresh output paths.
 
 ```sh
-./demo.sh build
-(cd ../qwen3-proof/device && python3 -c 'import prepare; prepare.patch_source()')
-python3 stage.py
-cargo +1.99.1 build --locked --release --bin reader --message-format=json > build/reader.jsonl
-python3 prepare.py build/reader.jsonl build/plan
-python3 package.py
-```
-
-Supply the three BF16 shards and `tokenizer.json` from the [pinned checkpoint][checkpoint]. Conversion checks all four digests. Reserve an extra 8 GiB for converted weights and use fresh output paths.
-
-```sh
-./demo.sh build
-python3 register.py /path/to/checkpoint work
+./demo.sh prepare
 ./demo.sh cuda
+./demo.sh checkpoint
 ./demo.sh prove work/weights.bin demo/history.json history.proof
-./demo.sh prove-pair work/weights.bin demo/history.json paired.proof
 ```
+
+1. `prepare` builds the Rust tools and generates the device plans. It copies the [in-tree sources](../../qwen3-proof/device/akita-cuda) into the build directory and applies the shared and 4B patches. A pre-staged archive uses `./demo.sh build` instead.
+2. `cuda` compiles the library and prover for SM90.
+3. `checkpoint` downloads three BF16 shards and `tokenizer.json` from the [pinned checkpoint][checkpoint] into `work/checkpoint`. Conversion checks all four digests and needs 8 GiB beyond the checkpoint. Existing files are reused. If a digest fails, move the affected file out of the cache and retry. For an existing local checkpoint, run `python3 register.py /path/to/checkpoint work` instead.
+4. `prove` runs inference, writes the new proof and verifies it on the CPU. Expect `1001/1001 matches boundary=true generated=true`. To try the paired format run `./demo.sh prove-pair work/weights.bin demo/history.json paired.proof`.
 
 On a host with enough memory, independently recompute the registration and compare it with the bundled copy.
 

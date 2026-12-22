@@ -14,6 +14,28 @@ case "${1:-check}" in
     build)
         build_reader
         ;;
+    prepare)
+        cd "$app"
+        build_reader
+        python3 ../qwen3-proof/device/prepare.py
+        python3 stage.py
+        cargo +1.99.1 build --locked --release --bin reader --message-format=json > build/reader.jsonl
+        python3 prepare.py build/reader.jsonl "$plan"
+        ;;
+    checkpoint)
+        cd "$app"
+        rev=cdbee75f17c01a7cc42f958dc650907174af0554
+        base="https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/resolve/$rev"
+        mkdir -p work/checkpoint
+        for file in tokenizer.json model-0000{1,2,3}-of-00003.safetensors; do
+            path="work/checkpoint/$file"
+            if [[ ! -f "$path" ]]; then
+                curl -fL --retry 3 "$base/$file" -o "$path.part"
+                mv "$path.part" "$path"
+            fi
+        done
+        python3 register.py work/checkpoint work
+        ;;
     check)
         build_reader
         cd "$app/demo"
@@ -47,7 +69,7 @@ case "${1:-check}" in
         exec "$reader" "$command" "$reg" "$@"
         ;;
     *)
-        echo "demo.sh check | build | cuda | prove[-pair] WEIGHTS REQUEST OUTPUT | verify[-pair] REQUEST PROOF | report[-pair] REQUEST PROOF" >&2
+        echo "demo.sh check | build | prepare | checkpoint | cuda | prove[-pair] WEIGHTS REQUEST OUTPUT | verify[-pair] REQUEST PROOF | report[-pair] REQUEST PROOF" >&2
         exit 2
         ;;
 esac

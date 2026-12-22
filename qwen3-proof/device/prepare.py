@@ -1,28 +1,21 @@
-"""Prepare only the signed singletons in native/stacks.pack using the pinned sibling."""
-import io
+"""Prepare the signed layouts from the in-tree CUDA snapshot."""
 import json
-import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
-import tarfile
 
 HERE = Path(__file__).resolve().parent
 BASE = HERE.parent
-REV = "75ff960192d10e8c86cd2250e402a1f981b55a40"
 OUT = BASE / "build/akita-cuda"
 
 
 def patch_source():
-    sibling = Path(os.environ.get("AKITA_CUDA", BASE.parents[1] / "akita-cuda"))
-    root = subprocess.check_output(["git", "-C", sibling, "rev-parse", "--show-toplevel"], text=True).strip()
-    data = subprocess.check_output(["git", "-C", root, "archive", "--format=tar", REV])
     OUT.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(data)) as files:
-        for entry in files:
-            if entry.isfile() and "/" not in entry.name:
-                (OUT / entry.name).write_bytes(files.extractfile(entry).read())
+    for source in (HERE / "akita-cuda").iterdir():
+        if source.is_file():
+            shutil.copyfile(source, OUT / source.name)
     for delta in ("round-work.patch", "signed-roots.patch"):
         subprocess.run(["patch", "-s", "-f", "-p1", "-i", HERE / delta], cwd=OUT, check=True)
 

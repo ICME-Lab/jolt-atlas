@@ -20,7 +20,7 @@ Obtain the registration and packet from the author, supply the expected request 
 
 ## Build the author
 
-The host setup also needs NumPy, Git, patch and the project's Akita CUDA source. [device/prepare.py](device/prepare.py) archives the tree `75ff960192d10e8c86cd2250e402a1f981b55a40` from `5c9cb0010026c78c972e894175a43ea9774af5ad:akita-cuda` in the outer repository. It reads the sibling directory by default. Set `AKITA_CUDA` to a directory in that Git checkout if the tree lives elsewhere. It applies [the round-work change](device/round-work.patch) and [the signed source patch](device/signed-roots.patch) in the build directory. The separate Cargo `cuda` feature is for an older mixed execution path.
+The host setup also needs NumPy and patch. [device/akita-cuda](device/akita-cuda) contains the CUDA library sources, Makefile and layout generator from tree `75ff960192d10e8c86cd2250e402a1f981b55a40` (the original project's `5c9cb0010026c78c972e894175a43ea9774af5ad:akita-cuda`). [device/prepare.py](device/prepare.py) copies these files into the build directory before applying [round-work.patch](device/round-work.patch) and [signed-roots.patch](device/signed-roots.patch). No sibling checkout is needed. The separate Cargo `cuda` feature is for an older mixed execution path.
 
 Start with an empty `work` directory. Use [the pinned BF16 checkpoint](https://huggingface.co/Qwen/Qwen3-0.6B/blob/c1899de289a04d12100db370d81485cdf75e47ca/model.safetensors). [prepare.py](prepare.py) requires SHA-256 `f47f71177f32bcd101b7573ec9171e6a57f4f4d31148d38e382306f42996874b`. Keep private histories and the model outside Git.
 

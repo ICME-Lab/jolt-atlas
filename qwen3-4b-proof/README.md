@@ -25,15 +25,16 @@ The policy is `"greedy"` or `{"sample":{"seed":42,"key":17}}` with two public un
 
 ## Generate on an H100
 
-The archive includes the prepared layouts, setup and CUDA sources. Use a Linux H100 host with CUDA toolkit 13.2, cuBLAS, a C++17 compiler, make and libcrypto.so.3. Python with NumPy is needed for conversion. Supply the three BF16 shards and tokenizer.json for revision `cdbee75f17c01a7cc42f958dc650907174af0554`. All four file digests are checked. Allow 8 GiB for converted weights in addition to the checkpoint. The following commands use fresh output paths.
+From a checkout, run the following in `qwen3-4b-proof` on Linux with an H100, CUDA Toolkit 13.2, cuBLAS, a C++17 compiler, GNU Make, libcrypto.so.3, patch, curl and NumPy in addition to the CPU prerequisites. The first build fetches public dependencies. The repository includes the pinned Akita CUDA sources. See [reproduction](docs/reproduction.md) for the exact inputs and timing procedure.
 
 ```sh
-./demo.sh build
-python3 register.py /path/to/checkpoint work
+./demo.sh prepare
 ./demo.sh cuda
+./demo.sh checkpoint
 ./demo.sh prove work/weights.bin demo/history.json history.proof
-./demo.sh prove-pair work/weights.bin demo/history.json paired.proof
 ```
+
+`prepare` builds the CPU tools and stages the patched CUDA sources and layouts. In a pre-staged distribution, use `./demo.sh build` instead. `checkpoint` downloads the pinned BF16 shards and tokenizer, verifies their digests and converts the weights. Reserve about 8 GiB for the converted weights in addition to the checkpoint. If you already have the files, replace that step with `python3 register.py /path/to/checkpoint work`. Use fresh proof output paths. For a paired proof use `./demo.sh prove-pair work/weights.bin demo/history.json paired.proof`.
 
 The GPU checks the commitment to the converted weights at startup. To reproduce the registration independently on a host with sufficient memory, run
 
@@ -73,14 +74,10 @@ The author commits the trace, opens the model, trace and lookup table together a
 
 ## Rebuild the archive from a repository checkout
 
-The archive already has the following setup. Starting from the repository, use the pinned sibling akita-cuda revision `75ff960192d10e8c86cd2250e402a1f981b55a40` available through `AKITA_CUDA`. Run in this directory before the CUDA build.
+Packaging is optional. From a checkout, run these commands in this directory. The pre-staged distribution already contains the result of preparation.
 
 ```sh
-./demo.sh build
-(cd ../qwen3-proof/device && python3 -c 'import prepare; prepare.patch_source()')
-python3 stage.py
-cargo +1.99.1 build --locked --release --bin reader --message-format=json > build/reader.jsonl
-python3 prepare.py build/reader.jsonl build/plan
+./demo.sh prepare
 python3 package.py
 ```
 

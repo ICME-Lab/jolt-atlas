@@ -1,0 +1,26 @@
+--- a/fp64.cuh
++++ b/fp64.cuh
+@@ -16,0 +17,5 @@
++#ifdef __CUDA_ARCH__
++    // F5679. Both addends are canonical, so b + 59 fits.
++    const uint64_t w = a + (b + 59);
++    return w < a ? w : w - 59;
++#else
+@@ -19,0 +25 @@
++#endif
+@@ -49,0 +56,13 @@
++#ifdef __CUDA_ARCH__
++    // Propagate both carries before reducing the 129-bit sum.
++    uint64_t x,y;
++    uint32_t c;
++    asm("{ .reg .u64 l,h;\n\t"
++        "add.cc.u64 l,%3,%5;\n\t"
++        "addc.cc.u64 h,%4,%6;\n\t"
++        "addc.u32 %2,0,0;\n\t"
++        "mov.u64 %0,l; mov.u64 %1,h; }"
++        : "=l"(x),"=l"(y),"=r"(c)
++        : "l"(a.lo),"l"(a.hi),"l"(b.lo),"l"(b.hi));
++    return fold59(x,y,c);
++#else
+@@ -53,0 +73 @@
++#endif

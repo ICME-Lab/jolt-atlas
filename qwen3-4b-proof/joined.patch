@@ -1,0 +1,286 @@
+--- a/dense_opening.cu
++++ b/dense_opening.cu
+@@ -100,8 +100,8 @@
+             l.coefficient_bits > l.variables || !l.digit_bits || l.digit_bits > 8 ||
+             !l.witness_digits || l.witness_digits > (size_t{1} << l.variables) ||
+             l.setup_prefix_fields > input.setup_fields ||
+-            l.groups.empty() || l.groups.size() > 2 || (l.groups.size() > 1 && !l.quotient_planes) ||
+-            (i == 0 && (l.groups.size() != 1 || !l.quotient_planes)))
++            l.groups.empty() || l.groups.size() > (i ? 2u : 3u) || (l.groups.size() > 1 && !l.quotient_planes) ||
++            (i == 0 && (l.groups.size() != (input.joined ? 3u : 1u) || !l.quotient_planes)))
+             return cudaErrorInvalidValue;
+         f.groups.resize(l.groups.size());
+         f.material.resize(l.groups.size());
+@@ -122,7 +122,7 @@
+                 g.z.length % g.z_planes || g.bounds.negative > UINT32_MAX || g.bounds.positive > UINT32_MAX)
+                 return cudaErrorInvalidValue;
+             const bool final_group = j + 1 == l.groups.size();
+-            if (!final_group && (!i || layout.levels[i-1].setup_slot.empty() || g.source_length > input.setup_fields ||
++            if (i && !final_group && (layout.levels[i-1].setup_slot.empty() || g.source_length > input.setup_fields ||
+                 layout.levels[i-1].setup_prefix_fields != g.source_length ||
+                 g.source_length != (size_t{1} << g.source_variables) || g.source_tensor))
+                 return cudaErrorInvalidValue;
+@@ -135,7 +135,15 @@
+             auto status = compression_matrices(l, input, false, j, p.maps, p.compression);
+             if (status != cudaSuccess) return status;
+             if (!i) {
+-                f.material[j].commitment = input.root_commitment;
++                if (input.joined) {
++                    const auto& r = input.joined[j];
++                    if (layout.onehot_k || input.monomial || !r.source || !r.point || !r.words ||
++                        g.source_tensor || g.source_variables != r.variables || r.words > g.source_length ||
++                        g.source_length != (size_t{1} << r.variables) || !r.prefix || !r.prefix_bytes ||
++                        !r.image.public_payload || !r.image.public_coefficients || r.image.onehot_k)
++                        return cudaErrorInvalidValue;
++                    f.material[j].commitment = r.image;
++                } else f.material[j].commitment = input.root_commitment;
+                 continue;
+             }
+             CommitmentSchedule schedule{p.a, g.blocks, g.positions, {g.a_planes, g.a_bits},
+@@ -234,7 +242,13 @@
+         if (!index) {
+             source.binding.preamble = preamble;
+             source.binding.preamble_words = input.preamble_words;
+-            if (digest_prefix) {
++            if (input.joined) {
++                for (unsigned j = 0; j < groups; ++j) {
++                    const auto& r = input.joined[j];
++                    source.binding.joined[j] = {r.prefix, r.prefix_bytes, r.image.public_payload,
++                                                r.image.public_coefficients};
++                }
++            } else if (digest_prefix) {
+                 source.binding.digest_prefix = digest_prefix;
+                 source.binding.digest_prefix_bytes = input.digest_prefix_bytes;
+                 source.binding.root_payload = input.root_commitment.public_payload;
+@@ -253,13 +267,15 @@
+         auto& m = f.material[i];
+         const bool witness = index && i + 1 == groups;
+         const unsigned onehot_k = !index ? layout.onehot_k : 0;
++        const SignedRoot* root = !index && input.joined ? input.joined + i : nullptr;
++        const size_t words = index ? 0 : root ? root->words : input.signed_words;
+         const void* table = index ? static_cast<const void*>(input.shared_matrix) :
+-            onehot_k ? static_cast<const void*>(input.root_indices) : input.root_polynomial;
++            onehot_k ? static_cast<const void*>(input.root_indices) : root ? root->source : input.root_polynomial;
+         const void* polynomial = witness ? static_cast<const void*>(before.next_witness)
+                                          : table;
+-        const auto* point = !index ? input.root_point : witness ? before.second->point :
++        const auto* point = !index ? (root ? root->point : input.root_point) : witness ? before.second->point :
+             before.third ? before.third->point : nullptr;
+-        const auto* value = !index ? input.root_value : witness ? &before.second->witness_evaluation :
++        const auto* value = !index ? (root ? root->point + root->variables : input.root_value) : witness ? &before.second->witness_evaluation :
+             before.third ? &before.third->setup_evaluation : nullptr;
+         const unsigned digits = witness ? layout.levels[index-1].digit_bits : 0;
+         if (!point || !value) return cudaErrorInvalidValue;
+@@ -281,7 +297,7 @@
+         f.search[i] = {g.stream, challenges, &f.responses[i], 1, g.bounds};
+         f.responses[i] = {{polynomial, g.source_length, nullptr, nullptr, 0, g.blocks, g.positions, g.d_a,
+             g.a_planes, g.a_bits, witness, false, digits, onehot_k}, 0, response};
+-        if (!index) f.responses[i].input.signed_words = input.signed_words;
++        f.responses[i].input.signed_words = words;
+
+         if (lifted) {
+             uint64_t* partials{}, *reduced{}, *q{}, *a{};
+@@ -293,7 +309,7 @@
+             if (g.source_tensor) return cudaErrorInvalidValue;
+             const PackingInput packing{polynomial, point, g.source_length, g.source_variables,
+                 g.d_a, g.stream.degree, g.positions, g.blocks, digits, !index && input.monomial, ok, onehot_k,
+-                index ? 0 : input.signed_words};
++                words};
+             if (status == cudaSuccess)
+                 status = prepare_packing(&p.packing, packing, partials, openings + i, p.packed_success);
+             if (status == cudaSuccess)
+--- a/dense_opening.cuh
++++ b/dense_opening.cuh
+@@ -3,6 +3,17 @@
+ #include "opening_layout.cuh"
+
+ namespace akita_cuda {
++
++// Three separately committed signed tables, in the order of the native claims.
++struct SignedRoot {
++    CommitmentView image;
++    const void* source;
++    const Ext* point;
++    unsigned variables;
++    size_t words;
++    const uint8_t* prefix;
++    unsigned prefix_bytes;
++};
+
+ // The root is already committed. The shared setup, polynomial and opening
+ // claim are device allocations. The point has layout.variables coordinates.
+@@ -27,6 +38,7 @@
+     unsigned digest_prefix_bytes{};
+     uint64_t* live_preamble{}; // optional persistent device slot with a fresh session binding
+     size_t signed_words{}; // nonzero for an int16 root prefix with implicit trailing zeros
++    const SignedRoot* joined{}; // host-side array of three roots during graph preparation
+ };
+
+ struct OpeningPlan;
+--- a/fp64.cuh
++++ b/fp64.cuh
+@@ -36,22 +36,21 @@
+ #endif
+ }
+
+-// Replace every carry beyond bit 63 by 59 modulo p. The upper word of
+-// 59 * hi, plus the carry from the low-word addition, is at most 59.
+-AKITA_HD uint64_t reduce(Wide value) {
+-    const Wide scaled = wide(value.hi, 59);
+-    const uint64_t low = scaled.lo + value.lo;
+-    const uint64_t correction = 59 * (scaled.hi + (low < scaled.lo));
+-    const uint64_t sum = low + correction;
+-    return sum < low ? sum + 59 : (sum >= modulus ? sum - modulus : sum);
++// F5507-F5509. Both products enter one biased canonical cut.
++AKITA_HD uint64_t fold59(uint64_t lo, uint64_t hi, uint32_t carry) {
++    uint64_t x = uint64_t(uint32_t(hi)) * 59 + uint32_t(lo);
++    uint64_t y = (hi >> 32) * 59 + (lo >> 32) + (x >> 32);
++    uint64_t r = (y << 32) | uint32_t(x);
++    uint32_t d = 59 * (uint32_t(y >> 32) + 1) + 3481 * carry;
++    uint64_t w = r + d;
++    return w < r ? w : w - 59;
+ }
+-
++AKITA_HD uint64_t reduce(Wide a) { return fold59(a.lo, a.hi, 0); }
+ AKITA_HD uint64_t reduce_pair(Wide a, Wide b) {
+-    const uint64_t lo = a.lo + b.lo;
+-    const uint64_t hi = a.hi + b.hi;
+-    const uint64_t carried = hi + (lo < a.lo);
+-    const bool overflow = hi < a.hi || carried < hi;
+-    return add(reduce({lo, carried}), overflow ? 59 * 59 : 0);
++    uint64_t lo = a.lo + b.lo;
++    uint64_t hi = a.hi + b.hi;
++    uint64_t z = hi + (lo < a.lo);
++    return fold59(lo, z, (hi < a.hi) | (z < hi));
+ }
+
+ // An exact sum of fewer than 2^64 base-field products fits in 192 bits.
+--- a/opening_layout.cu
++++ b/opening_layout.cu
+@@ -450,7 +450,13 @@
+         const auto word = threadIdx.x < count ? b.preamble[start + threadIdx.x] : 0;
+         state.absorb_words(word, count);
+     }
+-    if (b.digest_prefix) {
++    if (b.joined[0].prefix) {
++        for (unsigned j = 0; j < b.groups; ++j) {
++            const auto& d = b.joined[j];
++            const auto word = commitment_digest_lane(d.prefix, d.bytes, d.fields, d.count);
++            state.absorb_words(word, 4);
++        }
++    } else if (b.digest_prefix) {
+         const auto lane = commitment_digest_lane(b.digest_prefix, b.digest_prefix_bytes,
+             b.root_payload, b.root_payload_fields);
+         state.absorb_words(lane, 4);
+@@ -581,7 +587,7 @@
+             ScheduledOpening::Checkpoint*& checkpoint = plan->checkpoints[i];
+             if (sources[i].binding.groups) {
+                 const auto& b = sources[i].binding;
+-                if (!level.quotient_planes || b.groups > 2 || b.groups != level.groups.size() ||
++                if (!level.quotient_planes || b.groups > (i ? 2u : 3u) || b.groups != level.groups.size() ||
+                     !b.openings || (i ? !b.previous || b.preamble : b.previous || !b.preamble || !b.preamble_words) ||
+                     (b.digest_prefix && (i || !b.digest_prefix_bytes || !b.root_payload || !b.root_payload_fields)))
+                     return cudaErrorInvalidValue;
+--- a/opening_layout.cuh
++++ b/opening_layout.cuh
+@@ -102,16 +102,22 @@
+     const Duplex* previous{};        // recursive levels only
+     const uint64_t* preamble{};     // root: session, framed descriptor and digest
+     unsigned preamble_words{};
+-    const Ext* points[2]{};
+-    const Ext* values[2]{};         // expected public or predecessor openings
+-    unsigned variables[2]{}, groups{};
++    const Ext* points[3]{};
++    const Ext* values[3]{};         // expected public or predecessor openings
++    unsigned variables[3]{}, groups{};
+     const Ext* openings{};          // packed scalar closing each claim
+-    const unsigned* success[2]{};
++    const unsigned* success[3]{};
+     const unsigned* predecessor_success{};
+     const uint8_t* digest_prefix{};
+     unsigned digest_prefix_bytes{};
+     const uint64_t* root_payload{};
+     size_t root_payload_fields{};
++    struct Digest {
++        const uint8_t* prefix;
++        unsigned bytes;
++        const uint64_t* fields;
++        size_t count;
++    } joined[3]{};
+ };
+
+ struct ScheduledOpeningLevel {
+--- a/stack.cuh
++++ b/stack.cuh
+@@ -75,7 +75,10 @@
+     const AkitaOpeningPlan* graph{};
+     std::vector<uint8_t> prefix;
+     std::vector<uint64_t> header;
+-    void build(unsigned bits, void* values, cudaStream_t s, size_t words=0) {
++    uint8_t* digest{};
++    size_t fields{};
++    bool owner{};
++    void build(unsigned bits, void* values, cudaStream_t s, size_t words=0, const Stack* parent=nullptr) {
+         n = bits;
+         const auto stem = std::to_string(bits);
+         std::ifstream desc(stem+".layout"), f(stem+".setup", std::ios::binary);
+@@ -84,11 +87,16 @@
+         need(!memcmp(h.data(),"Q3STACK1",8) && h[1]==n && h[2]<(1ull<<29) &&
+              h[3]<(1<<20) && !(h[3]%8) && h[4]+32<=h[3] && !(h[4]%8)
+              && h[5]<(1<<20), "setup parameters");
+-        setup = upload(read<uint64_t>(f,h[2]));
+-        header = read<uint64_t>(f,h[3]/8);
+-        preamble = upload(header);
+-        binding = preamble + h[4]/8;
++        fields = h[2];
++        owner = !parent;
++        if (parent) {
++            need(parent->fields>=fields,"setup prefix");
++            setup = parent->setup;
++            f.seekg(fields*8,std::ios::cur);
++        } else setup = upload(read<uint64_t>(f,fields));
++        f.seekg(h[3],std::ios::cur);
+         prefix = read<uint8_t>(f,h[5]);
++        digest = upload(prefix);
+         need(f.peek()==EOF, "setup trailing data");
+         point = alloc<Ext>(n+1);
+         source = values;
+@@ -96,8 +104,26 @@
+         GPU(prepare_root_commitment(&root,layout,setup,h[2],s));
+         image = commitment_view(root);
+         need(image.public_coefficients*8==h[6], "unexpected image");
+-        OpeningInput in{setup,h[2],image,source,point,point+n,header.data(),unsigned(header.size()),
+-                        false,nullptr,prefix.data(),unsigned(prefix.size()),preamble,signed_words};
++    }
++    void join(Stack* const (&groups)[3], cudaStream_t s) {
++        std::ifstream desc("joint.layout"), f("joint.header",std::ios::binary);
++        need(groups[2]==this && desc && read_opening_layout(desc,layout) &&
++             layout.variables==n && n==32,"joined layout");
++        auto h=read<uint64_t>(f,7);
++        need(!memcmp(h.data(),"Q3STACK1",8) && h[1]==n && h[2]==fields && h[3]<(1<<20)
++             && !(h[3]%8) && h[4]<=h[3] && h[3]-h[4]>=32 && !(h[4]%8)
++             && h[5]==prefix.size() && h[6]==256,"joined header");
++        header=read<uint64_t>(f,h[3]/8);
++        need(read<uint8_t>(f,h[5])==prefix && f.peek()==EOF,"joined prefix");
++        preamble=upload(header);
++        binding=preamble+h[4]/8;
++        SignedRoot roots[3]{};
++        for(unsigned i=0;i<3;i++) {
++            auto& g=*groups[i];
++            roots[i]={g.image,g.source,g.point,g.n,g.signed_words,g.digest,unsigned(g.prefix.size())};
++        }
++        OpeningInput in{setup,fields,image,source,point,point+n,header.data(),unsigned(header.size()),
++                        false,nullptr,nullptr,0,preamble,signed_words,roots};
+         GPU(build_opening(&plan,layout,in,s));
+         graph = opening_graph(plan);
+     }
+@@ -114,7 +140,8 @@
+     ~Stack() {
+         if (plan) free_opening(plan);
+         if (root) free_commitment(root);
+-        cudaFree(setup); cudaFree(preamble); cudaFree(point);
++        if (owner) cudaFree(setup);
++        cudaFree(digest); cudaFree(preamble); cudaFree(point);
+     }
+ };
+ } // namespace device

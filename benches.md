@@ -143,3 +143,18 @@ Pow removed. The CPU used an optimized native Rust release build with
 [^4]: The comparison table uses 2^14 rows × 2^21 columns. Swapping the axes gave the same 86.86 ms commit time and changed opening time by less than 2%. Column aggregation through ring switch was profiled separately at the same input size and shape.
 [^5]: During fold response search, the prover uses the challenge to form a weighted sum of witness blocks. If the resulting response exceeds the bounds on its coefficients or norm, the prover retries with a new challenge.
 [^6]: Each time is the median across multiple runs. The verifier evaluates the public setup matrix directly. The benchmark omits Stage 3.
+
+
+## Qwen3-4B-Instruct-2507 GPU inference proofs (Akita, H100)
+
+`qwen3-4b-proof/` proves all 36 layers of Qwen3-4B-Instruct-2507 on a single
+NVIDIA H100 80 GB GPU with Akita (`Ext2<Prime64Offset59>`, non-ZK; public token
+IDs). See [qwen3-4b-proof/docs/benchmarks.md](qwen3-4b-proof/docs/benchmarks.md)
+and [qwen3-4b-proof/docs/reproduction.md](qwen3-4b-proof/docs/reproduction.md)
+for exact setup, timing boundaries, and reproduction commands.
+
+| Request | Shape (`live / resp / keep`) | Prove (1x H100 SXM, warm median) | Proven TPS | Proof size | CPU Verify (`RAYON_NUM_THREADS=3`) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `history.json` (Run 122 / H100 repro) | `1024 / 1001 / 1` (split) | 870.6--877.1 ms | 1,141--1,150 | 259,407 B (253.3 KiB) | 19.2--61.1 ms (25.6 ms on Ryzen 9950X) |
+| `sum.json` (short prompt) | `32 / 12 / 1` (split) | 860.4 ms | fixed 1024 grid | 208,025 B (203.1 KiB) | 48.8 ms (23.6 ms on Ryzen 9950X) |
+| `history.json` (paired format) | `1024 / 1001 / 1` (pair-split) | 1,507.3 ms | 664.1 | 463,494 B (452.6 KiB) | 112.6 ms (50.0 ms on Ryzen 9950X) |

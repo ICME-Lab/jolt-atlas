@@ -126,10 +126,18 @@ inline void first(Program& p,E* part,int grid){
 struct WordSlice {
     const W* low;
     const B* high;
-    int start,count;
+    int start,count,abs_pos;
+    bool shifted;
     D bool marked(int i)const{return unsigned(start+i)<unsigned(count);}
-    D WordSlice operator+(int i)const{return {low+i,high,start+i,count};}
-    D I operator[](int i)const{return low[i]+(marked(i)?int(high[start+i])<<16:0);}
+    D WordSlice operator+(int i)const{return {low+i,high,start+i,count,abs_pos+i,shifted};}
+    D I operator[](int i)const{
+        if(shifted){
+            int pos=abs_pos+i;
+            if(pos>=CNT*M&&pos<BAND*M)return 0;
+            return int(W(low[i]^0x8000u));
+        }
+        return low[i]+(marked(i)?int(high[start+i])<<16:0);
+    }
     D E pole(E z,int i)const{return marked(i)?z-MARK:z;}
 };
 enum Source {Fields,Parents,Quads};
@@ -312,10 +320,10 @@ template<int C,Source Kind> G void dual_next(E* dst,E* part,const E* v,WordSlice
                         E other=swap_one(c[j]);
                         if(b)addto(c[j],*tag*other);
                     }
-                    dst[4*k+3-b]=c[j];
+                    if(dst)dst[4*k+3-b]=c[j];
                 }
             }
-            dst[2*C*k+b]=a[j];
+            if(dst)dst[2*C*k+b]=a[j];
         }
         E w=eq.at(i),u=right?a[1]:a[0],d=a[1]-a[0];
         if constexpr(C==1){
@@ -439,13 +447,135 @@ template<int C> E* descend(Program& p,E* heap,int depth,bool last=false,bool rea
 D E pair_product(E z,E square,I a,I b){
     return square-times(z,a+b)+num(a*b);
 }
-G void four_words(E* out,WordSlice word,int n,const E* z){
+D E four_val(WordSlice word,int i,const E* z){
+    auto p=word+4*i;
+    E l=p.pole(*z,0),ll=l*l;
+    return pair_product(l,ll,p[0],p[1])*pair_product(l,ll,p[2],p[3]);
+}
+D E parent_val(WordSlice word,int k,int b,E r,const E* z){
+    auto p=word+8*k;
+    E pole=p.pole(*z,0);
+    I l=p[2*b],h=p[2*b+1],u=p[2*b+4],w=p[2*b+5];
+    return pole*pole-times(pole,l+h)+num(l*h)+r*(num(u*w-l*h)-times(pole,u+w-l-h));
+}
+G void eight_words(E* out,WordSlice word,int n,const E* z){
     for(int i=gid();i<n;i+=stride()){
-        auto p=word+4*i;
+        auto p=word+8*i;
         E l=p.pole(*z,0),ll=l*l;
-        I a=p[0],b=p[1],c=p[2],d=p[3];
-        out[i]=pair_product(l,ll,a,b)*pair_product(l,ll,c,d);
+        E a=pair_product(l,ll,p[0],p[1])*pair_product(l,ll,p[2],p[3]);
+        E b=pair_product(l,ll,p[4],p[5])*pair_product(l,ll,p[6],p[7]);
+        out[i]=a*b;
     }
+}
+G void dual_first_four(E* out,WordSlice word,int n,Suffix eq,const E* z){
+    E sum{};
+    int b=lane()&1;
+    for(int i=eq.start();i<eq.end(n);i+=eq.step()){
+        int base=4*(i-b)+b;
+        E u=four_val(word,base+2,z)-four_val(word,base,z);
+        E w=four_val(word,base+6,z)-four_val(word,base+4,z);
+        addto(sum,eq.at(i)*((b?w:u)*swap_one(b?u:w)));
+    }
+    E total=all(sum);
+    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
+}
+G void dual_next_four(E* dst,E* part,WordSlice word,int n,const E* coin,const E* x,Suffix eq,const E* z){
+    int b=lane()&1;
+    E sums2[2]{},r=*coin;
+    bool right=zero(*x);
+    for(int i=pair_index(eq);i<eq.end(n);i+=eq.step()/2){
+        E a[2];
+        #pragma unroll
+        for(int j=0;j<2;j++){
+            int k=2*i+j;
+            a[j]=fold(four_val(word,4*k+b,z),four_val(word,4*k+2+b,z),r);
+            dst[2*k+b]=a[j];
+        }
+        E w=eq.at(i),u=right?a[1]:a[0],d=a[1]-a[0];
+        E other=swap_one(b?u:d);
+        addto(sums2[0],w*((b?d:u)*other));
+    }
+    if(b){sums2[1]=sums2[0];sums2[0]={};}
+    __shared__ E reduced[2];
+    sums(sums2,reduced);
+    if(!threadIdx.x){
+        part[2*blockIdx.x]=eq.finish(reduced[0]);
+        part[2*blockIdx.x+1]=eq.finish(reduced[1]);
+    }
+}
+G void dual_next_parents2(E* dst,E* part,WordSlice word,int n,const E* c0,const E* c1,const E* x,Suffix eq,const E* z){
+    int b=lane()&1;
+    E sums2[2]{},r0=*c0,r1=*c1;
+    bool right=zero(*x);
+    for(int i=pair_index(eq);i<eq.end(n);i+=eq.step()/2){
+        E a[2];
+        #pragma unroll
+        for(int j=0;j<2;j++){
+            int k=2*i+j;
+            a[j]=fold(parent_val(word,2*k,b,r0,z),parent_val(word,2*k+1,b,r0,z),r1);
+            dst[2*k+b]=a[j];
+        }
+        E w=eq.at(i),u=right?a[1]:a[0],d=a[1]-a[0];
+        E other=swap_one(b?u:d);
+        addto(sums2[0],w*((b?d:u)*other));
+    }
+    if(b){sums2[1]=sums2[0];sums2[0]={};}
+    __shared__ E reduced[2];
+    sums(sums2,reduced);
+    if(!threadIdx.x){
+        part[2*blockIdx.x]=eq.finish(reduced[0]);
+        part[2*blockIdx.x+1]=eq.finish(reduced[1]);
+    }
+}
+G void dual_next_quads2(E* dst,E* part,WordSlice word,int n,const E* c2,const E* x,Suffix eq,const E* w4,const E* z){
+    int b=lane()&1;
+    E sums2[2]{},r2=*c2;
+    bool right=zero(*x);
+    for(int i=pair_index(eq);i<eq.end(n);i+=eq.step()/2){
+        E a[2];
+        #pragma unroll
+        for(int j=0;j<2;j++){
+            int k=2*i+j;
+            E q0=word.pole(*z,16*k)-four_read(word+16*k,b,w4);
+            E q1=word.pole(*z,16*k+8)-four_read(word+16*k+8,b,w4);
+            a[j]=fold(q0,q1,r2);
+            dst[2*k+b]=a[j];
+        }
+        E w=eq.at(i),u=right?a[1]:a[0],d=a[1]-a[0];
+        E other=swap_one(b?u:d);
+        addto(sums2[0],w*((b?d:u)*other));
+    }
+    if(b){sums2[1]=sums2[0];sums2[0]={};}
+    __shared__ E reduced[2];
+    sums(sums2,reduced);
+    if(!threadIdx.x){
+        part[2*blockIdx.x]=eq.finish(reduced[0]);
+        part[2*blockIdx.x+1]=eq.finish(reduced[1]);
+    }
+}
+inline E* grandparent_layer(Program& p,E* heap,WordSlice word,const E* point,int n,const E* z){
+    Scope tmp(p.a);
+    auto r=p.coins+p.nc;
+    int lo=n/2,hi=n-lo,m0=1<<(n-1),g0=blocks(m0);
+    auto eq=p.a.get<E>((2<<lo)+(2<<hi)),upper=eq+(2<<lo);
+    suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
+    auto part=p.a.get<E>(2*32768);
+    Suffix s0{eq+(1<<(lo-1)),upper+(1<<hi),lo-1};
+    s0.tile(m0,g0);
+    dual_first_four<<<g0,256,0,p.s>>>(part,word,m0,s0,z);
+    first(p,part,g0);
+    int m1=1<<(n-2),g1=blocks(m1);
+    Suffix s1{eq+(1<<(lo-2)),upper+(1<<hi),lo-2};
+    s1.tile(m1,g1);
+    auto v=heap+(1<<n);
+    dual_next_four<<<g1,256,0,p.s>>>(v,part,word,m1,p.draw(),point+1,s1,z);
+    selected_round<<<1,256,0,p.s>>>(p.emit(2),part,g1);
+    v=continue_layer<1>(p,v,part,n,point,eq,nullptr,nullptr,{},2);
+    copy(p,p.emit(2),v,2);
+    p.draw();
+    auto next=p.grab(n+1);
+    prepend<<<1,32,0,p.s>>>(next,r,n);
+    return next;
 }
 D E marked_product(E x){return {add(x.c1,x.c1),x.c0};}
 G void pair_curve(E* out,WordSlice word,int n,Suffix eq,const E* poles){
@@ -480,15 +610,28 @@ inline E* parent_layer(Program& p,E* heap,WordSlice word,const E* point,int n,co
     Scope tmp(p.a);
     auto r=p.coins+p.nc;
     int lo=n/2,hi=n-lo,m=1<<(n-1),grid=blocks(m);
-    auto eq=p.a.get<E>((2<<lo)+(2<<hi));
+    auto eq=p.a.get<E>((2<<lo)+(2<<hi)),upper=eq+(2<<lo);
     suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
     auto part=p.a.get<E>(2*32768);
     // The high coordinate is an ordinary word coordinate.
-    Suffix short_eq{eq+(1<<(lo-1)),eq+(2<<lo)+(1<<hi),lo-1};
+    Suffix short_eq{eq+(1<<(lo-1)),upper+(1<<hi),lo-1};
     short_eq.tile(m,grid);
     pair_curve<<<grid,256,0,p.s>>>(part,word,m,short_eq,poles);
     first(p,part,grid);
-    auto v=continue_layer<1>(p,heap+(2<<n),part,n,point,eq,nullptr,poles,word);
+    int m1=1<<(n-2),g1=blocks(m1);
+    Suffix s1{eq+(1<<(lo-2)),upper+(1<<hi),lo-2};
+    s1.tile(m1,g1);
+    auto c0=p.draw();
+    dual_next<1,Parents><<<g1,256,0,p.s>>>(nullptr,part,nullptr,word,m1,c0,point+1,s1,nullptr,poles);
+    selected_round<<<1,256,0,p.s>>>(p.emit(2),part,g1);
+    int m2=1<<(n-3),g2=blocks(m2);
+    Suffix s2{eq+(1<<(lo-3)),upper+(1<<hi),lo-3};
+    s2.tile(m2,g2);
+    auto c1=p.draw();
+    auto v=heap+(1<<(n-1));
+    dual_next_parents2<<<g2,256,0,p.s>>>(v,part,word,m2,c0,c1,point+2,s2,poles);
+    selected_round<<<1,256,0,p.s>>>(p.emit(2),part,g2);
+    v=continue_layer<1>(p,v,part,n,point,eq,nullptr,nullptr,{},3);
     copy(p,p.emit(2),v,2);
     p.draw();
     auto next=p.grab(n+1);
@@ -515,24 +658,28 @@ inline E* start_words(Program& p,E* heap,WordSlice word,const E* point,
     four_weights<<<1,32,0,p.s>>>(w,first_coin,second);
     Suffix after3{eq+(1<<(lo-3)),upper,lo-3};
     after3.tile(1<<(d-3),grid);
-    auto v=heap+(1<<(d-1));
-    dual_next<1,Quads><<<grid,256,0,p.s>>>(v,part,nullptr,word,1<<(d-3),
+    dual_next<1,Quads><<<grid,256,0,p.s>>>(nullptr,part,nullptr,word,1<<(d-3),
         second,point+2,after3,w,z);
     selected_round<<<1,256,0,p.s>>>(p.emit(2),part,grid);
-    return continue_layer<1>(p,v,part,d,point,eq,nullptr,nullptr,{},3);
+    auto third=p.draw();
+    Suffix after4{eq+(1<<(lo-4)),upper,lo-4};
+    after4.tile(1<<(d-4),grid);
+    auto v=heap+(1<<(d-2));
+    dual_next_quads2<<<grid,256,0,p.s>>>(v,part,word,1<<(d-4),third,point+3,after4,w,z);
+    selected_round<<<1,256,0,p.s>>>(p.emit(2),part,grid);
+    return continue_layer<1>(p,v,part,d,point,eq,nullptr,nullptr,{},4);
 }
 inline E* word_layer(Program& p,WordSlice word,int depth,const E* z){
     Scope tmp(p.a);
     int n=1<<depth,d=depth-1;
-    size_t count=size_t(n);
-    auto heap=p.a.get<E>(count);
-    E* point;
-    four_words<<<blocks(n/4),256,0,p.s>>>(heap+n/4,word,n/4,z);
-    auto prev=descend<1>(p,heap,d-2);
-    point=parent_layer(p,heap,word,prev,d-1,z);
+    need(depth==30,"weighted grid depth");
+    auto heap=p.a.get<E>(size_t(n)/4);
+    eight_words<<<blocks(n/8),256,0,p.s>>>(heap+n/8,word,n/8,z);
+    auto prev=descend<1>(p,heap,d-3);
+    prev=grandparent_layer(p,heap,word,prev,d-2,z);
+    auto point=parent_layer(p,heap,word,prev,d-1,z);
     auto r=p.coins+p.nc;
     int lo=d/2,hi=d-lo;
-    need(depth==30,"weighted grid depth");
     auto eq=p.a.get<E>((2<<lo)+(2<<hi));
     suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
     auto v=start_words(p,heap,word,point,eq,z);
@@ -578,7 +725,7 @@ inline Ranges ranges(Program& p,const S* source){
     E* end[2];Ranges ret{};ret.poles=z;
     for(int i=0;i<2;i++){
         int start=i<<30;
-        WordSlice word{p.x.word+start,p.x.high,start-WIDE*M,(WORDS-WIDE)*M};
+        WordSlice word{i?p.x.word_hi:p.x.word_lo,p.x.high,start-WIDE*M,(WORDS-WIDE)*M,start,i==0};
         end[i]=word_layer(p,word,30,z);
     }
     ret.count[0]=count_layer<16>(p,z,source+CNT*M);

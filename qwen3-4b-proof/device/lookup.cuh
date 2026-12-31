@@ -390,42 +390,276 @@ G void local_sites(Trace x,Test a,Rows r,Piece part,Marked leaf,const E* unit){
         leaf.put(j,g,mark,w,KindId==Triangle);
     }
 }
+struct SlabSpec {
+    Piece p0,p1;
+    int count;
+    Trace x;
+    Test a;
+    Rows rows;
+    const E *unit,*pole;
+    int n;
+    D void site(int idx,int& g,int& mark,E& w)const{
+        const Piece& m=(count==2&&idx>=p1.offset)?p1:p0;
+        int i=idx-m.offset;
+        if(m.kind==Gate){
+            int b=m.start+i/M,t=i%M/K,k=i%K;
+            int j=m.start*M+i;
+            g=x.gate[j];
+            w=ONE+rows.gate[b*T+t]*times(a.down[b*K+k],x.up[j]);
+            mark=0;
+        }else{
+            int b=m.start+i/M,t=i%M/T+T/2,k=i%T;
+            if(k>t){k=T-1-k;t=T-1-t;}
+            int j=b*T+t;
+            g=x.read_gap(b,t,k);
+            w=rows.intercept[j]+rows.slope[j]*a.values[b*T+k];
+            mark=1;
+        }
+        if(zero(*unit))w={};
+    }
+    D void leaf_pair(int pair_idx,E& num_out,E& den_out)const{
+        int g0,m0,g1,m1; E w0,w1;
+        site(2*pair_idx,g0,m0,w0);
+        site(2*pair_idx+1,g1,m1,w1);
+        E d0=*pole-E{mod(I(g0)),U(m0)};
+        E d1=*pole-E{mod(I(g1)),U(m1)};
+        num_out=w0*d1+d0*w1;
+        den_out=d0*d1;
+    }
+    D E mixed(int idx,E t)const{
+        int g,m; E w;
+        site(idx,g,m,w);
+        return *pole-E{mod(I(g)),U(m)}+t*w;
+    }
+};
+G void slab_build_top(E* dst,SlabSpec s,int count){
+    for(int k=gid();k<count;k+=stride()){
+        E n0,d0,n1,d1;
+        s.leaf_pair(2*k,n0,d0);
+        s.leaf_pair(2*k+1,n1,d1);
+        dst[2*k]=n0*d1+d0*n1;
+        dst[2*k+1]=d0*d1;
+    }
+}
+G void dual_first_slab(E* out,SlabSpec s,int n,const E* mix,Suffix eq){
+    E sum{},t=*mix;
+    int b=lane()&1;
+    for(int i=pair_index(eq);i<eq.end(n);i+=eq.step()/2){
+        E n0,d0,n2,d2;
+        s.leaf_pair(4*i+b,n0,d0);
+        s.leaf_pair(4*i+2+b,n2,d2);
+        E dn=n2-n0,dd=d2-d0;
+        E other_d=swap_one(dd);
+        E u=b?other_d:dn;
+        E w=b?(dn+t*dd):other_d;
+        addto(sum,eq.at(i)*(u*w));
+    }
+    E total=all(sum);
+    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
+}
+G void dual_next_slab(E* dst,E* part,SlabSpec s,int n,const E* coin,const E* x,Suffix eq,const E* tag){
+    int b=lane()&1;
+    E sums2[2]{},r=*coin,t=*tag;
+    bool right=zero(*x);
+    for(int i=pair_index(eq);i<eq.end(n);i+=eq.step()/2){
+        E a[2],c[2];
+        #pragma unroll
+        for(int j=0;j<2;j++){
+            int k=2*i+j;
+            E n0,d0,n2,d2;
+            s.leaf_pair(4*k+b,n0,d0);
+            s.leaf_pair(4*k+2+b,n2,d2);
+            E fn=fold(n0,n2,r),fd=fold(d0,d2,r);
+            E other_d=swap_one(fd);
+            a[j]=b?other_d:fn;
+            c[j]=b?(fn+t*fd):other_d;
+            dst[4*k+b]=a[j];
+            dst[4*k+3-b]=c[j];
+        }
+        E w=eq.at(i),u=right?a[1]:a[0],d=a[1]-a[0];
+        addto(sums2[0],w*(u*(right?c[1]:c[0])));
+        addto(sums2[1],w*(d*(c[1]-c[0])));
+    }
+    __shared__ E reduced[2];
+    sums(sums2,reduced);
+    if(!threadIdx.x){
+        part[2*blockIdx.x]=eq.finish(reduced[0]);
+        part[2*blockIdx.x+1]=eq.finish(reduced[1]);
+    }
+}
+G void cross_sum_slab(SlabSpec s,Suffix eq,E* out,int m,int lo,int hi){
+    E v[2]{};
+    for(int i=eq.start();i<eq.end(m);i+=eq.step()){
+        if(i>=lo&&i<hi)continue;
+        int g,mk; E w0,w1,w2,w3;
+        s.site(4*i,g,mk,w0);s.site(4*i+1,g,mk,w1);
+        s.site(4*i+2,g,mk,w2);s.site(4*i+3,g,mk,w3);
+        auto ew=eq.at(i);
+        addto(v[0],ew*(w0*w1));addto(v[1],ew*(w2*w3));
+    }
+    __shared__ E tmp[2];
+    sums(v,tmp);
+    if(!threadIdx.x){
+        out[2*blockIdx.x]=eq.finish(tmp[0]);out[2*blockIdx.x+1]=eq.finish(tmp[1]);
+    }
+}
+G void dual_scalar_slab_r0(SlabSpec s,Suffix eq,const E* tag,E* out,int m){
+    E sum{},t=*tag;
+    int b=lane()&1;
+    for(int i=eq.start();i<eq.end(m);i+=eq.step()){
+        E d[2];
+        #pragma unroll
+        for(int j=0;j<2;j++){
+            int k=4*(i-b+j)+b;
+            d[j]=s.mixed(k+2,t)-s.mixed(k,t);
+        }
+        addto(sum,eq.at(i)*((b?d[1]:d[0])*swap_one(b?d[0]:d[1])));
+    }
+    E total=all(sum);
+    if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
+}
+G void dual_scalar_slab_r1(E* dst,E* part,SlabSpec s,int n,const E* tag,const E* coin,const E* x,Suffix eq){
+    int b=lane()&1;
+    E sums2[2]{},t=*tag,r=*coin;
+    bool right=zero(*x);
+    for(int i=pair_index(eq);i<eq.end(n);i+=eq.step()/2){
+        E a[2];
+        #pragma unroll
+        for(int j=0;j<2;j++){
+            int k=2*i+j;
+            a[j]=fold(s.mixed(4*k+b,t),s.mixed(4*k+2+b,t),r);
+            dst[2*k+b]=a[j];
+        }
+        E w=eq.at(i),u=right?a[1]:a[0],d=a[1]-a[0];
+        E other=swap_one(b?u:d);
+        addto(sums2[0],w*((b?d:u)*other));
+    }
+    if(b){sums2[1]=sums2[0];sums2[0]={};}
+    __shared__ E reduced[2];
+    sums(sums2,reduced);
+    if(!threadIdx.x){
+        part[2*blockIdx.x]=eq.finish(reduced[0]);
+        part[2*blockIdx.x+1]=eq.finish(reduced[1]);
+    }
+}
+inline E* descend_last_slab(Program& p,E* heap,SlabSpec spec,const E* point,int n_layer,const E* tag){
+    Scope tmp(p.a);
+    auto r=p.coins+p.nc;
+    int lo=n_layer/2,hi=n_layer-lo,m0=1<<(n_layer-1),g0=blocks(m0);
+    auto eq=p.a.get<E>((2<<lo)+(2<<hi)),upper=eq+(2<<lo);
+    suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
+    auto part=p.a.get<E>(2*32768);
+    Suffix s0{eq+(1<<(lo-1)),upper+(1<<hi),lo-1};
+    s0.tile(m0,g0);
+    dual_first_slab<<<g0,256,0,p.s>>>(part,spec,m0,tag,s0);
+    first(p,part,g0);
+    int m1=1<<(n_layer-2),g1=blocks(m1);
+    Suffix s1{eq+(1<<(lo-2)),upper+(1<<hi),lo-2};
+    s1.tile(m1,g1);
+    auto v=heap+spec.n/2;
+    dual_next_slab<<<g1,256,0,p.s>>>(v,part,spec,m1,p.draw(),point+1,s1,tag);
+    selected_round<<<1,256,0,p.s>>>(p.emit(2),part,g1);
+    v=continue_layer<2>(p,v,part,n_layer,point,eq,tag,nullptr,{},2);
+    copy(p,p.emit(4),v,4);
+    p.draw();
+    auto next=p.grab(n_layer+1);
+    prepend<<<1,32,0,p.s>>>(next,r,n_layer);
+    return next;
+}
+inline E* last_scalar_compact(Program& p,E* heap,SlabSpec spec,const E* point,Piece* begin,Piece* finish,
+                              Rows rows,Test test,const E* unit,const E*& tag){
+    Scope tmp(p.a);
+    int d=bits(spec.n)-1,lo=d/2,hi=d-lo,m=spec.n/4,grid=blocks(m);
+    auto eq=p.a.get<E>((2<<lo)+(2<<hi)),upper=eq+(2<<lo);
+    suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
+    Suffix suffix{eq+(1<<(lo-1)),upper+(1<<hi),lo-1};
+    suffix.tile(m,grid);
+    auto part=p.a.get<E>(2*(grid+512));
+    int l=0,h=0,more=0;
+    for(auto v=begin;v<finish;v++)if(v->kind==Triangle){
+        need(!more&&v->used<=512,"triangle count");
+        l=v->offset/4;h=l+v->used*M/4;more=v->used;
+        auto keys=p.eq(point+1,8),time=p.eq(point+9,9),heads=p.eq(point+18,d-18);
+        row_cross<<<dim3(more,2),256,0,p.s>>>(part+2*grid,*v,rows,test,unit,keys,time,heads);
+    }
+    cross_sum_slab<<<grid,256,0,p.s>>>(spec,suffix,part,m,l,h);
+    p.total<2>(p.emit(2),part,grid+more);
+    tag=p.draw();
+    auto r=p.coins+p.nc;
+    need(m>=256,"paired leaves");
+    dual_scalar_slab_r0<<<grid,256,0,p.s>>>(spec,suffix,tag,part,m);
+    first(p,part,grid);
+    int m1=m/2,g1=blocks(m1);
+    Suffix s1{eq+(1<<(lo-2)),upper+(1<<hi),lo-2};
+    s1.tile(m1,g1);
+    auto v=heap+spec.n/2;
+    dual_scalar_slab_r1<<<g1,256,0,p.s>>>(v,part,spec,m1,tag,p.draw(),point+1,s1);
+    selected_round<<<1,256,0,p.s>>>(p.emit(2),part,g1);
+    v=continue_layer<1>(p,v,part,d,point,eq,nullptr,nullptr,{},2);
+    copy(p,p.emit(2),v,2);
+    p.draw();
+    auto next=p.grab(d+1);
+    prepend<<<1,32,0,p.s>>>(next,r,d);
+    return next;
+}
 inline void fraction(Program& p,Test a,Piece* first,Piece* finish,const E* z,
                             Column& col,bool last,int start,Rows rows){
     Scope tmp(p.a);
     int n=first->n,depth=bits(n),end=0;
-    auto heap=p.a.get<E>(4*n);
-    Marked dst{heap,z,n};
     for(auto m=first;m<finish;m++){
         need(m->n==n&&m->offset==end,"mixed offset");
         int base=m->kind==Gate?0:m->kind==Triangle?NF*M:(NF+A)*M;
         need(start+end==base+m->start*m->step,"cache order");
+        end+=m->step*m->used;
+    }
+    need(end<=n&&start+n<=RESERVED,"cache size");
+    if(!last){
+        need(end==n && finish-first<=2,"compact slab");
+        SlabSpec spec{first[0],finish-first==2?first[1]:first[0],int(finish-first),p.x,a,rows,col.unit,z,n};
+        auto heap=p.a.get<E>(n);
+        slab_build_top<<<blocks(n/4),256,0,p.s>>>(heap+n/2,spec,n/4);
+        for(int i=depth-3;i>=0;i--){
+            int m=1<<i;
+            ascend<2><<<blocks(m),256,0,p.s>>>(heap+2*m,heap+4*m,m);
+        }
+        copy(p,p.emit(2),heap+2,2);
+        E* point=nullptr;
+        for(int i=0;i<depth-2;i++){
+            auto tag=p.draw();
+            point=descend_layer<2>(p,heap,point,i,tag,true);
+        }
+        auto ltag=p.draw();
+        point=descend_last_slab(p,heap,spec,point,depth-2,ltag);
+        const E* t=nullptr;
+        auto x=last_scalar_compact(p,heap,spec,point,first,finish,rows,a,col.unit,t);
+        for(auto m=first;m<finish;m++){m->point=x;m->mix=t;}
+        return;
+    }
+    auto heap=p.a.get<E>(4*n);
+    Marked dst{heap,z,n};
+    for(auto m=first;m<finish;m++){
         int grid=blocks(m->step*m->used);
         if(m->kind==Gate)local_sites<Gate><<<grid,256,0,p.s>>>(p.x,a,rows,*m,dst,col.unit);
         else if(m->kind==Triangle)local_sites<Triangle><<<grid,256,0,p.s>>>(p.x,a,rows,*m,dst,col.unit);
         else local_sites<Diagonal><<<grid,256,0,p.s>>>(p.x,a,rows,*m,dst,col.unit);
-        end+=m->step*m->used;
     }
-    need(end<=n&&start+n<=RESERVED,"cache size");
-    if(last){
-        need(start+end==LIVES&&start+n==RESERVED,"cache end");
-        col.start=(end+DICT-1)/DICT;
-        col.high=depth-BITS;
-        need((col.start+DB)*DICT<=n,"joined capacity");
-        // Keep hole and dictionary launches disjoint. A partial warp
-        // would also be invalid for the paired write.
-        int limit=col.start*DICT;
-        need(!(end%32)&&!((limit+CELLS)%32),"paired pads");
-        if(limit>end)empty_sites<<<blocks(limit-end),256,0,p.s>>>(dst,end,limit);
-        if(limit+CELLS<n)empty_sites<<<blocks(n-limit-CELLS),256,0,p.s>>>(dst,limit+CELLS,n);
-        auto weights=p.eq(col.r,BITS);
-        cache_column<<<blocks(CELLS),256,0,p.s>>>(dst,a,col,weights);
-    }else need(end==n,"early hole");
+    need(start+end==LIVES&&start+n==RESERVED,"cache end");
+    col.start=(end+DICT-1)/DICT;
+    col.high=depth-BITS;
+    need((col.start+DB)*DICT<=n,"joined capacity");
+    // Keep hole and dictionary launches disjoint. A partial warp
+    // would also be invalid for the paired write.
+    int limit=col.start*DICT;
+    need(!(end%32)&&!((limit+CELLS)%32),"paired pads");
+    if(limit>end)empty_sites<<<blocks(limit-end),256,0,p.s>>>(dst,end,limit);
+    if(limit+CELLS<n)empty_sites<<<blocks(n-limit-CELLS),256,0,p.s>>>(dst,limit+CELLS,n);
+    auto weights=p.eq(col.r,BITS);
+    cache_column<<<blocks(CELLS),256,0,p.s>>>(dst,a,col,weights);
     auto point=descend<2>(p,heap,depth,true,true);
     const E* t=nullptr;
     auto x=last_scalar(p,dst,point,first,finish,rows,a,col.unit,t);
     for(auto m=first;m<finish;m++){m->point=x;m->mix=t;}
-    if(last)col.point=x;
+    col.point=x;
 }
 G void table_pairs(E* v,Model m,Test a,const E* hist,const E* z,const E* eta,Mail* mail){
     for(int i=gid();i<CELLS;i+=stride()){

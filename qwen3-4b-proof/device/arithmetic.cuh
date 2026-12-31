@@ -101,8 +101,8 @@ template<bool proof> G void direction(int stage,Trace x,const I* state,double* h
         int width=p.k<=20?1<<p.k:BASE+mask*p.c;
         if(C<0||C>=RAD||V0<0||V0>=width||width>RAD||w<0||w>=p.d)bad(&m->err,7);
         tag[col]=y<-32768?-(col+1):y>=32768?col+1:0;
-        *x.at(stage*5,i)=W(y+32768);
-        *x.at(365+stage*5,i)=W(C);
+        x.set(stage*5,i,W(y+32768));
+        x.set(365+stage*5,i,W(C));
         x.extra[stage*5*M+i]=B(C>>16);
         x.set_wide(WIDE+stage*5,i,V0);
         x.set_wide(WIDE+365+stage*5,i,V0+RAD-width);
@@ -165,8 +165,8 @@ G void bank_pack(Trace x){
             int i=(row/T*5+a)*M+row%T*K+threadIdx.x;
             int dst=(b/T*5+a)*M+b%T*K+threadIdx.x;
             int e=x.extra[i];
-            *x.at(BANK,dst)=W(e);
-            *x.at(RBANK,dst)=W(e+BASE-16);
+            x.set(BANK,dst,W(e));
+            x.set(RBANK,dst,W(e+BASE-16));
         }
     }
 }

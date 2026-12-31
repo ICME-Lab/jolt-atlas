@@ -7,7 +7,7 @@ struct RowCheck {
     const E *tests,*z,*rho,*eta;
     const E *axis,*tags,*limbs;
 };
-D W get_word(Trace x,int u,int j){return x.word[limb_site(j,u)];}
+D W get_word(Trace x,int u,int j){return W(x.ordinary(0,limb_site(j,u)));}
 D I side(Trace x,int u,int j){
     return get_word(x,u,j)+I(BASE)*get_word(x,u,j+1)+(I(1)<<20)*get_word(x,u,j+2);
 }

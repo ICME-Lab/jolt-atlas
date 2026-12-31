@@ -16,22 +16,24 @@ struct Moments {
 D int energy_plane(int plane){
     return plane<NQUERY?10*(plane/8)+plane%8:10*((plane-NQUERY)/2)+8+plane%2;
 }
-G void prefixes(E* data,Trace x,Coeff o){
-    int i=gid(),h=i/128;
+G void prefixes_range(E* data,Trace x,Coeff o,int p0,int p1){
+    int idx0=p0*K+gid();
+    if(idx0>=p1*K)return;
+    int h=idx0/128;
     int q=ROT+10*(h/32)+h%32/4,k=ROT+10*(h/32)+8+h%32/16;
-    int col=(h/4)%4*128+i%128;
+    int col=(h/4)%4*128+idx0%128;
     E acc{},rev{};
     #pragma unroll 1
     for(int t=0;t<T;t++){
-        int j=i/K*M+t*K+i%K,u=h*T+t;
+        int j=(idx0/K-p0)*M+t*K+idx0%K,u=h*T+t;
         int w=x.read(k,t*K+col);
         addto(acc,times(o.key[u],w));
-        data[2*j]=num(x.read(q,t*K+i%K));
+        data[2*j]=num(x.read(q,t*K+idx0%K));
         data[2*j+1]=o.query[u]*(t<T/2?rev:acc)+(t<T/2?times(o.diag[u],w):E{});
         if(t<T/2)addto(rev,times(o.key[h*T+T-1-t],w));
     }
 }
-G void head_products(E* data,Trace x,const Constants* c,Ranges r,Moments m){
+G void head_products_range(E* data,Trace x,const Constants* c,Ranges r,Moments m,int p0){
     for(int row=gid()/32;row<YH*T;row+=stride()/32){
         int j=row/T,t=row%T,l=j/40,h=j%40,plane=j/4;
         int power=1<<c->exp[l][h];
@@ -64,15 +66,15 @@ G void head_products(E* data,Trace x,const Constants* c,Ranges r,Moments m){
             g+v[6],b+v[6],w+v[5]-v[6],times(v[0],4)};
         #pragma unroll
         for(int i=0;i<7;i++){
-            int k=2*((NQUERY+3*i)*M+pos);
+            int k=2*((NQUERY+3*i-p0)*M+pos);
             data[k]=left[i];data[k+1]=right[i];
         }
     }
 }
-template<bool fold> G void polar(E* data,E* part,Trace x,const Constants* c,Moments m){
+template<bool fold> G void polar_range(E* data,E* part,Trace x,const Constants* c,Moments m,int p0,int np){
     E v[3]{};
-    for(int i=gid();i<NMOM*M;i+=stride()){
-        int b=energy_plane(i/M),l=b/10,h=(b%10)*4+(i%K)/128,t=(i%M)/K;
+    for(int i=gid();i<np*M;i+=stride()){
+        int b=energy_plane(p0+i/M),l=b/10,h=(b%10)*4+(i%K)/128,t=(i%M)/K;
         int power=2*c->exp[l][h];
         I y=x.read(Y+12*l+b%10,i%M);
         E a=times(m.scale(b*4+(i%K)/128,t,0),-(I(128)<<power)*y);
@@ -86,7 +88,27 @@ template<bool fold> G void polar(E* data,E* part,Trace x,const Constants* c,Mome
             addto(v[2],u*a);
         }
     }
-    if constexpr(!fold)sums(v,part+3*blockIdx.x);
+    if constexpr(!fold){
+        __shared__ E reduced[3];
+        sums(v,reduced);
+        if(!threadIdx.x){
+            for(int k=0;k<3;k++)addto(part[3*blockIdx.x+k],reduced[k]);
+        }
+    }
+}
+G void product_message2_accum(E* dst,const E* table,int n){
+    E v[2]{};
+    for(int i=gid();i<n;i+=stride()){
+        auto a=table+4*i,b=a+2;
+        addto(v[0],a[0]*a[1]);
+        addto(v[1],(b[0]-a[0])*(b[1]-a[1]));
+    }
+    __shared__ E reduced[2];
+    sums(v,reduced);
+    if(!threadIdx.x){
+        addto(dst[2*blockIdx.x],reduced[0]);
+        addto(dst[2*blockIdx.x+1],reduced[1]);
+    }
 }
 G void pad_heads(E* out,const E* in){
     int i=gid();
@@ -98,17 +120,47 @@ inline Moments moments(Program& p,Ranges r,Coeff o){
     E* point;
     {
         Scope tmp(p.a);
-        auto data=p.a.get<E>(2*NMOM*M),buf=p.a.get<E>(NMOM*M);
-        GPU(cudaMemsetAsync(data+2*NQUERY*M,0,size_t(2*(NMOM-NQUERY)*M)*sizeof(E),s));
-        prefixes<<<A*128/128,128,0,s>>>(data,p.x,o);
-        head_products<<<32768,128,0,s>>>(data,p.x,p.model.c,r,m);
-        polar<false><<<32768,256,0,s>>>(data,buf,p.x,p.model.c,m);
-        p.total<3>(p.emit(3),buf,32768);
+        constexpr int CP=90;
+        static_assert(NMOM%CP==0 && NQUERY>=3*CP);
+        auto chunk=p.a.get<E>(2*CP*M);
+        auto data=p.a.get<E>(NMOM*M);
+        auto part=p.a.get<E>(3*32768);
+        auto fill_chunk=[&](int p0){
+            int p1=p0+CP;
+            if(p1>NQUERY){
+                int z0=max(p0,NQUERY);
+                GPU(cudaMemsetAsync(chunk+size_t(2*(z0-p0))*M,0,size_t(2*(p1-z0))*M*sizeof(E),s));
+            }
+            if(p0<NQUERY){
+                int q1=min(p1,NQUERY);
+                prefixes_range<<<(q1-p0)*K/128,128,0,s>>>(chunk,p.x,o,p0,q1);
+            }
+            if(p1>NQUERY)head_products_range<<<32768,128,0,s>>>(chunk,p.x,p.model.c,r,m,p0);
+        };
+        GPU(cudaMemsetAsync(part,0,3*32768*sizeof(E),s));
+        for(int p0=0;p0<NMOM;p0+=CP){
+            fill_chunk(p0);
+            polar_range<false><<<32768,256,0,s>>>(chunk,part,p.x,p.model.c,m,p0,CP);
+        }
+        p.total<3>(p.emit(3),part,32768);
         m.z=p.draw();
-        polar<true><<<32768,256,0,s>>>(data,nullptr,p.x,p.model.c,m);
-        point=batch<2>(p,data,NMOM,19,false,buf).point;
-        pad_heads<<<4,256,0,s>>>(data,buf);
-        batch<2>(p,data,1,9,true,buf);
+        GPU(cudaMemsetAsync(part,0,2*32768*sizeof(E),s));
+        for(int p0=0;p0<NMOM;p0+=CP){
+            fill_chunk(p0);
+            polar_range<true><<<32768,256,0,s>>>(chunk,nullptr,p.x,p.model.c,m,p0,CP);
+            product_message2_accum<<<32768,256,0,s>>>(part,chunk,CP*(M/2));
+        }
+        point=p.coins+p.nc;
+        p.total<2>(p.emit(2),part,32768);
+        auto coin0=p.draw();
+        for(int p0=0;p0<NMOM;p0+=CP){
+            fill_chunk(p0);
+            polar_range<true><<<32768,256,0,s>>>(chunk,nullptr,p.x,p.model.c,m,p0,CP);
+            pairs<2><<<32768,256,0,s>>>(data+size_t(p0)*M,chunk,CP*(M/2),coin0);
+        }
+        batch<2>(p,data,NMOM,18,false,chunk);
+        pad_heads<<<4,256,0,s>>>(chunk,data);
+        batch<2>(p,chunk,1,9,true,data);
     }
     m.mix=p.draw(2);
     m.time=p.eq(point+9,10);m.lane=p.eq(point,9);m.plane=p.eq(point+19,9);

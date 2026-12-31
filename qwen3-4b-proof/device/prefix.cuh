@@ -24,20 +24,41 @@ G void divided(Prefix a,Ranges r,Trace x,Mail* m,const E* eq){
         a.row[u]=a.z[1]*eq[u];a.row[ROWS+u]=a.z[2]*eq[u];
     }
 }
-G void prefix_pairs(E* out,E* part,Trace x,Ranges r,Prefix a){
-    E acc{};
-    for(int i=gid();i<365*M;i+=stride()){
-        int plane=i/M,t=i%M/K,j=i%K,k=plane%5*K+j,u=plane/5*T+t;
-        const auto& d=x.dirs[u];
-        I h=x.read(0,i)+d.delta(k);
-        I c=x.ordinary(365,i)+int(x.extra[i])*BASE;
-        I w=I(d.beta())*x.wide(WIDE,i)+d.alpha()*c-d.d/2;
-        E l=num(w)+times(*a.z,h);
-        E b=a.lambda(r,plane,t,j)+times(a.row[u],h)+a.jump(d,k,u);
-        out[2*i]=l;out[2*i+1]=b;
-        addto(acc,l*b);
+D void prefix_pair_at(int i,Trace x,Ranges r,Prefix a,E& l,E& b){
+    int plane=i/M,t=i%M/K,j=i%K,k=plane%5*K+j,u=plane/5*T+t;
+    const auto& d=x.dirs[u];
+    I h=x.read(0,i)+d.delta(k);
+    I c=x.ordinary(365,i)+int(x.extra[i])*BASE;
+    I w=I(d.beta())*x.wide(WIDE,i)+d.alpha()*c-d.d/2;
+    l=num(w)+times(*a.z,h);
+    b=a.lambda(r,plane,t,j)+times(a.row[u],h)+a.jump(d,k,u);
+}
+G void prefix_round0(E* part_init,E* part_r0,Trace x,Ranges r,Prefix a){
+    E v[3]{};
+    for(int i=gid();i<365*(M/2);i+=stride()){
+        E l0,b0,l1,b1;
+        prefix_pair_at(2*i,x,r,a,l0,b0);
+        prefix_pair_at(2*i+1,x,r,a,l1,b1);
+        E x0=l0*b0,x1=l1*b1,z=(l1-l0)*(b1-b0);
+        addto(v[0],x0+x1);addto(v[1],x0);addto(v[2],z);
     }
-    E sum=all(acc);if(!threadIdx.x)part[blockIdx.x]=sum;
+    __shared__ E reduced[3];
+    sums(v,reduced);
+    if(!threadIdx.x){
+        part_init[blockIdx.x]=reduced[0];
+        part_r0[2*blockIdx.x]=reduced[1];
+        part_r0[2*blockIdx.x+1]=reduced[2];
+    }
+}
+G void prefix_fold0(E* out,Trace x,Ranges r,Prefix a,const E* coin){
+    E c=*coin;
+    for(int i=gid();i<365*(M/2);i+=stride()){
+        E l0,b0,l1,b1;
+        prefix_pair_at(2*i,x,r,a,l0,b0);
+        prefix_pair_at(2*i+1,x,r,a,l1,b1);
+        out[2*i]=fold(l0,l1,c);
+        out[2*i+1]=fold(b0,b1,c);
+    }
 }
 G void pad_prefix(E* out,const E* in){
     int i=gid(),s=i/8,j=i%8;
@@ -62,13 +83,18 @@ inline Prefix directions(Program& p,Ranges r){
     E* point;
     {
         Scope tmp(p.a);
-        auto data=p.a.get<E>(2*365*M),buf=p.a.get<E>(365*M);
-        auto part=p.a.get<E>(32768);
-        prefix_pairs<<<32768,256,0,s>>>(data,part,p.x,r,a);
-        p.total<1>(p.emit(),part,32768);
-        point=batch<2>(p,data,365,19,false,buf).point;
-        pad_prefix<<<4,256,0,s>>>(data,buf);
-        batch<2>(p,data,1,10,true,buf);
+        auto part_init=p.a.get<E>(32768);
+        auto part_r0=p.a.get<E>(2*32768);
+        prefix_round0<<<32768,256,0,s>>>(part_init,part_r0,p.x,r,a);
+        p.total<1>(p.emit(),part_init,32768);
+        point=p.coins+p.nc;
+        p.total<2>(p.emit(2),part_r0,32768);
+        auto coin0=p.draw();
+        auto data=p.a.get<E>(365*M),buf=p.a.get<E>(365*(M/2));
+        prefix_fold0<<<32768,256,0,s>>>(data,p.x,r,a,coin0);
+        batch<2>(p,data,365,18,false,buf);
+        pad_prefix<<<4,256,0,s>>>(buf,data);
+        batch<2>(p,buf,1,10,true,data);
     }
     a.rho=p.draw();
     a.time=p.eq(point+9,10);

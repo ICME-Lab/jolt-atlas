@@ -50,16 +50,16 @@ G void encode_tail(Trace x,Keys keys,const int* values,const int* size,Mail* m){
     for(int i=gid();i<NEG+POS;i+=stride()){
         if(i<NEG){
             int g=i<lo?values[i]:-BELOW-1,d=-BELOW-1-g;
-            *x.at(EXT,i)=W(d);
-            *x.at(EXT,NEG+i)=W(d>>16);
+            x.set(EXT,i,W(d));
+            x.set(EXT,NEG+i,W(d>>16));
             keys.exterior[i]=g;
         }else{
             int j=i-NEG,g=lo+j<n?values[lo+j]:n>lo?values[n-1]:ABOVE;
             int v=(g+512)>>10,d=v-4100,r=g+512-v*1024;
-            *x.at(EXT,2*NEG+j)=W(d);
-            *x.at(EXT,2*NEG+POS+j)=W(d>>16);
-            *x.at(EXT,2*NEG+2*POS+j)=W(r);
-            *x.at(EXT,2*NEG+3*POS+j)=W(1023-r);
+            x.set(EXT,2*NEG+j,W(d));
+            x.set(EXT,2*NEG+POS+j,W(d>>16));
+            x.set(EXT,2*NEG+2*POS+j,W(r));
+            x.set(EXT,2*NEG+3*POS+j,W(1023-r));
             keys.exterior[i]=g;
         }
     }
@@ -83,14 +83,15 @@ inline void exterior(Program& p,Keys keys){
 // F3993–F3997. One block owns 6,285,312 words. Its two 16-bit counters
 // share an atomic addition. Record the carries out of both halves, then
 // subtract the carries into the upper half from that key's total.
-G void count_words(const W* word,int n,unsigned* hist){
+G void count_words(const W* lo,const W* hi,int n,unsigned* hist){
     extern __shared__ unsigned bins[];
     int t=threadIdx.x,b=blockIdx.x;
     auto out=hist+65536*b;
     for(int i=t;i<32768;i+=1024)bins[i]=0;
     __syncthreads();
     for(int i=1024*b+t;i<n;i+=262144){
-        unsigned k=word[i],votes=__match_any_sync(FULL,k);
+        unsigned k=i<(1<<30)?unsigned(W(lo[i]^0x8000u)):unsigned(hi[i-(1<<30)]);
+        unsigned votes=__match_any_sync(FULL,k);
         if(lane()+1!=__ffs(votes))continue;
         unsigned delta=unsigned(__popc(votes))<<(16*(k&1));
         unsigned v=atomicAdd(bins+(k>>1),delta);
@@ -99,9 +100,9 @@ G void count_words(const W* word,int n,unsigned* hist){
     }
     __syncthreads();
     for(int i=t;i<32768;i+=1024){
-        unsigned v=bins[i],lo=out[2*i],hi=out[2*i+1];
-        out[2*i]=(v&65535)+(lo<<16);
-        out[2*i+1]=(v>>16)+(hi<<16)-lo;
+        unsigned v=bins[i],lo_c=out[2*i],hi_c=out[2*i+1];
+        out[2*i]=(v&65535)+(lo_c<<16);
+        out[2*i+1]=(v>>16)+(hi_c<<16)-lo_c;
     }
 }
 
@@ -109,7 +110,7 @@ template<int BITS,int SHARDS> G void histogram(Trace x,unsigned* h,Mail* m){
     constexpr int n=(BITS==16?WIDE:WORDS-WIDE)*M;
     auto bins=h+(blockIdx.x%SHARDS)*(1<<BITS);
     for(int i=gid();i<n;i+=stride()){
-        unsigned k=BITS==16?x.word[i]:x.wide(WIDE,i);
+        unsigned k=BITS==16?(i<(1<<30)?unsigned(W(x.word_lo[i]^0x8000u)):unsigned(x.word_hi[i-(1<<30)])):x.wide(WIDE,i);
         if(k>=(1u<<BITS)){bad(&m->err,23);k=0;}
         auto ranks=__match_any_sync(FULL,k);
         if(lane()+1==__ffs(ranks))atomicAdd(bins+k,__popc(ranks));
@@ -123,7 +124,7 @@ template<int BITS,int SHARDS> G void count_bits(const unsigned* h,S* data){
     }
 }
 G void ordinary_source(Trace x,S* data){
-    for(int i=gid();i<(1<<30);i+=stride())data[i]=S(int(x.word[i])-32768);
+    for(int i=gid();i<(1<<30);i+=stride())data[i]=S(x.word_lo[i]);
 }
 // I0730, F5500-F5503. Four 128-stage groups in each spare plane.
 constexpr int BAND=CNT+68,STRIPS=14,ROWS=ST*T;
@@ -169,7 +170,7 @@ G void row_witness(Trace x,Mail* mail){
         if(slack<0||slack>=1<<26||v<0||v>=Z(1)<<60||w<0||w>=Z(1)<<60)bad(&mail->err,25);
         two(words+23,slack,1024);four(words+25,I(v));four(words+29,I(w));
     }
-    for(int j=0;j<53;j++)x.word[limb_site(j,u)]=words[j];
+    for(int j=0;j<53;j++)x.set(0,limb_site(j,u),words[j]);
 }
 // F5546. One joint integer count per bit across both typed tables.
 constexpr int TOTAL_AT=12+256+8,LEAD=TOTAL_AT+128,DIRLEN=30,SCREENLEN=19;
@@ -238,11 +239,12 @@ inline Keys advice(Program& p,device::Stack& trace,bool packed){
     auto h=p.a.get<unsigned>(256*BASE+16*RAD);
     auto data=static_cast<S*>(trace.source);
     GPU(cudaMemsetAsync(h,0,4*(256*BASE+16*RAD),s));
-    if(packed)count_words<<<256,1024,131072,s>>>(p.x.word,WIDE*M,h);
+    if(packed)count_words<<<256,1024,131072,s>>>(p.x.word_lo,p.x.word_hi,WIDE*M,h);
     else
         histogram<16,256><<<32768,256,0,s>>>(p.x,h,p.mail);
     histogram<20,16><<<32768,256,0,s>>>(p.x,h+256*BASE,p.mail);
-    ordinary_source<<<32768,256,0,s>>>(p.x,data);
+    if(reinterpret_cast<const void*>(p.x.word_lo)!=reinterpret_cast<const void*>(data))
+        ordinary_source<<<32768,256,0,s>>>(p.x,data);
     count_bits<16,256><<<blocks(BASE),256,0,s>>>(h,data+CNT*M);
     count_bits<20,16><<<blocks(RAD),256,0,s>>>(h+256*BASE,data+CNT*M+NDIG);
     GPU(cudaMemsetAsync(p.head+TOTAL_AT,0,128,s));

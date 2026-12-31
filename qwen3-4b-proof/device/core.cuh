@@ -202,7 +202,8 @@ struct Screen {I cut,error;int norm,step,e,count;};
 struct Edge {int t,id;I score;};
 struct Top {I score;int id,rounded;};
 struct Trace {
-    W* word;
+    W* word_lo;
+    W* word_hi;
     B* high;
     B* extra;
     Dir* dirs;
@@ -232,19 +233,27 @@ struct Trace {
         unsigned mask=__ballot_sync(FULL,live&&g>=65536);
         if(!lane()&&mask)atomicOr(reinterpret_cast<U32*>(gap+A*M/2)+(i>>5),t>=T/2?mask:__brev(mask));
     }
-    D W* at(int p,int i=0)const{return word+size_t(p)*M+i;}
-    D int ordinary(int p,int i)const{return int(*at(p,i));}
+    D void set(int p,int i,W v)const{
+        size_t off=size_t(p)*M+i;
+        if(off<(size_t(1)<<30))word_lo[off]=W(v^0x8000u);
+        else word_hi[off-(size_t(1)<<30)]=v;
+    }
+    D int ordinary(int p,int i)const{
+        size_t off=size_t(p)*M+i;
+        return off<(size_t(1)<<30)?int(W(word_lo[off]^0x8000u)):int(word_hi[off-(size_t(1)<<30)]);
+    }
     D int read(int p,int i)const{return ordinary(p,i)-32768;}
     D int height(int s,int i)const{
         return read(5*s,i)+dirs[s*T+i%M/K].delta((i/M)*K+i%K);
     }
     D int wide(int p,int i)const{return ordinary(p,i)+(int(high[(p-WIDE)*M+i])<<16);}
-    D void set_wide(int p,int i,int x)const{*at(p,i)=W(x);high[(p-WIDE)*M+i]=B(x>>16);}
+    D void set_wide(int p,int i,int x)const{set(p,i,W(x));high[(p-WIDE)*M+i]=B(x>>16);}
 };
 D int idx(int t,int col){return col/K*M+t*K+col%K;}
 D int tile(int row,int col){return (row/K*5+col/K)*TILE+row%K*K+col%K;}
-inline Trace allocate(Arena& a){
-    return {a.get<W>(size_t(WORDS)*M),a.get<B>((WORDS-WIDE)*M),a.get<B>(365*M),
+inline Trace allocate(Arena& a,W* lower=nullptr){
+    return {lower?lower:a.get<W>(size_t(1)<<30),a.get<W>(size_t(1)<<30),
+            a.get<B>((WORDS-WIDE)*M),a.get<B>(365*M),
             a.get<Dir>(ST*T),a.get<Row>(A*T),a.get<int>(Trace::size17),a.get<int>(L*F*T),
             a.get<int>(L*F*T),a.get<Screen>(T),a.get<Top>(T*20),a.get<Edge>(EDGE),
             a.get<U32>(T+1)};

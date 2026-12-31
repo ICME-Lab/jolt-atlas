@@ -41,10 +41,12 @@ int run(int argc,char** argv){
     for(auto g:groups)need(g->image.public_coefficients==32,"commitment width");
     GPU(cudaStreamSynchronize(s));
     auto persistent=device::device_used()-base;
-    Arena a(size_t(26)<<30);
+    size_t arena_gib=12;
+    if(const char* env=std::getenv("Q4_ARENA_GIB"))arena_gib=std::stoull(env);
+    Arena a(arena_gib<<30);
     auto ids=a.get<unsigned>(T+8);
     auto mailbox=a.get<Mail>(1);
-    Program p{h,m,allocate(a),s,a,ids,mailbox,a.get<B>(MAX_PUBLIC),a.get<E>(MAX_FIELDS),
+    Program p{h,m,allocate(a,reinterpret_cast<W*>(trace.source)),s,a,ids,mailbox,a.get<B>(MAX_PUBLIC),a.get<E>(MAX_FIELDS),
               a.get<E>(12*1024*1024)};
     Blas blas(s,a.get<B>(32<<20));
     auto packet=a.get<B>(MAX_BYTES);
@@ -61,7 +63,9 @@ int run(int argc,char** argv){
     GPU(cudaStreamSynchronize(s));
     printf("loaded %.6f %zu %zu\n",elapsed(t0),persistent,a.capacity);
     auto t1=Clock::now();
-    bool packed=std::getenv("Q4_GLOBAL")==nullptr;
+    int max_smem=0;
+    GPU(cudaDeviceGetAttribute(&max_smem,cudaDevAttrMaxSharedMemoryPerBlockOptin,0));
+    bool packed=std::getenv("Q4_GLOBAL")==nullptr && max_smem>=131072;
     if(packed)GPU(cudaFuncSetAttribute(count_words,cudaFuncAttributeMaxDynamicSharedMemorySize,131072));
     Graphs g;
     Query q[3]{};Forms f{};Keys keys{};

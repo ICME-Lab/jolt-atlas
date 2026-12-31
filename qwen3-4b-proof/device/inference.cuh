@@ -17,6 +17,11 @@ struct Blas{
             foot,cols,inner,&one,a,trans?inner:foot,foot*inner,
             b,inner,shared?0:cols*inner,&zero,c,foot,foot*cols,count));
     }
+    void product_ldc(int foot,int cols,int inner,const double* a,
+                     const double* b,double* c,int ldc)const{
+        test(cublasDgemm(handle,CUBLAS_OP_T,CUBLAS_OP_N,
+            foot,cols,inner,&one,a,inner,b,inner,&zero,c,ldc));
+    }
     ~Blas(){cublasDestroy(handle);}
 };
 
@@ -66,15 +71,15 @@ G void rotate(Trace x,Model model,int l,Mail* m){
     I u=head.stride?up*(BASE/head.upper):r;
     I low=head.stride?r-up*head.stride:r+BASE-head.d;
     if(o < -32768||o>=32768||u<0||u>=BASE||low<0||low>=BASE)bad(&m->err,15);
-    *x.at(ROT+10*l,k)=W(o+32768);
-    *x.at(AUX+10*l,k)=W(u);
-    *x.at(LOW+10*l,k)=W(low);
+    x.set(ROT+10*l,k,W(o+32768));
+    x.set(AUX+10*l,k,W(u));
+    x.set(LOW+10*l,k,W(low));
     if(!j){
         W words[15];
         head_words(head,norm,words,1);
         int col=idx(t,l*40+h);
         #pragma unroll
-        for(int a=0;a<15;a++)*x.at(a<12?HEAD+3*a:RHEAD+3*(a-12),col)=words[a];
+        for(int a=0;a<15;a++)x.set(a<12?HEAD+3*a:RHEAD+3*(a-12),col,words[a]);
     }
 }
 G void unpack_qkv(Trace x,Model m,int l,double* q,double* key,double* value){
@@ -164,8 +169,8 @@ template<int N> G void narrow_soft(Trace x,const Constants* c,int l,double* scor
         x.rows[head*T+t]=row;
         int dst=idx(t,head);
         U32 shift=U32(row.shift)^(1u<<31);
-        *x.at(ATT,dst)=W(shift);*x.at(ATT+3,dst)=W(shift>>16);
-        *x.at(ATT+6,dst)=W(MASS-row.total);*x.at(ATT+9,dst)=W(row.prev-MASS-1);
+        x.set(ATT,dst,W(shift));x.set(ATT+3,dst,W(shift>>16));
+        x.set(ATT+6,dst,W(MASS-row.total));x.set(ATT+9,dst,W(row.prev-MASS-1));
     }
     #pragma unroll
     for(int i=0;i<R;i++){
@@ -250,7 +255,7 @@ G void leaders(Shape h,Trace x,const double* scores,const double* y,double* q,Ma
     for(int i=j;i<H;i+=K){
         I z=I(y[t*H+i]),u=rd(z,s);
         q[t*H+i]=double(u);
-        *x.at(COARSE,idx(t,i))=W(u+32768);
+        x.set(COARSE,idx(t,i),W(u+32768));
         norm+=u*u;err+=(z-u*s)*(z-u*s);
     }
     norm=all(norm);err=all(err);
@@ -324,7 +329,7 @@ template<bool Weight> G void bytes_to_rows(Left dst,int rows,const S* w,const W*
     I sum=0;
     #pragma unroll
     for(int k=threadIdx.x;k<H;k+=256){
-        int v=Weight?int(w[tile(j,k)]):int(x[(k/K)*M+j*K+k%K])-32768;
+        int v=Weight?int(w[tile(j,k)]):int(S(x[(k/K)*M+j*K+k%K]));
         sum+=v;
         dst.rows[j*H+k]=int8_t((v&255)-128);
         dst.rows[(rows+j)*H+k]=int8_t(v>>8);
@@ -357,7 +362,7 @@ inline Product words(Program& p,const Blas& gemm,const double* hv,int l,bool ff)
     Left a{p.a.get<int8_t>(2*rows*H),p.a.get<int>(rows)};
     bytes_to_rows<true><<<rows,256,0,p.s>>>(a,rows,base,nullptr);
     Left x{p.a.get<int8_t>(2*T*H),p.a.get<int>(T)};
-    bytes_to_rows<false><<<T,256,0,p.s>>>(x,T,nullptr,p.x.word+5*sid*M);
+    bytes_to_rows<false><<<T,256,0,p.s>>>(x,T,nullptr,p.x.word_lo+5*sid*M);
     int* z=p.a.get<int>(4*rows*T);
     gemm8(gemm,2*rows,2*T,H,a.rows,x.rows,z);
     if(ff&&l>=34)edit_product<<<54,256,0,p.s>>>(p.model,l,z,hv);
@@ -368,8 +373,8 @@ G void word_qkv(Trace x,int l,Product y,Mail* m){
         int t=i/QROWS,col=i%QROWS,k=idx(t,col);
         I raw=y.read(t,col),z=(raw+32768)>>16;
         if(z < -32768||z>=32768)bad(&m->err,13);
-        *x.at(Y+12*l,k)=W(z+32768);
-        *x.at(REM+12*l,k)=W(raw+32768);
+        x.set(Y+12*l,k,W(z+32768));
+        x.set(REM+12*l,k,W(raw+32768));
     }
 }
 G void word_activate(Trace x,Model m,int l,Product gu,double* v){
@@ -380,10 +385,14 @@ G void word_activate(Trace x,Model m,int l,Product gu,double* v){
         v[i]=double(I(m.activation(int(g)))*u);
     }
 }
+G void clear_lo(W* lo){
+    for(int i=gid();i<(1<<30);i+=stride())lo[i]=0x8000u;
+}
 inline void infer(Program& p,const Blas& gemm,I* audit=nullptr){
     auto h=p.h;auto s=p.s;auto x=p.x;auto model=p.model;auto m=p.mail;
     Scope frame(p.a);
-    GPU(cudaMemsetAsync(x.word,0,size_t(WORDS)*M*2,s));
+    clear_lo<<<32768,256,0,s>>>(x.word_lo);
+    GPU(cudaMemsetAsync(x.word_hi,0,size_t(1)<<31,s));
     GPU(cudaMemsetAsync(x.high,0,size_t(WORDS-WIDE)*M,s));
     GPU(cudaMemsetAsync(x.screen,0,sizeof(Screen)*T,s));
     GPU(cudaMemsetAsync(x.gap+A*M/2,0,A*M/8,s));
@@ -431,16 +440,24 @@ inline void infer(Program& p,const Blas& gemm,I* audit=nullptr){
     }
     bank_indices<<<1,256,0,s>>>(x,m);
     bank_pack<<<4096,K,0,s>>>(x);
-    auto w=p.a.get<double>(PAD*H);
+    constexpr int VCHUNK=75;
+    auto w=p.a.get<double>(size_t(VCHUNK)*K*H);
     auto logits=p.a.get<double>(PAD*T);
     auto dots=p.a.get<double>(PAD*T);
     auto coarse=p.a.get<double>(T*H);
     auto flag=p.a.get<B>(T*PAD);
-    expand_weights<<<blocks(PAD*H),256,0,s>>>(model.w,w,PAD,nullptr);
     readout_input<<<blocks(T*H),256,0,s>>>(h,x,model,hv);
-    gemm.product(1,PAD,T,H,true,w,hv,logits);
+    for(int t0=0;t0<EMB;t0+=VCHUNK){
+        int rows=min(VCHUNK,EMB-t0)*K;
+        expand_weights<<<blocks(size_t(rows)*H),256,0,s>>>(model.w+size_t(t0)*5*TILE,w,rows,nullptr);
+        gemm.product_ldc(rows,T,H,w,hv,logits+t0*K,PAD);
+    }
     leaders<<<T,K,0,s>>>(h,x,logits,hv,coarse,m);
-    gemm.product(1,PAD,T,H,true,w,coarse,dots);
+    for(int t0=0;t0<EMB;t0+=VCHUNK){
+        int rows=min(VCHUNK,EMB-t0)*K;
+        expand_weights<<<blocks(size_t(rows)*H),256,0,s>>>(model.w+size_t(t0)*5*TILE,w,rows,nullptr);
+        gemm.product_ldc(rows,T,H,w,coarse,dots+t0*K,PAD);
+    }
     gaps<<<T,K,0,s>>>(h,x,model,dots,flag,m);
     prefix<<<1,32,0,s>>>(h,x,m);
     list_edges<<<T,K,0,s>>>(h,x,logits,flag);

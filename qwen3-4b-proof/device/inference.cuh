@@ -45,42 +45,58 @@ inline void gemm8_batched(const Blas& b,int batch,int rows,int cols,int k,
         &one,a,CUDA_R_8I,k,sa,x,CUDA_R_8I,k,sx,&zero,z,CUDA_R_32I,rows,sz,batch,
         CUBLAS_COMPUTE_32I,CUBLAS_GEMM_DEFAULT));
 }
-// Pack Q[32][T][128] and K[32][T][128] directly into 2-byte INT8 planes for QK^T.
-G void pack_qk_bytes(Trace x,int l,int8_t* kb,I* ksum,int8_t* qb,I* qsum){
-    int row=blockIdx.x,h=row/T,t=row%T,j=threadIdx.x;
-    int kh=h/4;
+// Pack Q[32][2*T][128] and K[8][2*T][128] (GQA 4:1 shared KV heads) into 2-byte INT8 planes for QK^T.
+G void pack_k_bytes(Trace x,int l,int8_t* kb,I* ksum){
+    int row=blockIdx.x,kh=row/T,t=row%T,j=threadIdx.x;
     I kv=x.read(ROT+10*l+8,idx(t,kh*128+j));
-    I qv=x.read(ROT+10*l,idx(t,h*128+j));
-    split_signed<2>(kv,kb+size_t(h)*2*T*128,T,128,t,j);
-    split_signed<2>(qv,qb+size_t(h)*2*T*128,T,128,t,j);
-    I ks=all(kv),qs=all(qv);
-    if(!j){ksum[row]=ks;qsum[row]=qs;}
+    split_signed<2>(kv,kb+size_t(kh)*2*T*128,T,128,t,j);
+    I ks=all(kv);
+    if(!j)ksum[row]=ks;
 }
-// Recombine batched QK^T [32][T][T] into int64_t att scores.
+G void pack_q_bytes(Trace x,int l,int8_t* qb,I* qsum){
+    int row=blockIdx.x,h=row/T,t=row%T,j=threadIdx.x;
+    I qv=x.read(ROT+10*l,idx(t,h*128+j));
+    split_signed<2>(qv,qb+size_t(h)*2*T*128,T,128,t,j);
+    I qs=all(qv);
+    if(!j)qsum[row]=qs;
+}
+// Recombine batched QK^T [32][T][T] into int64_t att scores (lower causal triangle s <= t only).
 G void recombine_qk(const int* z,const I* ksum,const I* qsum,I* att){
     constexpr Z C2=byte_bias<2>();
     for(size_t i=gid();i<size_t(32)*T*T;i+=stride()){
         int h=int(i/(T*T)),rem=int(i%(T*T)),t=rem/T,s=rem%T;
+        if(s>t)continue;
+        int kh=h>>2;
         const int* zb=z+size_t(h)*(2*T)*(2*T);
         Z acc=Z(zb[size_t(t)*(2*T)+s])
             +Z(256)*(Z(zb[size_t(t)*(2*T)+T+s])+Z(zb[size_t(T+t)*(2*T)+s]))
             +Z(65536)*Z(zb[size_t(T+t)*(2*T)+T+s])
-            +C2*(Z(ksum[h*T+s])+Z(qsum[h*T+t])-Z(128)*C2);
+            +C2*(Z(ksum[kh*T+s])+Z(qsum[h*T+t])-Z(128)*C2);
         att[i]=I(acc);
     }
 }
-// Pack V transposed [32][3*128][T] (3 signed bytes, max |V| <= 2^19) and att weights [32][2*T][T] (2 signed bytes, 0..4096).
-G void pack_v_bytes(Trace x,Model m,int l,int8_t* vb,I* vsum){
-    int row=blockIdx.x,h=row/128,j=row%128,kh=h/4;
+// Pack V transposed [8][3*128][T] via coalesced 32x32 shared-memory tile (8 KV heads, no 4x duplication).
+G void pack_v_tiled(Trace x,Model m,int l,int8_t* vb,I* vsum){
+    __shared__ int sh[32][33];
+    int kh=blockIdx.x/4,j0=(blockIdx.x%4)*32,s0=blockIdx.y*32;
+    int tx=threadIdx.x,ty=threadIdx.y;
     int scale=1<<m.c->exp[l][40+kh];
-    I sum=0;
-    for(int s=threadIdx.x;s<T;s+=256){
-        I v=I(x.read(Y+12*l+10,idx(s,kh*128+j)))*scale;
-        sum+=v;
-        split_signed<3>(v,vb+size_t(h)*3*128*T,128,T,j,s);
+    #pragma unroll
+    for(int i=0;i<32;i+=8)
+        sh[ty+i][tx]=x.read(Y+12*l+10,idx(s0+ty+i,kh*128+j0+tx));
+    __syncthreads();
+    int8_t* dst=vb+size_t(kh)*3*128*T;
+    #pragma unroll
+    for(int i=0;i<32;i+=8){
+        int j=j0+ty+i;
+        I v=I(sh[tx][ty+i])*scale;
+        dst[size_t(j)*T+(s0+tx)]=int8_t((v&255)-128);
+        dst[(size_t(128)+j)*T+(s0+tx)]=int8_t(((v>>8)&255)-128);
+        dst[(size_t(256)+j)*T+(s0+tx)]=int8_t(v>>16);
+        I sm=warp(v);
+        if(!tx)atomicAdd(reinterpret_cast<unsigned long long*>(vsum+kh*128+j),
+                         static_cast<unsigned long long>(sm));
     }
-    sum=all(sum);
-    if(!threadIdx.x)vsum[row]=sum;
 }
 G void pack_att_bytes(const I* att,int8_t* ab,I* asum){
     int row=blockIdx.x,h=row/T,t=row%T;
@@ -104,21 +120,29 @@ G void recombine_vatt_transpose(const int* z,const I* vsum,const I* asum,I* qo){
             +Z(65536)*Z(zb[size_t(t)*(3*128)+256+j]);
         Z hi=Z(zb[size_t(T+t)*(3*128)+j])+Z(256)*Z(zb[size_t(T+t)*(3*128)+128+j])
             +Z(65536)*Z(zb[size_t(T+t)*(3*128)+256+j]);
-        Z acc=lo+Z(256)*hi+C2*Z(vsum[h*128+j])+C3*Z(asum[h*T+t])-Z(T)*C3*C2;
+        Z acc=lo+Z(256)*hi+C2*Z(vsum[(h>>2)*128+j])+C3*Z(asum[h*T+t])-Z(T)*C3*C2;
         qo[i]=I(acc);
     }
 }
-// Pack tiled int16 weights W[rows, H] transposed into [2*H, rows] (for O/Down: A[col, r] = w[tile(r, col)]).
-G void pack_weight_trans_bytes(const S* w,int rows,int8_t* ab,I* asum){
-    int col=blockIdx.x;
-    I sum=0;
-    for(int r=threadIdx.x;r<rows;r+=256){
-        I v=w[tile(r,col)];
-        sum+=v;
-        split_signed<2>(v,ab,H,rows,col,r);
+// Pack tiled int16 weights W[rows, H] transposed into [2*H, rows] via coalesced 32x32 shared-memory tile.
+G void pack_weight_trans_tiled(const S* w,int rows,int8_t* ab,I* asum){
+    __shared__ S sh[32][33];
+    int col0=blockIdx.x*32,r0=blockIdx.y*32;
+    int tx=threadIdx.x,ty=threadIdx.y;
+    const S* wt=w+size_t((r0/K)*5+col0/K)*TILE+(r0%K)*K+(col0%K);
+    #pragma unroll
+    for(int i=0;i<32;i+=8)sh[ty+i][tx]=wt[(ty+i)*K+tx];
+    __syncthreads();
+    #pragma unroll
+    for(int i=0;i<32;i+=8){
+        int c=col0+ty+i;
+        I v=sh[tx][ty+i];
+        ab[size_t(c)*rows+(r0+tx)]=int8_t((v&255)-128);
+        ab[(size_t(H)+c)*rows+(r0+tx)]=int8_t(v>>8);
+        I sm=warp(v);
+        if(!tx)atomicAdd(reinterpret_cast<unsigned long long*>(asum+c),
+                         static_cast<unsigned long long>(sm));
     }
-    sum=all(sum);
-    if(!threadIdx.x)asum[col]=sum;
 }
 // Pack tiled int16 weights W[rows, H] non-transposed into [2*rows, H] (for readout: A[r, c] = w[tile(r, c)]).
 G void pack_weight_rows_bytes(const S* w,int rows,int8_t* ab,I* asum){
@@ -546,15 +570,18 @@ inline void infer(Program& p,const Blas& gemm,I* audit=nullptr){
                 word_qkv<<<blocks(12*M),256,0,s>>>(x,l,d,m);
             }
             rotate<<<40*T,128,0,s>>>(x,model,l,m);
-            pack_qk_bytes<<<32*T,128,0,s>>>(x,l,ab,asum,xb,xsum);
-            gemm8_batched(gemm,32,2*T,2*T,128,ab,2*T*128,xb,2*T*128,zbuf,4*T*T);
+            pack_k_bytes<<<8*T,128,0,s>>>(x,l,ab,asum);
+            pack_q_bytes<<<32*T,128,0,s>>>(x,l,xb,xsum);
+            gemm8_batched(gemm,8,2*T,8*T,128,ab,2*T*128,xb,8*T*128,zbuf,16*T*T);
             recombine_qk<<<32768,256,0,s>>>(zbuf,asum,xsum,att);
             narrow_soft<128><<<32*T,128,0,s>>>(x,model.c,l,att,m);
-            pack_v_bytes<<<32*128,256,0,s>>>(x,model,l,ab,asum);
+            GPU(cudaMemsetAsync(asum,0,size_t(8)*128*sizeof(I),s));
+            pack_v_tiled<<<dim3(32,T/32),dim3(32,8),0,s>>>(x,model,l,ab,asum);
             pack_att_bytes<<<32*T,256,0,s>>>(att,xb,xsum);
-            gemm8_batched(gemm,32,3*128,2*T,T,ab,3*128*T,xb,2*T*T,zbuf,3*128*2*T);
+            gemm8_batched(gemm,8,3*128,8*T,T,ab,3*128*T,xb,8*T*T,zbuf,3*128*8*T);
             recombine_vatt_transpose<<<blocks(T*4096),256,0,s>>>(zbuf,asum,xsum,q_act);
-            pack_weight_trans_bytes<<<H,256,0,s>>>(base+OM*TILE,4096,ab,asum);
+            GPU(cudaMemsetAsync(asum,0,size_t(H)*sizeof(I),s));
+            pack_weight_trans_tiled<<<dim3(H/32,4096/32),dim3(32,8),0,s>>>(base+OM*TILE,4096,ab,asum);
             pack_act_bytes<5,false><<<T,256,0,s>>>(q_act,4096,xb,xsum,nullptr);
             gemm8(gemm,2*H,5*T,4096,ab,xb,zbuf);
             recombine_state<5,64,false><<<blocks(T*H),256,0,s>>>(zbuf,asum,xsum,4096,state,nullptr,nullptr,nullptr);
@@ -564,7 +591,8 @@ inline void infer(Program& p,const Blas& gemm,I* audit=nullptr){
                 auto d=words(p,gemm,hv,l,true);
                 word_activate<<<blocks(T*F),256,0,s>>>(x,model,l,d,q_act);
             }
-            pack_weight_trans_bytes<<<H,256,0,s>>>(base+DM*TILE,F,ab,asum);
+            GPU(cudaMemsetAsync(asum,0,size_t(H)*sizeof(I),s));
+            pack_weight_trans_tiled<<<dim3(H/32,F/32),dim3(32,8),0,s>>>(base+DM*TILE,F,ab,asum);
             pack_act_bytes<5,true><<<T,256,0,s>>>(q_act,F,xb,xsum,redo);
             gemm8(gemm,2*H,5*T,F,ab,xb,zbuf);
             recombine_state<5,1,true><<<blocks(T*H),256,0,s>>>(zbuf,asum,xsum,F,state,base+DM*TILE,q_act,redo);

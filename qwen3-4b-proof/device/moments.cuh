@@ -71,10 +71,54 @@ G void head_products_range(E* data,Trace x,const Constants* c,Ranges r,Moments m
         }
     }
 }
-template<bool fold> G void polar_range(E* data,E* part,Trace x,const Constants* c,Moments m,int p0,int np){
+G void polar_and_round0(const E* data,E* part,Trace x,const Constants* c,Moments m,int p0,int np){
+    E v[9]{};
+    for(int j=gid();j<np*(M/2);j+=stride()){
+        int i0=2*j,p=i0/M,off=i0%M;
+        int b=energy_plane(p0+p),l=b/10,h=(b%10)*4+(off%K)/128,t=off/K;
+        int power=2*c->exp[l][h];
+        E sc=m.scale(b*4+(off%K)/128,t,0);
+        I y0=x.read(Y+12*l+b%10,off),y1=x.read(Y+12*l+b%10,off+1);
+        E a0=times(sc,-(I(128)<<power)*y0),a1=times(sc,-(I(128)<<power)*y1);
+        E u0=data[2*i0],w0=data[2*i0+1],u1=data[2*i0+2],w1=data[2*i0+3];
+        E e0=times(w0,y0),e1=u0*w0+times(a0,y0),e2=u0*a0;
+        E o0=times(w1,y1),o1=u1*w1+times(a1,y1),o2=u1*a1;
+        addto(v[0],e0+o0);addto(v[1],e1+o1);addto(v[2],e2+o2);
+        addto(v[3],e0);addto(v[4],e1);addto(v[5],e2);
+        I dy=y1-y0;E du=u1-u0,dw=w1-w0,da=a1-a0;
+        addto(v[6],times(dw,dy));addto(v[7],du*dw+times(da,dy));addto(v[8],du*da);
+    }
+    __shared__ E reduced[9];
+    sums(v,reduced);
+    if(!threadIdx.x){
+        #pragma unroll
+        for(int k=0;k<9;k++)addto(part[9*blockIdx.x+k],reduced[k]);
+    }
+}
+G void moments_round0(E* out,const E* s9,const E* zp){
+    E z=*zp;
+    out[0]=s9[3]+z*(s9[4]+z*s9[5]);
+    out[1]=s9[6]+z*(s9[7]+z*s9[8]);
+}
+G void polar_fold_pairs(E* dst,const E* data,Trace x,const Constants* c,Moments m,const E* coin0,int p0,int np){
+    E z=*m.z,r=*coin0;
+    for(int j=gid();j<np*(M/2);j+=stride()){
+        int i0=2*j,p=i0/M,off=i0%M;
+        int b=energy_plane(p0+p),l=b/10,h=(b%10)*4+(off%K)/128,t=off/K;
+        int power=2*c->exp[l][h];
+        E sc=m.scale(b*4+(off%K)/128,t,0);
+        I y0=x.read(Y+12*l+b%10,off),y1=x.read(Y+12*l+b%10,off+1);
+        E a0=times(sc,-(I(128)<<power)*y0),a1=times(sc,-(I(128)<<power)*y1);
+        E l0=num(y0)+z*data[2*i0],r0=data[2*i0+1]+z*a0;
+        E l1=num(y1)+z*data[2*i0+2],r1=data[2*i0+3]+z*a1;
+        dst[2*j]=fold(l0,l1,r);
+        dst[2*j+1]=fold(r0,r1,r);
+    }
+}
+template<bool fold> G void polar_full(E* data,E* part,Trace x,const Constants* c,Moments m){
     E v[3]{};
-    for(int i=gid();i<np*M;i+=stride()){
-        int b=energy_plane(p0+i/M),l=b/10,h=(b%10)*4+(i%K)/128,t=(i%M)/K;
+    for(int i=gid();i<NMOM*M;i+=stride()){
+        int b=energy_plane(i/M),l=b/10,h=(b%10)*4+(i%K)/128,t=(i%M)/K;
         int power=2*c->exp[l][h];
         I y=x.read(Y+12*l+b%10,i%M);
         E a=times(m.scale(b*4+(i%K)/128,t,0),-(I(128)<<power)*y);
@@ -88,27 +132,7 @@ template<bool fold> G void polar_range(E* data,E* part,Trace x,const Constants* 
             addto(v[2],u*a);
         }
     }
-    if constexpr(!fold){
-        __shared__ E reduced[3];
-        sums(v,reduced);
-        if(!threadIdx.x){
-            for(int k=0;k<3;k++)addto(part[3*blockIdx.x+k],reduced[k]);
-        }
-    }
-}
-G void product_message2_accum(E* dst,const E* table,int n){
-    E v[2]{};
-    for(int i=gid();i<n;i+=stride()){
-        auto a=table+4*i,b=a+2;
-        addto(v[0],a[0]*a[1]);
-        addto(v[1],(b[0]-a[0])*(b[1]-a[1]));
-    }
-    __shared__ E reduced[2];
-    sums(v,reduced);
-    if(!threadIdx.x){
-        addto(dst[2*blockIdx.x],reduced[0]);
-        addto(dst[2*blockIdx.x+1],reduced[1]);
-    }
+    if constexpr(!fold)sums(v,part+3*blockIdx.x);
 }
 G void pad_heads(E* out,const E* in){
     int i=gid();
@@ -118,13 +142,27 @@ inline Moments moments(Program& p,Ranges r,Coeff o){
     auto s=p.s;
     Moments m{p.draw(7*YH),p.draw(T)};
     E* point;
-    {
+    if(!p.low_vram){
+        Scope tmp(p.a);
+        auto data=p.a.get<E>(2*NMOM*M),buf=p.a.get<E>(NMOM*M);
+        GPU(cudaMemsetAsync(data+2*NQUERY*M,0,size_t(2*(NMOM-NQUERY)*M)*sizeof(E),s));
+        prefixes_range<<<NQUERY*K/128,128,0,s>>>(data,p.x,o,0,NQUERY);
+        head_products_range<<<32768,128,0,s>>>(data,p.x,p.model.c,r,m,0);
+        polar_full<false><<<32768,256,0,s>>>(data,buf,p.x,p.model.c,m);
+        p.total<3>(p.emit(3),buf,32768);
+        m.z=p.draw();
+        polar_full<true><<<32768,256,0,s>>>(data,nullptr,p.x,p.model.c,m);
+        point=batch<2>(p,data,NMOM,19,false,buf).point;
+        pad_heads<<<4,256,0,s>>>(data,buf);
+        batch<2>(p,data,1,9,true,buf);
+    }else{
         Scope tmp(p.a);
         constexpr int CP=90;
         static_assert(NMOM%CP==0 && NQUERY>=3*CP);
         auto chunk=p.a.get<E>(2*CP*M);
         auto data=p.a.get<E>(NMOM*M);
-        auto part=p.a.get<E>(3*32768);
+        auto part=p.a.get<E>(9*32768);
+        auto s9=p.a.get<E>(9);
         auto fill_chunk=[&](int p0){
             int p1=p0+CP;
             if(p1>NQUERY){
@@ -137,26 +175,20 @@ inline Moments moments(Program& p,Ranges r,Coeff o){
             }
             if(p1>NQUERY)head_products_range<<<32768,128,0,s>>>(chunk,p.x,p.model.c,r,m,p0);
         };
-        GPU(cudaMemsetAsync(part,0,3*32768*sizeof(E),s));
+        GPU(cudaMemsetAsync(part,0,9*32768*sizeof(E),s));
         for(int p0=0;p0<NMOM;p0+=CP){
             fill_chunk(p0);
-            polar_range<false><<<32768,256,0,s>>>(chunk,part,p.x,p.model.c,m,p0,CP);
+            polar_and_round0<<<32768,256,0,s>>>(chunk,part,p.x,p.model.c,m,p0,CP);
         }
-        p.total<3>(p.emit(3),part,32768);
+        p.total<9>(s9,part,32768);
+        copy(p,p.emit(3),s9,3);
         m.z=p.draw();
-        GPU(cudaMemsetAsync(part,0,2*32768*sizeof(E),s));
-        for(int p0=0;p0<NMOM;p0+=CP){
-            fill_chunk(p0);
-            polar_range<true><<<32768,256,0,s>>>(chunk,nullptr,p.x,p.model.c,m,p0,CP);
-            product_message2_accum<<<32768,256,0,s>>>(part,chunk,CP*(M/2));
-        }
         point=p.coins+p.nc;
-        p.total<2>(p.emit(2),part,32768);
+        moments_round0<<<1,1,0,s>>>(p.emit(2),s9,m.z);
         auto coin0=p.draw();
         for(int p0=0;p0<NMOM;p0+=CP){
             fill_chunk(p0);
-            polar_range<true><<<32768,256,0,s>>>(chunk,nullptr,p.x,p.model.c,m,p0,CP);
-            pairs<2><<<32768,256,0,s>>>(data+size_t(p0)*M,chunk,CP*(M/2),coin0);
+            polar_fold_pairs<<<32768,256,0,s>>>(data+size_t(p0)*M,chunk,p.x,p.model.c,m,coin0,p0,CP);
         }
         batch<2>(p,data,NMOM,18,false,chunk);
         pad_heads<<<4,256,0,s>>>(chunk,data);

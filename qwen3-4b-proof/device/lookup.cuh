@@ -613,7 +613,7 @@ inline void fraction(Program& p,Test a,Piece* first,Piece* finish,const E* z,
         end+=m->step*m->used;
     }
     need(end<=n&&start+n<=RESERVED,"cache size");
-    if(!last){
+    if(!last&&p.low_vram){
         need(end==n && finish-first<=2,"compact slab");
         SlabSpec spec{first[0],finish-first==2?first[1]:first[0],int(finish-first),p.x,a,rows,col.unit,z,n};
         auto heap=p.a.get<E>(n);
@@ -643,23 +643,25 @@ inline void fraction(Program& p,Test a,Piece* first,Piece* finish,const E* z,
         else if(m->kind==Triangle)local_sites<Triangle><<<grid,256,0,p.s>>>(p.x,a,rows,*m,dst,col.unit);
         else local_sites<Diagonal><<<grid,256,0,p.s>>>(p.x,a,rows,*m,dst,col.unit);
     }
-    need(start+end==LIVES&&start+n==RESERVED,"cache end");
-    col.start=(end+DICT-1)/DICT;
-    col.high=depth-BITS;
-    need((col.start+DB)*DICT<=n,"joined capacity");
-    // Keep hole and dictionary launches disjoint. A partial warp
-    // would also be invalid for the paired write.
-    int limit=col.start*DICT;
-    need(!(end%32)&&!((limit+CELLS)%32),"paired pads");
-    if(limit>end)empty_sites<<<blocks(limit-end),256,0,p.s>>>(dst,end,limit);
-    if(limit+CELLS<n)empty_sites<<<blocks(n-limit-CELLS),256,0,p.s>>>(dst,limit+CELLS,n);
-    auto weights=p.eq(col.r,BITS);
-    cache_column<<<blocks(CELLS),256,0,p.s>>>(dst,a,col,weights);
+    if(last){
+        need(start+end==LIVES&&start+n==RESERVED,"cache end");
+        col.start=(end+DICT-1)/DICT;
+        col.high=depth-BITS;
+        need((col.start+DB)*DICT<=n,"joined capacity");
+        // Keep hole and dictionary launches disjoint. A partial warp
+        // would also be invalid for the paired write.
+        int limit=col.start*DICT;
+        need(!(end%32)&&!((limit+CELLS)%32),"paired pads");
+        if(limit>end)empty_sites<<<blocks(limit-end),256,0,p.s>>>(dst,end,limit);
+        if(limit+CELLS<n)empty_sites<<<blocks(n-limit-CELLS),256,0,p.s>>>(dst,limit+CELLS,n);
+        auto weights=p.eq(col.r,BITS);
+        cache_column<<<blocks(CELLS),256,0,p.s>>>(dst,a,col,weights);
+    }else need(end==n,"early hole");
     auto point=descend<2>(p,heap,depth,true,true);
     const E* t=nullptr;
     auto x=last_scalar(p,dst,point,first,finish,rows,a,col.unit,t);
     for(auto m=first;m<finish;m++){m->point=x;m->mix=t;}
-    col.point=x;
+    if(last)col.point=x;
 }
 G void table_pairs(E* v,Model m,Test a,const E* hist,const E* z,const E* eta,Mail* mail){
     for(int i=gid();i<CELLS;i+=stride()){

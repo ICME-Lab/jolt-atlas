@@ -41,13 +41,18 @@ int run(int argc,char** argv){
     for(auto g:groups)need(g->image.public_coefficients==32,"commitment width");
     GPU(cudaStreamSynchronize(s));
     auto persistent=device::device_used()-base;
-    size_t arena_gib=12;
+    size_t free_mem=0,total_mem=0;
+    GPU(cudaMemGetInfo(&free_mem,&total_mem));
+    bool low_vram=free_mem<(size_t(26)<<30);
+    if(const char* env=std::getenv("Q4_LOW_VRAM"))low_vram=std::stoi(env)!=0;
+    size_t arena_gib=low_vram?12:25;
     if(const char* env=std::getenv("Q4_ARENA_GIB"))arena_gib=std::stoull(env);
     Arena a(arena_gib<<30);
     auto ids=a.get<unsigned>(T+8);
     auto mailbox=a.get<Mail>(1);
     Program p{h,m,allocate(a,reinterpret_cast<W*>(trace.source)),s,a,ids,mailbox,a.get<B>(MAX_PUBLIC),a.get<E>(MAX_FIELDS),
               a.get<E>(12*1024*1024)};
+    p.low_vram=low_vram;
     Blas blas(s,a.get<B>(32<<20));
     auto packet=a.get<B>(MAX_BYTES);
     B *host{},*mapped{},*request{};

@@ -274,7 +274,7 @@ struct Program{
     E* fields;
     E* coins;
     int nf{},nc{},absorbed{};
-    bool started{};
+    bool started{},low_vram{};
     E* emit(int n=1){
         E* v=fields+nf;nf+=n;need(nf<=MAX_FIELDS,"too many fields");return v;
     }

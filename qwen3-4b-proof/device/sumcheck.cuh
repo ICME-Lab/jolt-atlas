@@ -606,6 +606,14 @@ G void pair_curve(E* out,WordSlice word,int n,Suffix eq,const E* poles){
         out[blockIdx.x]=eq.finish(v[0]-a*v[1]+a*a*v[2]);
     }
 }
+G void four_words(E* out,WordSlice word,int n,const E* z){
+    for(int i=gid();i<n;i+=stride()){
+        auto p=word+4*i;
+        E l=p.pole(*z,0),ll=l*l;
+        I a=p[0],b=p[1],c=p[2],d=p[3];
+        out[i]=pair_product(l,ll,a,b)*pair_product(l,ll,c,d);
+    }
+}
 inline E* parent_layer(Program& p,E* heap,WordSlice word,const E* point,int n,const E* poles){
     Scope tmp(p.a);
     auto r=p.coins+p.nc;
@@ -613,6 +621,18 @@ inline E* parent_layer(Program& p,E* heap,WordSlice word,const E* point,int n,co
     auto eq=p.a.get<E>((2<<lo)+(2<<hi)),upper=eq+(2<<lo);
     suffixes<<<blocks((2<<lo)+(2<<hi)),256,0,p.s>>>(eq,point,lo,hi);
     auto part=p.a.get<E>(2*32768);
+    if(!p.low_vram){
+        Suffix short_eq{eq+(1<<(lo-1)),upper+(1<<hi),lo-1};
+        short_eq.tile(m,grid);
+        pair_curve<<<grid,256,0,p.s>>>(part,word,m,short_eq,poles);
+        first(p,part,grid);
+        auto v=continue_layer<1>(p,heap+(2<<n),part,n,point,eq,nullptr,poles,word);
+        copy(p,p.emit(2),v,2);
+        p.draw();
+        auto next=p.grab(n+1);
+        prepend<<<1,32,0,p.s>>>(next,r,n);
+        return next;
+    }
     // The high coordinate is an ordinary word coordinate.
     Suffix short_eq{eq+(1<<(lo-1)),upper+(1<<hi),lo-1};
     short_eq.tile(m,grid);
@@ -658,6 +678,13 @@ inline E* start_words(Program& p,E* heap,WordSlice word,const E* point,
     four_weights<<<1,32,0,p.s>>>(w,first_coin,second);
     Suffix after3{eq+(1<<(lo-3)),upper,lo-3};
     after3.tile(1<<(d-3),grid);
+    if(!p.low_vram){
+        auto v=heap+(1<<(d-1));
+        dual_next<1,Quads><<<grid,256,0,p.s>>>(v,part,nullptr,word,1<<(d-3),
+            second,point+2,after3,w,z);
+        selected_round<<<1,256,0,p.s>>>(p.emit(2),part,grid);
+        return continue_layer<1>(p,v,part,d,point,eq,nullptr,nullptr,{},3);
+    }
     dual_next<1,Quads><<<grid,256,0,p.s>>>(nullptr,part,nullptr,word,1<<(d-3),
         second,point+2,after3,w,z);
     selected_round<<<1,256,0,p.s>>>(p.emit(2),part,grid);
@@ -673,11 +700,20 @@ inline E* word_layer(Program& p,WordSlice word,int depth,const E* z){
     Scope tmp(p.a);
     int n=1<<depth,d=depth-1;
     need(depth==30,"weighted grid depth");
-    auto heap=p.a.get<E>(size_t(n)/4);
-    eight_words<<<blocks(n/8),256,0,p.s>>>(heap+n/8,word,n/8,z);
-    auto prev=descend<1>(p,heap,d-3);
-    prev=grandparent_layer(p,heap,word,prev,d-2,z);
-    auto point=parent_layer(p,heap,word,prev,d-1,z);
+    E* heap;
+    E* point;
+    if(!p.low_vram){
+        heap=p.a.get<E>(size_t(n));
+        four_words<<<blocks(n/4),256,0,p.s>>>(heap+n/4,word,n/4,z);
+        auto prev=descend<1>(p,heap,d-2);
+        point=parent_layer(p,heap,word,prev,d-1,z);
+    }else{
+        heap=p.a.get<E>(size_t(n)/4);
+        eight_words<<<blocks(n/8),256,0,p.s>>>(heap+n/8,word,n/8,z);
+        auto prev=descend<1>(p,heap,d-3);
+        prev=grandparent_layer(p,heap,word,prev,d-2,z);
+        point=parent_layer(p,heap,word,prev,d-1,z);
+    }
     auto r=p.coins+p.nc;
     int lo=d/2,hi=d-lo;
     auto eq=p.a.get<E>((2<<lo)+(2<<hi));

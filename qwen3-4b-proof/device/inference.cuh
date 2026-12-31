@@ -25,20 +25,181 @@ struct Blas{
     ~Blas(){cublasDestroy(handle);}
 };
 
-G void expand_weights(const S* w,double* mat,int rows,int* maxima){
-    for(int i=gid();i<rows*H;i+=stride()){
-        int j=i/K%K,col=i%K,part=i/TILE;
-        int row=part/5*K+j;
-        mat[row*H+part%5*K+col]=w[i];
+// Exact multi-byte INT8 Tensor Core GEMM (full signed 8*P-bit x 8*Q-bit -> exact int64_t).
+template<int B> constexpr I byte_bias(){
+    I c=0,pw=1;
+    for(int p=0;p<B-1;p++){c+=128*pw;pw*=256;}
+    return c;
+}
+template<int P> D void split_signed(I v,int8_t* dst,int rows,int k,int r,int col){
+    #pragma unroll
+    for(int p=0;p<P-1;p++)
+        dst[(size_t(p)*rows+r)*k+col]=int8_t(((v>>(8*p))&255)-128);
+    dst[(size_t(P-1)*rows+r)*k+col]=int8_t(v>>(8*(P-1)));
+}
+inline void gemm8_batched(const Blas& b,int batch,int rows,int cols,int k,
+                          const int8_t* a,long long sa,const int8_t* x,long long sx,
+                          int* z,long long sz){
+    const int one=1,zero=0;
+    Blas::test(cublasGemmStridedBatchedEx(b.handle,CUBLAS_OP_T,CUBLAS_OP_N,rows,cols,k,
+        &one,a,CUDA_R_8I,k,sa,x,CUDA_R_8I,k,sx,&zero,z,CUDA_R_32I,rows,sz,batch,
+        CUBLAS_COMPUTE_32I,CUBLAS_GEMM_DEFAULT));
+}
+// Pack Q[32][T][128] and K[32][T][128] directly into 2-byte INT8 planes for QK^T.
+G void pack_qk_bytes(Trace x,int l,int8_t* kb,I* ksum,int8_t* qb,I* qsum){
+    int row=blockIdx.x,h=row/T,t=row%T,j=threadIdx.x;
+    int kh=h/4;
+    I kv=x.read(ROT+10*l+8,idx(t,kh*128+j));
+    I qv=x.read(ROT+10*l,idx(t,h*128+j));
+    split_signed<2>(kv,kb+size_t(h)*2*T*128,T,128,t,j);
+    split_signed<2>(qv,qb+size_t(h)*2*T*128,T,128,t,j);
+    I ks=all(kv),qs=all(qv);
+    if(!j){ksum[row]=ks;qsum[row]=qs;}
+}
+// Recombine batched QK^T [32][T][T] into int64_t att scores.
+G void recombine_qk(const int* z,const I* ksum,const I* qsum,I* att){
+    constexpr Z C2=byte_bias<2>();
+    for(size_t i=gid();i<size_t(32)*T*T;i+=stride()){
+        int h=int(i/(T*T)),rem=int(i%(T*T)),t=rem/T,s=rem%T;
+        const int* zb=z+size_t(h)*(2*T)*(2*T);
+        Z acc=Z(zb[size_t(t)*(2*T)+s])
+            +Z(256)*(Z(zb[size_t(t)*(2*T)+T+s])+Z(zb[size_t(T+t)*(2*T)+s]))
+            +Z(65536)*Z(zb[size_t(T+t)*(2*T)+T+s])
+            +C2*(Z(ksum[h*T+s])+Z(qsum[h*T+t])-Z(128)*C2);
+        att[i]=I(acc);
     }
-    if(maxima){
-        // One warp reads one part of a Down column.
-        for(int row=gid()/32;row<rows;row+=stride()/32){
-            int v=0;
-            for(int c=lane();c<H;c+=32)v=max(v,abs(int(w[tile(row,c)])));
-            v=int(maxw(I(v)));
-            if(!lane())maxima[row]=v;
+}
+// Pack V transposed [32][3*128][T] (3 signed bytes, max |V| <= 2^19) and att weights [32][2*T][T] (2 signed bytes, 0..4096).
+G void pack_v_bytes(Trace x,Model m,int l,int8_t* vb,I* vsum){
+    int row=blockIdx.x,h=row/128,j=row%128,kh=h/4;
+    int scale=1<<m.c->exp[l][40+kh];
+    I sum=0;
+    for(int s=threadIdx.x;s<T;s+=256){
+        I v=I(x.read(Y+12*l+10,idx(s,kh*128+j)))*scale;
+        sum+=v;
+        split_signed<3>(v,vb+size_t(h)*3*128*T,128,T,j,s);
+    }
+    sum=all(sum);
+    if(!threadIdx.x)vsum[row]=sum;
+}
+G void pack_att_bytes(const I* att,int8_t* ab,I* asum){
+    int row=blockIdx.x,h=row/T,t=row%T;
+    const I* src=att+size_t(row)*T;
+    I sum=0;
+    for(int s=threadIdx.x;s<T;s+=256){
+        I v=src[s];
+        sum+=v;
+        split_signed<2>(v,ab+size_t(h)*2*T*T,T,T,t,s);
+    }
+    sum=all(sum);
+    if(!threadIdx.x)asum[row]=sum;
+}
+// Recombine V*att [32][128][T] directly into transposed q_o[T][4096] (int64_t).
+G void recombine_vatt_transpose(const int* z,const I* vsum,const I* asum,I* qo){
+    constexpr Z C3=byte_bias<3>(),C2=byte_bias<2>();
+    for(int i=gid();i<T*4096;i+=stride()){
+        int t=i/4096,h=(i%4096)/128,j=i%128;
+        const int* zb=z+size_t(h)*(3*128)*(2*T);
+        Z lo=Z(zb[size_t(t)*(3*128)+j])+Z(256)*Z(zb[size_t(t)*(3*128)+128+j])
+            +Z(65536)*Z(zb[size_t(t)*(3*128)+256+j]);
+        Z hi=Z(zb[size_t(T+t)*(3*128)+j])+Z(256)*Z(zb[size_t(T+t)*(3*128)+128+j])
+            +Z(65536)*Z(zb[size_t(T+t)*(3*128)+256+j]);
+        Z acc=lo+Z(256)*hi+C2*Z(vsum[h*128+j])+C3*Z(asum[h*T+t])-Z(T)*C3*C2;
+        qo[i]=I(acc);
+    }
+}
+// Pack tiled int16 weights W[rows, H] transposed into [2*H, rows] (for O/Down: A[col, r] = w[tile(r, col)]).
+G void pack_weight_trans_bytes(const S* w,int rows,int8_t* ab,I* asum){
+    int col=blockIdx.x;
+    I sum=0;
+    for(int r=threadIdx.x;r<rows;r+=256){
+        I v=w[tile(r,col)];
+        sum+=v;
+        split_signed<2>(v,ab,H,rows,col,r);
+    }
+    sum=all(sum);
+    if(!threadIdx.x)asum[col]=sum;
+}
+// Pack tiled int16 weights W[rows, H] non-transposed into [2*rows, H] (for readout: A[r, c] = w[tile(r, c)]).
+G void pack_weight_rows_bytes(const S* w,int rows,int8_t* ab,I* asum){
+    int r=blockIdx.x;
+    I sum=0;
+    for(int c=threadIdx.x;c<H;c+=256){
+        I v=w[tile(r,c)];
+        sum+=v;
+        split_signed<2>(v,ab,rows,H,r,c);
+    }
+    sum=all(sum);
+    if(!threadIdx.x)asum[r]=sum;
+}
+// Pack activations X[T, K] (int64_t) into Q signed bytes; optionally flag redo[t] if any |v| >= 2^(8*Q-1).
+template<int Q,bool Guard>
+G void pack_act_bytes(const I* x,int k,int8_t* xb,I* xsum,B* redo){
+    int t=blockIdx.x;
+    const I* src=x+size_t(t)*k;
+    constexpr I lim=I(1)<<(8*Q-1);
+    I sum=0;
+    int ov=0;
+    for(int r=threadIdx.x;r<k;r+=256){
+        I v=src[r];
+        if constexpr(Guard){
+            if(v<-lim||v>=lim){ov=1;v=0;}
         }
+        sum+=v;
+        split_signed<Q>(v,xb,T,k,t,r);
+    }
+    sum=all(sum);
+    if constexpr(Guard)ov=__syncthreads_or(ov);
+    if(!threadIdx.x){
+        xsum[t]=sum;
+        if constexpr(Guard)redo[t]=B(ov!=0);
+    }
+}
+// Recombine O-proj (shift=64, no redo) or Down-proj (shift=1, optional redo fallback) directly into state[T][H].
+template<int Q,int Scale,bool HasRedo>
+G void recombine_state(const int* z,const I* asum,const I* xsum,int k,
+                       I* state,const S* down,const I* q_act,const B* redo){
+    constexpr Z C2=byte_bias<2>(),CQ=byte_bias<Q>();
+    for(int i=gid();i<T*H;i+=stride()){
+        int t=i/H,c=i%H;
+        I inc;
+        if constexpr(HasRedo){
+            if(redo[t]){
+                inc=0;
+                for(int j=0;j<F;j++)inc+=I(down[tile(j,c)])*q_act[size_t(t)*F+j];
+                state[i]+=inc;
+                continue;
+            }
+        }
+        Z acc=0,pw=1;
+        #pragma unroll
+        for(int q=0;q<Q;q++){
+            size_t col=size_t(q)*T+t;
+            Z z0=Z(z[col*(2*H)+c]),z1=Z(z[col*(2*H)+H+c]);
+            acc+=pw*(z0+Z(256)*z1);
+            pw<<=8;
+        }
+        acc+=CQ*Z(asum[c])+C2*Z(xsum[t])-Z(k)*C2*CQ;
+        inc=I(acc)*Scale;
+        state[i]+=inc;
+    }
+}
+// Recombine readout chunk [rows, T] into dst[t*PAD + row_off + r] (int64_t).
+template<int Q>
+G void recombine_readout(const int* z,const I* asum,const I* xsum,int rows,int row_off,I* dst){
+    constexpr Z C2=byte_bias<2>(),CQ=byte_bias<Q>();
+    for(size_t i=gid();i<size_t(T)*rows;i+=stride()){
+        int t=int(i/rows),r=int(i%rows);
+        Z acc=0,pw=1;
+        #pragma unroll
+        for(int q=0;q<Q;q++){
+            size_t col=size_t(q)*T+t;
+            Z z0=Z(z[col*(2*rows)+r]),z1=Z(z[col*(2*rows)+rows+r]);
+            acc+=pw*(z0+Z(256)*z1);
+            pw<<=8;
+        }
+        acc+=CQ*Z(asum[r])+C2*Z(xsum[t])-Z(H)*C2*CQ;
+        dst[size_t(t)*PAD+row_off+r]=I(acc);
     }
 }
 G void embed(Shape h,Model m,const U32* request,I* state,Mail* mail){
@@ -118,7 +279,7 @@ template<int N,int R> D int tighten(const W* lut,int (&d)[R],int units,int lo,in
     return hi;
 }
 
-template<int N> G void narrow_soft(Trace x,const Constants* c,int l,double* scores,Mail* m){
+template<int N> G void narrow_soft(Trace x,const Constants* c,int l,I* scores,Mail* m){
     int j=threadIdx.x,t=blockIdx.x%T,head=l*32+blockIdx.x/T;
     auto a=scores+blockIdx.x*T;
     constexpr int R=T/N;
@@ -127,7 +288,7 @@ template<int N> G void narrow_soft(Trace x,const Constants* c,int l,double* scor
     #pragma unroll
     for(int i=0;i<R;i++){
         int k=i*N+j;
-        obs[i]=k<=t?I(a[k]):INT64_MIN;
+        obs[i]=k<=t?a[k]:INT64_MIN;
         top=max(top,obs[i]);
     }
     top=maxblock(top);
@@ -175,67 +336,34 @@ template<int N> G void narrow_soft(Trace x,const Constants* c,int l,double* scor
     #pragma unroll
     for(int i=0;i<R;i++){
         int k=i*N+j,g=d[i]+s;
-        a[k]=k<=t?double(lut[min(g,32768)]+(k==t?MASS-total:0)):0.;
+        a[k]=k<=t?I(lut[min(g,32768)]+(k==t?MASS-total:0)):0;
         x.put_gap(head,t,k,k<=t?g:0);
     }
 }
-G void transpose_heads(const double* v,double* y){
-    for(int i=gid();i<T*4096;i+=stride()){
-        int t=i/4096,h=i%4096/128;
-        y[i]=v[(h*T+t)*128+i%128];
-    }
-}
-G void guard_down(const double* v,const int* maxima,B* redo){
-    int t=blockIdx.x;
-    double acc=0;
-    for(int j=threadIdx.x;j<F;j+=256)acc+=fabs(v[t*F+j])*maxima[j];
-    __shared__ double w[256];
-    w[threadIdx.x]=acc;
-    __syncthreads();
-    for(int d=128;d;d>>=1){
-        if(threadIdx.x<d)w[threadIdx.x]+=w[threadIdx.x+d];
-        __syncthreads();
-    }
-    if(!threadIdx.x)redo[t]=w[0]>=0x1p53;
-}
-// F4470–F4474 bound every partial sum in a passing row. Recompute
-// only flagged rows over integers using the signed model envelope.
-G void update(I* state,const double* y,const S* down,const double* v,const B* redo){
-    for(int i=gid();i<T*H;i+=stride()){
-        I inc;
-        if(!redo)inc=I(y[i])*64;
-        else if(!redo[i/H])inc=I(y[i]);
-        else{
-            inc=0;
-            for(int j=0;j<F;j++)inc+=I(down[tile(j,i%H)])*I(v[i/H*F+j]);
-        }
-        state[i]+=inc;
-    }
-}
-G void readout_input(Shape h,Trace x,Model m,double* v){
+G void readout_input(Shape h,Trace x,Model m,I* v){
     for(int i=gid();i<T*H;i+=stride()){
         int t=i/H,c=i%H;
-        v[i]=double(I(x.height(72,idx(t,c)))*m.c->gain[c]);
+        v[i]=I(x.height(72,idx(t,c)))*m.c->gain[c];
     }
 }
 D I floor_div(I a,I b){return a>=0?a/b:-1-((-1-a)/b);}
-G void leaders(Shape h,Trace x,const double* scores,const double* y,double* q,Mail* m){
+G void leaders(Shape h,Trace x,const I* scores,const I* y,I* q,Mail* m){
     int t=blockIdx.x,j=threadIdx.x;
-    auto a=scores+t*PAD;
+    auto a=scores+size_t(t)*PAD;
     I largest=INT64_MIN,smallest=INT64_MIN;
-    for(int i=j;i<V;i+=K){largest=max(largest,I(a[i]));smallest=max(smallest,-I(a[i]));}
+    for(int i=j;i<V;i+=K){largest=max(largest,a[i]);smallest=max(smallest,-a[i]);}
     largest=maxblock(largest);smallest=-maxblock(smallest);
     I above=INT64_MAX,greedy=0,cut=0;
     for(int k=0;k<h.keep;k++){
         I best=INT64_MIN;
         for(int i=j;i<V;i+=K){
-            I z=(I(a[i])+UNIT/2)>>22;
+            I z=(a[i]+UNIT/2)>>22;
             I key=z*PAD-i;
             if(key<above)best=max(best,key);
         }
         above=maxblock(best);
         int id=int((-above%PAD+PAD)%PAD);
-        I raw=I(a[id]),logit=(raw+UNIT/2)>>22;
+        I raw=a[id],logit=(raw+UNIT/2)>>22;
         cut=logit*UNIT-UNIT/2-1;
         if(!k)greedy=cut;
         if(!j)x.top[t*20+k]={raw,id,int(logit)};
@@ -245,7 +373,7 @@ G void leaders(Shape h,Trace x,const double* scores,const double* y,double* q,Ma
         return;
     }
     I mag=0;
-    for(int i=j;i<H;i+=K){I z=I(y[t*H+i]);mag+=z*z;}
+    for(int i=j;i<H;i+=K){I z=y[t*H+i];mag+=z*z;}
     mag=all(mag);
     I step=max(I(1),(greedy-smallest)/(I(RAD)*8192)+1);
     step=max(step,(largest-cut)/(I(RAD-2*26*6575-2)*8192)+1);
@@ -253,8 +381,8 @@ G void leaders(Shape h,Trace x,const double* scores,const double* y,double* q,Ma
     if(step>256){bad(&m->err,17);step=256;}
     I s=step*8192,err=0,norm=0;
     for(int i=j;i<H;i+=K){
-        I z=I(y[t*H+i]),u=rd(z,s);
-        q[t*H+i]=double(u);
+        I z=y[t*H+i],u=rd(z,s);
+        q[t*H+i]=u;
         x.set(COARSE,idx(t,i),W(u+32768));
         norm+=u*u;err+=(z-u*s)*(z-u*s);
     }
@@ -265,16 +393,16 @@ G void leaders(Shape h,Trace x,const double* scores,const double* y,double* q,Ma
         x.screen[t]={cut,err,int(norm),int(step),e,0};
     }
 }
-G void gaps(Shape h,Trace x,Model m,const double* dots,B* flag,Mail* mail){
+G void gaps(Shape h,Trace x,Model m,const I* dots,B* flag,Mail* mail){
     int t=blockIdx.x;
     if(t<h.first()||t>=h.t)return;
     Screen sc=x.screen[t];
     I z=floor_div(sc.cut,I(sc.step)*8192),count=0;
     for(int id=threadIdx.x;id<PAD;id+=K){
-        I d=id<V?z-I(sc.e)*m.c->radius[id]-I(dots[t*PAD+id]):0;
+        I d=id<V?z-I(sc.e)*m.c->radius[id]-dots[size_t(t)*PAD+id]:0;
         if(d < -RAD||d>=RAD)bad(&mail->err,19);
         count+=d<0;
-        flag[t*PAD+id]=d<0;
+        flag[size_t(t)*PAD+id]=d<0;
         x.set_wide(OUT,idx(t,id),int(d+(d<0?RAD:0)));
     }
     count=all(count);
@@ -290,16 +418,16 @@ G void prefix(Shape h,Trace x,Mail* mail){
     x.offset[T]=cursor;
     if(cursor>EDGE)bad(&mail->err,20);
 }
-G void list_edges(Shape h,Trace x,const double* scores,const B* flag){
+G void list_edges(Shape h,Trace x,const I* scores,const B* flag){
     int t=blockIdx.x;
     if(t<h.first()||t>=h.t||x.offset[T]>EDGE)return;
     using Scan=cub::BlockScan<int,K>;
     __shared__ typename Scan::TempStorage tmp;
     int first=x.offset[t];
     for(int id=threadIdx.x;id<PAD;id+=K){
-        int take=flag[t*PAD+id],p,n;
+        int take=flag[size_t(t)*PAD+id],p,n;
         Scan(tmp).ExclusiveSum(take,p,n);
-        if(take)x.edges[first+p]={t,id,I(scores[t*PAD+id])};
+        if(take)x.edges[first+p]={t,id,scores[size_t(t)*PAD+id]};
         first+=n;
         __syncthreads();
     }
@@ -377,12 +505,12 @@ G void word_qkv(Trace x,int l,Product y,Mail* m){
         x.set(REM+12*l,k,W(raw+32768));
     }
 }
-G void word_activate(Trace x,Model m,int l,Product gu,double* v){
+G void word_activate(Trace x,Model m,int l,Product gu,I* v){
     for(int i=gid();i<F*T;i+=stride()){
         int t=i/F,col=i%F,at=l*19*M+idx(t,col);
         I g=gu.read(t,col),u=gu.read(t,F+col);
         x.gate[at]=int(g);x.up[at]=int(u);
-        v[i]=double(I(m.activation(int(g)))*u);
+        v[i]=I(m.activation(int(g)))*u;
     }
 }
 G void clear_lo(W* lo){
@@ -402,11 +530,13 @@ inline void infer(Program& p,const Blas& gemm,I* audit=nullptr){
     direction<true><<<T,K,0,s>>>(0,x,state,hv,m);
     {
         Scope tmp(p.a);
-        auto w=p.a.get<double>(F*H);
-        auto y=p.a.get<double>(4096*T);
-        auto q=p.a.get<double>(4096*T*3);
-        auto att=p.a.get<double>(32*T*T);
-        auto maxima=p.a.get<int>(F);
+        auto att=p.a.get<I>(size_t(32)*T*T);
+        auto q_act=p.a.get<I>(size_t(F)*T);
+        auto ab=p.a.get<int8_t>(size_t(2)*H*F);
+        auto xb=p.a.get<int8_t>(size_t(32)*2*T*T);
+        auto asum=p.a.get<I>(32*T);
+        auto xsum=p.a.get<I>(32*T);
+        auto zbuf=p.a.get<int>(size_t(32)*(2*T)*(2*T));
         auto redo=p.a.get<B>(T);
         for(int l=0;l<L;l++){
             auto base=model.w+size_t(MD+STRIP*l)*TILE;
@@ -416,47 +546,60 @@ inline void infer(Program& p,const Blas& gemm,I* audit=nullptr){
                 word_qkv<<<blocks(12*M),256,0,s>>>(x,l,d,m);
             }
             rotate<<<40*T,128,0,s>>>(x,model,l,m);
-            unpack_qkv<<<blocks(T*4096),256,0,s>>>(x,model,l,q,q+T*4096,q+2*T*4096);
-            gemm.product(32,T,T,128,true,q+T*4096,q,att);
+            pack_qk_bytes<<<32*T,128,0,s>>>(x,l,ab,asum,xb,xsum);
+            gemm8_batched(gemm,32,2*T,2*T,128,ab,2*T*128,xb,2*T*128,zbuf,4*T*T);
+            recombine_qk<<<32768,256,0,s>>>(zbuf,asum,xsum,att);
             narrow_soft<128><<<32*T,128,0,s>>>(x,model.c,l,att,m);
-            gemm.product(32,128,T,T,false,q+2*T*4096,att,y);
-            transpose_heads<<<blocks(T*4096),256,0,s>>>(y,q);
-            expand_weights<<<blocks(4096*H),256,0,s>>>(base+OM*TILE,w,4096,nullptr);
-            gemm.product(1,H,T,4096,false,w,q,y);
-            update<<<blocks(T*H),256,0,s>>>(state,y,nullptr,nullptr,nullptr);
+            pack_v_bytes<<<32*128,256,0,s>>>(x,model,l,ab,asum);
+            pack_att_bytes<<<32*T,256,0,s>>>(att,xb,xsum);
+            gemm8_batched(gemm,32,3*128,2*T,T,ab,3*128*T,xb,2*T*T,zbuf,3*128*2*T);
+            recombine_vatt_transpose<<<blocks(T*4096),256,0,s>>>(zbuf,asum,xsum,q_act);
+            pack_weight_trans_bytes<<<H,256,0,s>>>(base+OM*TILE,4096,ab,asum);
+            pack_act_bytes<5,false><<<T,256,0,s>>>(q_act,4096,xb,xsum,nullptr);
+            gemm8(gemm,2*H,5*T,4096,ab,xb,zbuf);
+            recombine_state<5,64,false><<<blocks(T*H),256,0,s>>>(zbuf,asum,xsum,4096,state,nullptr,nullptr,nullptr);
             direction<true><<<T,K,0,s>>>(2*l+1,x,state,hv,m);
             {
                 Scope part(p.a);
                 auto d=words(p,gemm,hv,l,true);
-                word_activate<<<blocks(T*F),256,0,s>>>(x,model,l,d,q);
+                word_activate<<<blocks(T*F),256,0,s>>>(x,model,l,d,q_act);
             }
-            expand_weights<<<blocks(F*H),256,0,s>>>(base+DM*TILE,w,F,maxima);
-            guard_down<<<T,256,0,s>>>(q,maxima,redo);
-            gemm.product(1,H,T,F,false,w,q,y);
-            update<<<blocks(T*H),256,0,s>>>(state,y,base+DM*TILE,q,redo);
+            pack_weight_trans_bytes<<<H,256,0,s>>>(base+DM*TILE,F,ab,asum);
+            pack_act_bytes<5,true><<<T,256,0,s>>>(q_act,F,xb,xsum,redo);
+            gemm8(gemm,2*H,5*T,F,ab,xb,zbuf);
+            recombine_state<5,1,true><<<blocks(T*H),256,0,s>>>(zbuf,asum,xsum,F,state,base+DM*TILE,q_act,redo);
             if(audit)GPU(cudaMemcpyAsync(audit+size_t(l)*H*T,state,size_t(T)*H*8,cudaMemcpyDeviceToDevice,s));
             direction<true><<<T,K,0,s>>>(2*l+2,x,state,hv,m);
         }
     }
     bank_indices<<<1,256,0,s>>>(x,m);
     bank_pack<<<4096,K,0,s>>>(x);
-    constexpr int VCHUNK=75;
-    auto w=p.a.get<double>(size_t(VCHUNK)*K*H);
-    auto logits=p.a.get<double>(PAD*T);
-    auto dots=p.a.get<double>(PAD*T);
-    auto coarse=p.a.get<double>(T*H);
-    auto flag=p.a.get<B>(T*PAD);
-    readout_input<<<blocks(T*H),256,0,s>>>(h,x,model,hv);
+    constexpr int VCHUNK=32,VROWS=VCHUNK*K;
+    auto logits=p.a.get<I>(size_t(PAD)*T);
+    auto dots=p.a.get<I>(size_t(PAD)*T);
+    auto hv_i=p.a.get<I>(T*H);
+    auto coarse=p.a.get<I>(T*H);
+    auto flag=p.a.get<B>(size_t(T)*PAD);
+    auto ab=p.a.get<int8_t>(size_t(2)*VROWS*H);
+    auto xb=p.a.get<int8_t>(size_t(4)*T*H);
+    auto asum=p.a.get<I>(VROWS);
+    auto xsum=p.a.get<I>(T);
+    auto zbuf=p.a.get<int>(size_t(2)*VROWS*(4*T));
+    readout_input<<<blocks(T*H),256,0,s>>>(h,x,model,hv_i);
+    pack_act_bytes<4,false><<<T,256,0,s>>>(hv_i,H,xb,xsum,nullptr);
     for(int t0=0;t0<EMB;t0+=VCHUNK){
         int rows=min(VCHUNK,EMB-t0)*K;
-        expand_weights<<<blocks(size_t(rows)*H),256,0,s>>>(model.w+size_t(t0)*5*TILE,w,rows,nullptr);
-        gemm.product_ldc(rows,T,H,w,hv,logits+t0*K,PAD);
+        pack_weight_rows_bytes<<<rows,256,0,s>>>(model.w+size_t(t0)*5*TILE,rows,ab,asum);
+        gemm8(gemm,2*rows,4*T,H,ab,xb,zbuf);
+        recombine_readout<4><<<32768,256,0,s>>>(zbuf,asum,xsum,rows,t0*K,logits);
     }
-    leaders<<<T,K,0,s>>>(h,x,logits,hv,coarse,m);
+    leaders<<<T,K,0,s>>>(h,x,logits,hv_i,coarse,m);
+    pack_act_bytes<2,false><<<T,256,0,s>>>(coarse,H,xb,xsum,nullptr);
     for(int t0=0;t0<EMB;t0+=VCHUNK){
         int rows=min(VCHUNK,EMB-t0)*K;
-        expand_weights<<<blocks(size_t(rows)*H),256,0,s>>>(model.w+size_t(t0)*5*TILE,w,rows,nullptr);
-        gemm.product_ldc(rows,T,H,w,coarse,dots+t0*K,PAD);
+        pack_weight_rows_bytes<<<rows,256,0,s>>>(model.w+size_t(t0)*5*TILE,rows,ab,asum);
+        gemm8(gemm,2*rows,2*T,H,ab,xb,zbuf);
+        recombine_readout<2><<<32768,256,0,s>>>(zbuf,asum,xsum,rows,t0*K,dots);
     }
     gaps<<<T,K,0,s>>>(h,x,model,dots,flag,m);
     prefix<<<1,32,0,s>>>(h,x,m);

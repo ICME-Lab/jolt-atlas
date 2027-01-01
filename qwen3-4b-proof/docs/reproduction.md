@@ -17,21 +17,21 @@ The [offline check][offline] accepted all five examples and rejected three subst
 
 ## GPU setup and proving
 
-Use Linux, an H100 80 GB, CUDA Toolkit 13.2 with cuBLAS, a C++17 compiler, GNU Make, patch, libcrypto.so.3 and NumPy. From the repository root, enter `qwen3-4b-proof`. Run the following with fresh output paths.
+Use Linux, an H100 80 GB (`CUDA_ARCH=sm_90`, default) or RTX 5090 32 GB (`CUDA_ARCH=sm_120`), CUDA Toolkit 13.0 or newer (13.2 tested) with cuBLAS, a C++17 compiler, GNU Make, patch, libcrypto.so.3 and NumPy. From the repository root, enter `qwen3-4b-proof`. Run the following with fresh output paths.
 
 If your SSH shell cannot find `nvcc` and CUDA is installed under `/usr/local/cuda`, run `export PATH="/usr/local/cuda/bin:$PATH"` first.
 
 ```sh
 ./demo.sh prepare
-./demo.sh cuda
+./demo.sh cuda            # or: CUDA_ARCH=sm_120 ./demo.sh cuda on RTX 5090
 ./demo.sh checkpoint
 ./demo.sh prove work/weights.bin demo/history.json history.proof
 ```
 
 1. `prepare` builds the Rust tools and generates the device plans. It copies the [in-tree sources](../../qwen3-proof/device/akita-cuda) into the build directory and applies the shared and 4B patches. A pre-staged archive uses `./demo.sh build` instead.
-2. `cuda` compiles the library and prover for SM90.
+2. `cuda` compiles the library and prover for `CUDA_ARCH` (defaults to `sm_90`; pass `CUDA_ARCH=sm_120` on RTX 5090).
 3. `checkpoint` downloads three BF16 shards and `tokenizer.json` from the [pinned checkpoint][checkpoint] into `work/checkpoint`. Conversion checks all four digests and needs 8 GiB beyond the checkpoint. Existing files are reused. If a digest fails, move the affected file out of the cache and retry. For an existing local checkpoint, run `python3 register.py /path/to/checkpoint work` instead.
-4. `prove` runs inference, writes the new proof and verifies it on the CPU. Expect `1001/1001 matches boundary=true generated=true`. To try the paired format run `./demo.sh prove-pair work/weights.bin demo/history.json paired.proof`.
+4. `prove` runs inference, writes the new proof and verifies it on the CPU. Expect `1001/1001 matches boundary=true generated=true`. To try the paired format run `./demo.sh prove-pair work/weights.bin demo/history.json paired.proof`. On GPUs with less than 26 GiB free after loading weights (such as a 32 GiB RTX 5090), low-VRAM mode (`12 GiB` arena, `28.74 GiB` total VRAM) activates automatically; override with `Q4_LOW_VRAM=0|1` and `Q4_ARENA_GIB=<gib>`.
 
 On a host with enough memory, independently recompute the registration and compare it with the bundled copy.
 

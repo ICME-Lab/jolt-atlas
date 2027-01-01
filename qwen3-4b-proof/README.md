@@ -1,11 +1,11 @@
 # Qwen3-4B-Instruct-2507 with Akita
 
-The research release checks a supplied prompt and response under a fixed integer model. One request can cover 1024 source positions including prefill and the final prediction. On one H100 80GB HBM3 the supplied history takes about 877 ms for 1001 predictions after setup, or 1141 predictions/s. Its single proof is 259407 bytes. The long-context experiments use a different, incomplete statement.
+The research release checks a supplied prompt and response under a fixed integer model. One request can cover 1024 source positions including prefill and the final prediction. On one H100 80GB HBM3 the supplied history takes about 834 ms for 1001 predictions after setup (1200 predictions/s, 41.74 GiB VRAM), and on one consumer RTX 5090 32GB it takes about 850 ms (1177 predictions/s, 28.74 GiB VRAM). Its single proof is 259407 bytes. The long-context experiments use a different, incomplete statement.
 
 ## Documentation
 
 - [Architecture](docs/architecture.md) · [Proof protocol](docs/protocol.md) · [Soundness](docs/security.md)
-- [H100 benchmarks](docs/benchmarks.md) · [Integer model quality](docs/quantization.md) · [Reproduction](docs/reproduction.md)
+- [GPU benchmarks](docs/benchmarks.md) · [Integer model quality](docs/quantization.md) · [Reproduction](docs/reproduction.md)
 ## Verify the included examples
 
 Run these commands in `qwen3-4b-proof`. At the top of the distribution, `./demo.sh check` also works directly. Rustup with Rust 1.99.1 installed, Python 3.11 or newer, Bash, tar and a host C toolchain are required. The distribution includes the locked Cargo sources, Akita archive, registration and five example proofs. Verification works offline without a model checkpoint or CUDA. The repository checkout needs access to its locked dependencies on first build.
@@ -23,16 +23,18 @@ The input JSON contains nonempty arrays `prompt` and `response` of IDs in 0 thro
 
 The policy is `"greedy"` or `{"sample":{"seed":42,"key":17}}` with two public unsigned 32-bit integers. The reader applies the policy to the exact certified leaders. Ties use the lower ID. Sampling uses the first 20, temperature 0.7, a cumulative 0.8 cutoff within those 20 and the deterministic SHA-256 tape in `src/policy.rs`. The proof is about token IDs. The tokenizer digest is checked during model conversion.
 
-## Generate on an H100
+## Generate on an H100 or RTX 5090
 
-From a checkout, run the following in `qwen3-4b-proof` on Linux with an H100, CUDA Toolkit 13.2, cuBLAS, a C++17 compiler, GNU Make, libcrypto.so.3, patch, curl and NumPy in addition to the CPU prerequisites. The first build fetches public dependencies. The repository includes the pinned Akita CUDA sources. See [reproduction](docs/reproduction.md) for the exact inputs and timing procedure.
+From a checkout, run the following in `qwen3-4b-proof` on Linux with an H100 80 GB (`CUDA_ARCH=sm_90`, default) or RTX 5090 32 GB (`CUDA_ARCH=sm_120`), CUDA Toolkit 13.0 or newer (13.2 tested), cuBLAS, a C++17 compiler, GNU Make, libcrypto.so.3, patch, curl and NumPy in addition to the CPU prerequisites. The first build fetches public dependencies. The repository includes the pinned Akita CUDA sources. See [reproduction](docs/reproduction.md) for the exact inputs and timing procedure.
 
 ```sh
 ./demo.sh prepare
-./demo.sh cuda
+./demo.sh cuda            # or: CUDA_ARCH=sm_120 ./demo.sh cuda on RTX 5090
 ./demo.sh checkpoint
 ./demo.sh prove work/weights.bin demo/history.json history.proof
 ```
+
+At runtime, `author` inspects free GPU memory after loading the weights and persistent commitments: when less than 26 GiB remains free (e.g. on a 32 GiB RTX 5090), it automatically enables low-VRAM mode (`12 GiB` arena, `28.74 GiB` total VRAM); otherwise it uses a `25 GiB` arena (`41.74 GiB` total VRAM on H100). Override either choice with `Q4_LOW_VRAM=0|1` and `Q4_ARENA_GIB=<gib>`.
 
 `prepare` builds the CPU tools and stages the patched CUDA sources and layouts. In a pre-staged distribution, use `./demo.sh build` instead. `checkpoint` downloads the pinned BF16 shards and tokenizer, verifies their digests and converts the weights. Reserve about 8 GiB for the converted weights in addition to the checkpoint. If you already have the files, replace that step with `python3 register.py /path/to/checkpoint work`. Use fresh proof output paths. For a paired proof use `./demo.sh prove-pair work/weights.bin demo/history.json paired.proof`.
 
@@ -62,7 +64,7 @@ target/release/reader encode demo/space.json work/b.ids
 ./demo.sh verify demo/space.json work/b.proof demo/history.json work/a3.proof
 ```
 
-Each replay covers the upload, complete inference, device Fiat–Shamir, proof reductions, native opening, mapped return and one stream wait. The host enqueues a fixed sequence. Model loading, graph capture, disk I/O, encoding and independent verification are excluded. Read the host elapsed milliseconds on the replay lines. The last three history replays had medians 877.063 and 876.594 ms across two processes on one H100 (CUDA 13.2). Loading took 4.037 and 4.027 s. Graph setup added 65.759 and 64.472 ms. Live scratch peaked at 27387391488 bytes within a 26 GiB arena and the device allocation delta was 46315601920 bytes. Short inputs still pay for the fixed geometry. The paired mode shares the signed prefix and issues two transcript continuations.
+Each replay covers the upload, complete inference, device Fiat-Shamir, proof reductions, native opening, mapped return and one stream wait. The host enqueues a fixed sequence. Model loading, graph capture, disk I/O, encoding and independent verification are excluded. Read the host elapsed milliseconds on the replay lines. On one H100 SXM 80 GB (700 W, CUDA 13.2), the last three history replays had medians 835.034 and 834.311 ms across two processes (1,199 and 1,200 TPS), with 2.52--2.57 s loading, 59--61 ms graph setup, 23.51 GiB peak live scratch inside a 25 GiB arena, and 41.74 GiB total device allocation delta. On one RTX 5090 32 GB (`CUDA_ARCH=sm_120`, CUDA 13.2), the last three history replays had medians 850.366 and 850.706 ms across two processes (1,177 TPS), with 3.11--3.21 s loading, 94--100 ms graph setup, 11.76 GiB peak live scratch inside a 12 GiB arena, and 28.74 GiB total device allocation delta. Both GPUs produce proofs matching the bundled `demo/*.proof` SHA-256 digests bit-for-bit. Short inputs still pay for the fixed geometry. The paired mode shares the signed prefix and issues two transcript continuations.
 
 ## Scope
 

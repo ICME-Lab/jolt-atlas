@@ -1,6 +1,6 @@
-# Qwen3-4B on one H100
+# Qwen3-4B on one GPU (H100 and RTX 5090)
 
-[Run 122][run] · [Reproduction](reproduction.md)
+[Run 122 baseline][run] · [Reproduction](reproduction.md)
 
 ## What was measured?
 
@@ -40,6 +40,41 @@ Peak live temporary storage was 25.51 GiB inside a 26 GiB workspace already incl
 | Opening | Authenticate the final table evaluations | 145.915 |
 
 Medians of individual phases need not sum to the median total.
+
+## Optimized prover (H100 SXM 80 GB and RTX 5090 32 GB)
+
+The current prover preserves the exact Q4Head38 / Q4Pair38 proof statement and produces bit-for-bit identical proofs (`history.proof`, `sum.proof`, `history-pair.proof` SHA-256 matches) while replacing the FP64 forward matmuls with exact INT8 Tensor Core GEMMs, fusing inference packing into `rotate` / `narrow_soft` / `O-proj` / `Down-proj`, privatizing hot lookup and lead histograms, collapsing small sumcheck tails into single-block shared-memory kernels, and fitting cleanly inside a single 32 GiB RTX 5090 via automatic low-VRAM workspace reuse (`Q4_LOW_VRAM`, two-pass `moments` and `trace`).
+
+Measured with CUDA 13.2 using the same two-process `history -> space -> history -> history -> history` schedule (median of the final three history replays):
+
+| GPU | CUDA arch / mode | Load + graph setup | Inference + proof (Launch A / B) | Proven TPS | Peak scratch / Arena | Total GPU allocation |
+|---|---|---:|---:|---:|---:|---:|
+| H100 80 GB HBM3 (700 W, driver 595.99.02) | `sm_90` (default) | 2.582 s / 2.631 s | **835.034 ms / 834.311 ms** | **1,199 / 1,200** | 23.51 / 25 GiB | 41.74 GiB |
+| GeForce RTX 5090 32 GB (driver 595.84) | `sm_120` (auto low-VRAM) | 3.311 s / 3.204 s | **850.366 ms / 850.706 ms** | **1,177 / 1,177** | 11.76 / 12 GiB | 28.74 GiB |
+| Run 122 baseline (H100 80 GB HBM3) | `sm_90` | 4.102 s / 4.091 s | 877.063 ms / 876.594 ms | 1,141 / 1,142 | 25.51 / 26 GiB | 43.13 GiB |
+
+Additional workloads (warm median for `sum.json`, single run for `history-pair`):
+
+| Workload | Proof size | H100 80 GB (700 W) | RTX 5090 32 GB |
+|---|---:|---:|---:|
+| `sum.json` (`32 / 12 / 1`, split) | 208,025 B | 826.555 ms | 843.013 ms |
+| `history.json` (`1024 / 1001 / 1`, pair-split) | 463,494 B | 1,473.182 ms (679.5 TPS) | 1,490.353 ms (671.7 TPS) |
+
+Phase breakdown (median of the final three warm `history.json` replays):
+
+| GPU phase | Run 122 H100 (ms) | Optimized H100 (ms, Launch B) | Optimized RTX 5090 (ms, Launch A) |
+|---|---:|---:|---:|
+| Integer inference (`forward`) | 141.807 | 105.325 | 148.115 |
+| Initial commitment and header (`lead`) | 93.611 | 90.176 | 61.296 |
+| Range proof (`range`) | 126.399 | 127.818 | 149.600 |
+| Prefix reduction (`prefix`) | 16.658 | 16.752 | 15.357 |
+| Vocabulary screen (`exact`) | 0.632 | 0.610 | 0.596 |
+| Lookup (`lookup`) | 220.295 | 213.961 | 220.163 |
+| Moments (`moments`) | 41.549 | 42.174 | 36.058 |
+| Matrix reduction (`matrix`) | 28.017 | 28.232 | 19.229 |
+| Signed trace (`trace`) | 62.242 | 62.433 | 79.776 |
+| Opening (`openings`) | 145.915 | 146.888 | 119.840 |
+| **Total warm median** | **877.063** | **834.311** | **850.366** |
 
 ## What has been measured beyond 1,024 positions?
 

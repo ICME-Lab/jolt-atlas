@@ -34,10 +34,13 @@ template<int CSIZE> G void state_columns_w0(E* table,int base,int p0,int p1,Trac
         int i=p0*M+int(off);
         int p=i/M,s=p/5,j=i%K,t=i%M/K,k=p%5*K+j,u=s*T+t;
         const auto& row=rows[i/K];
-        const auto& d=x.dirs[u];
         E v=row.x*r.lane[0][j]+row.lambda*r.lane[1][j]+row.dir*a.channel[k]+q.stage[p*T+t]*q.col[j];
-        for(int z=0;z<d.nj;z++)if(k==d.j[z]){
-            addto(v,times(row.jump,2*d.v[z]));break;
+        int nj=x.dirs[u].nj;
+        if(nj){
+            const auto& d=x.dirs[u];
+            for(int z=0;z<nj;z++)if(k==d.j[z]){
+                addto(v,times(row.jump,2*d.v[z]));break;
+            }
         }
         if(s==ST-1&&t>=h.first()&&t<h.t)addto(v,times(f.e.y(t)*f.e.col[k],c->gain[k]));
         write_c<CSIZE>(table,base,i,v);
@@ -316,13 +319,27 @@ G void grid_second(E* out,const E* z,const E* point){
     out[0]=fold(z[0],z[1],r)+q*z[3];
     out[1]=fold(z[5],z[6],r)+q*z[7];
 }
+D void biv_prod_no4(E* C,int X0,int X1,int X2,int X3,E Y0,E Y1,E Y2,E Y3){
+    C[0]=times(Y0,X0);
+    C[1]=lin2(Y0,X2,Y2,X0);
+    C[2]=times(Y2,X2);
+    C[3]=lin2(Y0,X1,Y1,X0);
+    C[4]={};
+    C[5]=lin2(Y2,X3,Y3,X2);
+    C[6]=times(Y1,X1);
+    C[7]=lin2(Y1,X3,Y3,X1);
+    C[8]=times(Y3,X3);
+}
+template<int CSIZE>
 G void trace_grid_r012_chunk(const S* source,const E* ctab,E* part){
     E v[27]{};
-    for(int p=gid();p<TCHUNK/8;p+=stride()){
+    const auto* src4=reinterpret_cast<const uint4*>(source);
+    for(int p=gid();p<CSIZE/8;p+=stride()){
         int i0=2*p,i1=2*p+1;
-        int a0=source[4*i0],b0=source[4*i0+1],c0=source[4*i0+2],d0=source[4*i0+3];
-        int a1=source[4*i1],b1=source[4*i1+1],c1=source[4*i1+2],d1=source[4*i1+3];
-        int j0=2*i0,k0=j0+TCHUNK/2,j1=2*i1,k1=j1+TCHUNK/2;
+        uint4 sv=src4[p];
+        int a0=int(S(sv.x)),b0=int(S(sv.x>>16)),c0=int(S(sv.y)),d0=int(S(sv.y>>16));
+        int a1=int(S(sv.z)),b1=int(S(sv.z>>16)),c1=int(S(sv.w)),d1=int(S(sv.w>>16));
+        int j0=2*i0,k0=j0+CSIZE/2,j1=2*i1,k1=j1+CSIZE/2;
         E u0=ctab[j0],v0=ctab[j0+1],w0=ctab[k0],x0=ctab[k0+1];
         E u1=ctab[j1],v1=ctab[j1+1],w1=ctab[k1],x1=ctab[k1+1];
         int eX0=a0,eX1=b0-a0,eX2=c0-a0,eX3=d0-c0-b0+a0;
@@ -331,11 +348,11 @@ G void trace_grid_r012_chunk(const S* source,const E* ctab,E* part){
         E oY0=u1,oY1=v1-u1,oY2=w1-u1,oY3=(x1-w1)-(v1-u1);
         E ce[9],co[9],cd[9];
         biv_prod(ce,eX0,eX1,eX2,eX3,eY0,eY1,eY2,eY3);
-        biv_prod(co,oX0,oX1,oX2,oX3,oY0,oY1,oY2,oY3);
+        biv_prod_no4(co,oX0,oX1,oX2,oX3,oY0,oY1,oY2,oY3);
         biv_prod(cd,oX0-eX0,oX1-eX1,oX2-eX2,oX3-eX3,oY0-eY0,oY1-eY1,oY2-eY2,oY3-eY3);
         #pragma unroll
         for(int q=0;q<9;q++){
-            addto(v[q],ce[q]+co[q]);
+            if(q!=4)addto(v[q],ce[q]+co[q]);
             addto(v[9+q],ce[q]);
             addto(v[18+q],cd[q]);
         }
@@ -391,8 +408,10 @@ G void grid_write_full(const S* source,E* table,const E* point,const E* rs,E* pa
 G void grid_fold_r2_chunk(const S* source,const E* ctab,E* out,const E* point,const E* rs,const E* r2p,E* part){
     E sum[2]{};
     E r=point[0],s=point[1],r2=*r2p;
+    const auto* src2=reinterpret_cast<const uint2*>(source);
     for(int i=gid();i<TCHUNK/4;i+=stride()){
-        int a=source[4*i], b=source[4*i+1], c=source[4*i+2], d=source[4*i+3];
+        uint2 sv=src2[i];
+        int a=int(S(sv.x)), b=int(S(sv.x>>16)), c=int(S(sv.y)), d=int(S(sv.y>>16));
         int j=2*i,k=j+TCHUNK/2;
         E x=num(a)+times(r,b-a)+times(s,c-a)+times(*rs,d-c-b+a);
         E y=fold(fold(ctab[j],ctab[j+1],r),fold(ctab[k],ctab[k+1],r),s);
@@ -565,14 +584,14 @@ inline Query trace_end(Program& p,Forms f,const S* src){
     auto data=p.a.get<E>(NSIGNED/4);
     auto parts=p.a.get<E>(8*32768);
     auto z=p.a.get<E>(28);
-    constexpr int CGRID=16384,PGRID=8192;
-    static_assert(TCHUNK/4==CGRID*256 && TCHUNK/8==PGRID*256);
-    // Pass 1: fused rounds 0, 1, and 2 (27 bivariate polynomial sums)
+    constexpr int CGRID=2048,TCHUNKS_P1=16,TCHUNK_P1=NSIGNED/TCHUNKS_P1,PGRID=2048;
+    static_assert((TCHUNK/4)%(CGRID*256)==0 && TCHUNK_P1<=NSIGNED/4);
+    // Pass 1: fused rounds 0, 1, and 2 using 1 GiB slice inside unused `data` (16 chunks instead of 64)
     GPU(cudaMemsetAsync(parts,0,27*PGRID*sizeof(E),s));
-    for(int c=0;c<TCHUNKS;c++){
-        int base=c*TCHUNK;
-        fill_trace_slice<TCHUNK>(p,f,check,state,rotation,col16,row16,col20,row20,ctab,base);
-        trace_grid_r012_chunk<<<PGRID,256,0,s>>>(src+base,ctab,parts);
+    for(int c=0;c<TCHUNKS_P1;c++){
+        int base=c*TCHUNK_P1;
+        fill_trace_slice<TCHUNK_P1>(p,f,check,state,rotation,col16,row16,col20,row20,data,base);
+        trace_grid_r012_chunk<TCHUNK_P1><<<PGRID,256,0,s>>>(src+base,data,parts);
     }
     p.total<27>(z,parts,PGRID);
     grid_r0<<<1,1,0,s>>>(p.emit(2),z);

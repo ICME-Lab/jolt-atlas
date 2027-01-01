@@ -82,8 +82,10 @@ template<bool proof> G void direction(int stage,Trace x,const I* state,double* h
         if(attempt==63 && !j)bad(&m->err,5);
     }
     if(norm>((stage&1)?168428799LL:2686977279LL))bad(&m->err,6);
-    #pragma unroll
-    for(int a=0;a<5;a++)hv[base+a*K+j]=double(q[a]);
+    if(hv){
+        #pragma unroll
+        for(int a=0;a<5;a++)hv[base+a*K+j]=double(q[a]);
+    }
     if constexpr(!proof)return;
     auto& dir=x.dirs[stage*T+t];
     Z prev=2*Z(p.a)*(Z(p.d)*norm+cross)-sq(p.a)*(Z(norm)+r2)+EPS;

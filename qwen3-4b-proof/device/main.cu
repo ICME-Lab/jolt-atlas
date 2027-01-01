@@ -70,8 +70,9 @@ int run(int argc,char** argv){
     auto t1=Clock::now();
     int max_smem=0;
     GPU(cudaDeviceGetAttribute(&max_smem,cudaDevAttrMaxSharedMemoryPerBlockOptin,0));
-    bool packed=std::getenv("Q4_GLOBAL")==nullptr && max_smem>=131072;
-    if(packed)GPU(cudaFuncSetAttribute(count_words,cudaFuncAttributeMaxDynamicSharedMemorySize,131072));
+    int hist_mode=std::getenv("Q4_GLOBAL")!=nullptr ? 0 : max_smem>=131072 ? 2 : max_smem>=65536 ? 1 : 0;
+    if(hist_mode==2)GPU(cudaFuncSetAttribute(count_words,cudaFuncAttributeMaxDynamicSharedMemorySize,131072));
+    else if(hist_mode==1)GPU(cudaFuncSetAttribute(count_words_64k,cudaFuncAttributeMaxDynamicSharedMemorySize,65536));
     Graphs g;
     Query q[3]{};Forms f{};Keys keys{};
     auto src=static_cast<const S*>(trace.source);
@@ -79,7 +80,7 @@ int run(int argc,char** argv){
         GPU(cudaMemsetAsync(mailbox,0,sizeof(Mail),s));
         infer(p,blas);
     });
-    g.lead.build(s,[&]{keys=advice(p,trace,packed);});
+    g.lead.build(s,[&]{keys=advice(p,trace,hist_mode);});
     g.range.build(s,[&]{f.r=ranges(p,src);});
     g.prefix.build(s,[&]{f.a=directions(p,f.r);});
     g.scores.build(s,[&]{f.e=exact(p,single);});

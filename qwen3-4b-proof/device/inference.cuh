@@ -45,84 +45,52 @@ inline void gemm8_batched(const Blas& b,int batch,int rows,int cols,int k,
         &one,a,CUDA_R_8I,k,sa,x,CUDA_R_8I,k,sx,&zero,z,CUDA_R_32I,rows,sz,batch,
         CUBLAS_COMPUTE_32I,CUBLAS_GEMM_DEFAULT));
 }
-// Pack Q[32][2*T][128] and K[8][2*T][128] (GQA 4:1 shared KV heads) into 2-byte INT8 planes for QK^T.
-G void pack_k_bytes(Trace x,int l,int8_t* kb,I* ksum){
-    int row=blockIdx.x,kh=row/T,t=row%T,j=threadIdx.x;
-    I kv=x.read(ROT+10*l+8,idx(t,kh*128+j));
-    split_signed<2>(kv,kb+size_t(kh)*2*T*128,T,128,t,j);
-    I ks=all(kv);
-    if(!j)ksum[row]=ks;
-}
-G void pack_q_bytes(Trace x,int l,int8_t* qb,I* qsum){
-    int row=blockIdx.x,h=row/T,t=row%T,j=threadIdx.x;
-    I qv=x.read(ROT+10*l,idx(t,h*128+j));
-    split_signed<2>(qv,qb+size_t(h)*2*T*128,T,128,t,j);
-    I qs=all(qv);
-    if(!j)qsum[row]=qs;
-}
-// Recombine batched QK^T [32][T][T] into int64_t att scores (lower causal triangle s <= t only).
-G void recombine_qk(const int* z,const I* ksum,const I* qsum,I* att){
-    constexpr Z C2=byte_bias<2>();
-    for(size_t i=gid();i<size_t(32)*T*T;i+=stride()){
-        int h=int(i/(T*T)),rem=int(i%(T*T)),t=rem/T,s=rem%T;
-        if(s>t)continue;
-        int kh=h>>2;
-        const int* zb=z+size_t(h)*(2*T)*(2*T);
-        Z acc=Z(zb[size_t(t)*(2*T)+s])
-            +Z(256)*(Z(zb[size_t(t)*(2*T)+T+s])+Z(zb[size_t(T+t)*(2*T)+s]))
-            +Z(65536)*Z(zb[size_t(T+t)*(2*T)+T+s])
-            +C2*(Z(ksum[kh*T+s])+Z(qsum[h*T+t])-Z(128)*C2);
-        att[i]=I(acc);
-    }
-}
-// Pack V transposed [8][3*128][T] via coalesced 32x32 shared-memory tile (8 KV heads, no 4x duplication).
-G void pack_v_tiled(Trace x,Model m,int l,int8_t* vb,I* vsum){
-    __shared__ int sh[32][33];
+// Pack V transposed [8][2*128][T] via coalesced 32x32 shared-memory tile (raw int16, factor 1<<exp out into recombine).
+G void pack_v_tiled(Trace x,int l,int8_t* vb,I* vsum){
+    __shared__ S sh[32][33];
     int kh=blockIdx.x/4,j0=(blockIdx.x%4)*32,s0=blockIdx.y*32;
     int tx=threadIdx.x,ty=threadIdx.y;
-    int scale=1<<m.c->exp[l][40+kh];
     #pragma unroll
     for(int i=0;i<32;i+=8)
-        sh[ty+i][tx]=x.read(Y+12*l+10,idx(s0+ty+i,kh*128+j0+tx));
+        sh[ty+i][tx]=S(x.read(Y+12*l+10,idx(s0+ty+i,kh*128+j0+tx)));
     __syncthreads();
-    int8_t* dst=vb+size_t(kh)*3*128*T;
+    int8_t* dst=vb+size_t(kh)*2*128*T;
     #pragma unroll
     for(int i=0;i<32;i+=8){
         int j=j0+ty+i;
-        I v=I(sh[tx][ty+i])*scale;
+        I v=sh[tx][ty+i];
         dst[size_t(j)*T+(s0+tx)]=int8_t((v&255)-128);
-        dst[(size_t(128)+j)*T+(s0+tx)]=int8_t(((v>>8)&255)-128);
-        dst[(size_t(256)+j)*T+(s0+tx)]=int8_t(v>>16);
+        dst[(size_t(128)+j)*T+(s0+tx)]=int8_t(v>>8);
         I sm=warp(v);
         if(!tx)atomicAdd(reinterpret_cast<unsigned long long*>(vsum+kh*128+j),
                          static_cast<unsigned long long>(sm));
     }
 }
-G void pack_att_bytes(const I* att,int8_t* ab,I* asum){
-    int row=blockIdx.x,h=row/T,t=row%T;
-    const I* src=att+size_t(row)*T;
+// Fused recombine of V*att (2x2 bytes + per-KV-head power-of-2 scale) + transpose + Q-byte activation packing for O-proj.
+template<int Q>
+G void recombine_vatt_and_pack(const int* z,const I* vsum,const I* asum,Model m,int l,
+                               I* qo,int8_t* xb,I* xsum,B* redo){
+    constexpr Z C2=byte_bias<2>();
+    constexpr I lim=I(1)<<(8*Q-1);
+    int t=blockIdx.x;
     I sum=0;
-    for(int s=threadIdx.x;s<T;s+=256){
-        I v=src[s];
-        sum+=v;
-        split_signed<2>(v,ab+size_t(h)*2*T*T,T,T,t,s);
+    int ov=0;
+    for(int col=threadIdx.x;col<4096;col+=256){
+        int h=col>>7,j=col&127,kh=h>>2;
+        const int* zb=z+size_t(h)*(2*128)*(2*T);
+        Z lo=Z(zb[size_t(t)*(2*128)+j])+Z(256)*Z(zb[size_t(t)*(2*128)+128+j]);
+        Z hi=Z(zb[size_t(T+t)*(2*128)+j])+Z(256)*Z(zb[size_t(T+t)*(2*128)+128+j]);
+        Z acc=lo+Z(256)*hi+C2*(Z(vsum[kh*128+j])+Z(asum[h*T+t])-Z(T)*C2);
+        I val=I(acc)*(I(1)<<m.c->exp[l][40+kh]);
+        qo[size_t(t)*4096+col]=val;
+        I vp=val;
+        if(vp<-lim||vp>=lim){ov=1;vp=0;}
+        sum+=vp;
+        split_signed<Q>(vp,xb,T,4096,t,col);
     }
     sum=all(sum);
-    if(!threadIdx.x)asum[row]=sum;
-}
-// Recombine V*att [32][128][T] directly into transposed q_o[T][4096] (int64_t).
-G void recombine_vatt_transpose(const int* z,const I* vsum,const I* asum,I* qo){
-    constexpr Z C3=byte_bias<3>(),C2=byte_bias<2>();
-    for(int i=gid();i<T*4096;i+=stride()){
-        int t=i/4096,h=(i%4096)/128,j=i%128;
-        const int* zb=z+size_t(h)*(3*128)*(2*T);
-        Z lo=Z(zb[size_t(t)*(3*128)+j])+Z(256)*Z(zb[size_t(t)*(3*128)+128+j])
-            +Z(65536)*Z(zb[size_t(t)*(3*128)+256+j]);
-        Z hi=Z(zb[size_t(T+t)*(3*128)+j])+Z(256)*Z(zb[size_t(T+t)*(3*128)+128+j])
-            +Z(65536)*Z(zb[size_t(T+t)*(3*128)+256+j]);
-        Z acc=lo+Z(256)*hi+C2*Z(vsum[(h>>2)*128+j])+C3*Z(asum[h*T+t])-Z(T)*C3*C2;
-        qo[i]=I(acc);
-    }
+    ov=__syncthreads_or(ov);
+    if(!threadIdx.x){xsum[t]=sum;redo[t]=B(ov!=0);}
 }
 // Pack tiled int16 weights W[rows, H] transposed into [2*H, rows] via coalesced 32x32 shared-memory tile.
 G void pack_weight_trans_tiled(const S* w,int rows,int8_t* ab,I* asum){
@@ -190,8 +158,8 @@ G void recombine_state(const int* z,const I* asum,const I* xsum,int k,
         if constexpr(HasRedo){
             if(redo[t]){
                 inc=0;
-                for(int j=0;j<F;j++)inc+=I(down[tile(j,c)])*q_act[size_t(t)*F+j];
-                state[i]+=inc;
+                for(int j=0;j<k;j++)inc+=I(down[tile(j,c)])*q_act[size_t(t)*k+j];
+                state[i]+=inc*Scale;
                 continue;
             }
         }
@@ -239,8 +207,9 @@ G void embed(Shape h,Model m,const U32* request,I* state,Mail* mail){
     }
 }
 // The active rotary inputs are already at their restored per-head scale.
-// Pack the same-width U and L of F4489–F4495, including the direct branch.
-G void rotate(Trace x,Model model,int l,Mail* m){
+// Pack the same-width U and L of F4489–F4495, including the direct branch,
+// and simultaneously pack Q (heads 0..31) and K (heads 32..39) into 2-byte INT8 buffers.
+G void rotate(Trace x,Model model,int l,int8_t* kb,I* ksum,int8_t* qb,I* qsum,Mail* m){
     int t=blockIdx.x%T,h=blockIdx.x/T,j=threadIdx.x;
     int k=idx(t,h*128+j);
     int power=1<<model.c->exp[l][h];
@@ -259,6 +228,16 @@ G void rotate(Trace x,Model model,int l,Mail* m){
     x.set(ROT+10*l,k,W(o+32768));
     x.set(AUX+10*l,k,W(u));
     x.set(LOW+10*l,k,W(low));
+    if(h<32){
+        split_signed<2>(o,qb+size_t(h)*2*T*128,T,128,t,j);
+        I qs=all(o);
+        if(!j)qsum[h*T+t]=qs;
+    }else{
+        int kh=h-32;
+        split_signed<2>(o,kb+size_t(kh)*2*T*128,T,128,t,j);
+        I ks=all(o);
+        if(!j)ksum[kh*T+t]=ks;
+    }
     if(!j){
         W words[15];
         head_words(head,norm,words,1);
@@ -303,16 +282,28 @@ template<int N,int R> D int tighten(const W* lut,int (&d)[R],int units,int lo,in
     return hi;
 }
 
-template<int N> G void narrow_soft(Trace x,const Constants* c,int l,I* scores,Mail* m){
-    int j=threadIdx.x,t=blockIdx.x%T,head=l*32+blockIdx.x/T;
-    auto a=scores+blockIdx.x*T;
+template<int N> G void narrow_soft(Trace x,const Constants* c,int l,
+                                   const int* zbuf,const I* ksum,const I* qsum,
+                                   int8_t* ab_out,I* asum_out,Mail* m){
+    constexpr Z C2=byte_bias<2>();
+    int j=threadIdx.x,t=blockIdx.x%T,h=blockIdx.x/T,head=l*32+h,kh=h>>2;
+    const int* zb=zbuf+size_t(h)*(2*T)*(2*T);
+    Z qst=Z(qsum[h*T+t]);
     constexpr int R=T/N;
     I top=INT64_MIN;
     I obs[R];
     #pragma unroll
     for(int i=0;i<R;i++){
         int k=i*N+j;
-        obs[i]=k<=t?a[k]:INT64_MIN;
+        if(k<=t){
+            Z acc=Z(zb[size_t(t)*(2*T)+k])
+                +Z(256)*(Z(zb[size_t(t)*(2*T)+T+k])+Z(zb[size_t(T+t)*(2*T)+k]))
+                +Z(65536)*Z(zb[size_t(T+t)*(2*T)+T+k])
+                +C2*(Z(ksum[kh*T+k])+qst-Z(128)*C2);
+            obs[i]=I(acc);
+        }else{
+            obs[i]=INT64_MIN;
+        }
         top=max(top,obs[i]);
     }
     top=maxblock(top);
@@ -357,12 +348,17 @@ template<int N> G void narrow_soft(Trace x,const Constants* c,int l,I* scores,Ma
         x.set(ATT,dst,W(shift));x.set(ATT+3,dst,W(shift>>16));
         x.set(ATT+6,dst,W(MASS-row.total));x.set(ATT+9,dst,W(row.prev-MASS-1));
     }
+    int rsum=0;
     #pragma unroll
     for(int i=0;i<R;i++){
         int k=i*N+j,g=d[i]+s;
-        a[k]=k<=t?I(lut[min(g,32768)]+(k==t?MASS-total:0)):0;
+        int val=k<=t?int(lut[min(g,32768)]+(k==t?MASS-total:0)):0;
+        rsum+=val;
+        split_signed<2>(I(val),ab_out+size_t(h)*2*T*T,T,T,t,k);
         x.put_gap(head,t,k,k<=t?g:0);
     }
+    rsum=reduce_sum<N>(rsum);
+    if(!j)asum_out[blockIdx.x]=I(rsum);
 }
 G void readout_input(Shape h,Trace x,Model m,I* v){
     for(int i=gid();i<T*H;i+=stride()){
@@ -492,7 +488,7 @@ template<bool Weight> G void bytes_to_rows(Left dst,int rows,const S* w,const W*
 constexpr int QROWS=6144,FROWS=2*F;
 // The edit equals ±65536, so the update can be added directly to the
 // high product. Use the complete direction, including any signed carry.
-G void edit_product(Model m,int l,int* z,const double* hv){
+G void edit_product(Trace x,Model m,int l,int* z){
     int id=blockIdx.x;
     auto e=m.c->edits[id];
     U start=size_t(MD+l*STRIP+UM)*TILE;
@@ -500,7 +496,7 @@ G void edit_product(Model m,int l,int* z,const double* hv){
     int i=int(e.pos-start),part=i/TILE;
     int j=F+part/5*K+i/K%K,c=part%5*K+i%K;
     for(int t=threadIdx.x;t<T;t+=blockDim.x)
-        atomicAdd(z+2*FROWS*(T+t)+FROWS+j,(e.delta/65536)*int(hv[t*H+c]));
+        atomicAdd(z+2*FROWS*(T+t)+FROWS+j,(e.delta/65536)*x.height(2*l+1,idx(t,c)));
 }
 inline void gemm8(const Blas& b,int rows,int cols,int k,const int8_t* a,const int8_t* x,int* z){
     const int one=1,zero=0;
@@ -508,7 +504,7 @@ inline void gemm8(const Blas& b,int rows,int cols,int k,const int8_t* a,const in
         &one,a,CUDA_R_8I,k,x,CUDA_R_8I,k,&zero,z,CUDA_R_32I,rows,
         CUBLAS_COMPUTE_32I,CUBLAS_GEMM_DEFAULT));
 }
-inline Product words(Program& p,const Blas& gemm,const double* hv,int l,bool ff){
+inline Product words(Program& p,const Blas& gemm,int l,bool ff){
     int rows=ff?FROWS:QROWS,sid=2*l+int(ff);
     const S* base=p.model.w+size_t(MD+l*STRIP+(ff?GM:0))*TILE;
     Left a{p.a.get<int8_t>(2*rows*H),p.a.get<int>(rows)};
@@ -517,7 +513,7 @@ inline Product words(Program& p,const Blas& gemm,const double* hv,int l,bool ff)
     bytes_to_rows<false><<<T,256,0,p.s>>>(x,T,nullptr,p.x.word_lo+5*sid*M);
     int* z=p.a.get<int>(4*rows*T);
     gemm8(gemm,2*rows,2*T,H,a.rows,x.rows,z);
-    if(ff&&l>=34)edit_product<<<54,256,0,p.s>>>(p.model,l,z,hv);
+    if(ff&&l>=34)edit_product<<<54,256,0,p.s>>>(p.x,p.model,l,z);
     return {a,x,z,rows,base,p.x.dirs+sid*T};
 }
 G void word_qkv(Trace x,int l,Product y,Mail* m){
@@ -529,16 +525,31 @@ G void word_qkv(Trace x,int l,Product y,Mail* m){
         x.set(REM+12*l,k,W(raw+32768));
     }
 }
-G void word_activate(Trace x,Model m,int l,Product gu,I* v){
-    for(int i=gid();i<F*T;i+=stride()){
-        int t=i/F,col=i%F,at=l*19*M+idx(t,col);
+template<int Q>
+G void word_activate_and_pack(Trace x,Model m,int l,Product gu,I* v,int8_t* xb,I* xsum,B* redo){
+    constexpr I lim=I(1)<<(8*Q-1);
+    int t=blockIdx.x;
+    I sum=0;
+    int ov=0;
+    for(int col=threadIdx.x;col<F;col+=256){
+        int at=l*19*M+idx(t,col);
         I g=gu.read(t,col),u=gu.read(t,F+col);
         x.gate[at]=int(g);x.up[at]=int(u);
-        v[i]=I(m.activation(int(g)))*u;
+        I val=I(m.activation(int(g)))*u;
+        v[size_t(t)*F+col]=val;
+        I vp=val;
+        if(vp<-lim||vp>=lim){ov=1;vp=0;}
+        sum+=vp;
+        split_signed<Q>(vp,xb,T,F,t,col);
     }
+    sum=all(sum);
+    ov=__syncthreads_or(ov);
+    if(!threadIdx.x){xsum[t]=sum;redo[t]=B(ov!=0);}
 }
 G void clear_lo(W* lo){
-    for(int i=gid();i<(1<<30);i+=stride())lo[i]=0x8000u;
+    auto* dst=reinterpret_cast<uint4*>(lo);
+    uint4 fill=make_uint4(0x80008000u,0x80008000u,0x80008000u,0x80008000u);
+    for(int i=gid();i<(1<<27);i+=stride())dst[i]=fill;
 }
 inline void infer(Program& p,const Blas& gemm,I* audit=nullptr){
     auto h=p.h;auto s=p.s;auto x=p.x;auto model=p.model;auto m=p.mail;
@@ -549,55 +560,48 @@ inline void infer(Program& p,const Blas& gemm,I* audit=nullptr){
     GPU(cudaMemsetAsync(x.screen,0,sizeof(Screen)*T,s));
     GPU(cudaMemsetAsync(x.gap+A*M/2,0,A*M/8,s));
     auto state=p.a.get<I>(H*T);
-    auto hv=p.a.get<double>(H*T);
     embed<<<blocks(T*H),256,0,s>>>(h,model,p.request,state,m);
-    direction<true><<<T,K,0,s>>>(0,x,state,hv,m);
+    direction<true><<<T,K,0,s>>>(0,x,state,nullptr,m);
     {
         Scope tmp(p.a);
-        auto att=p.a.get<I>(size_t(32)*T*T);
         auto q_act=p.a.get<I>(size_t(F)*T);
         auto ab=p.a.get<int8_t>(size_t(2)*H*F);
         auto xb=p.a.get<int8_t>(size_t(32)*2*T*T);
         auto asum=p.a.get<I>(32*T);
         auto xsum=p.a.get<I>(32*T);
+        auto rsum=p.a.get<I>(T);
         auto zbuf=p.a.get<int>(size_t(32)*(2*T)*(2*T));
         auto redo=p.a.get<B>(T);
         for(int l=0;l<L;l++){
             auto base=model.w+size_t(MD+STRIP*l)*TILE;
             {
                 Scope part(p.a);
-                auto d=words(p,gemm,hv,l,false);
+                auto d=words(p,gemm,l,false);
                 word_qkv<<<blocks(12*M),256,0,s>>>(x,l,d,m);
             }
-            rotate<<<40*T,128,0,s>>>(x,model,l,m);
-            pack_k_bytes<<<8*T,128,0,s>>>(x,l,ab,asum);
-            pack_q_bytes<<<32*T,128,0,s>>>(x,l,xb,xsum);
+            rotate<<<40*T,128,0,s>>>(x,model,l,ab,asum,xb,xsum,m);
             gemm8_batched(gemm,8,2*T,8*T,128,ab,2*T*128,xb,8*T*128,zbuf,16*T*T);
-            recombine_qk<<<32768,256,0,s>>>(zbuf,asum,xsum,att);
-            narrow_soft<128><<<32*T,128,0,s>>>(x,model.c,l,att,m);
+            narrow_soft<128><<<32*T,128,0,s>>>(x,model.c,l,zbuf,asum,xsum,xb,xsum,m);
             GPU(cudaMemsetAsync(asum,0,size_t(8)*128*sizeof(I),s));
-            pack_v_tiled<<<dim3(32,T/32),dim3(32,8),0,s>>>(x,model,l,ab,asum);
-            pack_att_bytes<<<32*T,256,0,s>>>(att,xb,xsum);
-            gemm8_batched(gemm,8,3*128,8*T,T,ab,3*128*T,xb,8*T*T,zbuf,3*128*8*T);
-            recombine_vatt_transpose<<<blocks(T*4096),256,0,s>>>(zbuf,asum,xsum,q_act);
+            pack_v_tiled<<<dim3(32,T/32),dim3(32,8),0,s>>>(x,l,ab,asum);
+            gemm8_batched(gemm,8,2*128,8*T,T,ab,2*128*T,xb,8*T*T,zbuf,2*128*8*T);
+            recombine_vatt_and_pack<4><<<T,256,0,s>>>(zbuf,asum,xsum,model,l,q_act,xb,rsum,redo);
             GPU(cudaMemsetAsync(asum,0,size_t(H)*sizeof(I),s));
             pack_weight_trans_tiled<<<dim3(H/32,4096/32),dim3(32,8),0,s>>>(base+OM*TILE,4096,ab,asum);
-            pack_act_bytes<5,false><<<T,256,0,s>>>(q_act,4096,xb,xsum,nullptr);
-            gemm8(gemm,2*H,5*T,4096,ab,xb,zbuf);
-            recombine_state<5,64,false><<<blocks(T*H),256,0,s>>>(zbuf,asum,xsum,4096,state,nullptr,nullptr,nullptr);
-            direction<true><<<T,K,0,s>>>(2*l+1,x,state,hv,m);
+            gemm8(gemm,2*H,4*T,4096,ab,xb,zbuf);
+            recombine_state<4,64,true><<<blocks(T*H),256,0,s>>>(zbuf,asum,rsum,4096,state,base+OM*TILE,q_act,redo);
+            direction<true><<<T,K,0,s>>>(2*l+1,x,state,nullptr,m);
             {
                 Scope part(p.a);
-                auto d=words(p,gemm,hv,l,true);
-                word_activate<<<blocks(T*F),256,0,s>>>(x,model,l,d,q_act);
+                auto d=words(p,gemm,l,true);
+                word_activate_and_pack<5><<<T,256,0,s>>>(x,model,l,d,q_act,xb,rsum,redo);
             }
             GPU(cudaMemsetAsync(asum,0,size_t(H)*sizeof(I),s));
             pack_weight_trans_tiled<<<dim3(H/32,F/32),dim3(32,8),0,s>>>(base+DM*TILE,F,ab,asum);
-            pack_act_bytes<5,true><<<T,256,0,s>>>(q_act,F,xb,xsum,redo);
             gemm8(gemm,2*H,5*T,F,ab,xb,zbuf);
-            recombine_state<5,1,true><<<blocks(T*H),256,0,s>>>(zbuf,asum,xsum,F,state,base+DM*TILE,q_act,redo);
+            recombine_state<5,1,true><<<blocks(T*H),256,0,s>>>(zbuf,asum,rsum,F,state,base+DM*TILE,q_act,redo);
             if(audit)GPU(cudaMemcpyAsync(audit+size_t(l)*H*T,state,size_t(T)*H*8,cudaMemcpyDeviceToDevice,s));
-            direction<true><<<T,K,0,s>>>(2*l+2,x,state,hv,m);
+            direction<true><<<T,K,0,s>>>(2*l+2,x,state,nullptr,m);
         }
     }
     bank_indices<<<1,256,0,s>>>(x,m);
@@ -608,15 +612,17 @@ inline void infer(Program& p,const Blas& gemm,I* audit=nullptr){
     auto hv_i=p.a.get<I>(T*H);
     auto coarse=p.a.get<I>(T*H);
     auto flag=p.a.get<B>(size_t(T)*PAD);
-    auto ab=p.a.get<int8_t>(size_t(2)*VROWS*H);
+    auto ab_all=p.a.get<int8_t>(size_t(2)*PAD*H);
     auto xb=p.a.get<int8_t>(size_t(4)*T*H);
-    auto asum=p.a.get<I>(VROWS);
+    auto asum_all=p.a.get<I>(PAD);
     auto xsum=p.a.get<I>(T);
     auto zbuf=p.a.get<int>(size_t(2)*VROWS*(4*T));
     readout_input<<<blocks(T*H),256,0,s>>>(h,x,model,hv_i);
     pack_act_bytes<4,false><<<T,256,0,s>>>(hv_i,H,xb,xsum,nullptr);
     for(int t0=0;t0<EMB;t0+=VCHUNK){
         int rows=min(VCHUNK,EMB-t0)*K;
+        auto* ab=ab_all+size_t(2)*(t0*K)*H;
+        auto* asum=asum_all+t0*K;
         pack_weight_rows_bytes<<<rows,256,0,s>>>(model.w+size_t(t0)*5*TILE,rows,ab,asum);
         gemm8(gemm,2*rows,4*T,H,ab,xb,zbuf);
         recombine_readout<4><<<32768,256,0,s>>>(zbuf,asum,xsum,rows,t0*K,logits);
@@ -625,7 +631,8 @@ inline void infer(Program& p,const Blas& gemm,I* audit=nullptr){
     pack_act_bytes<2,false><<<T,256,0,s>>>(coarse,H,xb,xsum,nullptr);
     for(int t0=0;t0<EMB;t0+=VCHUNK){
         int rows=min(VCHUNK,EMB-t0)*K;
-        pack_weight_rows_bytes<<<rows,256,0,s>>>(model.w+size_t(t0)*5*TILE,rows,ab,asum);
+        auto* ab=ab_all+size_t(2)*(t0*K)*H;
+        auto* asum=asum_all+t0*K;
         gemm8(gemm,2*rows,2*T,H,ab,xb,zbuf);
         recombine_readout<2><<<32768,256,0,s>>>(zbuf,asum,xsum,rows,t0*K,dots);
     }

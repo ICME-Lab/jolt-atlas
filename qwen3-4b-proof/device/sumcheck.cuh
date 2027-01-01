@@ -29,6 +29,29 @@ template<int C> G void product_message(E* dst,const E* table,int n){
     }
     sums(v,dst+C*blockIdx.x);
 }
+template<int C> G void fold_and_message(E* dst,E* partial,const E* table,int m,const E* r){
+    E v[C]{};
+    E c=*r;
+    for(int i=gid();i<m;i+=stride()){
+        auto q=table+4*C*i;
+        E a[C],b[C];
+        #pragma unroll
+        for(int j=0;j<C;j++){
+            a[j]=fold(q[j],q[C+j],c);
+            b[j]=fold(q[2*C+j],q[3*C+j],c);
+            dst[2*C*i+j]=a[j];
+            dst[2*C*i+C+j]=b[j];
+        }
+        E x=a[0]*a[1],z=(b[0]-a[0])*(b[1]-a[1]);
+        if constexpr(C==2){
+            addto(v[0],x);addto(v[1],z);
+        }else{
+            E d=b[2]-a[2],y=b[0]*b[1]-x-z;
+            addto(v[0],x*a[2]);addto(v[1],z*a[2]+y*d);addto(v[2],z*d);
+        }
+    }
+    sums(v,partial+C*blockIdx.x);
+}
 struct Last {E *point,*values;};
 // Every rectangular column has the same number of variables. Hence no
 // adjacent pair crosses a column boundary until the last round is over.
@@ -38,13 +61,23 @@ template<int C> Last batch(Program& p,E* data,int cols,int bits,bool send=true,E
     E* buf=scratch?scratch:p.a.get<E>(size_t(n/2)*C);
     E* partial=p.a.get<E>(32768*C);
     E* point=p.coins+p.nc;
-    for(;n>cols;n/=2){
+    if(n>cols){
         auto out=p.emit(C);
         int grid=blocks(n/2);
         product_message<C><<<grid,256,0,p.s>>>(grid==1?out:partial,data,n/2);
         if(grid>1)p.total<C>(out,partial,grid);
         auto coin=p.draw();
-        pairs<C><<<grid,256,0,p.s>>>(buf,data,n/2,coin);
+        while(n/2>cols){
+            int m=n/4;
+            int fgrid=blocks(m);
+            auto next_out=p.emit(C);
+            fold_and_message<C><<<fgrid,256,0,p.s>>>(buf,fgrid==1?next_out:partial,data,m,coin);
+            if(fgrid>1)p.total<C>(next_out,partial,fgrid);
+            coin=p.draw();
+            std::swap(buf,data);
+            n/=2;
+        }
+        pairs<C><<<blocks(n/2),256,0,p.s>>>(buf,data,n/2,coin);
         std::swap(buf,data);
     }
     E* last=send?p.emit(cols*C):nullptr;
@@ -139,15 +172,91 @@ struct WordSlice {
         return low[i]+(marked(i)?int(high[start+i])<<16:0);
     }
     D E pole(E z,int i)const{return marked(i)?z-MARK:z;}
+    D void load4(I (&w)[4])const{
+        if(shifted){
+            if(abs_pos>=CNT*M&&abs_pos<BAND*M){
+                #pragma unroll
+                for(int i=0;i<4;i++)w[i]=0;
+                return;
+            }
+            uint2 v=*reinterpret_cast<const uint2*>(low);
+            unsigned q0=v.x^0x80008000u,q1=v.y^0x80008000u;
+            w[0]=I(q0&65535u);w[1]=I(q0>>16);w[2]=I(q1&65535u);w[3]=I(q1>>16);
+        }else{
+            uint2 v=*reinterpret_cast<const uint2*>(low);
+            if(marked(0)){
+                unsigned hb=*reinterpret_cast<const unsigned*>(high+start);
+                w[0]=I((v.x&65535u)|((hb&255u)<<16));
+                w[1]=I((v.x>>16)|(((hb>>8)&255u)<<16));
+                w[2]=I((v.y&65535u)|(((hb>>16)&255u)<<16));
+                w[3]=I((v.y>>16)|((hb>>24)<<16));
+            }else{
+                w[0]=I(v.x&65535u);w[1]=I(v.x>>16);w[2]=I(v.y&65535u);w[3]=I(v.y>>16);
+            }
+        }
+    }
+    D void load8(I (&w)[8])const{
+        if(shifted){
+            if(abs_pos>=CNT*M&&abs_pos<BAND*M){
+                #pragma unroll
+                for(int i=0;i<8;i++)w[i]=0;
+                return;
+            }
+            uint4 v=*reinterpret_cast<const uint4*>(low);
+            unsigned q[4]={v.x^0x80008000u,v.y^0x80008000u,v.z^0x80008000u,v.w^0x80008000u};
+            #pragma unroll
+            for(int i=0;i<4;i++){w[2*i]=I(q[i]&65535u);w[2*i+1]=I(q[i]>>16);}
+        }else{
+            uint4 v=*reinterpret_cast<const uint4*>(low);
+            unsigned q[4]={v.x,v.y,v.z,v.w};
+            if(marked(0)){
+                uint2 h=*reinterpret_cast<const uint2*>(high+start);
+                unsigned hb[2]={h.x,h.y};
+                #pragma unroll
+                for(int i=0;i<4;i++){
+                    unsigned b0=(hb[i>>1]>>((i&1)*16))&255u;
+                    unsigned b1=(hb[i>>1]>>((i&1)*16+8))&255u;
+                    w[2*i]=I((q[i]&65535u)|(b0<<16));
+                    w[2*i+1]=I((q[i]>>16)|(b1<<16));
+                }
+            }else{
+                #pragma unroll
+                for(int i=0;i<4;i++){w[2*i]=I(q[i]&65535u);w[2*i+1]=I(q[i]>>16);}
+            }
+        }
+    }
 };
 enum Source {Fields,Parents,Quads};
 // I0763. The two coins remain separated by the second message.
 D E four_read(WordSlice p,int side,const E* weights){
+    I vals[8];
+    p.load8(vals);
     U a=0,b=0,c=0,d=0;
     #pragma unroll
     for(int i=0;i<4;++i){
-        U32 x=U32(p[2*i+side]);
+        U32 x=U32(vals[2*i+side]);
         E w=weights[i];
+        a+=U(U32(w.c0))*x;b+=U(U32(w.c0>>32))*x;
+        c+=U(U32(w.c1))*x;d+=U(U32(w.c1>>32))*x;
+    }
+    return {add(a+59*(b>>32),b<<32),add(c+59*(d>>32),d<<32)};
+}
+D E eight_read(WordSlice p,int side,const E* weights){
+    I v0[8],v1[8];
+    p.load8(v0);
+    (p+8).load8(v1);
+    U a=0,b=0,c=0,d=0;
+    #pragma unroll
+    for(int i=0;i<4;++i){
+        U32 x=U32(v0[2*i+side]);
+        E w=weights[i];
+        a+=U(U32(w.c0))*x;b+=U(U32(w.c0>>32))*x;
+        c+=U(U32(w.c1))*x;d+=U(U32(w.c1>>32))*x;
+    }
+    #pragma unroll
+    for(int i=0;i<4;++i){
+        U32 x=U32(v1[2*i+side]);
+        E w=weights[4+i];
         a+=U(U32(w.c0))*x;b+=U(U32(w.c0>>32))*x;
         c+=U(U32(w.c1))*x;d+=U(U32(w.c1>>32))*x;
     }
@@ -156,6 +265,10 @@ D E four_read(WordSlice p,int side,const E* weights){
 G void four_weights(E* w,const E* r,const E* s){
     int i=threadIdx.x;
     if(i<4)w[i]=(i&1?*r:ONE-*r)*(i&2?*s:ONE-*s);
+}
+G void eight_weights(E* w8,const E* w4,const E* r2){
+    int i=threadIdx.x;
+    if(i<8)w8[i]=(i<4?ONE-*r2:*r2)*w4[i&3];
 }
 
 struct ShortTotal {
@@ -178,8 +291,9 @@ G void nine(E* part,WordSlice word,Suffix eq,const E* coin,const E* z){
     ShortTotal acc[9]{};
     int start=blockIdx.x*4096;
     for(int i=threadIdx.x/2;i<4096;i+=128){
-        auto p=word+8*(start+i);
-        I a=p[0],b=p[1],c=p[2],d=p[3],e=p[4],f=p[5],g=p[6],h=p[7];
+        I pv[8];
+        (word+8*(start+i)).load8(pv);
+        I a=pv[0],b=pv[1],c=pv[2],d=pv[3],e=pv[4],f=pv[5],g=pv[6],h=pv[7];
         I l=right?e:a,m=right?f:b,x=right?g:c,y=right?h:d;
         I v[9]={(c-a)*(d-b),(g-e)*(h-f),(e-a)*(f-b),(g-c)*(h-d),
             (g-e-c+a)*(h-f-d+b),l+m,l*m,x+y,x*y};
@@ -306,7 +420,9 @@ template<int C,Source Kind> G void dual_next(E* dst,E* part,const E* v,WordSlice
             if constexpr(Kind==Parents){
                 auto p=word+8*k;
                 E pole=p.pole(*z,0);
-                I l=p[2*b],h=p[2*b+1],u=p[2*b+4],w=p[2*b+5];
+                I pv[8];
+                p.load8(pv);
+                I l=pv[2*b],h=pv[2*b+1],u=pv[2*b+4],w=pv[2*b+5];
                 a[j]=pole*pole-times(pole,l+h)+num(l*h)
                     +r*(num(u*w-l*h)-times(pole,u+w-l-h));
             }else if constexpr(Kind==Quads){
@@ -362,14 +478,97 @@ template<int C> G void close_layer(E* out,const E* v,const E* coin,const E* tag)
     #pragma unroll
     for(int i=0;i<2*C;i++)out[i]=u[i];
 }
+// Fuse all remaining small rounds (m <= 256 for C=1, m <= 128 for C=2) plus
+// Fiat-Shamir draws and close_layer into one single-block shared-memory kernel.
+template<int C> G void finish_tail_layer(const E* v,E* dst_final,Mail* mail,E* fields,E* coins,
+                                         int nf0,int nc0,int abs0,int j0,int n,
+                                         const E* point,const E* eq,const E* tag){
+    __shared__ E sh[2][1024];
+    __shared__ E sh_coin;
+    __shared__ E sh_emit[2];
+    int cur_m=1<<(n-j0-1);
+    int total_in=8*C*cur_m;
+    for(int k=threadIdx.x;k<total_in;k+=256)sh[0][k]=v[k];
+    __syncthreads();
+    int cur=0,cur_nf=nf0,cur_nc=nc0,cur_abs=abs0;
+    int lo=n/2,hi=n-lo;
+    const E* upper=eq+(2<<lo);
+    for(int jj=j0;jj<n;jj++){
+        if(threadIdx.x<32){
+            absorb_draw(mail,fields+cur_abs,(cur_nf-cur_abs)*16,coins+cur_nc,1);
+            if(!threadIdx.x)sh_coin=coins[cur_nc];
+        }
+        __syncthreads();
+        cur_abs=cur_nf;cur_nc+=1;
+        E r=sh_coin;
+        bool right=zero(point[jj]);
+        bool use_tag=(C==2&&jj==1&&tag!=nullptr);
+        E tval=use_tag?*tag:E{};
+        bool split=jj+1<lo;
+        int sbits=lo-jj-1;
+        const E* s_lo=split?(eq+(1<<sbits)):(upper+cur_m);
+        const E* s_hi=split?(upper+(1<<hi)):nullptr;
+        E sum[2]{};
+        for(int i=threadIdx.x;i<cur_m;i+=256){
+            E a[4*C];
+            #pragma unroll
+            for(int p2=0;p2<2;p2++){
+                E* u=a+2*C*p2;
+                int off=(2*i+p2)*4*C;
+                #pragma unroll
+                for(int k=0;k<2*C;k++)u[k]=fold(sh[cur][off+k],sh[cur][off+2*C+k],r);
+                if constexpr(C==2)if(use_tag)addto(u[2],tval*u[3]);
+            }
+            #pragma unroll
+            for(int k=0;k<4*C;k++)sh[cur^1][4*C*i+k]=a[k];
+            E w=split?(s_lo[i&((1<<sbits)-1)]*s_hi[i>>sbits]):s_lo[i];
+            addto(sum[0],w*(right?combined<C>(a+2*C):combined<C>(a)));
+            #pragma unroll
+            for(int k=0;k<2*C;k++)a[k]=a[2*C+k]-a[k];
+            addto(sum[1],w*combined<C>(a));
+        }
+        sums(sum,sh_emit);
+        __syncthreads();
+        if(threadIdx.x<2)fields[cur_nf+threadIdx.x]=sh_emit[threadIdx.x];
+        __syncthreads();
+        cur_nf+=2;cur^=1;cur_m>>=1;
+    }
+    if(threadIdx.x<32){
+        absorb_draw(mail,fields+cur_abs,(cur_nf-cur_abs)*16,coins+cur_nc,1);
+        if(!threadIdx.x)sh_coin=coins[cur_nc];
+    }
+    __syncthreads();
+    if(!threadIdx.x){
+        E u[2*C];
+        E r=sh_coin;
+        #pragma unroll
+        for(int k=0;k<2*C;k++)u[k]=fold(sh[cur][k],sh[cur][2*C+k],r);
+        if constexpr(C==2)u[2]=u[2]-*tag*u[3];
+        #pragma unroll
+        for(int k=0;k<2*C;k++)dst_final[k]=u[k];
+    }
+}
 // Round zero is bound before entry. The last draw has no next message.
 template<int C> inline E* continue_layer(Program& p,E* v,E* part,int n,
         const E* point,E* eq,const E* tag,const E* z=nullptr,
         WordSlice word={},int begin=1){
     int lo=n/2,hi=n-lo;
     auto upper=eq+(2<<lo);
+    constexpr int TAIL_M=C==1?128:64;
     for(int j=begin;j<n;j++){
         int m=1<<(n-j-1),grid=blocks(m);
+        if(m<=TAIL_M && !(j==1&&word.low)){
+            int rem=n-j;
+            E* dst_final=v-2*C;
+            finish_tail_layer<C><<<1,256,0,p.s>>>(v,dst_final,p.mail,p.fields,p.coins,
+                p.nf,p.nc,p.absorbed,j,n,point,eq,tag);
+            p.nf+=2*rem;
+            p.nc+=rem+1;
+            p.absorbed=p.nf;
+            need(p.nf<=MAX_FIELDS,"too many fields");
+            need(p.nc<12*1024*1024,"too many coins");
+            return dst_final;
+        }
         Suffix suffix=j+1<lo?Suffix{eq+(1<<(lo-j-1)),upper+(1<<hi),lo-j-1}:
                             Suffix{upper+m,nullptr,0};
         suffix.tile(m,grid);
@@ -450,20 +649,26 @@ D E pair_product(E z,E square,I a,I b){
 D E four_val(WordSlice word,int i,const E* z){
     auto p=word+4*i;
     E l=p.pole(*z,0),ll=l*l;
-    return pair_product(l,ll,p[0],p[1])*pair_product(l,ll,p[2],p[3]);
+    I pv[4];
+    p.load4(pv);
+    return pair_product(l,ll,pv[0],pv[1])*pair_product(l,ll,pv[2],pv[3]);
 }
 D E parent_val(WordSlice word,int k,int b,E r,const E* z){
     auto p=word+8*k;
     E pole=p.pole(*z,0);
-    I l=p[2*b],h=p[2*b+1],u=p[2*b+4],w=p[2*b+5];
+    I pv[8];
+    p.load8(pv);
+    I l=pv[2*b],h=pv[2*b+1],u=pv[2*b+4],w=pv[2*b+5];
     return pole*pole-times(pole,l+h)+num(l*h)+r*(num(u*w-l*h)-times(pole,u+w-l-h));
 }
 G void eight_words(E* out,WordSlice word,int n,const E* z){
     for(int i=gid();i<n;i+=stride()){
         auto p=word+8*i;
         E l=p.pole(*z,0),ll=l*l;
-        E a=pair_product(l,ll,p[0],p[1])*pair_product(l,ll,p[2],p[3]);
-        E b=pair_product(l,ll,p[4],p[5])*pair_product(l,ll,p[6],p[7]);
+        I pv[8];
+        p.load8(pv);
+        E a=pair_product(l,ll,pv[0],pv[1])*pair_product(l,ll,pv[2],pv[3]);
+        E b=pair_product(l,ll,pv[4],pv[5])*pair_product(l,ll,pv[6],pv[7]);
         out[i]=a*b;
     }
 }
@@ -527,18 +732,16 @@ G void dual_next_parents2(E* dst,E* part,WordSlice word,int n,const E* c0,const 
         part[2*blockIdx.x+1]=eq.finish(reduced[1]);
     }
 }
-G void dual_next_quads2(E* dst,E* part,WordSlice word,int n,const E* c2,const E* x,Suffix eq,const E* w4,const E* z){
+G void dual_next_quads2(E* dst,E* part,WordSlice word,int n,const E* x,Suffix eq,const E* w8,const E* z){
     int b=lane()&1;
-    E sums2[2]{},r2=*c2;
+    E sums2[2]{};
     bool right=zero(*x);
     for(int i=pair_index(eq);i<eq.end(n);i+=eq.step()/2){
         E a[2];
         #pragma unroll
         for(int j=0;j<2;j++){
             int k=2*i+j;
-            E q0=word.pole(*z,16*k)-four_read(word+16*k,b,w4);
-            E q1=word.pole(*z,16*k+8)-four_read(word+16*k+8,b,w4);
-            a[j]=fold(q0,q1,r2);
+            a[j]=word.pole(*z,16*k)-eight_read(word+16*k,b,w8);
             dst[2*k+b]=a[j];
         }
         E w=eq.at(i),u=right?a[1]:a[0],d=a[1]-a[0];
@@ -582,7 +785,9 @@ G void pair_curve(E* out,WordSlice word,int n,Suffix eq,const E* poles){
     E part[3]{};
     for(int i=eq.start();i<eq.end(n);i+=eq.step()){
         auto p=word+8*i;
-        I a=p[0],b=p[1],c=p[2],d=p[3],f=p[4],g=p[5],h=p[6],j=p[7];
+        I pv[8];
+        p.load8(pv);
+        I a=pv[0],b=pv[1],c=pv[2],d=pv[3],f=pv[4],g=pv[5],h=pv[6],j=pv[7];
         I u=f+g-a-b,v=h+j-c-d,l=f*g-a*b,r=h*j-c*d;
         // F4326-F4328. The magnitude can now require 80 bits.
         U mul=reduce(wide(U(l<0?-l:l),U(r<0?-r:r)));
@@ -610,8 +815,9 @@ G void four_words(E* out,WordSlice word,int n,const E* z){
     for(int i=gid();i<n;i+=stride()){
         auto p=word+4*i;
         E l=p.pole(*z,0),ll=l*l;
-        I a=p[0],b=p[1],c=p[2],d=p[3];
-        out[i]=pair_product(l,ll,a,b)*pair_product(l,ll,c,d);
+        I pv[4];
+        p.load4(pv);
+        out[i]=pair_product(l,ll,pv[0],pv[1])*pair_product(l,ll,pv[2],pv[3]);
     }
 }
 inline E* parent_layer(Program& p,E* heap,WordSlice word,const E* point,int n,const E* poles){
@@ -689,10 +895,12 @@ inline E* start_words(Program& p,E* heap,WordSlice word,const E* point,
         second,point+2,after3,w,z);
     selected_round<<<1,256,0,p.s>>>(p.emit(2),part,grid);
     auto third=p.draw();
+    auto w8=p.a.get<E>(8);
+    eight_weights<<<1,32,0,p.s>>>(w8,w,third);
     Suffix after4{eq+(1<<(lo-4)),upper,lo-4};
     after4.tile(1<<(d-4),grid);
     auto v=heap+(1<<(d-2));
-    dual_next_quads2<<<grid,256,0,p.s>>>(v,part,word,1<<(d-4),third,point+3,after4,w,z);
+    dual_next_quads2<<<grid,256,0,p.s>>>(v,part,word,1<<(d-4),point+3,after4,w8,z);
     selected_round<<<1,256,0,p.s>>>(p.emit(2),part,grid);
     return continue_layer<1>(p,v,part,d,point,eq,nullptr,nullptr,{},4);
 }

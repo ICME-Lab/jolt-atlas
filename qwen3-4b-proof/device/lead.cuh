@@ -34,11 +34,17 @@ template<class V> void scan(Program& p,V* data,int n){
 // same plateau or on the same affine tail. Only the first equal slot is live.
 constexpr int SENT=0x7f7f7f7f,TAIL_CAP=1<<23;
 G void select_tail(Trace x,int* tails,int* count,Mail* m){
-    for(int i=gid();i<L*F*T;i+=stride()){
-        int g=x.gate[i];
-        if(g>=-BELOW&&g<ABOVE)continue;
-        int j=atomicAdd(count,1);
-        if(j<TAIL_CAP)tails[j]=g;else bad(&m->err,21);
+    const auto* src=reinterpret_cast<const int4*>(x.gate);
+    for(int i=gid();i<(L*F*T)/4;i+=stride()){
+        int4 q=src[i];
+        int vals[4]={q.x,q.y,q.z,q.w};
+        #pragma unroll
+        for(int k=0;k<4;k++){
+            int g=vals[k];
+            if(g>=-BELOW&&g<ABOVE)continue;
+            int j=atomicAdd(count,1);
+            if(j<TAIL_CAP)tails[j]=g;else bad(&m->err,21);
+        }
     }
 }
 G void encode_tail(Trace x,Keys keys,const int* values,const int* size,Mail* m){
@@ -89,20 +95,77 @@ G void count_words(const W* lo,const W* hi,int n,unsigned* hist){
     auto out=hist+65536*b;
     for(int i=t;i<32768;i+=1024)bins[i]=0;
     __syncthreads();
-    for(int i=1024*b+t;i<n;i+=262144){
-        unsigned k=i<(1<<30)?unsigned(W(lo[i]^0x8000u)):unsigned(hi[i-(1<<30)]);
-        unsigned votes=__match_any_sync(FULL,k);
-        if(lane()+1!=__ffs(votes))continue;
-        unsigned delta=unsigned(__popc(votes))<<(16*(k&1));
-        unsigned v=atomicAdd(bins+(k>>1),delta);
-        if((v&65535)+(delta&65535)>=65536)atomicAdd(out+(k&~1u),1u);
-        if(v+delta<v)atomicAdd(out+(k|1),1u);
+    const auto* lo4=reinterpret_cast<const uint4*>(lo);
+    const auto* hi4=reinterpret_cast<const uint4*>(hi);
+    int n8=n>>3;
+    for(int i=1024*b+t;i<n8;i+=262144){
+        uint4 v=i<(1<<27)?lo4[i]:hi4[i-(1<<27)];
+        unsigned xor_mask=i<(1<<27)?0x80008000u:0u;
+        unsigned words[4]={v.x^xor_mask,v.y^xor_mask,v.z^xor_mask,v.w^xor_mask};
+        #pragma unroll
+        for(int c=0;c<4;c++){
+            unsigned ks[2]={words[c]&65535u,words[c]>>16};
+            #pragma unroll
+            for(int h=0;h<2;h++){
+                unsigned k=ks[h];
+                unsigned votes=__match_any_sync(FULL,k);
+                if(lane()+1!=__ffs(votes))continue;
+                unsigned delta=unsigned(__popc(votes))<<(16*(k&1));
+                unsigned old=atomicAdd(bins+(k>>1),delta);
+                if((old&65535)+(delta&65535)>=65536)atomicAdd(out+(k&~1u),1u);
+                if(old+delta<old)atomicAdd(out+(k|1),1u);
+            }
+        }
     }
     __syncthreads();
     for(int i=t;i<32768;i+=1024){
         unsigned v=bins[i],lo_c=out[2*i],hi_c=out[2*i+1];
         out[2*i]=(v&65535)+(lo_c<<16);
         out[2*i+1]=(v>>16)+(hi_c<<16)-lo_c;
+    }
+}
+// 64 KiB hot-band shared-memory histogram for GPUs with <128 KiB opt-in SMEM (e.g. sm_120 RTX 5090).
+// Buffers [0, 16384) (unsigned word_hi near 0) and [24576, 40960) (signed word_lo near 32768).
+G void count_words_64k(const W* lo,const W* hi,int n,unsigned* hist){
+    extern __shared__ unsigned bins[];
+    int t=threadIdx.x,b=blockIdx.x;
+    auto out=hist+65536*b;
+    for(int i=t;i<16384;i+=1024)bins[i]=0;
+    __syncthreads();
+    const auto* lo4=reinterpret_cast<const uint4*>(lo);
+    const auto* hi4=reinterpret_cast<const uint4*>(hi);
+    int n8=n>>3;
+    for(int i=1024*b+t;i<n8;i+=262144){
+        uint4 v=i<(1<<27)?lo4[i]:hi4[i-(1<<27)];
+        unsigned xor_mask=i<(1<<27)?0x80008000u:0u;
+        unsigned words[4]={v.x^xor_mask,v.y^xor_mask,v.z^xor_mask,v.w^xor_mask};
+        #pragma unroll
+        for(int c=0;c<4;c++){
+            unsigned ks[2]={words[c]&65535u,words[c]>>16};
+            #pragma unroll
+            for(int h=0;h<2;h++){
+                unsigned k=ks[h];
+                unsigned votes=__match_any_sync(FULL,k);
+                if(lane()+1!=__ffs(votes))continue;
+                unsigned cnt=__popc(votes);
+                if(k<16384u||(k>=24576u&&k<40960u)){
+                    unsigned s=k<16384u?k:k-8192u;
+                    unsigned delta=cnt<<(16*(s&1));
+                    unsigned old=atomicAdd(bins+(s>>1),delta);
+                    if((old&65535)+(delta&65535)>=65536)atomicAdd(out+(k&~1u),1u);
+                    if(old+delta<old)atomicAdd(out+(k|1),1u);
+                }else{
+                    atomicAdd(out+k,cnt);
+                }
+            }
+        }
+    }
+    __syncthreads();
+    for(int i=t;i<16384;i+=1024){
+        unsigned k0=i<8192?2*i:2*i+8192;
+        unsigned v=bins[i],lo_c=out[k0],hi_c=out[k0+1];
+        out[k0]=(v&65535)+(lo_c<<16);
+        out[k0+1]=(v>>16)+(hi_c<<16)-lo_c;
     }
 }
 
@@ -230,7 +293,7 @@ G void lead_bytes(Shape h,Trace x,B* head,Mail* m,const U* root,const unsigned* 
         store32(w,x.edges[i].id);store64(w+4,x.edges[i].score);
     }
 }
-inline Keys advice(Program& p,device::Stack& trace,bool packed){
+inline Keys advice(Program& p,device::Stack& trace,int hist_mode){
     auto s=p.s;
     Keys keys{p.a.get<int>(NEG+POS)};
     exterior(p,keys);
@@ -239,7 +302,8 @@ inline Keys advice(Program& p,device::Stack& trace,bool packed){
     auto h=p.a.get<unsigned>(256*BASE+16*RAD);
     auto data=static_cast<S*>(trace.source);
     GPU(cudaMemsetAsync(h,0,4*(256*BASE+16*RAD),s));
-    if(packed)count_words<<<256,1024,131072,s>>>(p.x.word_lo,p.x.word_hi,WIDE*M,h);
+    if(hist_mode==2)count_words<<<256,1024,131072,s>>>(p.x.word_lo,p.x.word_hi,WIDE*M,h);
+    else if(hist_mode==1)count_words_64k<<<256,1024,65536,s>>>(p.x.word_lo,p.x.word_hi,WIDE*M,h);
     else
         histogram<16,256><<<32768,256,0,s>>>(p.x,h,p.mail);
     histogram<20,16><<<32768,256,0,s>>>(p.x,h+256*BASE,p.mail);

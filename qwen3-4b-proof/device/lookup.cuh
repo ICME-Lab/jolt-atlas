@@ -135,33 +135,124 @@ struct WeightedBins {
         Word flags=Word(a+v.c0<a)|(Word(c+v.c1<c)<<32);
         if(flags)atomicAdd(p+2,flags);
     }
+    D void put_coalesced(int i,E v)const{
+        unsigned mask=__match_any_sync(FULL,i);
+        if(mask==FULL){
+            v=warp(v);
+            if(!lane())put(i,v);
+            return;
+        }
+        int leader=__ffs(mask)-1;
+        if(__popc(mask)>1){
+            unsigned rem=mask^(1u<<leader);
+            while(rem){
+                int src=__ffs(rem)-1;
+                E other{__shfl_sync(mask,v.c0,src),__shfl_sync(mask,v.c1,src)};
+                if(lane()==leader)addto(v,other);
+                rem&=rem-1;
+            }
+        }
+        if(lane()==leader)put(i,v);
+    }
     D E at(int i)const{
         if(b.single)return b.at(i);
         auto p=b.data+4*i;
         return {reduce({p[0],U32(p[2])}),reduce({p[1],p[2]>>32})};
     }
 };
+D void smem_put(Word* slo,Word* shi,Word* sc,int sidx,E v){
+    Word a=atomicAdd(slo+sidx,Word(v.c0)),c=atomicAdd(shi+sidx,Word(v.c1));
+    Word flags=Word(a+v.c0<a)|(Word(c+v.c1<c)<<32);
+    if(flags)atomicAdd(sc+sidx,flags);
+}
+D E warp_coalesce_leader(int idx,E v,bool& is_leader){
+    unsigned mask=__match_any_sync(FULL,idx);
+    if(mask==FULL){
+        v=warp(v);
+        is_leader=!lane();
+        return v;
+    }
+    int leader=__ffs(mask)-1;
+    if(__popc(mask)>1){
+        unsigned rem=mask^(1u<<leader);
+        while(rem){
+            int src=__ffs(rem)-1;
+            E other{__shfl_sync(mask,v.c0,src),__shfl_sync(mask,v.c1,src)};
+            if(lane()==leader)addto(v,other);
+            rem&=rem-1;
+        }
+    }
+    is_leader=(lane()==leader);
+    return v;
+}
 G void ff_hist(Trace x,Test a,WeightedBins bin,Rows r){
+    __shared__ Word slo[512],shi[512],sc[512];
+    bool use_smem=!bin.b.single;
+    if(use_smem){
+        for(int i=threadIdx.x;i<512;i+=256)slo[i]=shi[i]=sc[i]=0;
+        __syncthreads();
+    }
     for(int i=gid();i<NF*M;i+=stride()){
         int b=i/M,t=i%M/K,g=x.gate[i];
         E w=ONE+r.gate[b*T+t]*times(a.down[b*K+i%K],x.up[i]);
-        bin.put(a.keys.index(g),w);
+        int idx=a.keys.index(g);
+        bool is_leader;
+        w=warp_coalesce_leader(idx,w,is_leader);
+        if(is_leader){
+            unsigned sidx=unsigned(idx-(GAP+BELOW-256));
+            if(use_smem&&sidx<512u)smem_put(slo,shi,sc,int(sidx),w);
+            else bin.put(idx,w);
+        }
+    }
+    if(use_smem){
+        __syncthreads();
+        for(int i=threadIdx.x;i<512;i+=256){
+            if(slo[i]|shi[i]|sc[i]){
+                E v{reduce({slo[i],U32(sc[i])}),reduce({shi[i],sc[i]>>32})};
+                bin.put(GAP+BELOW-256+i,v);
+            }
+        }
     }
 }
 G void att_hist(Trace x,Test a,WeightedBins bin,Rows r){
+    __shared__ Word slo[512],shi[512],sc[512];
+    bool use_smem=!bin.b.single;
+    if(use_smem){
+        for(int i=threadIdx.x;i<512;i+=256)slo[i]=shi[i]=sc[i]=0;
+        __syncthreads();
+    }
     for(int i=gid();i<A*M;i+=stride()){
         int b=i/M,k=i%T,t=i%M/T+T/2;
         if(k>t){k=T-1-k;t=T-1-t;}
         int j=b*T+t;
         int g=x.read_gap(b,t,k);
         E w=r.intercept[j]+r.slope[j]*a.values[b*T+k];
-        bin.put(g,w);
+        bool is_leader;
+        w=warp_coalesce_leader(g,w,is_leader);
+        if(is_leader){
+            if(use_smem&&unsigned(g)<512u)smem_put(slo,shi,sc,g,w);
+            else bin.put(g,w);
+        }
     }
     for(int i=gid();i<A*(T/2);i+=stride()){
         int b=i/(T/2),t=i%(T/2),j=b*T+t;
         int g=x.read_gap(b,t,t);
         E w=r.intercept[j]+r.slope[j]*a.values[j];
-        bin.put(g,w);
+        bool is_leader;
+        w=warp_coalesce_leader(g,w,is_leader);
+        if(is_leader){
+            if(use_smem&&unsigned(g)<512u)smem_put(slo,shi,sc,g,w);
+            else bin.put(g,w);
+        }
+    }
+    if(use_smem){
+        __syncthreads();
+        for(int i=threadIdx.x;i<512;i+=256){
+            if(slo[i]|shi[i]|sc[i]){
+                E v{reduce({slo[i],U32(sc[i])}),reduce({shi[i],sc[i]>>32})};
+                bin.put(i,v);
+            }
+        }
     }
 }
 G void pack_hist(Test a,Model m,WeightedBins bin,E* hist,S* raw,E* sums_out){
@@ -183,8 +274,9 @@ inline E* bind_table(Program& p,Test a,const device::Stack& late,bool single,Row
     auto s=p.s;
     WeightedBins bin{empty(p,CELLS,single)};
     prepare_weights<<<blocks(A*T),256,0,s>>>(r,a);
-    ff_hist<<<32768,256,0,s>>>(p.x,a,bin,r);
-    att_hist<<<32768,256,0,s>>>(p.x,a,bin,r);
+    int hgrid=single?32768:1024;
+    ff_hist<<<hgrid,256,0,s>>>(p.x,a,bin,r);
+    att_hist<<<hgrid,256,0,s>>>(p.x,a,bin,r);
     auto sums_out=p.a.get<E>(32768);
     pack_hist<<<32768,256,0,s>>>(a,p.model,bin,hist,static_cast<S*>(late.source),sums_out);
     late.commit(s);
@@ -390,6 +482,7 @@ G void local_sites(Trace x,Test a,Rows r,Piece part,Marked leaf,const E* unit){
         leaf.put(j,g,mark,w,KindId==Triangle);
     }
 }
+enum SlabKind { SlabGate, SlabTriangle, SlabMixed };
 struct SlabSpec {
     Piece p0,p1;
     int count;
@@ -398,56 +491,165 @@ struct SlabSpec {
     Rows rows;
     const E *unit,*pole;
     int n;
+    D void site_gate(const Piece& m,int i,int& g,E& w)const{
+        int b=m.start+i/M,t=i%M/K,k=i%K;
+        int j=m.start*M+i;
+        g=x.gate[j];
+        w=zero(*unit)?E{}:ONE+rows.gate[b*T+t]*times(a.down[b*K+k],x.up[j]);
+    }
+    D void site_tri(const Piece& m,int i,int& g,E& w)const{
+        int b=m.start+i/M,t=i%M/T+T/2,k=i%T;
+        if(k>t){k=T-1-k;t=T-1-t;}
+        int j=b*T+t;
+        g=x.read_gap(b,t,k);
+        w=zero(*unit)?E{}:rows.intercept[j]+rows.slope[j]*a.values[b*T+k];
+    }
     D void site(int idx,int& g,int& mark,E& w)const{
         const Piece& m=(count==2&&idx>=p1.offset)?p1:p0;
         int i=idx-m.offset;
-        if(m.kind==Gate){
-            int b=m.start+i/M,t=i%M/K,k=i%K;
-            int j=m.start*M+i;
-            g=x.gate[j];
-            w=ONE+rows.gate[b*T+t]*times(a.down[b*K+k],x.up[j]);
-            mark=0;
+        if(m.kind==Gate){site_gate(m,i,g,w);mark=0;}
+        else{site_tri(m,i,g,w);mark=1;}
+    }
+    template<SlabKind SK> D void leaf_pair_k(int pair_idx,E& num_out,E& den_out)const{
+        E pl=*pole;
+        bool z_u=zero(*unit);
+        int idx=2*pair_idx;
+        if constexpr(SK==SlabGate){
+            int b=p0.start+idx/M,t=idx%M/K,k=idx%K;
+            int j=p0.start*M+idx;
+            int2 g2=*reinterpret_cast<const int2*>(x.gate+j);
+            int2 u2=*reinterpret_cast<const int2*>(x.up+j);
+            E w0{},w1{};
+            if(!z_u){
+                E rg=rows.gate[b*T+t];
+                w0=ONE+rg*times(a.down[b*K+k],u2.x);
+                w1=ONE+rg*times(a.down[b*K+k+1],u2.y);
+            }
+            E d0{sub(pl.c0,mod(I(g2.x))),pl.c1},d1{sub(pl.c0,mod(I(g2.y))),pl.c1};
+            num_out=w0*d1+d0*w1;
+            den_out=d0*d1;
+        }else if constexpr(SK==SlabTriangle){
+            int b=p0.start+idx/M,t0=idx%M/T+T/2,k0=idx%T;
+            int g0,g1; E w0{},w1{};
+            if(k0+1<=t0||k0>t0){
+                int t=k0>t0?T-1-t0:t0;
+                int ka=k0>t0?T-1-k0:k0;
+                int kb=k0>t0?T-2-k0:k0+1;
+                g0=x.read_gap(b,t,ka);g1=x.read_gap(b,t,kb);
+                if(!z_u){
+                    int j=b*T+t;
+                    E ic=rows.intercept[j],sl=rows.slope[j];
+                    w0=ic+sl*a.values[b*T+ka];
+                    w1=ic+sl*a.values[b*T+kb];
+                }
+            }else{
+                site_tri(p0,idx,g0,w0);site_tri(p0,idx+1,g1,w1);
+            }
+            E d0{sub(pl.c0,U(g0)),sub(pl.c1,1u)},d1{sub(pl.c0,U(g1)),sub(pl.c1,1u)};
+            num_out=w0*d1+d0*w1;
+            den_out=d0*d1;
         }else{
-            int b=m.start+i/M,t=i%M/T+T/2,k=i%T;
-            if(k>t){k=T-1-k;t=T-1-t;}
-            int j=b*T+t;
-            g=x.read_gap(b,t,k);
-            w=rows.intercept[j]+rows.slope[j]*a.values[b*T+k];
-            mark=1;
+            const Piece& m=(count==2&&idx>=p1.offset)?p1:p0;
+            int i=idx-m.offset;
+            if(m.kind==Gate){
+                int b=m.start+i/M,t=i%M/K,k=i%K,j=m.start*M+i;
+                int2 g2=*reinterpret_cast<const int2*>(x.gate+j);
+                int2 u2=*reinterpret_cast<const int2*>(x.up+j);
+                E w0{},w1{};
+                if(!z_u){
+                    E rg=rows.gate[b*T+t];
+                    w0=ONE+rg*times(a.down[b*K+k],u2.x);
+                    w1=ONE+rg*times(a.down[b*K+k+1],u2.y);
+                }
+                E d0{sub(pl.c0,mod(I(g2.x))),pl.c1},d1{sub(pl.c0,mod(I(g2.y))),pl.c1};
+                num_out=w0*d1+d0*w1;den_out=d0*d1;
+            }else{
+                int b=m.start+i/M,t0=i%M/T+T/2,k0=i%T;
+                int g0,g1; E w0{},w1{};
+                if(k0+1<=t0||k0>t0){
+                    int t=k0>t0?T-1-t0:t0;
+                    int ka=k0>t0?T-1-k0:k0,kb=k0>t0?T-2-k0:k0+1;
+                    g0=x.read_gap(b,t,ka);g1=x.read_gap(b,t,kb);
+                    if(!z_u){
+                        int j=b*T+t;
+                        E ic=rows.intercept[j],sl=rows.slope[j];
+                        w0=ic+sl*a.values[b*T+ka];w1=ic+sl*a.values[b*T+kb];
+                    }
+                }else{
+                    site_tri(m,i,g0,w0);site_tri(m,i+1,g1,w1);
+                }
+                E d0{sub(pl.c0,U(g0)),sub(pl.c1,1u)},d1{sub(pl.c0,U(g1)),sub(pl.c1,1u)};
+                num_out=w0*d1+d0*w1;den_out=d0*d1;
+            }
         }
-        if(zero(*unit))w={};
     }
-    D void leaf_pair(int pair_idx,E& num_out,E& den_out)const{
-        int g0,m0,g1,m1; E w0,w1;
-        site(2*pair_idx,g0,m0,w0);
-        site(2*pair_idx+1,g1,m1,w1);
-        E d0=*pole-E{mod(I(g0)),U(m0)};
-        E d1=*pole-E{mod(I(g1)),U(m1)};
-        num_out=w0*d1+d0*w1;
-        den_out=d0*d1;
+    template<SlabKind SK> D E mixed_k(int idx,E t)const{
+        int g; E w;
+        if constexpr(SK==SlabGate){
+            site_gate(p0,idx,g,w);
+            return E{sub(pole->c0,mod(I(g))),pole->c1}+t*w;
+        }else if constexpr(SK==SlabTriangle){
+            site_tri(p0,idx,g,w);
+            return E{sub(pole->c0,U(g)),sub(pole->c1,1u)}+t*w;
+        }else{
+            int mk;
+            site(idx,g,mk,w);
+            return *pole-E{mod(I(g)),U(mk)}+t*w;
+        }
     }
-    D E mixed(int idx,E t)const{
-        int g,m; E w;
-        site(idx,g,m,w);
-        return *pole-E{mod(I(g)),U(m)}+t*w;
+    // Algebraic cancellation for mixed(idx+2, t) - mixed(idx, t): pole and mark cancel!
+    template<SlabKind SK> D E mixed_diff_k(int idx,E t)const{
+        bool z_u=zero(*unit);
+        auto do_gate=[&](const Piece& m,int i){
+            int b=m.start+i/M,tm=i%M/K,k=i%K,j=m.start*M+i;
+            int g0=x.gate[j],g2=x.gate[j+2];
+            E dg=num(I(g0)-I(g2));
+            if(z_u)return dg;
+            E dw=rows.gate[b*T+tm]*(times(a.down[b*K+k+2],x.up[j+2])-times(a.down[b*K+k],x.up[j]));
+            return dg+t*dw;
+        };
+        auto do_tri=[&](const Piece& m,int i){
+            int b=m.start+i/M,t0=i%M/T+T/2,k0=i%T;
+            if(k0+2<=t0||k0>t0){
+                int tm=k0>t0?T-1-t0:t0;
+                int ka=k0>t0?T-1-k0:k0,kb=k0>t0?T-3-k0:k0+2;
+                int g0=x.read_gap(b,tm,ka),g2=x.read_gap(b,tm,kb);
+                E dg=num(I(g0)-I(g2));
+                if(z_u)return dg;
+                E dw=rows.slope[b*T+tm]*(a.values[b*T+kb]-a.values[b*T+ka]);
+                return dg+t*dw;
+            }
+            int g0,g2; E w0,w2;
+            site_tri(m,i,g0,w0);site_tri(m,i+2,g2,w2);
+            return num(I(g0)-I(g2))+t*(w2-w0);
+        };
+        if constexpr(SK==SlabGate)return do_gate(p0,idx);
+        else if constexpr(SK==SlabTriangle)return do_tri(p0,idx);
+        else{
+            const Piece& m=(count==2&&idx>=p1.offset)?p1:p0;
+            int i=idx-m.offset;
+            return m.kind==Gate?do_gate(m,i):do_tri(m,i);
+        }
     }
 };
+template<SlabKind SK>
 G void slab_build_top(E* dst,SlabSpec s,int count){
     for(int k=gid();k<count;k+=stride()){
         E n0,d0,n1,d1;
-        s.leaf_pair(2*k,n0,d0);
-        s.leaf_pair(2*k+1,n1,d1);
+        s.leaf_pair_k<SK>(2*k,n0,d0);
+        s.leaf_pair_k<SK>(2*k+1,n1,d1);
         dst[2*k]=n0*d1+d0*n1;
         dst[2*k+1]=d0*d1;
     }
 }
+template<SlabKind SK>
 G void dual_first_slab(E* out,SlabSpec s,int n,const E* mix,Suffix eq){
     E sum{},t=*mix;
     int b=lane()&1;
     for(int i=pair_index(eq);i<eq.end(n);i+=eq.step()/2){
         E n0,d0,n2,d2;
-        s.leaf_pair(4*i+b,n0,d0);
-        s.leaf_pair(4*i+2+b,n2,d2);
+        s.leaf_pair_k<SK>(4*i+b,n0,d0);
+        s.leaf_pair_k<SK>(4*i+2+b,n2,d2);
         E dn=n2-n0,dd=d2-d0;
         E other_d=swap_one(dd);
         E u=b?other_d:dn;
@@ -457,6 +659,7 @@ G void dual_first_slab(E* out,SlabSpec s,int n,const E* mix,Suffix eq){
     E total=all(sum);
     if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
 }
+template<SlabKind SK>
 G void dual_next_slab(E* dst,E* part,SlabSpec s,int n,const E* coin,const E* x,Suffix eq,const E* tag){
     int b=lane()&1;
     E sums2[2]{},r=*coin,t=*tag;
@@ -467,8 +670,8 @@ G void dual_next_slab(E* dst,E* part,SlabSpec s,int n,const E* coin,const E* x,S
         for(int j=0;j<2;j++){
             int k=2*i+j;
             E n0,d0,n2,d2;
-            s.leaf_pair(4*k+b,n0,d0);
-            s.leaf_pair(4*k+2+b,n2,d2);
+            s.leaf_pair_k<SK>(4*k+b,n0,d0);
+            s.leaf_pair_k<SK>(4*k+2+b,n2,d2);
             E fn=fold(n0,n2,r),fd=fold(d0,d2,r);
             E other_d=swap_one(fd);
             a[j]=b?other_d:fn;
@@ -489,11 +692,18 @@ G void dual_next_slab(E* dst,E* part,SlabSpec s,int n,const E* coin,const E* x,S
 }
 G void cross_sum_slab(SlabSpec s,Suffix eq,E* out,int m,int lo,int hi){
     E v[2]{};
+    bool z_u=zero(*s.unit);
     for(int i=eq.start();i<eq.end(m);i+=eq.step()){
         if(i>=lo&&i<hi)continue;
-        int g,mk; E w0,w1,w2,w3;
-        s.site(4*i,g,mk,w0);s.site(4*i+1,g,mk,w1);
-        s.site(4*i+2,g,mk,w2);s.site(4*i+3,g,mk,w3);
+        if(z_u)continue;
+        int idx=4*i;
+        int b=s.p0.start+idx/M,t=idx%M/K,k=idx%K,j=s.p0.start*M+idx;
+        int4 u4=*reinterpret_cast<const int4*>(s.x.up+j);
+        E rg=s.rows.gate[b*T+t];
+        E w0=ONE+rg*times(s.a.down[b*K+k],u4.x);
+        E w1=ONE+rg*times(s.a.down[b*K+k+1],u4.y);
+        E w2=ONE+rg*times(s.a.down[b*K+k+2],u4.z);
+        E w3=ONE+rg*times(s.a.down[b*K+k+3],u4.w);
         auto ew=eq.at(i);
         addto(v[0],ew*(w0*w1));addto(v[1],ew*(w2*w3));
     }
@@ -503,6 +713,7 @@ G void cross_sum_slab(SlabSpec s,Suffix eq,E* out,int m,int lo,int hi){
         out[2*blockIdx.x]=eq.finish(tmp[0]);out[2*blockIdx.x+1]=eq.finish(tmp[1]);
     }
 }
+template<SlabKind SK>
 G void dual_scalar_slab_r0(SlabSpec s,Suffix eq,const E* tag,E* out,int m){
     E sum{},t=*tag;
     int b=lane()&1;
@@ -511,13 +722,14 @@ G void dual_scalar_slab_r0(SlabSpec s,Suffix eq,const E* tag,E* out,int m){
         #pragma unroll
         for(int j=0;j<2;j++){
             int k=4*(i-b+j)+b;
-            d[j]=s.mixed(k+2,t)-s.mixed(k,t);
+            d[j]=s.mixed_diff_k<SK>(k,t);
         }
         addto(sum,eq.at(i)*((b?d[1]:d[0])*swap_one(b?d[0]:d[1])));
     }
     E total=all(sum);
     if(!threadIdx.x)out[blockIdx.x]=eq.finish(total);
 }
+template<SlabKind SK>
 G void dual_scalar_slab_r1(E* dst,E* part,SlabSpec s,int n,const E* tag,const E* coin,const E* x,Suffix eq){
     int b=lane()&1;
     E sums2[2]{},t=*tag,r=*coin;
@@ -527,7 +739,7 @@ G void dual_scalar_slab_r1(E* dst,E* part,SlabSpec s,int n,const E* tag,const E*
         #pragma unroll
         for(int j=0;j<2;j++){
             int k=2*i+j;
-            a[j]=fold(s.mixed(4*k+b,t),s.mixed(4*k+2+b,t),r);
+            a[j]=fold(s.mixed_k<SK>(4*k+b,t),s.mixed_k<SK>(4*k+2+b,t),r);
             dst[2*k+b]=a[j];
         }
         E w=eq.at(i),u=right?a[1]:a[0],d=a[1]-a[0];
@@ -542,6 +754,7 @@ G void dual_scalar_slab_r1(E* dst,E* part,SlabSpec s,int n,const E* tag,const E*
         part[2*blockIdx.x+1]=eq.finish(reduced[1]);
     }
 }
+template<SlabKind SK>
 inline E* descend_last_slab(Program& p,E* heap,SlabSpec spec,const E* point,int n_layer,const E* tag){
     Scope tmp(p.a);
     auto r=p.coins+p.nc;
@@ -551,13 +764,13 @@ inline E* descend_last_slab(Program& p,E* heap,SlabSpec spec,const E* point,int 
     auto part=p.a.get<E>(2*32768);
     Suffix s0{eq+(1<<(lo-1)),upper+(1<<hi),lo-1};
     s0.tile(m0,g0);
-    dual_first_slab<<<g0,256,0,p.s>>>(part,spec,m0,tag,s0);
+    dual_first_slab<SK><<<g0,256,0,p.s>>>(part,spec,m0,tag,s0);
     first(p,part,g0);
     int m1=1<<(n_layer-2),g1=blocks(m1);
     Suffix s1{eq+(1<<(lo-2)),upper+(1<<hi),lo-2};
     s1.tile(m1,g1);
     auto v=heap+spec.n/2;
-    dual_next_slab<<<g1,256,0,p.s>>>(v,part,spec,m1,p.draw(),point+1,s1,tag);
+    dual_next_slab<SK><<<g1,256,0,p.s>>>(v,part,spec,m1,p.draw(),point+1,s1,tag);
     selected_round<<<1,256,0,p.s>>>(p.emit(2),part,g1);
     v=continue_layer<2>(p,v,part,n_layer,point,eq,tag,nullptr,{},2);
     copy(p,p.emit(4),v,4);
@@ -566,6 +779,7 @@ inline E* descend_last_slab(Program& p,E* heap,SlabSpec spec,const E* point,int 
     prepend<<<1,32,0,p.s>>>(next,r,n_layer);
     return next;
 }
+template<SlabKind SK>
 inline E* last_scalar_compact(Program& p,E* heap,SlabSpec spec,const E* point,Piece* begin,Piece* finish,
                               Rows rows,Test test,const E* unit,const E*& tag){
     Scope tmp(p.a);
@@ -582,18 +796,23 @@ inline E* last_scalar_compact(Program& p,E* heap,SlabSpec spec,const E* point,Pi
         auto keys=p.eq(point+1,8),time=p.eq(point+9,9),heads=p.eq(point+18,d-18);
         row_cross<<<dim3(more,2),256,0,p.s>>>(part+2*grid,*v,rows,test,unit,keys,time,heads);
     }
-    cross_sum_slab<<<grid,256,0,p.s>>>(spec,suffix,part,m,l,h);
-    p.total<2>(p.emit(2),part,grid+more);
+    if constexpr(SK==SlabTriangle){
+        // Pure Triangle slab: all elements in [0, m) are covered by row_cross.
+        p.total<2>(p.emit(2),part+2*grid,more);
+    }else{
+        cross_sum_slab<<<grid,256,0,p.s>>>(spec,suffix,part,m,l,h);
+        p.total<2>(p.emit(2),part,grid+more);
+    }
     tag=p.draw();
     auto r=p.coins+p.nc;
     need(m>=256,"paired leaves");
-    dual_scalar_slab_r0<<<grid,256,0,p.s>>>(spec,suffix,tag,part,m);
+    dual_scalar_slab_r0<SK><<<grid,256,0,p.s>>>(spec,suffix,tag,part,m);
     first(p,part,grid);
     int m1=m/2,g1=blocks(m1);
     Suffix s1{eq+(1<<(lo-2)),upper+(1<<hi),lo-2};
     s1.tile(m1,g1);
     auto v=heap+spec.n/2;
-    dual_scalar_slab_r1<<<g1,256,0,p.s>>>(v,part,spec,m1,tag,p.draw(),point+1,s1);
+    dual_scalar_slab_r1<SK><<<g1,256,0,p.s>>>(v,part,spec,m1,tag,p.draw(),point+1,s1);
     selected_round<<<1,256,0,p.s>>>(p.emit(2),part,g1);
     v=continue_layer<1>(p,v,part,d,point,eq,nullptr,nullptr,{},2);
     copy(p,p.emit(2),v,2);
@@ -601,6 +820,28 @@ inline E* last_scalar_compact(Program& p,E* heap,SlabSpec spec,const E* point,Pi
     auto next=p.grab(d+1);
     prepend<<<1,32,0,p.s>>>(next,r,d);
     return next;
+}
+template<SlabKind SK>
+inline void fraction_compact(Program& p,Test a,Piece* first,Piece* finish,const E* z,
+                             Column& col,Rows rows,int n,int depth){
+    SlabSpec spec{first[0],finish-first==2?first[1]:first[0],int(finish-first),p.x,a,rows,col.unit,z,n};
+    auto heap=p.a.get<E>(n);
+    slab_build_top<SK><<<blocks(n/4),256,0,p.s>>>(heap+n/2,spec,n/4);
+    for(int i=depth-3;i>=0;i--){
+        int m=1<<i;
+        ascend<2><<<blocks(m),256,0,p.s>>>(heap+2*m,heap+4*m,m);
+    }
+    copy(p,p.emit(2),heap+2,2);
+    E* point=nullptr;
+    for(int i=0;i<depth-2;i++){
+        auto tag=p.draw();
+        point=descend_layer<2>(p,heap,point,i,tag,true);
+    }
+    auto ltag=p.draw();
+    point=descend_last_slab<SK>(p,heap,spec,point,depth-2,ltag);
+    const E* t=nullptr;
+    auto x=last_scalar_compact<SK>(p,heap,spec,point,first,finish,rows,a,col.unit,t);
+    for(auto m=first;m<finish;m++){m->point=x;m->mix=t;}
 }
 inline void fraction(Program& p,Test a,Piece* first,Piece* finish,const E* z,
                             Column& col,bool last,int start,Rows rows){
@@ -615,24 +856,9 @@ inline void fraction(Program& p,Test a,Piece* first,Piece* finish,const E* z,
     need(end<=n&&start+n<=RESERVED,"cache size");
     if(!last&&p.low_vram){
         need(end==n && finish-first<=2,"compact slab");
-        SlabSpec spec{first[0],finish-first==2?first[1]:first[0],int(finish-first),p.x,a,rows,col.unit,z,n};
-        auto heap=p.a.get<E>(n);
-        slab_build_top<<<blocks(n/4),256,0,p.s>>>(heap+n/2,spec,n/4);
-        for(int i=depth-3;i>=0;i--){
-            int m=1<<i;
-            ascend<2><<<blocks(m),256,0,p.s>>>(heap+2*m,heap+4*m,m);
-        }
-        copy(p,p.emit(2),heap+2,2);
-        E* point=nullptr;
-        for(int i=0;i<depth-2;i++){
-            auto tag=p.draw();
-            point=descend_layer<2>(p,heap,point,i,tag,true);
-        }
-        auto ltag=p.draw();
-        point=descend_last_slab(p,heap,spec,point,depth-2,ltag);
-        const E* t=nullptr;
-        auto x=last_scalar_compact(p,heap,spec,point,first,finish,rows,a,col.unit,t);
-        for(auto m=first;m<finish;m++){m->point=x;m->mix=t;}
+        if(finish-first==1&&first[0].kind==Gate)fraction_compact<SlabGate>(p,a,first,finish,z,col,rows,n,depth);
+        else if(finish-first==1&&first[0].kind==Triangle)fraction_compact<SlabTriangle>(p,a,first,finish,z,col,rows,n,depth);
+        else fraction_compact<SlabMixed>(p,a,first,finish,z,col,rows,n,depth);
         return;
     }
     auto heap=p.a.get<E>(4*n);

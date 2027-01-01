@@ -175,18 +175,20 @@ inline Moments moments(Program& p,Ranges r,Coeff o){
             }
             if(p1>NQUERY)head_products_range<<<32768,128,0,s>>>(chunk,p.x,p.model.c,r,m,p0);
         };
-        GPU(cudaMemsetAsync(part,0,9*32768*sizeof(E),s));
+        GPU(cudaMemsetAsync(part,0,9*4096*sizeof(E),s));
         for(int p0=0;p0<NMOM;p0+=CP){
             fill_chunk(p0);
-            polar_and_round0<<<32768,256,0,s>>>(chunk,part,p.x,p.model.c,m,p0,CP);
+            polar_and_round0<<<4096,256,0,s>>>(chunk,part,p.x,p.model.c,m,p0,CP);
         }
-        p.total<9>(s9,part,32768);
+        p.total<9>(s9,part,4096);
         copy(p,p.emit(3),s9,3);
         m.z=p.draw();
         point=p.coins+p.nc;
         moments_round0<<<1,1,0,s>>>(p.emit(2),s9,m.z);
         auto coin0=p.draw();
-        for(int p0=0;p0<NMOM;p0+=CP){
+        // Chunk 3 (p0=270, the only chunk running head_products_range) is still in `chunk` from Pass 1!
+        polar_fold_pairs<<<32768,256,0,s>>>(data+size_t(NMOM-CP)*M,chunk,p.x,p.model.c,m,coin0,NMOM-CP,CP);
+        for(int p0=0;p0<NMOM-CP;p0+=CP){
             fill_chunk(p0);
             polar_fold_pairs<<<32768,256,0,s>>>(data+size_t(p0)*M,chunk,p.x,p.model.c,m,coin0,p0,CP);
         }

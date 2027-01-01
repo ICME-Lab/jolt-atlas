@@ -1,7 +1,6 @@
 use super::opening_error;
 use crate::node_view::ModelView;
 use crate::onnx_proof::{
-    coefficient_checks::CoefficientCheck,
     ops::{gather::small::GatherSmallShape, softmax_last_axis::SoftmaxShape},
     range_bucket::range_buckets,
     schedule::Schedule,
@@ -24,24 +23,23 @@ use atlas_transcript::{Transcript, VerifyingTranscript};
 use common::{consts::LOG_K_CHUNK, CommittedPoly};
 use std::{
     cell::{Cell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     sync::{Arc, Mutex},
 };
 
 /// Offset applied to signed `i32` advice polynomials (`SoftmaxShift`, `TrigPeriodQuotient`)
-/// so every value lies in `[0, 2^32)` for 8-nibble `OneHot(K=16)` encoding.
-pub const I32_NIBBLE_OFFSET: u64 = 1u64 << 31;
+/// so every value lies in `[0, 2^32)` for 16-digit base-4 encoding.
+pub const I32_BASE4_OFFSET: u64 = 1u64 << 31;
 
-/// Maximum total `GlobalRemainderDigit` row count packed into `OneHot(K=16)`.
+/// Constant shift `2 * (4^B - 1) / 3` where `B = 1 << log_digits` (`log_digits <= 5`).
 ///
-/// Up to `2^23` base-4 digits (`2^22` paired rows), packing digits into the single `OneHot(K=16)`
-/// super-polynomial eliminates the `DenseBounded` group completely (~85 KiB proofs, fastest
-/// prove and verify). Above `2^23` digits (e.g. long-context attention), `OneHot`'s sparse
-/// column-sweep commit grows linearly at ~100 ns/hot_term while `DenseBounded`'s NTT commit
-/// stays ~2.5 ns/coeff, so routing digits to `DenseBounded` is 2x-3x faster.
-const ONE_HOT_DIGIT_ROW_THRESHOLD: usize = 1 << 23;
+/// Reconstructs `Σ_{k=0}^{B-1} 4^k (s_k + 2) = Σ 4^k s_k + base4_shift_constant(log_digits)`.
+pub fn base4_shift_constant(log_digits: usize) -> u64 {
+    let bits = 2u32 << log_digits;
+    ((2u128 * ((1u128 << bits) - 1)) / 3) as u64
+}
 
-/// The original dimensions of a polynomial, before packing into a family super-polynomial.
+/// The original dimensions of a polynomial, before packing into an `AtlasSigned2` super-polynomial.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct WitnessShape {
     num_vars: usize,
@@ -159,88 +157,70 @@ impl WitnessShape {
     pub fn one_hot_width(self) -> Option<usize> {
         self.k
     }
-
-    /// The native Akita one-hot width (`Some(16)` or `Some(256)`), or `None` for dense packing.
-    pub fn native_one_hot_width(self) -> Option<usize> {
-        self.k.filter(|k| matches!(k, 16 | 256))
-    }
 }
 
-/// How an original witness polynomial is encoded inside its packed Akita super-polynomial.
+/// How an original witness polynomial is encoded inside its packed `AtlasSigned2` super-polynomial.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SegmentEncoding {
-    /// Stored directly in a dense group (`orig_addr_vars == 0`), or as a one-hot segment inside
-    /// a `OneHot(K)` group (`orig_addr_vars <= group_addr_vars`; when strictly smaller, leading
-    /// zero address coordinates embed the smaller dictionary into `K`).
-    Direct {
-        /// Original leading address variable count (`0` for dense groups).
-        orig_addr_vars: usize,
-    },
-    /// Native `OneHot(K=16)` segment with address `0` omitted (`Some(0)` stored as `None`),
-    /// recovered via `H(0, x) = 1 - Σ_{a=1}^{15} P(a, x)`. Requires `SuperOneHotRowWeight`.
-    DirectZeroOmitted,
-    /// One-hot segment with `K > 16` (`orig_addr_vars > 4`) embedded into `OneHot(K=16)` by
-    /// splitting `a = (a_hi, a_lo)` where `a_lo = a & 15` is the `K=16` address and `a_hi = a >> 4`
-    /// indexes `K / 16` row sub-blocks above the original row coordinates.
-    SplitOneHot {
-        /// Original leading address variable count (`> 4`).
-        orig_addr_vars: usize,
-    },
-    /// High base-4 digit (`a >> 2 = 2*b0 + b1`) of a paired `(hi, lo)` `OneHot(K=16)` segment.
-    Base4High,
-    /// Low base-4 digit (`a & 3 = 2*b2 + b3`) of a paired `(hi, lo)` `OneHot(K=16)` segment.
-    Base4Low,
-    /// Signed (`offset = 2^31`) or unsigned (`offset = 0`) integer decomposed into
-    /// `1 << log_nibbles` little-endian 4-bit nibbles stored contiguously across
-    /// `1 << (log_nibbles + orig_row_vars)` rows of a `OneHot(K=16)` super-polynomial.
-    NibbleBlock {
-        /// `3` for 8 nibbles (`i32`), `4` for 16 nibbles (`u64`).
-        log_nibbles: usize,
-        /// Constant offset added so every value lies in `[0, 16^(1 << log_nibbles))`.
+    /// One-hot indicator polynomial stored directly in address-major order with values in `{0, 1}`.
+    /// Every `Boolean` segment lies inside one of the group's `bool_subcubes`, which is proven
+    /// Boolean by [`SuperBooleanityVerifier`].
+    Boolean,
+    /// Base-4 remainder digit `d ∈ {0, 1, 2, 3}` stored shifted as `s = d - 2 ∈ {-2, -1, 0, 1}`.
+    /// Proven in range by [`SuperSigned2RangeVerifier`].
+    ShiftedBase4,
+    /// Signed (`offset = 2^31`, `log_digits = 4`) or unsigned (`offset = 0`, `log_digits = 5`)
+    /// integer decomposed into `1 << log_digits` little-endian shifted base-4 digits stored
+    /// contiguously across `1 << (log_digits + orig_vars)` cells.
+    Base4Block {
+        /// `4` for 16 base-4 digits (`i32`), `5` for 32 base-4 digits (`u64`).
+        log_digits: usize,
+        /// Constant offset added so every value lies in `[0, 4^(1 << log_digits))`.
         offset: u64,
     },
 }
 
-/// Where an original witness polynomial sits inside its packed Akita super-polynomial.
+/// Where an original witness polynomial sits inside its packed `AtlasSigned2` super-polynomial.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PackedSegment {
     /// Original polynomial identifier.
     pub poly: CommittedPoly,
-    /// Original total number of variables (address + row).
+    /// Original total number of variables (address + row for one-hot, row for dense).
     pub orig_vars: usize,
-    /// Row variables occupied by this segment's aligned block in the packed super-polynomial.
-    pub block_row_vars: usize,
-    /// Row-domain start offset (a multiple of `1 << block_row_vars`).
-    pub row_offset: usize,
-    /// `row_offset >> block_row_vars`: big-endian high row-prefix bits selecting this block.
+    /// Variables occupied by this segment's aligned block in the packed super-polynomial.
+    pub block_vars: usize,
+    /// Start cell offset in the packed super-polynomial (a multiple of `1 << block_vars`).
+    pub cell_offset: usize,
+    /// `cell_offset >> block_vars`: big-endian high prefix bits selecting this block.
     pub segment_index: usize,
     /// Encoding inside the packed super-polynomial.
     pub encoding: SegmentEncoding,
 }
 
-impl PackedSegment {
-    /// Number of original row variables (excluding original address variables).
-    pub fn orig_row_vars(&self) -> usize {
-        match self.encoding {
-            SegmentEncoding::Direct { orig_addr_vars }
-            | SegmentEncoding::SplitOneHot { orig_addr_vars } => self.orig_vars - orig_addr_vars,
-            SegmentEncoding::DirectZeroOmitted => self.orig_vars - 4,
-            SegmentEncoding::Base4High
-            | SegmentEncoding::Base4Low
-            | SegmentEncoding::NibbleBlock { .. } => self.orig_vars,
-        }
-    }
+/// A power-of-two aligned sub-cube inside a packed `AtlasSigned2` super-polynomial.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AlignedSubcube {
+    /// Start cell offset in the packed super-polynomial (a multiple of `1 << vars`).
+    pub offset: usize,
+    /// Number of variables of this sub-cube (`len = 1 << vars`).
+    pub vars: usize,
+    /// `offset >> vars`: big-endian prefix bits selecting this sub-cube inside the group.
+    pub prefix_index: usize,
 }
 
-/// One packed Akita commitment group: a single super-polynomial concatenating all witnesses
-/// of one family into power-of-two aligned segments.
+/// One packed `AtlasSigned2` commitment group: a single super-polynomial concatenating all
+/// witnesses into power-of-two aligned segments with coefficients in `[-2, 1]`.
 pub struct CommitmentGroup {
-    /// The shape of the packed super-polynomial.
+    /// The arity of the packed super-polynomial.
     pub layout: GroupLayout,
     /// Original witnesses packed into this super-polynomial, in placement order.
     pub segments: Vec<PackedSegment>,
     /// Original witness identifiers, in placement order.
     pub polynomials: Vec<CommittedPoly>,
+    /// Power-of-two aligned sub-cubes holding all `Boolean` segments in this group.
+    pub bool_subcubes: Vec<AlignedSubcube>,
+    /// Power-of-two aligned sub-cubes holding all `ShiftedBase4` and `Base4Block` segments.
+    pub base4_subcubes: Vec<AlignedSubcube>,
     /// Shape-specific setup for a single committed polynomial (`poly_count == 1`).
     pub setup: AkitaSetupParams,
     /// Domain separator for this group's commitment and claims.
@@ -261,8 +241,8 @@ impl CommitmentGroup {
         Ok(setup)
     }
 
-    /// Populate the cached Akita verifier setup (e.g. from `AkitaScheme::setup` during prover
-    /// preprocessing) so verification pays zero catalog-decoding overhead.
+    /// Populate the cached Akita verifier setup from prover preprocessing so verification pays
+    /// zero setup overhead.
     pub fn set_verifier_setup(
         &self,
         setup: Arc<AkitaVerifierSetup>,
@@ -274,39 +254,9 @@ impl CommitmentGroup {
         Ok(())
     }
 
-    /// Number of leading address variables (`0` for dense, `log2(K)` for native one-hot).
-    pub fn address_vars(&self) -> usize {
-        self.layout
-            .one_hot_width()
-            .map_or(0, |k| k.ilog2() as usize)
-    }
-
-    /// Number of row variables of the packed super-polynomial.
-    pub fn packed_row_vars(&self) -> usize {
-        self.layout.num_vars() - self.address_vars()
-    }
-
-    /// Whether this one-hot group carries zero-omitted or dense-encoded segments and therefore
-    /// requires a super-polynomial `RowWeight` check (`S(x) ∈ {0,1}`).
-    pub fn needs_row_weight(&self) -> bool {
-        self.layout.one_hot_width().is_some()
-            && self.segments.iter().any(|seg| {
-                !matches!(
-                    seg.encoding,
-                    SegmentEncoding::Direct { .. } | SegmentEncoding::SplitOneHot { .. }
-                )
-            })
-    }
-
-    /// Get this group's suffix of the batched opening-reduction point.
-    pub fn point<'a>(&self, point: &'a [AkitaField]) -> Result<&'a [AkitaField], ProofVerifyError> {
-        let prefix = point
-            .len()
-            .checked_sub(self.layout.num_vars())
-            .ok_or_else(|| opening_error("Akita group exceeds the batch opening arity"))?;
-        point
-            .get(prefix..)
-            .ok_or_else(|| opening_error("invalid Akita opening point"))
+    /// Number of variables of the packed super-polynomial.
+    pub fn packed_vars(&self) -> usize {
+        self.layout.num_vars()
     }
 
     pub(super) fn validate_commitment(
@@ -315,8 +265,6 @@ impl CommitmentGroup {
     ) -> Result<(), ProofVerifyError> {
         if commitment.layout_digest() != self.digest
             || commitment.num_vars() != self.layout.num_vars()
-            || commitment.poly_count() != 1
-            || commitment.one_hot_k() != self.layout.one_hot_width().unwrap_or(0)
         {
             return Err(opening_error(
                 "Akita commitment does not match the model group",
@@ -326,400 +274,300 @@ impl CommitmentGroup {
     }
 }
 
-/// Supported single-polynomial (`count == 1`) arities in the catalog for `one_hot_width`.
-fn supported_single_poly_arities(
-    one_hot_width: Option<usize>,
-    artifacts: &AkitaScheduleArtifacts,
-) -> Result<BTreeSet<usize>, ProofVerifyError> {
-    let catalog = match one_hot_width {
-        None => artifacts.dense_catalog(),
-        Some(k) => artifacts.one_hot_catalog(k),
-    }
-    .map_err(opening_error)?;
-    let mut arities = BTreeSet::new();
-    for row in catalog.rows() {
-        let profiles = row.profiles();
-        if profiles.precommitteds.is_empty() && profiles.final_group.group.num_polynomials() == 1 {
-            arities.insert(profiles.final_group.group.num_vars());
+/// An atomic power-of-two sub-cube before final placement into an `AtlasSigned2` super-polynomial.
+enum PackBlock {
+    /// A pre-packed power-of-two sub-cube holding shifted base-4 / base-4-block segments.
+    Base4Subcube {
+        vars: usize,
+        /// `(poly, orig_vars, block_vars, local_offset, encoding)` within the sub-cube.
+        entries: Vec<(CommittedPoly, usize, usize, usize, SegmentEncoding)>,
+    },
+    /// A pre-packed power-of-two Boolean sub-cube holding one or more `Boolean` segments.
+    BoolSubcube {
+        vars: usize,
+        /// `(poly, orig_vars, local_offset)` within the sub-cube.
+        entries: Vec<(CommittedPoly, usize, usize)>,
+    },
+}
+
+impl PackBlock {
+    fn block_vars(&self) -> usize {
+        match self {
+            Self::Base4Subcube { vars, .. } | Self::BoolSubcube { vars, .. } => *vars,
         }
     }
-    Ok(arities)
+
+    fn sort_poly(&self) -> Option<CommittedPoly> {
+        match self {
+            Self::Base4Subcube { entries, .. } => entries.first().map(|e| e.0),
+            Self::BoolSubcube { entries, .. } => entries.first().map(|e| e.0),
+        }
+    }
 }
 
-/// One power-of-two aligned block of rows before placement into a packed super-polynomial.
-struct PackBlock {
-    block_row_vars: usize,
-    entries: Vec<(CommittedPoly, usize, SegmentEncoding)>,
-}
-
-/// The packed commitment layout and original coefficient domains for an Atlas Akita proof.
+/// The packed commitment layout for an Atlas Akita proof.
 pub struct CommitmentPlan {
-    /// Packed super-polynomial groups in deterministic family order.
+    /// Packed `AtlasSigned2` super-polynomial groups in deterministic order.
     pub groups: Vec<CommitmentGroup>,
     /// Lookup from original polynomial id to `(group_index, segment)`.
     pub placement: BTreeMap<CommittedPoly, (usize, PackedSegment)>,
-    shapes: BTreeMap<CommittedPoly, WitnessShape>,
 }
 
 impl CommitmentPlan {
-    /// Pack original witness shapes into the fewest `count = 1` Akita super-polynomials.
-    ///
-    /// Native `OneHot(K=16)` witnesses, small `GatherRa` (`K <= 16`), paired base-4
-    /// `GlobalRemainderDigit` columns, and nibble-decomposed `i32`/`u64` advice polynomials all
-    /// pack into `OneHot(K=16)` super-polynomials, avoiding the wide 65-bit `DenseBounded`
-    /// preset and degree-5 `DigitRangeProver` on the hot path. `K = 256` uses `OneHot(K=256)`,
-    /// and `GatherRa` with `K > 16 && K != 256` (or anything exceeding `OneHot(K=16)` capacity)
-    /// falls back to `DenseBounded`.
+    /// Pack all original witness shapes into the fewest `AtlasSigned2` (`[-2, 1]`)
+    /// super-polynomials (typically one single polynomial for the entire model).
     pub fn new(
         shapes: &BTreeMap<CommittedPoly, WitnessShape>,
         artifacts: Arc<AkitaScheduleArtifacts>,
     ) -> Result<Self, ProofVerifyError> {
-        let supported_k16 = supported_single_poly_arities(Some(16), &artifacts)?;
-        let max_rows_k16 = supported_k16
-            .last()
-            .and_then(|&max_vars| 1usize.checked_shl((max_vars - 4) as u32))
-            .unwrap_or(0);
+        let supported = artifacts.supported_arities();
+        let Some(&max_vars) = supported.last() else {
+            return Err(opening_error(
+                "Akita catalog has no single-polynomial schedules",
+            ));
+        };
+        let max_cells = 1usize
+            .checked_shl(max_vars as u32)
+            .ok_or_else(|| opening_error("Akita max arity overflow"))?;
 
-        let mut by_family = BTreeMap::<Option<usize>, Vec<PackBlock>>::new();
-        let mut remainder_digits = BTreeMap::<usize, Vec<CommittedPoly>>::new();
+        let mut bool_items: Vec<(CommittedPoly, usize)> = Vec::new();
+        let mut base4_items: Vec<(CommittedPoly, usize, usize, SegmentEncoding)> = Vec::new();
 
         for (&poly, &shape) in shapes {
-            match shape.k {
-                Some(16) => {
-                    let row_vars = shape.num_vars - 4;
-                    let rows = 1usize.checked_shl(row_vars as u32);
-                    if rows.is_some_and(|r| r <= max_rows_k16) {
-                        by_family.entry(Some(16)).or_default().push(PackBlock {
-                            block_row_vars: row_vars,
-                            entries: vec![(
-                                poly,
-                                shape.num_vars,
-                                SegmentEncoding::DirectZeroOmitted,
-                            )],
-                        });
-                    } else {
-                        by_family.entry(None).or_default().push(PackBlock {
-                            block_row_vars: shape.num_vars,
-                            entries: vec![(
-                                poly,
-                                shape.num_vars,
-                                SegmentEncoding::Direct { orig_addr_vars: 0 },
-                            )],
-                        });
-                    }
-                }
-                Some(k) if k < 16 => {
-                    let orig_addr_vars = k.ilog2() as usize;
-                    let row_vars = shape.num_vars - orig_addr_vars;
-                    let rows = 1usize.checked_shl(row_vars as u32);
-                    if rows.is_some_and(|r| r <= max_rows_k16) {
-                        by_family.entry(Some(16)).or_default().push(PackBlock {
-                            block_row_vars: row_vars,
-                            entries: vec![(
-                                poly,
-                                shape.num_vars,
-                                SegmentEncoding::Direct { orig_addr_vars },
-                            )],
-                        });
-                    } else {
-                        by_family.entry(None).or_default().push(PackBlock {
-                            block_row_vars: shape.num_vars,
-                            entries: vec![(
-                                poly,
-                                shape.num_vars,
-                                SegmentEncoding::Direct { orig_addr_vars: 0 },
-                            )],
-                        });
-                    }
-                }
-                Some(k) => {
-                    let orig_addr_vars = k.ilog2() as usize;
-                    let block_row_vars = shape.num_vars - 4;
-                    let rows = 1usize.checked_shl(block_row_vars as u32);
-                    if rows.is_some_and(|r| r <= max_rows_k16) {
-                        by_family.entry(Some(16)).or_default().push(PackBlock {
-                            block_row_vars,
-                            entries: vec![(
-                                poly,
-                                shape.num_vars,
-                                SegmentEncoding::SplitOneHot { orig_addr_vars },
-                            )],
-                        });
-                    } else if k == 256 {
-                        by_family.entry(Some(256)).or_default().push(PackBlock {
-                            block_row_vars: shape.num_vars - 8,
-                            entries: vec![(
-                                poly,
-                                shape.num_vars,
-                                SegmentEncoding::Direct { orig_addr_vars: 8 },
-                            )],
-                        });
-                    } else {
-                        by_family.entry(None).or_default().push(PackBlock {
-                            block_row_vars: shape.num_vars,
-                            entries: vec![(
-                                poly,
-                                shape.num_vars,
-                                SegmentEncoding::Direct { orig_addr_vars: 0 },
-                            )],
-                        });
-                    }
-                }
-                None => match poly {
+            if shape.k.is_some() {
+                bool_items.push((poly, shape.num_vars));
+            } else {
+                match poly {
                     CommittedPoly::GlobalRemainderDigit(..) => {
-                        remainder_digits
-                            .entry(shape.num_vars)
-                            .or_default()
-                            .push(poly);
+                        base4_items.push((
+                            poly,
+                            shape.num_vars,
+                            shape.num_vars,
+                            SegmentEncoding::ShiftedBase4,
+                        ));
                     }
                     CommittedPoly::SoftmaxShift(..) | CommittedPoly::TrigPeriodQuotient(..) => {
-                        let block_row_vars = shape.num_vars + 3;
-                        let rows = 1usize.checked_shl(block_row_vars as u32);
-                        if rows.is_some_and(|r| r <= max_rows_k16) {
-                            by_family.entry(Some(16)).or_default().push(PackBlock {
-                                block_row_vars,
-                                entries: vec![(
-                                    poly,
-                                    shape.num_vars,
-                                    SegmentEncoding::NibbleBlock {
-                                        log_nibbles: 3,
-                                        offset: I32_NIBBLE_OFFSET,
-                                    },
-                                )],
-                            });
-                        } else {
-                            by_family.entry(None).or_default().push(PackBlock {
-                                block_row_vars: shape.num_vars,
-                                entries: vec![(
-                                    poly,
-                                    shape.num_vars,
-                                    SegmentEncoding::Direct { orig_addr_vars: 0 },
-                                )],
-                            });
-                        }
+                        base4_items.push((
+                            poly,
+                            shape.num_vars,
+                            shape.num_vars + 4,
+                            SegmentEncoding::Base4Block {
+                                log_digits: 4,
+                                offset: I32_BASE4_OFFSET,
+                            },
+                        ));
                     }
                     CommittedPoly::RsqrtQuotient(..) => {
-                        let block_row_vars = shape.num_vars + 4;
-                        let rows = 1usize.checked_shl(block_row_vars as u32);
-                        if rows.is_some_and(|r| r <= max_rows_k16) {
-                            by_family.entry(Some(16)).or_default().push(PackBlock {
-                                block_row_vars,
-                                entries: vec![(
-                                    poly,
-                                    shape.num_vars,
-                                    SegmentEncoding::NibbleBlock {
-                                        log_nibbles: 4,
-                                        offset: 0,
-                                    },
-                                )],
-                            });
-                        } else {
-                            by_family.entry(None).or_default().push(PackBlock {
-                                block_row_vars: shape.num_vars,
-                                entries: vec![(
-                                    poly,
-                                    shape.num_vars,
-                                    SegmentEncoding::Direct { orig_addr_vars: 0 },
-                                )],
-                            });
-                        }
+                        base4_items.push((
+                            poly,
+                            shape.num_vars,
+                            shape.num_vars + 5,
+                            SegmentEncoding::Base4Block {
+                                log_digits: 5,
+                                offset: 0,
+                            },
+                        ));
                     }
                     _ => {
-                        by_family.entry(None).or_default().push(PackBlock {
-                            block_row_vars: shape.num_vars,
-                            entries: vec![(
-                                poly,
-                                shape.num_vars,
-                                SegmentEncoding::Direct { orig_addr_vars: 0 },
-                            )],
-                        });
+                        return Err(opening_error(format!(
+                            "unsupported dense witness {poly:?} for AtlasSigned2 packing"
+                        )));
                     }
-                },
+                }
             }
         }
 
-        // Pair base-4 remainder digits into OneHot(K=16) up to ONE_HOT_DIGIT_ROW_THRESHOLD;
-        // above that threshold, route them to DenseBounded where NTT commit is ~40x faster.
-        let total_digit_rows: usize =
-            remainder_digits
-                .iter()
-                .fold(0usize, |acc, (&row_vars, polys)| {
-                    let rows = 1usize.checked_shl(row_vars as u32).unwrap_or(usize::MAX);
-                    acc.saturating_add(rows.saturating_mul(polys.len()))
-                });
-        let pack_digits_in_one_hot = total_digit_rows <= ONE_HOT_DIGIT_ROW_THRESHOLD;
-        for (row_vars, polys) in remainder_digits {
-            let rows = 1usize.checked_shl(row_vars as u32);
-            if pack_digits_in_one_hot && rows.is_some_and(|r| r <= max_rows_k16) {
-                for pair in polys.chunks(2) {
-                    let Some(&hi) = pair.first() else {
-                        continue;
-                    };
-                    let mut entries = vec![(hi, row_vars, SegmentEncoding::Base4High)];
-                    if let Some(&lo) = pair.get(1) {
-                        entries.push((lo, row_vars, SegmentEncoding::Base4Low));
-                    }
-                    by_family.entry(Some(16)).or_default().push(PackBlock {
-                        block_row_vars: row_vars,
-                        entries,
-                    });
-                }
-            } else {
-                for poly in polys {
-                    by_family.entry(None).or_default().push(PackBlock {
-                        block_row_vars: row_vars,
-                        entries: vec![(
-                            poly,
-                            row_vars,
-                            SegmentEncoding::Direct { orig_addr_vars: 0 },
-                        )],
-                    });
-                }
+        let mut blocks: Vec<PackBlock> = Vec::new();
+
+        // Pack all Base-4 segments largest-first into power-of-two aligned Base-4 sub-cube(s)
+        // so `SuperSigned2Range` runs ONLY over Base-4 cells, never over Boolean cells or padding.
+        base4_items.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+        let mut cur_b4: Vec<(CommittedPoly, usize, usize, usize, SegmentEncoding)> = Vec::new();
+        let mut cur_b4_used = 0usize;
+        for (poly, orig_vars, block_vars, encoding) in base4_items {
+            let cells = 1usize
+                .checked_shl(block_vars as u32)
+                .ok_or_else(|| opening_error("base-four witness size overflow"))?;
+            if cells > max_cells {
+                return Err(opening_error(format!(
+                    "base-four witness {poly:?} ({block_vars} vars) exceeds max Akita arity {max_vars}"
+                )));
             }
+            if !cur_b4.is_empty() && cur_b4_used.saturating_add(cells) > max_cells {
+                let vars = cur_b4_used.next_power_of_two().trailing_zeros() as usize;
+                blocks.push(PackBlock::Base4Subcube {
+                    vars,
+                    entries: std::mem::take(&mut cur_b4),
+                });
+                cur_b4_used = 0;
+            }
+            debug_assert_eq!(cur_b4_used % cells, 0);
+            cur_b4.push((poly, orig_vars, block_vars, cur_b4_used, encoding));
+            cur_b4_used += cells;
         }
+        if !cur_b4.is_empty() {
+            let vars = cur_b4_used.next_power_of_two().trailing_zeros() as usize;
+            blocks.push(PackBlock::Base4Subcube {
+                vars,
+                entries: cur_b4,
+            });
+        }
+
+        // Pack all Boolean (`OneHot`) segments largest-first into power-of-two aligned
+        // Boolean sub-cube(s) so a single compact `SuperBooleanity` sumcheck covers them all.
+        bool_items.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut cur_bool: Vec<(CommittedPoly, usize, usize)> = Vec::new();
+        let mut cur_bool_used = 0usize;
+        for (poly, orig_vars) in bool_items {
+            let cells = 1usize
+                .checked_shl(orig_vars as u32)
+                .ok_or_else(|| opening_error("Boolean witness size overflow"))?;
+            if cells > max_cells {
+                return Err(opening_error(format!(
+                    "Boolean witness {poly:?} ({orig_vars} vars) exceeds max Akita arity {max_vars}"
+                )));
+            }
+            if !cur_bool.is_empty() && cur_bool_used.saturating_add(cells) > max_cells {
+                let vars = cur_bool_used.next_power_of_two().trailing_zeros() as usize;
+                blocks.push(PackBlock::BoolSubcube {
+                    vars,
+                    entries: std::mem::take(&mut cur_bool),
+                });
+                cur_bool_used = 0;
+            }
+            debug_assert_eq!(cur_bool_used % cells, 0);
+            cur_bool.push((poly, orig_vars, cur_bool_used));
+            cur_bool_used += cells;
+        }
+        if !cur_bool.is_empty() {
+            let vars = cur_bool_used.next_power_of_two().trailing_zeros() as usize;
+            blocks.push(PackBlock::BoolSubcube {
+                vars,
+                entries: cur_bool,
+            });
+        }
+
+        // Largest sub-cubes first guarantees every sequential offset is naturally aligned
+        // to its own power-of-two length.
+        blocks.sort_by(|a, b| {
+            b.block_vars()
+                .cmp(&a.block_vars())
+                .then_with(|| a.sort_poly().cmp(&b.sort_poly()))
+        });
 
         let mut groups = Vec::new();
         let mut placement = BTreeMap::new();
 
-        for (one_hot_width, mut blocks) in by_family {
-            let address_vars = one_hot_width.map_or(0, |k| k.ilog2() as usize);
-            let supported = if one_hot_width == Some(16) {
-                supported_k16.clone()
-            } else {
-                supported_single_poly_arities(one_hot_width, &artifacts)?
-            };
-            let Some(&max_vars) = supported.last() else {
-                return Err(opening_error(
-                    "Akita catalog has no single-polynomial schedule for witness family",
-                ));
-            };
-            let max_rows = 1usize
-                .checked_shl((max_vars - address_vars) as u32)
-                .ok_or_else(|| opening_error("Akita packed row count overflow"))?;
+        let mut current_segments: Vec<PackedSegment> = Vec::new();
+        let mut current_bool_subcubes: Vec<AlignedSubcube> = Vec::new();
+        let mut current_base4_subcubes: Vec<AlignedSubcube> = Vec::new();
+        let mut next_offset = 0usize;
 
-            // Largest blocks first guarantees every sequential offset is naturally aligned
-            // to its own power-of-two row length.
-            blocks.sort_by(|a, b| {
-                b.block_row_vars.cmp(&a.block_row_vars).then_with(|| {
-                    a.entries
-                        .first()
-                        .map(|e| e.0)
-                        .cmp(&b.entries.first().map(|e| e.0))
-                })
+        let mut flush_group = |segments: Vec<PackedSegment>,
+                               bool_subcubes: Vec<AlignedSubcube>,
+                               base4_subcubes: Vec<AlignedSubcube>,
+                               used_cells: usize|
+         -> Result<(), ProofVerifyError> {
+            let needed_vars = used_cells.next_power_of_two().trailing_zeros() as usize;
+            let Some(&packed_vars) = supported.range(needed_vars..).next() else {
+                return Err(opening_error(format!(
+                    "no single-polynomial AtlasSigned2 schedule for >= {needed_vars} vars"
+                )));
+            };
+            let layout = GroupLayout::new(packed_vars).map_err(opening_error)?;
+            let group_index = groups.len();
+            let mut digest = [0u8; 32];
+            if let Some(head) = digest.get_mut(..8) {
+                head.copy_from_slice(&(group_index as u64).to_le_bytes());
+            }
+            let setup = AkitaSetupParams::signed2(packed_vars, digest, artifacts.clone());
+            let polynomials: Vec<CommittedPoly> = segments.iter().map(|s| s.poly).collect();
+            for &seg in &segments {
+                placement.insert(seg.poly, (group_index, seg));
+            }
+            groups.push(CommitmentGroup {
+                layout,
+                segments,
+                polynomials,
+                bool_subcubes,
+                base4_subcubes,
+                setup,
+                digest,
+                verifier_setup: Mutex::default(),
             });
+            Ok(())
+        };
 
-            let mut current_segments: Vec<PackedSegment> = Vec::new();
-            let mut next_row_offset = 0usize;
-
-            let mut flush_group = |segments: Vec<PackedSegment>,
-                                   used_rows: usize|
-             -> Result<(), ProofVerifyError> {
-                let min_row_vars = used_rows.next_power_of_two().trailing_zeros() as usize;
-                let needed_vars = address_vars + min_row_vars;
-                let Some(&packed_vars) = supported.range(needed_vars..).next() else {
-                    return Err(opening_error(format!(
-                        "no single-polynomial Akita schedule for family {one_hot_width:?} with >= {needed_vars} vars"
-                    )));
-                };
-                let layout = GroupLayout::new(packed_vars, one_hot_width).map_err(opening_error)?;
-                let group_index = groups.len();
-                let mut digest = [0u8; 32];
-                digest[..8].copy_from_slice(&(group_index as u64).to_le_bytes());
-                let setup = match one_hot_width {
-                    Some(k) => {
-                        AkitaSetupParams::one_hot_only(packed_vars, 1, digest, k, artifacts.clone())
-                    }
-                    None => AkitaSetupParams::dense_only(packed_vars, 1, digest, artifacts.clone()),
-                };
-                let polynomials: Vec<CommittedPoly> = segments.iter().map(|s| s.poly).collect();
-                for &seg in &segments {
-                    placement.insert(seg.poly, (group_index, seg));
-                }
-                groups.push(CommitmentGroup {
-                    layout,
-                    segments,
-                    polynomials,
-                    setup,
-                    digest,
-                    verifier_setup: Mutex::default(),
-                });
-                Ok(())
-            };
-
-            for block in blocks {
-                let rows = 1usize
-                    .checked_shl(block.block_row_vars as u32)
-                    .ok_or_else(|| opening_error("witness row count overflow"))?;
-                if rows > max_rows {
-                    return Err(opening_error(format!(
-                        "witness {:?} ({} block row vars) exceeds max Akita arity {max_vars}",
-                        block.entries.first().map(|e| e.0),
-                        block.block_row_vars
-                    )));
-                }
-                if !current_segments.is_empty() && next_row_offset.saturating_add(rows) > max_rows {
-                    flush_group(std::mem::take(&mut current_segments), next_row_offset)?;
-                    next_row_offset = 0;
-                }
-                debug_assert_eq!(next_row_offset % rows, 0);
-                let segment_index = next_row_offset >> block.block_row_vars;
-                for (poly, orig_vars, encoding) in block.entries {
-                    current_segments.push(PackedSegment {
-                        poly,
-                        orig_vars,
-                        block_row_vars: block.block_row_vars,
-                        row_offset: next_row_offset,
-                        segment_index,
-                        encoding,
+        for block in blocks {
+            let bvars = block.block_vars();
+            let cells = 1usize
+                .checked_shl(bvars as u32)
+                .ok_or_else(|| opening_error("witness cell count overflow"))?;
+            if cells > max_cells {
+                return Err(opening_error(format!(
+                    "witness block ({bvars} vars) exceeds max Akita arity {max_vars}"
+                )));
+            }
+            if !current_segments.is_empty() && next_offset.saturating_add(cells) > max_cells {
+                flush_group(
+                    std::mem::take(&mut current_segments),
+                    std::mem::take(&mut current_bool_subcubes),
+                    std::mem::take(&mut current_base4_subcubes),
+                    next_offset,
+                )?;
+                next_offset = 0;
+            }
+            debug_assert_eq!(next_offset % cells, 0);
+            match block {
+                PackBlock::Base4Subcube { vars, entries } => {
+                    current_base4_subcubes.push(AlignedSubcube {
+                        offset: next_offset,
+                        vars,
+                        prefix_index: next_offset >> vars,
                     });
+                    for (poly, orig_vars, block_vars, local_offset, encoding) in entries {
+                        let cell_offset = next_offset + local_offset;
+                        current_segments.push(PackedSegment {
+                            poly,
+                            orig_vars,
+                            block_vars,
+                            cell_offset,
+                            segment_index: cell_offset >> block_vars,
+                            encoding,
+                        });
+                    }
                 }
-                next_row_offset += rows;
+                PackBlock::BoolSubcube { vars, entries } => {
+                    current_bool_subcubes.push(AlignedSubcube {
+                        offset: next_offset,
+                        vars,
+                        prefix_index: next_offset >> vars,
+                    });
+                    for (poly, orig_vars, local_offset) in entries {
+                        let cell_offset = next_offset + local_offset;
+                        current_segments.push(PackedSegment {
+                            poly,
+                            orig_vars,
+                            block_vars: orig_vars,
+                            cell_offset,
+                            segment_index: cell_offset >> orig_vars,
+                            encoding: SegmentEncoding::Boolean,
+                        });
+                    }
+                }
             }
-            if !current_segments.is_empty() {
-                flush_group(current_segments, next_row_offset)?;
-            }
+            next_offset += cells;
+        }
+        if !current_segments.is_empty() {
+            flush_group(
+                current_segments,
+                current_bool_subcubes,
+                current_base4_subcubes,
+                next_offset,
+            )?;
         }
 
-        Ok(Self {
-            groups,
-            placement,
-            shapes: shapes.clone(),
-        })
-    }
-
-    /// Construct legacy per-polynomial Booleanity and base-four checks ONLY for polynomials
-    /// placed in fallback dense (`one_hot_width == None`) groups.
-    ///
-    /// Polynomials packed into `OneHot(K)` super-polynomials are checked directly at the
-    /// super-polynomial level by [`SuperOneHotBooleanityVerifier`] and
-    /// [`SuperOneHotRowWeightVerifier`].
-    pub fn dense_coefficient_checks(&self) -> Result<Vec<CoefficientCheck>, ProofVerifyError> {
-        let mut by_shape = BTreeMap::<WitnessShape, Vec<_>>::new();
-        for (&poly, &(group_idx, _)) in &self.placement {
-            let Some(group) = self.groups.get(group_idx) else {
-                return Err(opening_error("invalid Akita group placement"));
-            };
-            if group.layout.one_hot_width().is_some() {
-                continue;
-            }
-            let Some(&shape) = self.shapes.get(&poly) else {
-                return Err(opening_error("missing Akita witness shape"));
-            };
-            if shape.k.is_some() || matches!(poly, CommittedPoly::GlobalRemainderDigit(..)) {
-                by_shape.entry(shape).or_default().push(poly);
-            }
-        }
-        by_shape
-            .into_iter()
-            .map(|(shape, polynomials)| {
-                if let Some(k) = shape.k {
-                    let address = k.ilog2() as usize;
-                    CoefficientCheck::one_hot(polynomials, address, shape.num_vars - address)
-                } else {
-                    CoefficientCheck::base_four(polynomials, shape.num_vars)
-                }
-            })
-            .collect()
+        Ok(Self { groups, placement })
     }
 }
 
@@ -735,135 +583,29 @@ pub fn eq_bits_mle(index: usize, r_prefix: &[AkitaField]) -> AkitaField {
     acc
 }
 
-type BoolClaimProduced = (Vec<AkitaField>, Vec<AkitaField>, AkitaField);
-
-/// Verifier member for super-polynomial Booleanity:
-/// `0 = Σ_{a, x} eq(r_addr, a) · eq(r_row, x) · P(a, x) · (P(a, x) - 1)`.
-pub struct SuperOneHotBooleanityVerifier {
-    group_index: usize,
-    address_vars: usize,
-    packed_row_vars: usize,
-    r_addr: Vec<AkitaField>,
-    r_row: Vec<AkitaField>,
-    produced: RefCell<Option<BoolClaimProduced>>,
-}
-
-impl SuperOneHotBooleanityVerifier {
-    /// Draw `r_bool` from the transcript and construct the verifier for `group`.
-    pub fn draw(
-        group_index: usize,
-        group: &CommitmentGroup,
-        transcript: &mut impl Transcript,
-    ) -> Self {
-        let address_vars = group.address_vars();
-        let packed_row_vars = group.packed_row_vars();
-        let r_bool: Vec<AkitaField> = transcript.challenge_vector(address_vars + packed_row_vars);
-        let (r_addr, r_row) = r_bool.split_at(address_vars);
-        Self {
-            group_index,
-            address_vars,
-            packed_row_vars,
-            r_addr: r_addr.to_vec(),
-            r_row: r_row.to_vec(),
-            produced: RefCell::new(None),
-        }
-    }
-
-    /// The group index this check applies to.
-    pub fn group_index(&self) -> usize {
-        self.group_index
-    }
-
-    /// The produced direct opening claim `P(rho_addr || rho_row) = c`.
-    pub fn opening_claim(&self) -> Result<PackedOpeningClaim, ProofVerifyError> {
-        let produced = self.produced.borrow();
-        let (addr_point, row_point, claim) = produced
-            .as_ref()
-            .ok_or_else(|| opening_error("missing SuperOneHotBooleanity produced claim"))?;
-        Ok(PackedOpeningClaim {
-            kind: PackedClaimKind::SuperPoint {
-                addr_point: addr_point.clone(),
-                row_point: row_point.clone(),
-            },
-            claim: *claim,
-        })
-    }
-}
-
-impl<T: VerifyingTranscript> DynRelationVerifier<AkitaField, T> for SuperOneHotBooleanityVerifier {
-    fn rounds(&self) -> usize {
-        self.address_vars + self.packed_row_vars
-    }
-
-    fn degree(&self) -> usize {
-        3
-    }
-
-    fn input_claim(
-        &self,
-        _accumulator: &VerifierOpeningAccumulator<AkitaField>,
-    ) -> Result<AkitaField, ProofVerifyError> {
-        Ok(AkitaField::default())
-    }
-
-    fn output_claim(
-        &self,
-        _accumulator: &VerifierOpeningAccumulator<AkitaField>,
-        _sumcheck_challenges: &[AkitaField],
-    ) -> Result<AkitaField, ProofVerifyError> {
-        let produced = self.produced.borrow();
-        let (rho_addr, rho_row, c) = produced.as_ref().ok_or_else(|| {
-            ProofVerifyError::Malformed(
-                "SuperOneHotBooleanity claim checked before it was read".into(),
-            )
-        })?;
-        let eq =
-            EqPolynomial::mle(&self.r_addr, rho_addr) * EqPolynomial::mle(&self.r_row, rho_row);
-        Ok(eq * *c * (*c - AkitaField::one()))
-    }
-
-    fn append_produced(
-        &self,
-        _accumulator: &mut VerifierOpeningAccumulator<AkitaField>,
-        transcript: &mut T,
-        sumcheck_challenges: &[AkitaField],
-    ) -> Result<(), ProofVerifyError> {
-        let ch: Vec<AkitaField> = sumcheck_challenges.to_vec().into_opening();
-        let (ch_addr, ch_row) = ch.split_at(self.address_vars);
-        let rho_addr = low_to_high_point(ch_addr);
-        let rho_row = low_to_high_point(ch_row);
-        let claim = transcript.read_scalar()?;
-        *self.produced.borrow_mut() = Some((rho_addr, rho_row, claim));
-        Ok(())
-    }
-}
-
-/// Verifier member for super-polynomial row-weight check:
-/// `0 = Σ_x eq(r_rw, x) · S(x) · (S(x) - 1)` where `S(x) = Σ_a P(a, x)`.
+/// Verifier member for sub-cube signed base-4 range check:
+/// `0 = Σ_{y ∈ {0,1}^v} eq(r_b4, y) · (P(prefix || y) + 2)(P(prefix || y) + 1)P(prefix || y)(P(prefix || y) - 1)`.
 ///
-/// Together with `SuperOneHotBooleanity` (`P(a, x) ∈ {0, 1}`), this guarantees every row of `P`
-/// has Hamming weight 0 or 1, so every paired base-4 digit lies in `{0, 1, 2, 3}` and every
-/// nibble lies in `{0..15}`.
-pub struct SuperOneHotRowWeightVerifier {
+/// Proves every entry in the base-4 sub-cube lies in `{-2, -1, 0, 1}`.
+pub struct SuperSigned2RangeVerifier {
     group_index: usize,
-    packed_row_vars: usize,
-    r_rw: Vec<AkitaField>,
+    subcube: AlignedSubcube,
+    r_b4: Vec<AkitaField>,
     produced: RefCell<Option<(Vec<AkitaField>, AkitaField)>>,
 }
 
-impl SuperOneHotRowWeightVerifier {
-    /// Draw `r_rw` from the transcript and construct the verifier for `group`.
+impl SuperSigned2RangeVerifier {
+    /// Draw `r_b4` from the transcript and construct the verifier for `subcube`.
     pub fn draw(
         group_index: usize,
-        group: &CommitmentGroup,
+        subcube: AlignedSubcube,
         transcript: &mut impl Transcript,
     ) -> Self {
-        let packed_row_vars = group.packed_row_vars();
-        let r_rw: Vec<AkitaField> = transcript.challenge_vector(packed_row_vars);
+        let r_b4: Vec<AkitaField> = transcript.challenge_vector(subcube.vars);
         Self {
             group_index,
-            packed_row_vars,
-            r_rw,
+            subcube,
+            r_b4,
             produced: RefCell::new(None),
         }
     }
@@ -873,24 +615,118 @@ impl SuperOneHotRowWeightVerifier {
         self.group_index
     }
 
-    /// The produced row-sum opening claim `Σ_a P(a, rho_rw) = c`.
+    /// The produced sub-cube opening claim `P(prefix || rho_b4) = c`.
     pub fn opening_claim(&self) -> Result<PackedOpeningClaim, ProofVerifyError> {
         let produced = self.produced.borrow();
-        let (row_point, claim) = produced
+        let (point, claim) = produced
             .as_ref()
-            .ok_or_else(|| opening_error("missing SuperOneHotRowWeight produced claim"))?;
+            .ok_or_else(|| opening_error("missing SuperSigned2Range produced claim"))?;
         Ok(PackedOpeningClaim {
-            kind: PackedClaimKind::SuperRowWeight {
-                row_point: row_point.clone(),
+            kind: PackedClaimKind::SubcubePoint {
+                subcube: self.subcube,
+                point: point.clone(),
             },
             claim: *claim,
         })
     }
 }
 
-impl<T: VerifyingTranscript> DynRelationVerifier<AkitaField, T> for SuperOneHotRowWeightVerifier {
+impl<T: VerifyingTranscript> DynRelationVerifier<AkitaField, T> for SuperSigned2RangeVerifier {
     fn rounds(&self) -> usize {
-        self.packed_row_vars
+        self.subcube.vars
+    }
+
+    fn degree(&self) -> usize {
+        5
+    }
+
+    fn input_claim(
+        &self,
+        _accumulator: &VerifierOpeningAccumulator<AkitaField>,
+    ) -> Result<AkitaField, ProofVerifyError> {
+        Ok(AkitaField::default())
+    }
+
+    fn output_claim(
+        &self,
+        _accumulator: &VerifierOpeningAccumulator<AkitaField>,
+        _sumcheck_challenges: &[AkitaField],
+    ) -> Result<AkitaField, ProofVerifyError> {
+        let produced = self.produced.borrow();
+        let (rho, c) = produced.as_ref().ok_or_else(|| {
+            ProofVerifyError::Malformed("SuperSigned2Range claim checked before it was read".into())
+        })?;
+        let eq = EqPolynomial::mle(&self.r_b4, rho);
+        let t = *c * (*c + AkitaField::one());
+        let two = AkitaField::one() + AkitaField::one();
+        Ok(eq * t * (t - two))
+    }
+
+    fn append_produced(
+        &self,
+        _accumulator: &mut VerifierOpeningAccumulator<AkitaField>,
+        transcript: &mut T,
+        sumcheck_challenges: &[AkitaField],
+    ) -> Result<(), ProofVerifyError> {
+        let ch: Vec<AkitaField> = sumcheck_challenges.to_vec().into_opening();
+        let rho = low_to_high_point(&ch);
+        let claim = transcript.read_scalar()?;
+        *self.produced.borrow_mut() = Some((rho, claim));
+        Ok(())
+    }
+}
+
+/// Verifier member for sub-cube Booleanity check:
+/// `0 = Σ_{y ∈ {0,1}^v} eq(r_bool, y) · P(prefix || y) · (P(prefix || y) - 1)`.
+///
+/// Proves every entry in the Boolean sub-cube lies in `{0, 1}`.
+pub struct SuperBooleanityVerifier {
+    group_index: usize,
+    subcube: AlignedSubcube,
+    r_bool: Vec<AkitaField>,
+    produced: RefCell<Option<(Vec<AkitaField>, AkitaField)>>,
+}
+
+impl SuperBooleanityVerifier {
+    /// Draw `r_bool` from the transcript and construct the verifier for `subcube`.
+    pub fn draw(
+        group_index: usize,
+        subcube: AlignedSubcube,
+        transcript: &mut impl Transcript,
+    ) -> Self {
+        let r_bool: Vec<AkitaField> = transcript.challenge_vector(subcube.vars);
+        Self {
+            group_index,
+            subcube,
+            r_bool,
+            produced: RefCell::new(None),
+        }
+    }
+
+    /// The group index this check applies to.
+    pub fn group_index(&self) -> usize {
+        self.group_index
+    }
+
+    /// The produced opening claim `P(prefix || rho_bool) = c`.
+    pub fn opening_claim(&self) -> Result<PackedOpeningClaim, ProofVerifyError> {
+        let produced = self.produced.borrow();
+        let (point, claim) = produced
+            .as_ref()
+            .ok_or_else(|| opening_error("missing SuperBooleanity produced claim"))?;
+        Ok(PackedOpeningClaim {
+            kind: PackedClaimKind::SubcubePoint {
+                subcube: self.subcube,
+                point: point.clone(),
+            },
+            claim: *claim,
+        })
+    }
+}
+
+impl<T: VerifyingTranscript> DynRelationVerifier<AkitaField, T> for SuperBooleanityVerifier {
+    fn rounds(&self) -> usize {
+        self.subcube.vars
     }
 
     fn degree(&self) -> usize {
@@ -910,12 +746,10 @@ impl<T: VerifyingTranscript> DynRelationVerifier<AkitaField, T> for SuperOneHotR
         _sumcheck_challenges: &[AkitaField],
     ) -> Result<AkitaField, ProofVerifyError> {
         let produced = self.produced.borrow();
-        let (rho_rw, c) = produced.as_ref().ok_or_else(|| {
-            ProofVerifyError::Malformed(
-                "SuperOneHotRowWeight claim checked before it was read".into(),
-            )
+        let (rho, c) = produced.as_ref().ok_or_else(|| {
+            ProofVerifyError::Malformed("SuperBooleanity claim checked before it was read".into())
         })?;
-        let eq = EqPolynomial::mle(&self.r_rw, rho_rw);
+        let eq = EqPolynomial::mle(&self.r_bool, rho);
         Ok(eq * *c * (*c - AkitaField::one()))
     }
 
@@ -926,181 +760,97 @@ impl<T: VerifyingTranscript> DynRelationVerifier<AkitaField, T> for SuperOneHotR
         sumcheck_challenges: &[AkitaField],
     ) -> Result<(), ProofVerifyError> {
         let ch: Vec<AkitaField> = sumcheck_challenges.to_vec().into_opening();
-        let rho_rw = low_to_high_point(&ch);
+        let rho = low_to_high_point(&ch);
         let claim = transcript.read_scalar()?;
-        *self.produced.borrow_mut() = Some((rho_rw, claim));
+        *self.produced.borrow_mut() = Some((rho, claim));
         Ok(())
     }
 }
 
-/// Geometry and linear-weight specification for one claim on a packed Akita super-polynomial.
+/// Geometry and linear-weight specification for one claim on a packed `AtlasSigned2` polynomial.
 #[derive(Clone, Debug)]
 pub enum PackedClaimKind {
-    /// Original witness segment opening (direct, paired base-4 digit, or nibble block).
+    /// Original witness segment opening (`Boolean`, `ShiftedBase4`, or `Base4Block`).
     Segment {
-        /// Placement and encoding of the original polynomial within its packed super-polynomial.
+        /// Placement and encoding of the original polynomial within its super-polynomial.
         segment: PackedSegment,
         /// Original opening point in the polynomial's own domain.
         orig_point: Vec<AkitaField>,
     },
-    /// Direct evaluation claim `P(addr_point || row_point) = claim` on the full super-polynomial.
+    /// Direct evaluation claim `P(point) = claim` on the full super-polynomial.
     SuperPoint {
-        /// Big-endian address evaluation point.
-        addr_point: Vec<AkitaField>,
-        /// Big-endian packed row evaluation point.
-        row_point: Vec<AkitaField>,
+        /// Big-endian evaluation point of length `packed_vars`.
+        point: Vec<AkitaField>,
     },
-    /// Row-sum claim `Σ_a P(a, row_point) = claim` on the full super-polynomial.
-    SuperRowWeight {
-        /// Big-endian packed row evaluation point.
-        row_point: Vec<AkitaField>,
+    /// Sub-cube evaluation claim `P(prefix || point) = claim` on one aligned sub-cube.
+    SubcubePoint {
+        /// The aligned sub-cube inside the super-polynomial.
+        subcube: AlignedSubcube,
+        /// Big-endian evaluation point of length `subcube.vars`.
+        point: Vec<AkitaField>,
     },
 }
 
-/// One opening claim on a packed Akita super-polynomial.
+/// One opening claim on a packed `AtlasSigned2` super-polynomial.
 #[derive(Clone, Debug)]
 pub struct PackedOpeningClaim {
     /// Claim geometry and weight kind.
     pub kind: PackedClaimKind,
-    /// Claimed linear functional value (already shifted by `+ offset` for `NibbleBlock`).
+    /// Claimed linear functional value on the shifted super-polynomial `P`.
     pub claim: AkitaField,
 }
 
 impl PackedOpeningClaim {
     /// Evaluate this claim's multilinear weight function `W(r_sc)` at the big-endian
-    /// sumcheck challenge point `r_sc = (r_addr || r_row)`.
+    /// sumcheck challenge point `r_sc`.
     pub fn evaluate_weight(
         &self,
-        address_vars: usize,
-        packed_row_vars: usize,
+        packed_vars: usize,
         r_sc: &[AkitaField],
     ) -> Result<AkitaField, ProofVerifyError> {
-        let (r_addr, r_row) = r_sc
-            .split_at_checked(address_vars)
-            .ok_or_else(|| opening_error("opening point shorter than address arity"))?;
-        if r_row.len() != packed_row_vars {
-            return Err(opening_error(
-                "opening point does not match group row arity",
-            ));
+        if r_sc.len() != packed_vars {
+            return Err(opening_error("opening point does not match group arity"));
         }
         match &self.kind {
-            PackedClaimKind::SuperPoint {
-                addr_point,
-                row_point,
-            } => Ok(EqPolynomial::mle(addr_point, r_addr) * EqPolynomial::mle(row_point, r_row)),
-            PackedClaimKind::SuperRowWeight { row_point } => {
-                Ok(EqPolynomial::mle(row_point, r_row))
+            PackedClaimKind::SuperPoint { point } => Ok(EqPolynomial::mle(point, r_sc)),
+            PackedClaimKind::SubcubePoint { subcube, point } => {
+                let prefix_bits = packed_vars
+                    .checked_sub(subcube.vars)
+                    .ok_or_else(|| opening_error("sub-cube exceeds packed arity"))?;
+                let (r_prefix, r_sub) = r_sc
+                    .split_at_checked(prefix_bits)
+                    .ok_or_else(|| opening_error("opening point shorter than sub-cube prefix"))?;
+                Ok(eq_bits_mle(subcube.prefix_index, r_prefix) * EqPolynomial::mle(point, r_sub))
             }
             PackedClaimKind::Segment {
                 segment,
                 orig_point,
             } => {
-                if orig_point.len() != segment.orig_vars || packed_row_vars < segment.block_row_vars
-                {
+                if orig_point.len() != segment.orig_vars || packed_vars < segment.block_vars {
                     return Err(opening_error(
                         "opening does not match its original Akita witness shape",
                     ));
                 }
-                let prefix_bits = packed_row_vars - segment.block_row_vars;
-                let (r_prefix, r_block) = r_row.split_at(prefix_bits);
+                let prefix_bits = packed_vars - segment.block_vars;
+                let (r_prefix, r_block) = r_sc
+                    .split_at_checked(prefix_bits)
+                    .ok_or_else(|| opening_error("opening point shorter than segment prefix"))?;
                 let prefix_eq = eq_bits_mle(segment.segment_index, r_prefix);
                 match segment.encoding {
-                    SegmentEncoding::Direct { orig_addr_vars } => {
-                        let (orig_addr, orig_row) =
-                            orig_point.split_at_checked(orig_addr_vars).ok_or_else(|| {
-                                opening_error("one-hot opening shorter than address arity")
-                            })?;
-                        let addr_factor = if address_vars == 0 {
-                            AkitaField::one()
-                        } else {
-                            let pad =
-                                address_vars.checked_sub(orig_addr_vars).ok_or_else(|| {
-                                    opening_error(
-                                        "original address arity exceeds packed address arity",
-                                    )
-                                })?;
-                            let (r_lead, r_tail) =
-                                r_addr.split_at_checked(pad).ok_or_else(|| {
-                                    opening_error("packed address point shorter than padding")
-                                })?;
-                            let mut lead = AkitaField::one();
-                            for &r in r_lead {
-                                lead *= AkitaField::one() - r;
-                            }
-                            lead * EqPolynomial::mle(orig_addr, r_tail)
-                        };
-                        Ok(addr_factor * prefix_eq * EqPolynomial::mle(orig_row, r_block))
+                    SegmentEncoding::Boolean | SegmentEncoding::ShiftedBase4 => {
+                        Ok(prefix_eq * EqPolynomial::mle(orig_point, r_block))
                     }
-                    SegmentEncoding::DirectZeroOmitted => {
-                        if address_vars != 4 {
-                            return Err(opening_error("DirectZeroOmitted requires OneHot(K=16)"));
+                    SegmentEncoding::Base4Block { log_digits, .. } => {
+                        let (r_dig, r_orig) = r_block
+                            .split_at_checked(log_digits)
+                            .ok_or_else(|| opening_error("base-4 block shorter than log_digits"))?;
+                        let mut dig_factor = AkitaField::one();
+                        for (j, &rj) in r_dig.iter().enumerate() {
+                            let exp = 1u32 << (log_digits - 1 - j);
+                            let pow4 = 1u64 << (2 * exp);
+                            dig_factor *= AkitaField::one() + AkitaField::from_u64(pow4 - 1) * rj;
                         }
-                        let (orig_addr, orig_row) =
-                            orig_point.split_at_checked(4).ok_or_else(|| {
-                                opening_error("one-hot opening shorter than 4 address vars")
-                            })?;
-                        let e0 = eq_bits_mle(0, orig_addr);
-                        let addr_factor = EqPolynomial::mle(orig_addr, r_addr) - e0;
-                        Ok(addr_factor * prefix_eq * EqPolynomial::mle(orig_row, r_block))
-                    }
-                    SegmentEncoding::SplitOneHot { orig_addr_vars } => {
-                        if address_vars != 4 || orig_addr_vars <= 4 {
-                            return Err(opening_error("invalid SplitOneHot arity"));
-                        }
-                        let hi_bits = orig_addr_vars - 4;
-                        let (orig_addr, orig_row) =
-                            orig_point.split_at_checked(orig_addr_vars).ok_or_else(|| {
-                                opening_error("one-hot opening shorter than address arity")
-                            })?;
-                        let (r_addr_hi, r_addr_lo) = orig_addr.split_at(hi_bits);
-                        let (r_block_hi, r_block_row) =
-                            r_block.split_at_checked(hi_bits).ok_or_else(|| {
-                                opening_error("split one-hot block shorter than hi_bits")
-                            })?;
-                        Ok(EqPolynomial::mle(r_addr_lo, r_addr)
-                            * prefix_eq
-                            * EqPolynomial::mle(r_addr_hi, r_block_hi)
-                            * EqPolynomial::mle(orig_row, r_block_row))
-                    }
-                    SegmentEncoding::Base4High => {
-                        let &[r0, r1, _, _] = r_addr else {
-                            return Err(opening_error("Base4High requires OneHot(K=16)"));
-                        };
-                        let addr_factor = r0 + r0 + r1;
-                        Ok(addr_factor * prefix_eq * EqPolynomial::mle(orig_point, r_block))
-                    }
-                    SegmentEncoding::Base4Low => {
-                        let &[_, _, r2, r3] = r_addr else {
-                            return Err(opening_error("Base4Low requires OneHot(K=16)"));
-                        };
-                        let addr_factor = r2 + r2 + r3;
-                        Ok(addr_factor * prefix_eq * EqPolynomial::mle(orig_point, r_block))
-                    }
-                    SegmentEncoding::NibbleBlock { log_nibbles, .. } => {
-                        let &[r0, r1, r2, r3] = r_addr else {
-                            return Err(opening_error("NibbleBlock requires OneHot(K=16)"));
-                        };
-                        let two = r2 + r2;
-                        let four = r1 + r1;
-                        let four = four + four;
-                        let eight = r0 + r0;
-                        let eight = eight + eight;
-                        let eight = eight + eight;
-                        let addr_factor = eight + four + two + r3;
-                        let (r_nib, r_orig) =
-                            r_block.split_at_checked(log_nibbles).ok_or_else(|| {
-                                opening_error("nibble block shorter than log_nibbles")
-                            })?;
-                        let mut nib_factor = AkitaField::one();
-                        for (j, &rj) in r_nib.iter().enumerate() {
-                            let exp = 1u32 << (log_nibbles - 1 - j);
-                            let pow16 = 1u64 << (4 * exp);
-                            nib_factor *= AkitaField::one() + AkitaField::from_u64(pow16 - 1) * rj;
-                        }
-                        Ok(addr_factor
-                            * prefix_eq
-                            * nib_factor
-                            * EqPolynomial::mle(orig_point, r_orig))
+                        Ok(prefix_eq * dig_factor * EqPolynomial::mle(orig_point, r_orig))
                     }
                 }
             }
@@ -1120,6 +870,7 @@ pub fn collect_group_openings<'a>(
         .groups
         .get(group_index)
         .ok_or_else(|| opening_error("invalid Akita group index"))?;
+    let two = AkitaField::from_u64(2);
     let mut collected = Vec::new();
     for (&id, orig_point, claim) in openings {
         let Some(poly) = id.committed_poly() else {
@@ -1131,23 +882,22 @@ pub fn collect_group_openings<'a>(
         if g_idx != group_index {
             continue;
         }
-        if orig_point.len() != segment.orig_vars || group.packed_row_vars() < segment.block_row_vars
-        {
+        if orig_point.len() != segment.orig_vars || group.packed_vars() < segment.block_vars {
             return Err(opening_error(
                 "opening does not match its original Akita witness shape",
             ));
         }
         let adjusted_claim = match segment.encoding {
-            SegmentEncoding::DirectZeroOmitted => {
-                let (orig_addr, _) = orig_point
-                    .split_at_checked(4)
-                    .ok_or_else(|| opening_error("one-hot opening shorter than 4 address vars"))?;
-                claim - eq_bits_mle(0, orig_addr)
+            SegmentEncoding::Boolean => claim,
+            SegmentEncoding::ShiftedBase4 => claim - two,
+            SegmentEncoding::Base4Block { log_digits, offset } => {
+                let shift = AkitaField::from_u64(base4_shift_constant(log_digits));
+                if offset != 0 {
+                    claim + AkitaField::from_u64(offset) - shift
+                } else {
+                    claim - shift
+                }
             }
-            SegmentEncoding::NibbleBlock { offset, .. } if offset != 0 => {
-                claim + AkitaField::from_u64(offset)
-            }
-            _ => claim,
         };
         collected.push(PackedOpeningClaim {
             kind: PackedClaimKind::Segment {
@@ -1178,8 +928,7 @@ pub fn rho_powers(rho: AkitaField, count: usize) -> Vec<AkitaField> {
 /// Verifier member for reducing all opening claims of one packed super-polynomial `P` to a
 /// single evaluation claim `P(r_sc) = c`.
 pub struct PackedGroupOpeningVerifier {
-    address_vars: usize,
-    packed_row_vars: usize,
+    packed_vars: usize,
     claims: Vec<PackedOpeningClaim>,
     weights: Vec<AkitaField>,
     input_claim: AkitaField,
@@ -1195,8 +944,7 @@ impl PackedGroupOpeningVerifier {
             .zip(&weights)
             .fold(AkitaField::default(), |acc, (c, &w)| acc + w * c.claim);
         Self {
-            address_vars: group.address_vars(),
-            packed_row_vars: group.packed_row_vars(),
+            packed_vars: group.packed_vars(),
             claims,
             weights,
             input_claim,
@@ -1212,7 +960,7 @@ impl PackedGroupOpeningVerifier {
 
 impl<T: VerifyingTranscript> DynRelationVerifier<AkitaField, T> for PackedGroupOpeningVerifier {
     fn rounds(&self) -> usize {
-        self.address_vars + self.packed_row_vars
+        self.packed_vars
     }
 
     fn degree(&self) -> usize {
@@ -1236,11 +984,11 @@ impl<T: VerifyingTranscript> DynRelationVerifier<AkitaField, T> for PackedGroupO
                 "packed Akita group's reduced claim checked before it was read".into(),
             )
         })?;
-        let challenges: Vec<AkitaField> = sumcheck_challenges.to_vec().into_opening();
+        let ch: Vec<AkitaField> = sumcheck_challenges.to_vec().into_opening();
+        let challenges = low_to_high_point(&ch);
         let mut weight_eval = AkitaField::default();
         for (claim, &w) in self.claims.iter().zip(&self.weights) {
-            weight_eval +=
-                w * claim.evaluate_weight(self.address_vars, self.packed_row_vars, &challenges)?;
+            weight_eval += w * claim.evaluate_weight(self.packed_vars, &challenges)?;
         }
         Ok(weight_eval * c)
     }

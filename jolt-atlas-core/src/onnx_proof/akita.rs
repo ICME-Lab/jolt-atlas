@@ -1,6 +1,5 @@
-//! Pack Atlas witnesses into Akita `OneHot(K=16)` super-polynomials and prove openings on CPU.
+//! Pack Atlas witnesses into `AtlasSigned2` (`[-2, 1]`) super-polynomials and prove openings on CPU.
 
-use super::coefficient_checks::{BooleanityProver, DigitRangeProver};
 use super::{
     prover::{iop, output_claim_at, polynomial_map},
     AtlasSharedPreprocessing, ONNXProof, Prover,
@@ -9,20 +8,16 @@ use allocative::Allocative;
 use atlas_algebra::{
     field::{
         akita::{AkitaAccumulator, AkitaField},
-        Accumulator, CanonicalEncoding, One, Ring,
+        Accumulator, CanonicalEncoding, Field, One, Ring,
     },
     poly::{
-        eq::EqPolynomial,
         multilinear::{BindingOrder, MultilinearPolynomial},
-        split_eq::{GruenSplitEqPolynomial, SplitEqUnreducedFold},
+        split_eq::GruenSplitEqPolynomial,
         univariate::UnivariatePoly,
     },
-    utils::{errors::ProofVerifyError, expanding_table::ExpandingTable},
+    utils::errors::ProofVerifyError,
 };
-use atlas_pcs::akita::{
-    protocol_tag, prover_transcript, AkitaProverSetup, AkitaScheme, CommitmentScheme, Group,
-    GroupLayout, Keccak,
-};
+use atlas_pcs::akita::{prove_opening, AkitaProverSetup, AkitaScheme, Group, GroupLayout};
 use atlas_sumcheck::{
     engine::{prover::round_check_failed, prover::ProveRounds, SumcheckError},
     opening_proof::prover::ProverOpeningAccumulator,
@@ -35,14 +30,14 @@ use atlas_trace::{trace::ModelExecutionIO, Model, Tensor};
 use atlas_transcript::{Blake2bProver, ProvingTranscript, Transcript};
 use common::CommittedPoly;
 use jolt_atlas_verifier::onnx_proof::akita::{
-    collect_group_openings, eq_bits_mle, opening_error, opening_seed, rho_powers, AkitaMessage,
+    collect_group_openings, opening_error, opening_seed, rho_powers, AkitaMessage, AlignedSubcube,
     CommitmentGroup, PackedClaimKind, PackedOpeningClaim, SegmentEncoding, WitnessShape,
-    I32_NIBBLE_OFFSET, OPENING_TAG, OUTPUT_SUMCHECK,
+    I32_BASE4_OFFSET, OPENING_TAG, OUTPUT_SUMCHECK,
 };
 pub use jolt_atlas_verifier::onnx_proof::akita::{verify, Preprocessing as VerifierPreprocessing};
 use rayon::prelude::*;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
 };
 
@@ -52,1022 +47,617 @@ fn witness_shapes(
     polynomials
         .iter()
         .map(|(&id, polynomial)| {
-            let layout = GroupLayout::for_polynomial(polynomial).map_err(opening_error)?;
             let k = match polynomial {
                 MultilinearPolynomial::OneHot(poly) => Some(poly.K),
                 _ => None,
             };
-            Ok((id, WitnessShape::new(layout.num_vars(), k)?))
+            Ok((id, WitnessShape::new(polynomial.get_num_vars(), k)?))
         })
         .collect()
 }
 
-/// Packed super-polynomial witness in compact form (`Option<u8>` for native one-hot groups,
-/// `u8` for base-4 digit dense groups).
-enum PackedWitness {
-    OneHot { indices: Arc<Vec<Option<u8>>> },
-    DenseU8 { coeffs: Arc<Vec<u8>> },
-    Dense { coeffs: Vec<AkitaField> },
-}
-
-enum OneHotPackItem {
-    Direct {
-        poly: CommittedPoly,
-        orig_rows: usize,
-        omit_zero: bool,
-    },
-    SplitOneHot {
-        poly: CommittedPoly,
-        orig_rows: usize,
-    },
-    Base4Pair {
-        hi: CommittedPoly,
-        lo: Option<CommittedPoly>,
-        rows: usize,
-    },
-    NibbleBlock {
-        poly: CommittedPoly,
-        orig_rows: usize,
-        log_nibbles: usize,
-        offset: u64,
-    },
-}
-
-fn read_base4_digit(
+fn fill_shifted_base4(
+    dst: &mut [i8],
     poly: &MultilinearPolynomial<AkitaField>,
-    index: usize,
-) -> Result<u8, ProofVerifyError> {
-    let value = match poly {
-        MultilinearPolynomial::U8Scalars(s) => u128::from(s.coeffs[index]),
-        other => other
-            .get_coeff(index)
-            .to_u128_checked()
-            .ok_or_else(|| opening_error("base-four digit out of range"))?,
-    };
-    if value >= 4 {
-        return Err(opening_error("base-four digit out of range"));
-    }
-    Ok(value as u8)
-}
-
-fn fill_base4_pair(
-    dst: &mut [Option<u8>],
-    hi: &MultilinearPolynomial<AkitaField>,
-    lo: Option<&MultilinearPolynomial<AkitaField>>,
-) -> Result<(), ProofVerifyError> {
-    match (hi, lo) {
-        (MultilinearPolynomial::U8Scalars(hi_s), Some(MultilinearPolynomial::U8Scalars(lo_s))) => {
-            let fill_chunk =
-                |chunk: &mut [Option<u8>], offset: usize| -> Result<(), ProofVerifyError> {
-                    let h = &hi_s.coeffs[offset..offset + chunk.len()];
-                    let l = &lo_s.coeffs[offset..offset + chunk.len()];
-                    for ((out, &dh), &dl) in chunk.iter_mut().zip(h).zip(l) {
-                        if dh >= 4 || dl >= 4 {
-                            return Err(opening_error("base-four digit out of range"));
-                        }
-                        let combined = (dh << 2) | dl;
-                        *out = if combined == 0 { None } else { Some(combined) };
-                    }
-                    Ok(())
-                };
-            if dst.len() >= 16384 {
-                dst.par_chunks_mut(4096)
-                    .enumerate()
-                    .try_for_each(|(c, chunk)| fill_chunk(chunk, c * 4096))?;
-            } else {
-                fill_chunk(dst, 0)?;
-            }
-            Ok(())
-        }
-        (MultilinearPolynomial::U8Scalars(hi_s), None) => {
-            let fill_chunk =
-                |chunk: &mut [Option<u8>], offset: usize| -> Result<(), ProofVerifyError> {
-                    let h = &hi_s.coeffs[offset..offset + chunk.len()];
-                    for (out, &dh) in chunk.iter_mut().zip(h) {
-                        if dh >= 4 {
-                            return Err(opening_error("base-four digit out of range"));
-                        }
-                        let combined = dh << 2;
-                        *out = if combined == 0 { None } else { Some(combined) };
-                    }
-                    Ok(())
-                };
-            if dst.len() >= 16384 {
-                dst.par_chunks_mut(4096)
-                    .enumerate()
-                    .try_for_each(|(c, chunk)| fill_chunk(chunk, c * 4096))?;
-            } else {
-                fill_chunk(dst, 0)?;
-            }
-            Ok(())
-        }
-        _ => {
-            for (i, out) in dst.iter_mut().enumerate() {
-                let dh = read_base4_digit(hi, i)?;
-                let dl = match lo {
-                    Some(lo_poly) => read_base4_digit(lo_poly, i)?,
-                    None => 0,
-                };
-                let combined = (dh << 2) | dl;
-                *out = if combined == 0 { None } else { Some(combined) };
-            }
-            Ok(())
-        }
-    }
-}
-
-fn fill_nibble_block(
-    dst: &mut [Option<u8>],
-    poly: &MultilinearPolynomial<AkitaField>,
-    orig_rows: usize,
-    log_nibbles: usize,
-    offset: u64,
-) -> Result<(), ProofVerifyError> {
-    let num_nibbles = 1usize << log_nibbles;
+) -> Result<(i8, i8), ProofVerifyError> {
     match poly {
-        MultilinearPolynomial::I32Scalars(s) if log_nibbles == 3 && offset == I32_NIBBLE_OFFSET => {
-            for x in 0..orig_rows {
-                let u = (i64::from(s.coeffs[x]) + offset as i64) as u32;
-                for k in 0..8usize {
-                    let nib = ((u >> (4 * k)) & 0xF) as u8;
-                    dst[k * orig_rows + x] = if nib == 0 { None } else { Some(nib) };
-                }
+        MultilinearPolynomial::U8Scalars(s) => {
+            if s.coeffs.len() != dst.len() {
+                return Err(opening_error("base-four digit length mismatch"));
             }
-            Ok(())
+            let convert = |out: &mut [i8], src: &[u8]| -> Result<(i8, i8), ProofVerifyError> {
+                let mut lo = 0i8;
+                let mut hi = 0i8;
+                for (o, &d) in out.iter_mut().zip(src) {
+                    if d >= 4 {
+                        return Err(opening_error("base-four digit out of range"));
+                    }
+                    let v = (d as i8) - 2;
+                    *o = v;
+                    lo = lo.min(v);
+                    hi = hi.max(v);
+                }
+                Ok((lo, hi))
+            };
+            if dst.len() >= 16384 {
+                dst.par_chunks_mut(4096)
+                    .zip(s.coeffs.par_chunks(4096))
+                    .map(|(o, src)| convert(o, src))
+                    .try_reduce(|| (0i8, 0i8), |a, b| Ok((a.0.min(b.0), a.1.max(b.1))))
+            } else {
+                convert(dst, &s.coeffs)
+            }
         }
-        MultilinearPolynomial::U64Scalars(s) if log_nibbles == 4 && offset == 0 => {
-            for x in 0..orig_rows {
-                let u = s.coeffs[x];
-                for k in 0..16usize {
-                    let nib = ((u >> (4 * k)) & 0xF) as u8;
-                    dst[k * orig_rows + x] = if nib == 0 { None } else { Some(nib) };
+        other => {
+            let mut lo = 0i8;
+            let mut hi = 0i8;
+            for (i, o) in dst.iter_mut().enumerate() {
+                let v = other
+                    .get_coeff(i)
+                    .to_u128_checked()
+                    .ok_or_else(|| opening_error("base-four digit out of range"))?;
+                if v >= 4 {
+                    return Err(opening_error("base-four digit out of range"));
                 }
+                let s = (v as i8) - 2;
+                *o = s;
+                lo = lo.min(s);
+                hi = hi.max(s);
             }
-            Ok(())
+            Ok((lo, hi))
+        }
+    }
+}
+
+fn fill_base4_block(
+    dst: &mut [i8],
+    poly: &MultilinearPolynomial<AkitaField>,
+    orig_len: usize,
+    log_digits: usize,
+    offset: u64,
+) -> Result<(i8, i8), ProofVerifyError> {
+    let num_digits = 1usize << log_digits;
+    match poly {
+        MultilinearPolynomial::I32Scalars(s) if log_digits == 4 && offset == I32_BASE4_OFFSET => {
+            if orig_len >= 4096 {
+                let (lo, hi) = dst
+                    .par_chunks_mut(orig_len)
+                    .enumerate()
+                    .map(|(k, digit_dst)| {
+                        let shift = 2 * k;
+                        let mut lo = 0i8;
+                        let mut hi = 0i8;
+                        for (o, &v) in digit_dst.iter_mut().zip(&s.coeffs) {
+                            let u = (i64::from(v) + offset as i64) as u32;
+                            let d = (((u >> shift) & 3) as i8) - 2;
+                            *o = d;
+                            lo = lo.min(d);
+                            hi = hi.max(d);
+                        }
+                        (lo, hi)
+                    })
+                    .reduce(|| (0i8, 0i8), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+                Ok((lo, hi))
+            } else {
+                let mut lo = 0i8;
+                let mut hi = 0i8;
+                for x in 0..orig_len {
+                    let u = (i64::from(s.coeffs[x]) + offset as i64) as u32;
+                    for k in 0..16usize {
+                        let d = (((u >> (2 * k)) & 3) as i8) - 2;
+                        dst[k * orig_len + x] = d;
+                        lo = lo.min(d);
+                        hi = hi.max(d);
+                    }
+                }
+                Ok((lo, hi))
+            }
+        }
+        MultilinearPolynomial::U64Scalars(s) if log_digits == 5 && offset == 0 => {
+            if orig_len >= 4096 {
+                let (lo, hi) = dst
+                    .par_chunks_mut(orig_len)
+                    .enumerate()
+                    .map(|(k, digit_dst)| {
+                        let shift = 2 * k;
+                        let mut lo = 0i8;
+                        let mut hi = 0i8;
+                        for (o, &u) in digit_dst.iter_mut().zip(&s.coeffs) {
+                            let d = (((u >> shift) & 3) as i8) - 2;
+                            *o = d;
+                            lo = lo.min(d);
+                            hi = hi.max(d);
+                        }
+                        (lo, hi)
+                    })
+                    .reduce(|| (0i8, 0i8), |a, b| (a.0.min(b.0), a.1.max(b.1)));
+                Ok((lo, hi))
+            } else {
+                let mut lo = 0i8;
+                let mut hi = 0i8;
+                for x in 0..orig_len {
+                    let u = s.coeffs[x];
+                    for k in 0..32usize {
+                        let d = (((u >> (2 * k)) & 3) as i8) - 2;
+                        dst[k * orig_len + x] = d;
+                        lo = lo.min(d);
+                        hi = hi.max(d);
+                    }
+                }
+                Ok((lo, hi))
+            }
         }
         _ => {
-            let max_bits = 4 * num_nibbles;
+            let max_bits = 2 * num_digits;
             let shift = AkitaField::from_u64(offset);
-            for x in 0..orig_rows {
+            let mut lo = 0i8;
+            let mut hi = 0i8;
+            for x in 0..orig_len {
                 let val = (poly.get_coeff(x) + shift)
                     .to_u128_checked()
-                    .ok_or_else(|| opening_error("nibble-encoded scalar out of range"))?;
+                    .ok_or_else(|| opening_error("base-four encoded scalar out of range"))?;
                 if max_bits < 128 && (val >> max_bits) != 0 {
-                    return Err(opening_error("nibble-encoded scalar exceeds bit width"));
+                    return Err(opening_error("base-four encoded scalar exceeds bit width"));
                 }
-                for k in 0..num_nibbles {
-                    let nib = ((val >> (4 * k)) & 0xF) as u8;
-                    dst[k * orig_rows + x] = if nib == 0 { None } else { Some(nib) };
+                for k in 0..num_digits {
+                    let d = (((val >> (2 * k)) & 3) as i8) - 2;
+                    dst[k * orig_len + x] = d;
+                    lo = lo.min(d);
+                    hi = hi.max(d);
                 }
             }
-            Ok(())
+            Ok((lo, hi))
         }
     }
 }
 
-/// Build the single packed super-polynomial for `group` from the original witnesses.
+fn fill_boolean_one_hot(
+    dst: &mut [i8],
+    poly: &MultilinearPolynomial<AkitaField>,
+) -> Result<(i8, i8), ProofVerifyError> {
+    let MultilinearPolynomial::OneHot(oh) = poly else {
+        return Err(opening_error(
+            "expected one-hot witness in Boolean Akita segment",
+        ));
+    };
+    let rows = oh.nonzero_indices.len();
+    if rows * oh.K != dst.len() {
+        return Err(opening_error("one-hot witness size mismatch"));
+    }
+    if rows >= 16384 && oh.K >= 4 {
+        let invalid = oh
+            .nonzero_indices
+            .par_iter()
+            .any(|idx| idx.is_some_and(|a| usize::from(a) >= oh.K));
+        if invalid {
+            return Err(opening_error("one-hot index out of range"));
+        }
+        let any_one = dst
+            .par_chunks_mut(rows)
+            .enumerate()
+            .map(|(a, slice)| {
+                let mut found = false;
+                for (o, &idx) in slice.iter_mut().zip(oh.nonzero_indices.iter()) {
+                    if idx.is_some_and(|v| usize::from(v) == a) {
+                        *o = 1;
+                        found = true;
+                    }
+                }
+                found
+            })
+            .reduce(|| false, |a, b| a | b);
+        Ok((0, i8::from(any_one)))
+    } else {
+        let mut any_one = false;
+        for (x, &idx) in oh.nonzero_indices.iter().enumerate() {
+            if let Some(a) = idx {
+                let a = usize::from(a);
+                if a >= oh.K {
+                    return Err(opening_error("one-hot index out of range"));
+                }
+                dst[a * rows + x] = 1;
+                any_one = true;
+            }
+        }
+        Ok((0, i8::from(any_one)))
+    }
+}
+
+fn group_span_align(packed_vars: usize) -> usize {
+    if packed_vars <= COLLAPSE_VARS {
+        return 1usize << packed_vars;
+    }
+    let collapse_round = packed_vars - COLLAPSE_VARS;
+    let i8_rounds = I8_ROUNDS.min(collapse_round);
+    let align_bits = collapse_round
+        .max(i8_rounds + SPAN_CHUNK_VARS)
+        .min(packed_vars - 1);
+    1usize << align_bits
+}
+
+/// Build the single packed `AtlasSigned2` (`[-2, 1]`) super-polynomial for `group`.
+///
+/// Allocates only the active prefix up to the aligned end of the last segment and shares that
+/// `Arc<Vec<i8>>` directly with `akita-cpu-backend` (zero cloning and zero tail allocation).
 #[tracing::instrument(skip_all, name = "akita::pack_group_witness")]
 fn pack_group_witness(
     group: &CommitmentGroup,
     originals: &BTreeMap<CommittedPoly, MultilinearPolynomial<AkitaField>>,
-) -> Result<(PackedWitness, Group), ProofVerifyError> {
-    match group.layout.one_hot_width() {
-        Some(k) => {
-            let total_rows = 1usize << group.packed_row_vars();
-            let mut indices: Vec<Option<u8>> = vec![None; total_rows];
+) -> Result<(Arc<Vec<i8>>, Group), ProofVerifyError> {
+    let packed_vars = group.packed_vars();
+    let total_cells = 1usize << packed_vars;
 
-            // Collect non-overlapping block work items sorted by row_offset.
-            let mut items: Vec<(usize, usize, OneHotPackItem)> = Vec::new();
-            let mut i = 0usize;
-            while i < group.segments.len() {
-                let seg = group.segments[i];
-                let block_rows = 1usize << seg.block_row_vars;
-                match seg.encoding {
-                    SegmentEncoding::Direct { .. } => {
-                        items.push((
-                            seg.row_offset,
-                            block_rows,
-                            OneHotPackItem::Direct {
-                                poly: seg.poly,
-                                orig_rows: block_rows,
-                                omit_zero: false,
-                            },
-                        ));
-                        i += 1;
-                    }
-                    SegmentEncoding::DirectZeroOmitted => {
-                        items.push((
-                            seg.row_offset,
-                            block_rows,
-                            OneHotPackItem::Direct {
-                                poly: seg.poly,
-                                orig_rows: block_rows,
-                                omit_zero: true,
-                            },
-                        ));
-                        i += 1;
-                    }
-                    SegmentEncoding::SplitOneHot { .. } => {
-                        let orig_rows = 1usize << seg.orig_row_vars();
-                        items.push((
-                            seg.row_offset,
-                            block_rows,
-                            OneHotPackItem::SplitOneHot {
-                                poly: seg.poly,
-                                orig_rows,
-                            },
-                        ));
-                        i += 1;
-                    }
-                    SegmentEncoding::Base4High => {
-                        let lo = group
-                            .segments
-                            .get(i + 1)
-                            .filter(|next| {
-                                next.row_offset == seg.row_offset
-                                    && next.encoding == SegmentEncoding::Base4Low
-                            })
-                            .map(|next| next.poly);
-                        items.push((
-                            seg.row_offset,
-                            block_rows,
-                            OneHotPackItem::Base4Pair {
-                                hi: seg.poly,
-                                lo,
-                                rows: block_rows,
-                            },
-                        ));
-                        i += if lo.is_some() { 2 } else { 1 };
-                    }
-                    SegmentEncoding::Base4Low => {
-                        return Err(opening_error("unpaired Base4Low segment in Akita group"));
-                    }
-                    SegmentEncoding::NibbleBlock {
-                        log_nibbles,
-                        offset,
-                    } => {
-                        let orig_rows = 1usize << seg.orig_row_vars();
-                        items.push((
-                            seg.row_offset,
-                            block_rows,
-                            OneHotPackItem::NibbleBlock {
-                                poly: seg.poly,
-                                orig_rows,
-                                log_nibbles,
-                                offset,
-                            },
-                        ));
-                        i += 1;
-                    }
+    let mut items: Vec<(usize, usize, CommittedPoly, usize, SegmentEncoding)> = group
+        .segments
+        .iter()
+        .map(|seg| {
+            (
+                seg.cell_offset,
+                1usize << seg.block_vars,
+                seg.poly,
+                1usize << seg.orig_vars,
+                seg.encoding,
+            )
+        })
+        .collect();
+    items.sort_by_key(|(offset, _, _, _, _)| *offset);
+
+    let live_end = items
+        .last()
+        .map_or(0, |(offset, len, _, _, _)| offset + len);
+    let align = group_span_align(packed_vars);
+    let alloc_len = if packed_vars <= COLLAPSE_VARS {
+        total_cells
+    } else {
+        live_end.next_multiple_of(align).min(total_cells).max(16)
+    };
+    let mut coeffs = vec![0i8; alloc_len];
+
+    let mut slices = Vec::with_capacity(items.len());
+    let mut cursor = 0usize;
+    let mut rest = coeffs.as_mut_slice();
+    for (offset, len, poly, orig_len, encoding) in items {
+        let skip = offset
+            .checked_sub(cursor)
+            .ok_or_else(|| opening_error("overlapping packed Akita segments"))?;
+        let (_, after_skip) = rest.split_at_mut(skip);
+        let (slice, tail) = after_skip.split_at_mut(len);
+        slices.push((poly, orig_len, encoding, slice));
+        cursor = offset + len;
+        rest = tail;
+    }
+
+    let extrema = slices
+        .into_par_iter()
+        .map(|(poly, orig_len, encoding, dst)| {
+            let witness = &originals[&poly];
+            match encoding {
+                SegmentEncoding::Boolean => fill_boolean_one_hot(dst, witness),
+                SegmentEncoding::ShiftedBase4 => fill_shifted_base4(dst, witness),
+                SegmentEncoding::Base4Block { log_digits, offset } => {
+                    fill_base4_block(dst, witness, orig_len, log_digits, offset)
                 }
             }
-            items.sort_by_key(|(offset, _, _)| *offset);
+        })
+        .try_reduce(|| (0i8, 0i8), |a, b| Ok((a.0.min(b.0), a.1.max(b.1))))?;
 
-            // Split `indices` into strictly disjoint mutable slices so all blocks pack in parallel.
-            let mut slices: Vec<(OneHotPackItem, &mut [Option<u8>])> =
-                Vec::with_capacity(items.len());
-            let mut cursor = 0usize;
-            let mut rest = indices.as_mut_slice();
-            for (offset, len, item) in items {
-                let skip = offset
-                    .checked_sub(cursor)
-                    .ok_or_else(|| opening_error("overlapping packed Akita segments"))?;
-                let (_, after_skip) = rest.split_at_mut(skip);
-                let (slice, tail) = after_skip.split_at_mut(len);
-                slices.push((item, slice));
-                cursor = offset + len;
-                rest = tail;
-            }
+    let coeffs = Arc::new(coeffs);
+    let group_witness = Group::from_signed_arc(coeffs.clone(), live_end, packed_vars, extrema)
+        .map_err(opening_error)?;
+    Ok((coeffs, group_witness))
+}
 
-            slices
-                .into_par_iter()
-                .try_for_each(|(item, dst)| -> Result<(), ProofVerifyError> {
-                    match item {
-                        OneHotPackItem::Direct {
-                            poly,
-                            orig_rows,
-                            omit_zero,
-                        } => {
-                            let MultilinearPolynomial::OneHot(oh) = &originals[&poly] else {
-                                return Err(opening_error(
-                                    "expected one-hot witness in native one-hot Akita group",
-                                ));
-                            };
-                            if oh.nonzero_indices.len() != orig_rows {
-                                return Err(opening_error("one-hot witness row length mismatch"));
-                            }
-                            let convert_chunk = |out: &mut [Option<u8>], src: &[Option<u16>]| -> Result<(), ProofVerifyError> {
-                                for (dst_cell, &src_cell) in out.iter_mut().zip(src) {
-                                    *dst_cell = match src_cell {
-                                        None if omit_zero => {
-                                            return Err(opening_error(
-                                                "zero-omitted one-hot witness cannot have empty rows",
-                                            ));
-                                        }
-                                        None => None,
-                                        Some(0) if omit_zero => None,
-                                        Some(a) if usize::from(a) < k => Some(a as u8),
-                                        Some(_) => {
-                                            return Err(opening_error(
-                                                "one-hot index out of range for packed group",
-                                            ));
-                                        }
-                                    };
-                                }
-                                Ok(())
-                            };
-                            if dst.len() >= 16384 {
-                                dst.par_chunks_mut(4096)
-                                    .zip(oh.nonzero_indices.par_chunks(4096))
-                                    .try_for_each(|(o, s)| convert_chunk(o, s))?;
-                            } else {
-                                convert_chunk(dst, &oh.nonzero_indices)?;
-                            }
-                            Ok(())
-                        }
-                        OneHotPackItem::SplitOneHot { poly, orig_rows } => {
-                            let MultilinearPolynomial::OneHot(oh) = &originals[&poly] else {
-                                return Err(opening_error(
-                                    "expected one-hot witness for SplitOneHot segment",
-                                ));
-                            };
-                            if oh.nonzero_indices.len() != orig_rows {
-                                return Err(opening_error("split one-hot row length mismatch"));
-                            }
-                            for (x, &src_cell) in oh.nonzero_indices.iter().enumerate() {
-                                if let Some(a) = src_cell {
-                                    let hi = usize::from(a >> 4);
-                                    let lo = (a & 0xF) as u8;
-                                    let idx = hi * orig_rows + x;
-                                    let slot = dst.get_mut(idx).ok_or_else(|| {
-                                        opening_error("split one-hot address out of range")
-                                    })?;
-                                    *slot = Some(lo);
-                                }
-                            }
-                            Ok(())
-                        }
-                        OneHotPackItem::Base4Pair { hi, lo, rows } => {
-                            debug_assert_eq!(dst.len(), rows);
-                            fill_base4_pair(dst, &originals[&hi], lo.as_ref().map(|p| &originals[p]))
-                        }
-                        OneHotPackItem::NibbleBlock {
-                            poly,
-                            orig_rows,
-                            log_nibbles,
-                            offset,
-                        } => fill_nibble_block(dst, &originals[&poly], orig_rows, log_nibbles, offset),
-                    }
-                })?;
+// ---------------------------------------------------------------------------
+// Super-polynomial range & Booleanity sumcheck provers
+// ---------------------------------------------------------------------------
 
-            let group_witness =
-                Group::from_one_hot_indices(k, indices.clone()).map_err(opening_error)?;
-            Ok((
-                PackedWitness::OneHot {
-                    indices: Arc::new(indices),
-                },
-                group_witness,
-            ))
+/// Integer LUT for Round 0 over valid shifted base-4 pairs `(s0, s1) ∈ {-2, -1, 0, 1}^2`,
+/// indexed by `(s0 + 2) * 4 + (s1 + 2)`:
+/// `(r(2*s1 - s0), r(3*s1 - 2*s0), (s1 - s0)^4)` where `r(v) = (v+2)(v+1)v(v-1)`.
+const SIGNED2_ROUND0_LUT: [[u16; 3]; 16] = {
+    let mut table = [[0u16; 3]; 16];
+    let mut d0 = 0i32;
+    while d0 < 4 {
+        let mut d1 = 0i32;
+        while d1 < 4 {
+            let diff = d1 - d0;
+            let v2 = d1 + diff;
+            let v3 = v2 + diff;
+            let r2 = v2 * (v2 - 1) * (v2 - 2) * (v2 - 3);
+            let r3 = v3 * (v3 - 1) * (v3 - 2) * (v3 - 3);
+            let d4 = diff * diff * diff * diff;
+            table[(d0 as usize) * 4 + (d1 as usize)] = [r2 as u16, r3 as u16, d4 as u16];
+            d1 += 1;
         }
-        None => {
-            let total_len = 1usize << group.layout.num_vars();
-            let all_u8 = group
-                .segments
-                .iter()
-                .all(|seg| matches!(originals[&seg.poly], MultilinearPolynomial::U8Scalars(_)));
-            if all_u8 {
-                let mut coeffs = vec![0u8; total_len];
-                let mut items: Vec<(usize, usize, CommittedPoly)> = group
-                    .segments
-                    .iter()
-                    .map(|seg| (seg.row_offset, 1usize << seg.block_row_vars, seg.poly))
-                    .collect();
-                items.sort_by_key(|(offset, _, _)| *offset);
-                let mut slices = Vec::with_capacity(items.len());
-                let mut cursor = 0usize;
-                let mut rest = coeffs.as_mut_slice();
-                for (offset, len, poly) in items {
-                    let skip = offset
-                        .checked_sub(cursor)
-                        .ok_or_else(|| opening_error("overlapping packed dense segments"))?;
-                    let (_, after_skip) = rest.split_at_mut(skip);
-                    let (slice, tail) = after_skip.split_at_mut(len);
-                    slices.push((poly, slice));
-                    cursor = offset + len;
-                    rest = tail;
-                }
-                slices.into_par_iter().for_each(|(poly, dst)| {
-                    if let MultilinearPolynomial::U8Scalars(s) = &originals[&poly] {
-                        dst.copy_from_slice(&s.coeffs);
-                    }
-                });
-                let group_witness = Group::from_dense_u8(&coeffs).map_err(opening_error)?;
-                Ok((
-                    PackedWitness::DenseU8 {
-                        coeffs: Arc::new(coeffs),
-                    },
-                    group_witness,
-                ))
-            } else {
-                let mut coeffs = vec![AkitaField::default(); total_len];
-                for seg in &group.segments {
-                    let poly_coeffs = originals[&seg.poly].coeffs();
-                    let len = poly_coeffs.len();
-                    coeffs[seg.row_offset..seg.row_offset + len].copy_from_slice(&poly_coeffs);
-                }
-                let packed = MultilinearPolynomial::from(coeffs.clone());
-                let group_witness = Group::new(&[&packed]).map_err(opening_error)?;
-                Ok((PackedWitness::Dense { coeffs }, group_witness))
-            }
+        d0 += 1;
+    }
+    table
+};
+
+/// `r(v) = (v + 2)(v + 1)v(v - 1) = t(t - 2)` where `t = v(v + 1)` (2 multiplications).
+#[inline(always)]
+fn signed2_residual(v: AkitaField) -> AkitaField {
+    let t = v * (v + AkitaField::one());
+    let two = AkitaField::one() + AkitaField::one();
+    t * (t - two)
+}
+
+fn signed2_round1_values(r0: AkitaField) -> [AkitaField; 16] {
+    let base = [
+        AkitaField::from_i64(-2),
+        AkitaField::from_i64(-1),
+        AkitaField::default(),
+        AkitaField::one(),
+    ];
+    let mut vals = [AkitaField::default(); 16];
+    for c0 in 0..4 {
+        let f0 = base[c0];
+        for c1 in 0..4 {
+            let f1 = base[c1];
+            vals[(c0 << 2) | c1] = f0 + r0 * (f1 - f0);
         }
+    }
+    vals
+}
+
+fn bind_low_to_high(evals: &mut Vec<AkitaField>, r: AkitaField) {
+    let next_len = evals.len().div_ceil(2);
+    let full_pairs = evals.len() / 2;
+    let has_tail = (evals.len() & 1) == 1;
+    if next_len >= 4096 {
+        let mut next: Vec<AkitaField> = (0..full_pairs)
+            .into_par_iter()
+            .map(|i| {
+                let v0 = evals[2 * i];
+                v0 + r * (evals[2 * i + 1] - v0)
+            })
+            .collect();
+        if has_tail {
+            next.push(evals[2 * full_pairs] * (AkitaField::one() - r));
+        }
+        *evals = next;
+    } else {
+        for i in 0..full_pairs {
+            let v0 = evals[2 * i];
+            evals[i] = v0 + r * (evals[2 * i + 1] - v0);
+        }
+        if has_tail {
+            evals[full_pairs] = evals[2 * full_pairs] * (AkitaField::one() - r);
+        }
+        evals.truncate(next_len);
     }
 }
 
-// ---------------------------------------------------------------------------
-// Super-polynomial Booleanity & RowWeight provers (SVO / LUT16 accelerated)
-// ---------------------------------------------------------------------------
+/// Evaluate the little-endian tensor product `⊗_{t=0}^{b-1} (1 - r_t, r_t)` where `r_0` is bit 0.
+fn tensor_evals_l2h(bound_r: &[AkitaField]) -> Vec<AkitaField> {
+    let mut table = Vec::with_capacity(1usize << bound_r.len());
+    table.push(AkitaField::one());
+    for &r in bound_r {
+        let one_minus_r = AkitaField::one() - r;
+        let cur = table.len();
+        table.resize(cur * 2, AkitaField::default());
+        for i in 0..cur {
+            let v = table[i];
+            table[i] = v * one_minus_r;
+            table[i + cur] = v * r;
+        }
+    }
+    table
+}
+
+/// Active prefix length inside `subcube` covered by `group.segments` (trailing cells are zero).
+fn subcube_used_cells(group: &CommitmentGroup, subcube: AlignedSubcube) -> usize {
+    let end = subcube.offset + (1usize << subcube.vars);
+    group
+        .segments
+        .iter()
+        .filter(|s| s.cell_offset >= subcube.offset && s.cell_offset < end)
+        .map(|s| (s.cell_offset + (1usize << s.block_vars)) - subcube.offset)
+        .max()
+        .unwrap_or(0)
+}
+
+#[inline(always)]
+fn eval_i8_with_eq(bytes: &[i8], eq: &[AkitaField]) -> AkitaField {
+    let mut acc = AkitaField::default();
+    for (&b, &w) in bytes.iter().zip(eq) {
+        if b == 1 {
+            acc += w;
+        } else if b == -1 {
+            acc -= w;
+        } else if b != 0 {
+            acc += AkitaField::from_i64(i64::from(b)) * w;
+        }
+    }
+    acc
+}
+
+/// Fast bitscan evaluation of 8 bytes packed in `w: u64` against `eq[..8]`.
+/// Uses `m &= m - 1` when all 8 bytes are in `{0, 1}` (1 iteration per `1`-byte),
+/// falling back to exact `eval_i8_with_eq` otherwise.
+#[inline(always)]
+fn eval_bool8_with_eq(w: u64, bytes: &[i8], eq: &[AkitaField]) -> AkitaField {
+    if (w & 0xfe_fe_fe_fe_fe_fe_fe_fe) == 0 {
+        let mut m = w;
+        let mut acc = AkitaField::default();
+        while m != 0 {
+            let j = (m.trailing_zeros() >> 3) as usize;
+            acc += eq[j];
+            m &= m - 1;
+        }
+        acc
+    } else {
+        eval_i8_with_eq(bytes, eq)
+    }
+}
 
 #[derive(Allocative)]
-enum SuperBoolRowState {
-    AddressPhase,
-    SparseK16 { bound_table: Box<[AkitaField; 17]> },
-    SparseGeneric { bound_table: Vec<AkitaField> },
+enum Signed2RangeState {
+    I8Round0,
+    I8Round1 {
+        r0: AkitaField,
+    },
+    I8Round2 {
+        #[allocative(skip)]
+        bind_lut: Box<[AkitaField; 256]>,
+    },
     Dense(Vec<AkitaField>),
 }
 
-/// Prover for `0 = Σ_{a, x} eq(r_addr, a) · eq(r_row, x) · P(a, x) · (P(a, x) - 1)` on one
-/// packed `OneHot(K)` super-polynomial `P`.
+/// Prover for `0 = Σ_{y ∈ {0,1}^v} eq(r_b4, y) · (P(prefix || y)+2)(P+1)P(P-1)` on one
+/// aligned base-4 sub-cube.
+///
+/// Uses integer LUT16 on Round 0, LUT256 on Round 1, and L1-resident `bind_lut[256]` on Round 2,
+/// delaying dense `Vec<AkitaField>` materialization until `used_cells / 8` and truncating all
+/// trailing zero padding beyond `used_cells`.
 #[derive(Allocative)]
-struct SuperOneHotBooleanityProver {
+struct SuperSigned2RangeProver {
     group_index: usize,
-    k: usize,
-    address_vars: usize,
-    packed_row_vars: usize,
     #[allocative(skip)]
-    address_eq: GruenSplitEqPolynomial<AkitaField>,
+    subcube: AlignedSubcube,
+    used_cells: usize,
     #[allocative(skip)]
-    row_eq: GruenSplitEqPolynomial<AkitaField>,
-    address_sums: Vec<AkitaField>,
+    eq: GruenSplitEqPolynomial<AkitaField>,
     #[allocative(skip)]
-    indices: Arc<Vec<Option<u8>>>,
-    bound_addresses: ExpandingTable<AkitaField>,
-    row_state: SuperBoolRowState,
+    coeffs: Arc<Vec<i8>>,
+    state: Signed2RangeState,
     final_claim: Option<AkitaField>,
-    produced_point: Option<(Vec<AkitaField>, Vec<AkitaField>)>,
+    produced_point: Option<Vec<AkitaField>>,
 }
 
-impl SuperOneHotBooleanityProver {
+impl SuperSigned2RangeProver {
     fn new(
         group_index: usize,
-        group: &CommitmentGroup,
-        indices: Arc<Vec<Option<u8>>>,
+        subcube: AlignedSubcube,
+        used_cells: usize,
+        coeffs: Arc<Vec<i8>>,
         transcript: &mut impl Transcript,
     ) -> Self {
-        let k = group
-            .layout
-            .one_hot_width()
-            .expect("SuperOneHotBooleanityProver requires a one-hot group");
-        let address_vars = group.address_vars();
-        let packed_row_vars = group.packed_row_vars();
-        let r_bool: Vec<AkitaField> = transcript.challenge_vector(address_vars + packed_row_vars);
-        let (r_addr, r_row) = r_bool.split_at(address_vars);
-        let address_eq = GruenSplitEqPolynomial::new(r_addr, BindingOrder::LowToHigh);
-        let row_eq = GruenSplitEqPolynomial::new(r_row, BindingOrder::LowToHigh);
-        let row_weights = EqPolynomial::evals(r_row);
-
-        let address_sums = if indices.len() >= 16384 {
-            indices
-                .par_chunks(4096)
-                .zip(row_weights.par_chunks(4096))
-                .fold(
-                    || vec![AkitaField::default(); k],
-                    |mut sums, (idx_chunk, w_chunk)| {
-                        for (&idx, &w) in idx_chunk.iter().zip(w_chunk) {
-                            if let Some(a) = idx {
-                                sums[usize::from(a)] += w;
-                            }
-                        }
-                        sums
-                    },
-                )
-                .reduce(
-                    || vec![AkitaField::default(); k],
-                    |mut a, b| {
-                        for (x, y) in a.iter_mut().zip(b) {
-                            *x += y;
-                        }
-                        a
-                    },
-                )
+        let r_b4: Vec<AkitaField> = transcript.challenge_vector(subcube.vars);
+        let eq = GruenSplitEqPolynomial::new(&r_b4, BindingOrder::LowToHigh);
+        let used_cells = used_cells.min(1usize << subcube.vars);
+        let state = if subcube.vars >= 2 {
+            Signed2RangeState::I8Round0
         } else {
-            let mut sums = vec![AkitaField::default(); k];
-            for (&idx, &w) in indices.iter().zip(&row_weights) {
-                if let Some(a) = idx {
-                    sums[usize::from(a)] += w;
-                }
-            }
-            sums
+            let slice = &coeffs[subcube.offset..subcube.offset + used_cells];
+            Signed2RangeState::Dense(
+                slice
+                    .iter()
+                    .map(|&v| AkitaField::from_i64(i64::from(v)))
+                    .collect(),
+            )
         };
-
-        let mut bound_addresses = ExpandingTable::new(k, BindingOrder::LowToHigh);
-        bound_addresses.reset(AkitaField::one());
-
         Self {
             group_index,
-            k,
-            address_vars,
-            packed_row_vars,
-            address_eq,
-            row_eq,
-            address_sums,
-            indices,
-            bound_addresses,
-            row_state: SuperBoolRowState::AddressPhase,
+            subcube,
+            used_cells,
+            eq,
+            coeffs,
+            state,
             final_claim: None,
             produced_point: None,
         }
     }
 
-    fn init_row_phase(&mut self) {
-        let addresses = self.bound_addresses.clone_values();
-        self.address_sums.clear();
-        if self.packed_row_vars == 0 {
-            let eval = self.indices[0].map_or(AkitaField::default(), |a| addresses[usize::from(a)]);
-            self.row_state = SuperBoolRowState::Dense(vec![eval]);
-            self.final_claim = Some(eval);
-            return;
-        }
-        if self.k == 16 {
-            let mut bound_table = Box::new([AkitaField::default(); 17]);
-            bound_table[1..17].copy_from_slice(&addresses);
-            self.row_state = SuperBoolRowState::SparseK16 { bound_table };
-        } else {
-            self.row_state = SuperBoolRowState::SparseGeneric {
-                bound_table: addresses,
-            };
-        }
-    }
-
-    fn bind(&mut self, challenge: AkitaField, round: usize) {
-        if round < self.address_vars {
-            self.address_eq.bind(challenge);
-            self.bound_addresses.update(challenge);
-            if round + 1 == self.address_vars {
-                self.init_row_phase();
-            }
-            return;
-        }
-
-        self.row_eq.bind(challenge);
-        match &mut self.row_state {
-            SuperBoolRowState::AddressPhase => unreachable!(),
-            SuperBoolRowState::SparseK16 { bound_table } => {
-                let mut bind_lut = [AkitaField::default(); 289];
-                for i in 0..17 {
-                    let v0 = bound_table[i];
-                    for j in 0..17 {
-                        bind_lut[i * 17 + j] = v0 + challenge * (bound_table[j] - v0);
-                    }
-                }
-                let half = self.indices.len() / 2;
-                let rows: Vec<AkitaField> = if half >= 4096 {
-                    (0..half)
-                        .into_par_iter()
-                        .map(|i| {
-                            let i0 = self.indices[2 * i].map_or(0usize, |a| usize::from(a) + 1);
-                            let i1 = self.indices[2 * i + 1].map_or(0usize, |a| usize::from(a) + 1);
-                            bind_lut[i0 * 17 + i1]
-                        })
-                        .collect()
-                } else {
-                    (0..half)
-                        .map(|i| {
-                            let i0 = self.indices[2 * i].map_or(0usize, |a| usize::from(a) + 1);
-                            let i1 = self.indices[2 * i + 1].map_or(0usize, |a| usize::from(a) + 1);
-                            bind_lut[i0 * 17 + i1]
-                        })
-                        .collect()
-                };
-                self.row_state = SuperBoolRowState::Dense(rows);
-            }
-            SuperBoolRowState::SparseGeneric { bound_table } => {
-                let half = self.indices.len() / 2;
-                let rows: Vec<AkitaField> = (0..half)
-                    .into_par_iter()
-                    .map(|i| {
-                        let v0 = self.indices[2 * i]
-                            .map_or(AkitaField::default(), |a| bound_table[usize::from(a)]);
-                        let v1 = self.indices[2 * i + 1]
-                            .map_or(AkitaField::default(), |a| bound_table[usize::from(a)]);
-                        v0 + challenge * (v1 - v0)
-                    })
-                    .collect();
-                self.row_state = SuperBoolRowState::Dense(rows);
-            }
-            SuperBoolRowState::Dense(rows) => {
-                bind_low_to_high(rows, challenge);
-            }
-        }
-    }
-
-    fn address_round(
-        &self,
-        round: usize,
-        claim: AkitaField,
-    ) -> Result<UnivariatePoly<AkitaField>, AkitaField> {
-        let half = 1 << round;
-        let block_size = 2 * half;
-        let [constant, leading] = self.address_eq.par_fold_out_in_unreduced::<2>(&|block| {
-            let sums = &self.address_sums[block * block_size..][..block_size];
-            let mut constant = AkitaField::default();
-            let mut leading = AkitaField::default();
-            for (index, &weight) in sums.iter().enumerate() {
-                let bound = self.bound_addresses[index % half];
-                let term = bound * weight;
-                leading += term * bound;
-                if index < half {
-                    constant += term * (bound - AkitaField::one());
-                }
-            }
-            [constant, leading]
-        });
-        self.address_eq.gruen_round_deg_3_from(
-            constant,
-            leading,
-            &|block| {
-                (0..half)
-                    .map(|index| {
-                        let bound = self.bound_addresses[index];
-                        self.address_sums[block * block_size + half + index]
-                            * bound
-                            * (bound - AkitaField::one())
-                    })
-                    .sum()
-            },
-            claim,
-        )
-    }
-
-    fn row_round(&self, claim: AkitaField) -> Result<UnivariatePoly<AkitaField>, AkitaField> {
-        let address_factor = self.address_eq.current_scalar();
-        let e_out = self.row_eq.e_out_current();
-        let e_in = self.row_eq.e_in_current();
-        let in_len = e_in.len();
-        let in_bits = in_len.trailing_zeros() as usize;
-
-        match &self.row_state {
-            SuperBoolRowState::AddressPhase => unreachable!(),
-            SuperBoolRowState::SparseK16 { bound_table } => {
-                let mut c0_lut = [AkitaField::default(); 17];
-                for i in 1..17 {
-                    c0_lut[i] = bound_table[i] * (bound_table[i] - AkitaField::one());
-                }
-                let mut diff_sq_lut = [AkitaField::default(); 289];
-                for i in 0..17 {
-                    for j in 0..17 {
-                        if i != j {
-                            diff_sq_lut[i * 17 + j] = (bound_table[j] - bound_table[i]).square();
-                        }
-                    }
-                }
-                let (q0, q2) = fold_out_in_pair(e_out, e_in, |x_out, e_in| {
-                    let base = (x_out << in_bits) << 1;
-                    let slice = &self.indices[base..base + (in_len << 1)];
-                    let mut inner_c0 = AkitaAccumulator::default();
-                    let mut inner_c2 = AkitaAccumulator::default();
-                    for (x_in, &e_in_val) in e_in.iter().enumerate() {
-                        let i0 = slice[2 * x_in].map_or(0usize, |a| usize::from(a) + 1);
-                        let i1 = slice[2 * x_in + 1].map_or(0usize, |a| usize::from(a) + 1);
-                        if i0 == 0 && i1 == 0 {
-                            continue;
-                        }
-                        if i0 != 0 {
-                            inner_c0.fmadd(e_in_val, c0_lut[i0]);
-                        }
-                        if i0 != i1 {
-                            inner_c2.fmadd(e_in_val, diff_sq_lut[i0 * 17 + i1]);
-                        }
-                    }
-                    (inner_c0.reduce(), inner_c2.reduce())
-                });
-                self.row_eq.gruen_poly_deg_3(
-                    address_factor * q0,
-                    address_factor * q2,
-                    claim,
-                    || {
-                        let mut acc = AkitaAccumulator::default();
-                        for (x_out, &e_out_val) in e_out.iter().enumerate() {
-                            let base = (x_out << in_bits) << 1;
-                            let mut inner = AkitaAccumulator::default();
-                            for (x_in, &e_in_val) in e_in.iter().enumerate() {
-                                let i1 = self.indices[base + 2 * x_in + 1]
-                                    .map_or(0usize, |a| usize::from(a) + 1);
-                                if i1 != 0 {
-                                    inner.fmadd(e_in_val, c0_lut[i1]);
-                                }
-                            }
-                            acc.fmadd(e_out_val, inner.reduce());
-                        }
-                        address_factor * acc.reduce()
-                    },
-                )
-            }
-            SuperBoolRowState::SparseGeneric { bound_table } => {
-                let (q0, q2) = fold_out_in_pair(e_out, e_in, |x_out, e_in| {
-                    let base = (x_out << in_bits) << 1;
-                    let slice = &self.indices[base..base + (in_len << 1)];
-                    let mut inner_c0 = AkitaAccumulator::default();
-                    let mut inner_c2 = AkitaAccumulator::default();
-                    for (x_in, &e_in_val) in e_in.iter().enumerate() {
-                        let idx0 = slice[2 * x_in];
-                        let idx1 = slice[2 * x_in + 1];
-                        if idx0.is_none() && idx1.is_none() {
-                            continue;
-                        }
-                        let v0 =
-                            idx0.map_or(AkitaField::default(), |a| bound_table[usize::from(a)]);
-                        let v1 =
-                            idx1.map_or(AkitaField::default(), |a| bound_table[usize::from(a)]);
-                        if idx0.is_some() {
-                            inner_c0.fmadd(e_in_val, v0 * (v0 - AkitaField::one()));
-                        }
-                        let diff = v1 - v0;
-                        inner_c2.fmadd(e_in_val, diff.square());
-                    }
-                    (inner_c0.reduce(), inner_c2.reduce())
-                });
-                self.row_eq.gruen_poly_deg_3(
-                    address_factor * q0,
-                    address_factor * q2,
-                    claim,
-                    || {
-                        let mut acc = AkitaAccumulator::default();
-                        for (x_out, &e_out_val) in e_out.iter().enumerate() {
-                            let base = (x_out << in_bits) << 1;
-                            let mut inner = AkitaAccumulator::default();
-                            for (x_in, &e_in_val) in e_in.iter().enumerate() {
-                                if let Some(a) = self.indices[base + 2 * x_in + 1] {
-                                    let v1 = bound_table[usize::from(a)];
-                                    inner.fmadd(e_in_val, v1 * (v1 - AkitaField::one()));
-                                }
-                            }
-                            acc.fmadd(e_out_val, inner.reduce());
-                        }
-                        address_factor * acc.reduce()
-                    },
-                )
-            }
-            SuperBoolRowState::Dense(rows) => {
-                let (q0, q2) = fold_out_in_pair(e_out, e_in, |x_out, e_in| {
-                    let base = (x_out << in_bits) << 1;
-                    let slice = &rows[base..base + (in_len << 1)];
-                    let mut inner_c0 = AkitaAccumulator::default();
-                    let mut inner_c2 = AkitaAccumulator::default();
-                    for (x_in, &e_in_val) in e_in.iter().enumerate() {
-                        let v0 = slice[2 * x_in];
-                        let diff = slice[2 * x_in + 1] - v0;
-                        inner_c0.fmadd(e_in_val, v0 * (v0 - AkitaField::one()));
-                        inner_c2.fmadd(e_in_val, diff.square());
-                    }
-                    (inner_c0.reduce(), inner_c2.reduce())
-                });
-                self.row_eq.gruen_poly_deg_3(
-                    address_factor * q0,
-                    address_factor * q2,
-                    claim,
-                    || {
-                        let mut acc = AkitaAccumulator::default();
-                        for (x_out, &e_out_val) in e_out.iter().enumerate() {
-                            let base = (x_out << in_bits) << 1;
-                            let mut inner = AkitaAccumulator::default();
-                            for (x_in, &e_in_val) in e_in.iter().enumerate() {
-                                let v1 = rows[base + 2 * x_in + 1];
-                                inner.fmadd(e_in_val, v1 * (v1 - AkitaField::one()));
-                            }
-                            acc.fmadd(e_out_val, inner.reduce());
-                        }
-                        address_factor * acc.reduce()
-                    },
-                )
-            }
-        }
-    }
-
-    fn opening_claim(&self) -> PackedOpeningClaim {
-        let (addr_point, row_point) = self
-            .produced_point
-            .as_ref()
-            .expect("SuperOneHotBooleanityProver finished")
-            .clone();
-        PackedOpeningClaim {
-            kind: PackedClaimKind::SuperPoint {
-                addr_point,
-                row_point,
-            },
-            claim: self
-                .final_claim
-                .expect("SuperOneHotBooleanityProver finished"),
-        }
-    }
-}
-
-impl ProveRounds<AkitaField> for SuperOneHotBooleanityProver {
-    fn num_rounds(&self) -> usize {
-        self.address_vars + self.packed_row_vars
-    }
-
-    fn prove_round(
-        &mut self,
-        bind: Option<AkitaField>,
-        round: usize,
-        previous_claim: AkitaField,
-    ) -> Result<UnivariatePoly<AkitaField>, SumcheckError<AkitaField>> {
-        if let Some(challenge) = bind {
-            self.bind(challenge, round - 1);
-        }
-        let message = if round < self.address_vars {
-            self.address_round(round, previous_claim)
-        } else {
-            self.row_round(previous_claim)
-        };
-        message.map_err(round_check_failed(round, previous_claim))
-    }
-
-    fn finish_rounds(&mut self, bind: AkitaField) -> Result<(), SumcheckError<AkitaField>> {
-        self.bind(bind, self.num_rounds() - 1);
-        let SuperBoolRowState::Dense(rows) = &self.row_state else {
-            unreachable!("SuperOneHotBooleanityProver ends in dense state");
-        };
-        debug_assert_eq!(rows.len(), 1);
-        self.final_claim = Some(rows[0]);
-        Ok(())
-    }
-}
-
-impl<T: ProvingTranscript> DynRelationWitness<AkitaField, T> for SuperOneHotBooleanityProver {
-    fn degree(&self) -> usize {
-        3
-    }
-
-    fn input_claim(&self, _accumulator: &ProverOpeningAccumulator<AkitaField>) -> AkitaField {
-        AkitaField::default()
-    }
-
-    fn append_produced(
-        &self,
-        _accumulator: &mut ProverOpeningAccumulator<AkitaField>,
-        transcript: &mut T,
-        _sumcheck_challenges: &[AkitaField],
-    ) {
-        let claim = self
-            .final_claim
-            .expect("SuperOneHotBooleanityProver finished");
-        transcript.send_scalar(&claim);
-    }
-}
-
-#[derive(Allocative)]
-enum RowWeightState {
-    Round0,
-    Round1 { r0: AkitaField },
-    Dense(Vec<AkitaField>),
-}
-
-/// Prover for `0 = Σ_x eq(r_rw, x) · S(x) · (S(x) - 1)` where `S(x) = Σ_a P(a, x) ∈ {0, 1}`.
-///
-/// Round 0 performs zero field multiplications in the inner loop (1-bit XOR), and Round 1
-/// uses a 4-value / 16-entry LUT directly over `indices` so dense allocation starts at `N / 4`.
-#[derive(Allocative)]
-struct SuperOneHotRowWeightProver {
-    group_index: usize,
-    packed_row_vars: usize,
-    #[allocative(skip)]
-    row_eq: GruenSplitEqPolynomial<AkitaField>,
-    #[allocative(skip)]
-    indices: Arc<Vec<Option<u8>>>,
-    state: RowWeightState,
-    final_claim: Option<AkitaField>,
-    produced_point: Option<Vec<AkitaField>>,
-}
-
-impl SuperOneHotRowWeightProver {
-    fn new(
-        group_index: usize,
-        group: &CommitmentGroup,
-        indices: Arc<Vec<Option<u8>>>,
-        transcript: &mut impl Transcript,
-    ) -> Self {
-        let packed_row_vars = group.packed_row_vars();
-        let r_rw: Vec<AkitaField> = transcript.challenge_vector(packed_row_vars);
-        let row_eq = GruenSplitEqPolynomial::new(&r_rw, BindingOrder::LowToHigh);
-        let (state, final_claim) = if packed_row_vars == 0 {
-            let v = if indices[0].is_some() {
-                AkitaField::one()
-            } else {
-                AkitaField::default()
-            };
-            (RowWeightState::Dense(vec![v]), Some(v))
-        } else {
-            (RowWeightState::Round0, None)
-        };
-        Self {
-            group_index,
-            packed_row_vars,
-            row_eq,
-            indices,
-            state,
-            final_claim,
-            produced_point: None,
-        }
+    fn subcube_slice(&self) -> &[i8] {
+        let end = (self.subcube.offset + (1usize << self.subcube.vars)).min(self.coeffs.len());
+        &self.coeffs[self.subcube.offset..end]
     }
 
     fn bind(&mut self, challenge: AkitaField) {
-        self.row_eq.bind(challenge);
-        match &mut self.state {
-            RowWeightState::Round0 => {
-                if self.packed_row_vars == 1 {
-                    let s0 = if self.indices[0].is_some() {
-                        AkitaField::one()
-                    } else {
-                        AkitaField::default()
-                    };
-                    let s1 = if self.indices[1].is_some() {
-                        AkitaField::one()
-                    } else {
-                        AkitaField::default()
-                    };
-                    self.state = RowWeightState::Dense(vec![s0 + challenge * (s1 - s0)]);
-                } else {
-                    self.state = RowWeightState::Round1 { r0: challenge };
-                }
-            }
-            RowWeightState::Round1 { r0 } => {
-                let r0 = *r0;
-                let vals = [
-                    AkitaField::default(),
-                    AkitaField::one() - r0,
-                    r0,
-                    AkitaField::one(),
-                ];
-                let mut bind_lut = [AkitaField::default(); 16];
-                for c0 in 0..4 {
+        self.eq.bind(challenge);
+        let state = std::mem::replace(&mut self.state, Signed2RangeState::Dense(Vec::new()));
+        self.state = match state {
+            Signed2RangeState::I8Round0 => Signed2RangeState::I8Round1 { r0: challenge },
+            Signed2RangeState::I8Round1 { r0 } => {
+                let vals = signed2_round1_values(r0);
+                let mut bind_lut = Box::new([AkitaField::default(); 256]);
+                for c0 in 0..16 {
                     let v0 = vals[c0];
-                    for c1 in 0..4 {
-                        bind_lut[c0 * 4 + c1] = v0 + challenge * (vals[c1] - v0);
+                    for c1 in 0..16 {
+                        bind_lut[(c0 << 4) | c1] = v0 + challenge * (vals[c1] - v0);
                     }
                 }
-                let quarter = self.indices.len() / 4;
-                let rows: Vec<AkitaField> = if quarter >= 4096 {
-                    (0..quarter)
-                        .into_par_iter()
-                        .map(|i| {
-                            let b = 4 * i;
-                            let c0 = usize::from(self.indices[b].is_some())
-                                | (usize::from(self.indices[b + 1].is_some()) << 1);
-                            let c1 = usize::from(self.indices[b + 2].is_some())
-                                | (usize::from(self.indices[b + 3].is_some()) << 1);
-                            bind_lut[c0 * 4 + c1]
-                        })
-                        .collect()
+                if self.subcube.vars >= 3 {
+                    Signed2RangeState::I8Round2 { bind_lut }
                 } else {
-                    (0..quarter)
+                    let slice = self.subcube_slice();
+                    let quarter = self.used_cells.div_ceil(4);
+                    let dense: Vec<AkitaField> = (0..quarter)
                         .map(|i| {
-                            let b = 4 * i;
-                            let c0 = usize::from(self.indices[b].is_some())
-                                | (usize::from(self.indices[b + 1].is_some()) << 1);
-                            let c1 = usize::from(self.indices[b + 2].is_some())
-                                | (usize::from(self.indices[b + 3].is_some()) << 1);
-                            bind_lut[c0 * 4 + c1]
+                            let o = 4 * i;
+                            let d0 = (slice[o] + 2) as usize;
+                            let d1 = (slice[o + 1] + 2) as usize;
+                            let d2 = (slice[o + 2] + 2) as usize;
+                            let d3 = (slice[o + 3] + 2) as usize;
+                            let c0 = (d0 << 2) | d1;
+                            let c1 = (d2 << 2) | d3;
+                            bind_lut[(c0 << 4) | c1]
                         })
-                        .collect()
+                        .collect();
+                    Signed2RangeState::Dense(dense)
+                }
+            }
+            Signed2RangeState::I8Round2 { bind_lut } => {
+                let slice = self.subcube_slice();
+                let eighth = self.used_cells.div_ceil(8);
+                let lut = bind_lut.as_ref();
+                let eval_octet = |i: usize| -> AkitaField {
+                    let o = 8 * i;
+                    let w = u64::from_ne_bytes([
+                        slice[o] as u8,
+                        slice[o + 1] as u8,
+                        slice[o + 2] as u8,
+                        slice[o + 3] as u8,
+                        slice[o + 4] as u8,
+                        slice[o + 5] as u8,
+                        slice[o + 6] as u8,
+                        slice[o + 7] as u8,
+                    ]);
+                    if w == 0 {
+                        return AkitaField::default();
+                    }
+                    let c0 = ((((slice[o] + 2) as usize) << 2) | ((slice[o + 1] + 2) as usize))
+                        << 4
+                        | ((((slice[o + 2] + 2) as usize) << 2) | ((slice[o + 3] + 2) as usize));
+                    let c1 = ((((slice[o + 4] + 2) as usize) << 2) | ((slice[o + 5] + 2) as usize))
+                        << 4
+                        | ((((slice[o + 6] + 2) as usize) << 2) | ((slice[o + 7] + 2) as usize));
+                    let v0 = lut[c0];
+                    v0 + challenge * (lut[c1] - v0)
                 };
-                self.state = RowWeightState::Dense(rows);
+                let dense: Vec<AkitaField> = if eighth >= 4096 {
+                    (0..eighth).into_par_iter().map(eval_octet).collect()
+                } else {
+                    (0..eighth).map(eval_octet).collect()
+                };
+                Signed2RangeState::Dense(dense)
             }
-            RowWeightState::Dense(rows) => {
-                bind_low_to_high(rows, challenge);
+            Signed2RangeState::Dense(mut rows) => {
+                bind_low_to_high(&mut rows, challenge);
+                Signed2RangeState::Dense(rows)
             }
-        }
+        };
     }
 
     fn opening_claim(&self) -> PackedOpeningClaim {
         PackedOpeningClaim {
-            kind: PackedClaimKind::SuperRowWeight {
-                row_point: self
+            kind: PackedClaimKind::SubcubePoint {
+                subcube: self.subcube,
+                point: self
                     .produced_point
                     .as_ref()
-                    .expect("SuperOneHotRowWeightProver finished")
+                    .expect("SuperSigned2RangeProver finished")
                     .clone(),
             },
-            claim: self
-                .final_claim
-                .expect("SuperOneHotRowWeightProver finished"),
+            claim: self.final_claim.expect("SuperSigned2RangeProver finished"),
         }
     }
 }
 
-impl ProveRounds<AkitaField> for SuperOneHotRowWeightProver {
+impl ProveRounds<AkitaField> for SuperSigned2RangeProver {
     fn num_rounds(&self) -> usize {
-        self.packed_row_vars
+        self.subcube.vars
     }
 
     fn prove_round(
@@ -1079,120 +669,340 @@ impl ProveRounds<AkitaField> for SuperOneHotRowWeightProver {
         if let Some(challenge) = bind {
             self.bind(challenge);
         }
-        let e_out = self.row_eq.e_out_current();
-        let e_in = self.row_eq.e_in_current();
+        let e_out = self.eq.e_out_current();
+        let e_in = self.eq.e_in_current();
         let in_len = e_in.len();
         let in_bits = in_len.trailing_zeros() as usize;
 
         let res = match &self.state {
-            RowWeightState::Round0 => {
-                // `s0 * (s0 - 1) == 0` identically; `(s1 - s0)^2 == [s0 != s1]`.
-                let q2 = fold_out_in_single(e_out, e_in, |x_out, e_in| {
-                    let base = (x_out << in_bits) << 1;
-                    let slice = &self.indices[base..base + (in_len << 1)];
-                    let mut sum = AkitaField::default();
-                    for (x_in, &e_in_val) in e_in.iter().enumerate() {
-                        if slice[2 * x_in].is_some() != slice[2 * x_in + 1].is_some() {
-                            sum += e_in_val;
-                        }
-                    }
-                    sum
-                });
-                self.row_eq.gruen_poly_deg_3(
-                    AkitaField::default(),
-                    q2,
-                    previous_claim,
-                    AkitaField::default,
-                )
+            Signed2RangeState::I8Round0 => {
+                let evals = self.subcube_slice();
+                let active_pairs = self.used_cells.div_ceil(2);
+                let active_x_out = active_pairs.div_ceil(in_len).min(e_out.len());
+                let [s2, s3, s4] = e_out[..active_x_out]
+                    .par_iter()
+                    .enumerate()
+                    .fold(
+                        || [AkitaAccumulator::default(); 3],
+                        |mut outer, (x_out, &e_out_val)| {
+                            let base_pair = x_out << in_bits;
+                            let limit_in = (active_pairs - base_pair).min(in_len);
+                            let base = base_pair << 1;
+                            let slice = &evals[base..base + (limit_in << 1)];
+                            let mut in2 = AkitaAccumulator::default();
+                            let mut in3 = AkitaAccumulator::default();
+                            let mut in4 = AkitaAccumulator::default();
+                            for (x_in, &e_in_val) in e_in[..limit_in].iter().enumerate() {
+                                let s0 = slice[2 * x_in];
+                                let s1 = slice[2 * x_in + 1];
+                                if s0 == s1 {
+                                    continue;
+                                }
+                                let idx = ((s0 + 2) as usize) * 4 + ((s1 + 2) as usize);
+                                let [r2, r3, d4] = SIGNED2_ROUND0_LUT[idx];
+                                if r2 != 0 {
+                                    in2.fmadd_u64(e_in_val, u64::from(r2));
+                                }
+                                if r3 != 0 {
+                                    in3.fmadd_u64(e_in_val, u64::from(r3));
+                                }
+                                in4.fmadd_u64(e_in_val, u64::from(d4));
+                            }
+                            outer[0].fmadd(e_out_val, in2.reduce());
+                            outer[1].fmadd(e_out_val, in3.reduce());
+                            outer[2].fmadd(e_out_val, in4.reduce());
+                            outer
+                        },
+                    )
+                    .reduce(
+                        || [AkitaAccumulator::default(); 3],
+                        |mut a, b| {
+                            a[0].merge(b[0]);
+                            a[1].merge(b[1]);
+                            a[2].merge(b[2]);
+                            a
+                        },
+                    )
+                    .map(Accumulator::reduce);
+                let totals = [AkitaField::default(), s2, s3, s4];
+                self.eq
+                    .gruen_poly_from_evals(&totals, previous_claim, AkitaField::default)
             }
-            RowWeightState::Round1 { r0 } => {
-                let vals = [
-                    AkitaField::default(),
-                    AkitaField::one() - *r0,
-                    *r0,
-                    AkitaField::one(),
-                ];
-                let c0_lut = [
-                    AkitaField::default(),
-                    vals[1] * (vals[1] - AkitaField::one()),
-                    vals[2] * (vals[2] - AkitaField::one()),
-                    AkitaField::default(),
-                ];
-                let mut diff_sq_lut = [AkitaField::default(); 16];
-                for c0 in 0..4 {
-                    for c1 in 0..4 {
-                        if c0 != c1 {
-                            diff_sq_lut[c0 * 4 + c1] = (vals[c1] - vals[c0]).square();
-                        }
+            Signed2RangeState::I8Round1 { r0 } => {
+                let vals = signed2_round1_values(*r0);
+                let mut r1_lut = [AkitaField::default(); 16];
+                for c in 0..16 {
+                    r1_lut[c] = signed2_residual(vals[c]);
+                }
+                let mut r2_lut = [AkitaField::default(); 256];
+                let mut r3_lut = [AkitaField::default(); 256];
+                let mut d4_lut = [AkitaField::default(); 256];
+                for c0 in 0..16 {
+                    let v0 = vals[c0];
+                    for c1 in 0..16 {
+                        let v1 = vals[c1];
+                        let delta = v1 - v0;
+                        let v2 = v1 + delta;
+                        let v3 = v2 + delta;
+                        let idx = (c0 << 4) | c1;
+                        r2_lut[idx] = signed2_residual(v2);
+                        r3_lut[idx] = signed2_residual(v3);
+                        d4_lut[idx] = delta.square().square();
                     }
                 }
-                let (q0, q2) = fold_out_in_pair(e_out, e_in, |x_out, e_in| {
-                    let base = (x_out << in_bits) << 2;
-                    let slice = &self.indices[base..base + (in_len << 2)];
-                    let mut inner_c0 = AkitaAccumulator::default();
-                    let mut inner_c2 = AkitaAccumulator::default();
-                    for (x_in, &e_in_val) in e_in.iter().enumerate() {
-                        let o = 4 * x_in;
-                        let c0 = usize::from(slice[o].is_some())
-                            | (usize::from(slice[o + 1].is_some()) << 1);
-                        let c1 = usize::from(slice[o + 2].is_some())
-                            | (usize::from(slice[o + 3].is_some()) << 1);
-                        if c0 == c1 && (c0 == 0 || c0 == 3) {
-                            continue;
-                        }
-                        if c0 == 1 || c0 == 2 {
-                            inner_c0.fmadd(e_in_val, c0_lut[c0]);
-                        }
-                        if c0 != c1 {
-                            inner_c2.fmadd(e_in_val, diff_sq_lut[c0 * 4 + c1]);
-                        }
-                    }
-                    (inner_c0.reduce(), inner_c2.reduce())
-                });
-                self.row_eq.gruen_poly_deg_3(q0, q2, previous_claim, || {
-                    let mut acc = AkitaAccumulator::default();
-                    for (x_out, &e_out_val) in e_out.iter().enumerate() {
-                        let base = (x_out << in_bits) << 2;
+                let evals = self.subcube_slice();
+                let active_quads = self.used_cells.div_ceil(4);
+                let active_x_out = active_quads.div_ceil(in_len).min(e_out.len());
+                let totals = e_out[..active_x_out]
+                    .par_iter()
+                    .enumerate()
+                    .fold(
+                        || [AkitaAccumulator::default(); 4],
+                        |mut outer, (x_out, &e_out_val)| {
+                            let base_quad = x_out << in_bits;
+                            let limit_in = (active_quads - base_quad).min(in_len);
+                            let base = base_quad << 2;
+                            let slice = &evals[base..base + (limit_in << 2)];
+                            let mut in1 = AkitaAccumulator::default();
+                            let mut in2 = AkitaAccumulator::default();
+                            let mut in3 = AkitaAccumulator::default();
+                            let mut in4 = AkitaAccumulator::default();
+                            for (x_in, &e_in_val) in e_in[..limit_in].iter().enumerate() {
+                                let o = 4 * x_in;
+                                let s0 = slice[o];
+                                let s1 = slice[o + 1];
+                                let s2 = slice[o + 2];
+                                let s3 = slice[o + 3];
+                                if s0 == s1 && s1 == s2 && s2 == s3 {
+                                    continue;
+                                }
+                                let c0 = (((s0 + 2) as usize) << 2) | ((s1 + 2) as usize);
+                                let c1 = (((s2 + 2) as usize) << 2) | ((s3 + 2) as usize);
+                                let idx = (c0 << 4) | c1;
+                                if s2 != s3 {
+                                    in1.fmadd(e_in_val, r1_lut[c1]);
+                                }
+                                in2.fmadd(e_in_val, r2_lut[idx]);
+                                in3.fmadd(e_in_val, r3_lut[idx]);
+                                if c0 != c1 {
+                                    in4.fmadd(e_in_val, d4_lut[idx]);
+                                }
+                            }
+                            outer[0].fmadd(e_out_val, in1.reduce());
+                            outer[1].fmadd(e_out_val, in2.reduce());
+                            outer[2].fmadd(e_out_val, in3.reduce());
+                            outer[3].fmadd(e_out_val, in4.reduce());
+                            outer
+                        },
+                    )
+                    .reduce(
+                        || [AkitaAccumulator::default(); 4],
+                        |mut a, b| {
+                            for k in 0..4 {
+                                a[k].merge(b[k]);
+                            }
+                            a
+                        },
+                    )
+                    .map(Accumulator::reduce);
+                self.eq.gruen_poly_from_evals(&totals, previous_claim, || {
+                    let mut sum = AkitaAccumulator::default();
+                    for (x_out, &e_out_val) in e_out[..active_x_out].iter().enumerate() {
+                        let base_quad = x_out << in_bits;
+                        let limit_in = (active_quads - base_quad).min(in_len);
+                        let base = base_quad << 2;
                         let mut inner = AkitaAccumulator::default();
-                        for (x_in, &e_in_val) in e_in.iter().enumerate() {
+                        for (x_in, &e_in_val) in e_in[..limit_in].iter().enumerate() {
                             let o = base + 4 * x_in;
-                            let c1 = usize::from(self.indices[o + 2].is_some())
-                                | (usize::from(self.indices[o + 3].is_some()) << 1);
-                            if c1 == 1 || c1 == 2 {
-                                inner.fmadd(e_in_val, c0_lut[c1]);
+                            let s0 = evals[o];
+                            let s1 = evals[o + 1];
+                            if s0 != s1 {
+                                let c0 = (((s0 + 2) as usize) << 2) | ((s1 + 2) as usize);
+                                inner.fmadd(e_in_val, r1_lut[c0]);
                             }
                         }
-                        acc.fmadd(e_out_val, inner.reduce());
+                        sum.fmadd(e_out_val, inner.reduce());
                     }
-                    acc.reduce()
+                    sum.reduce()
                 })
             }
-            RowWeightState::Dense(rows) => {
-                let (q0, q2) = fold_out_in_pair(e_out, e_in, |x_out, e_in| {
-                    let base = (x_out << in_bits) << 1;
-                    let slice = &rows[base..base + (in_len << 1)];
-                    let mut inner_c0 = AkitaAccumulator::default();
-                    let mut inner_c2 = AkitaAccumulator::default();
-                    for (x_in, &e_in_val) in e_in.iter().enumerate() {
-                        let v0 = slice[2 * x_in];
-                        let diff = slice[2 * x_in + 1] - v0;
-                        inner_c0.fmadd(e_in_val, v0 * (v0 - AkitaField::one()));
-                        inner_c2.fmadd(e_in_val, diff.square());
-                    }
-                    (inner_c0.reduce(), inner_c2.reduce())
-                });
-                self.row_eq.gruen_poly_deg_3(q0, q2, previous_claim, || {
-                    let mut acc = AkitaAccumulator::default();
-                    for (x_out, &e_out_val) in e_out.iter().enumerate() {
-                        let base = (x_out << in_bits) << 1;
+            Signed2RangeState::I8Round2 { bind_lut } => {
+                let evals = self.subcube_slice();
+                let lut = bind_lut.as_ref();
+                let active_octets = self.used_cells.div_ceil(8);
+                let active_x_out = active_octets.div_ceil(in_len).min(e_out.len());
+                let totals = e_out[..active_x_out]
+                    .par_iter()
+                    .enumerate()
+                    .fold(
+                        || [AkitaAccumulator::default(); 4],
+                        |mut outer, (x_out, &e_out_val)| {
+                            let base_oct = x_out << in_bits;
+                            let limit_in = (active_octets - base_oct).min(in_len);
+                            let base = base_oct << 3;
+                            let slice = &evals[base..base + (limit_in << 3)];
+                            let mut in1 = AkitaAccumulator::default();
+                            let mut in2 = AkitaAccumulator::default();
+                            let mut in3 = AkitaAccumulator::default();
+                            let mut in4 = AkitaAccumulator::default();
+                            for (x_in, &e_in_val) in e_in[..limit_in].iter().enumerate() {
+                                let o = 8 * x_in;
+                                let w = u64::from_ne_bytes([
+                                    slice[o] as u8,
+                                    slice[o + 1] as u8,
+                                    slice[o + 2] as u8,
+                                    slice[o + 3] as u8,
+                                    slice[o + 4] as u8,
+                                    slice[o + 5] as u8,
+                                    slice[o + 6] as u8,
+                                    slice[o + 7] as u8,
+                                ]);
+                                if w == 0 {
+                                    continue;
+                                }
+                                let c0 = ((((slice[o] + 2) as usize) << 2)
+                                    | ((slice[o + 1] + 2) as usize))
+                                    << 4
+                                    | ((((slice[o + 2] + 2) as usize) << 2)
+                                        | ((slice[o + 3] + 2) as usize));
+                                let c1 = ((((slice[o + 4] + 2) as usize) << 2)
+                                    | ((slice[o + 5] + 2) as usize))
+                                    << 4
+                                    | ((((slice[o + 6] + 2) as usize) << 2)
+                                        | ((slice[o + 7] + 2) as usize));
+                                let v0 = lut[c0];
+                                let v1 = lut[c1];
+                                let delta = v1 - v0;
+                                let v2 = v1 + delta;
+                                let v3 = v2 + delta;
+                                in1.fmadd(e_in_val, signed2_residual(v1));
+                                in2.fmadd(e_in_val, signed2_residual(v2));
+                                in3.fmadd(e_in_val, signed2_residual(v3));
+                                in4.fmadd(e_in_val, delta.square().square());
+                            }
+                            outer[0].fmadd(e_out_val, in1.reduce());
+                            outer[1].fmadd(e_out_val, in2.reduce());
+                            outer[2].fmadd(e_out_val, in3.reduce());
+                            outer[3].fmadd(e_out_val, in4.reduce());
+                            outer
+                        },
+                    )
+                    .reduce(
+                        || [AkitaAccumulator::default(); 4],
+                        |mut a, b| {
+                            for k in 0..4 {
+                                a[k].merge(b[k]);
+                            }
+                            a
+                        },
+                    )
+                    .map(Accumulator::reduce);
+                self.eq.gruen_poly_from_evals(&totals, previous_claim, || {
+                    let mut sum = AkitaAccumulator::default();
+                    for (x_out, &e_out_val) in e_out[..active_x_out].iter().enumerate() {
+                        let base_oct = x_out << in_bits;
+                        let limit_in = (active_octets - base_oct).min(in_len);
+                        let base = base_oct << 3;
                         let mut inner = AkitaAccumulator::default();
-                        for (x_in, &e_in_val) in e_in.iter().enumerate() {
-                            let v1 = rows[base + 2 * x_in + 1];
-                            inner.fmadd(e_in_val, v1 * (v1 - AkitaField::one()));
+                        for (x_in, &e_in_val) in e_in[..limit_in].iter().enumerate() {
+                            let o = base + 8 * x_in;
+                            let c0 = ((((evals[o] + 2) as usize) << 2)
+                                | ((evals[o + 1] + 2) as usize))
+                                << 4
+                                | ((((evals[o + 2] + 2) as usize) << 2)
+                                    | ((evals[o + 3] + 2) as usize));
+                            inner.fmadd(e_in_val, signed2_residual(lut[c0]));
                         }
-                        acc.fmadd(e_out_val, inner.reduce());
+                        sum.fmadd(e_out_val, inner.reduce());
                     }
-                    acc.reduce()
+                    sum.reduce()
+                })
+            }
+            Signed2RangeState::Dense(rows) => {
+                let active_pairs = rows.len().div_ceil(2);
+                let active_x_out = active_pairs.div_ceil(in_len).min(e_out.len());
+                let full_pairs_total = rows.len() / 2;
+                let compute_chunk = |x_out: usize| -> [AkitaField; 4] {
+                    let base_pair = x_out << in_bits;
+                    let limit_in = (active_pairs - base_pair).min(in_len);
+                    let full_in = full_pairs_total.saturating_sub(base_pair).min(limit_in);
+                    let base = base_pair << 1;
+                    let mut in1 = AkitaAccumulator::default();
+                    let mut in2 = AkitaAccumulator::default();
+                    let mut in3 = AkitaAccumulator::default();
+                    let mut in4 = AkitaAccumulator::default();
+                    for (x_in, &e_in_val) in e_in[..full_in].iter().enumerate() {
+                        let v0 = rows[base + 2 * x_in];
+                        let v1 = rows[base + 2 * x_in + 1];
+                        let delta = v1 - v0;
+                        let v2 = v1 + delta;
+                        let v3 = v2 + delta;
+                        in1.fmadd(e_in_val, signed2_residual(v1));
+                        in2.fmadd(e_in_val, signed2_residual(v2));
+                        in3.fmadd(e_in_val, signed2_residual(v3));
+                        in4.fmadd(e_in_val, delta.square().square());
+                    }
+                    if full_in < limit_in {
+                        let x_in = full_in;
+                        let v0 = rows[base + 2 * x_in];
+                        let v1 = AkitaField::default();
+                        let delta = v1 - v0;
+                        let v2 = delta;
+                        let v3 = v2 + delta;
+                        let e_in_val = e_in[x_in];
+                        in2.fmadd(e_in_val, signed2_residual(v2));
+                        in3.fmadd(e_in_val, signed2_residual(v3));
+                        in4.fmadd(e_in_val, delta.square().square());
+                    }
+                    [in1.reduce(), in2.reduce(), in3.reduce(), in4.reduce()]
+                };
+                let totals = if active_pairs >= 4096 {
+                    e_out[..active_x_out]
+                        .par_iter()
+                        .enumerate()
+                        .fold(
+                            || [AkitaAccumulator::default(); 4],
+                            |mut outer, (x_out, &e_out_val)| {
+                                let inner = compute_chunk(x_out);
+                                for k in 0..4 {
+                                    outer[k].fmadd(e_out_val, inner[k]);
+                                }
+                                outer
+                            },
+                        )
+                        .reduce(
+                            || [AkitaAccumulator::default(); 4],
+                            |mut a, b| {
+                                for k in 0..4 {
+                                    a[k].merge(b[k]);
+                                }
+                                a
+                            },
+                        )
+                        .map(Accumulator::reduce)
+                } else {
+                    let mut outer = [AkitaAccumulator::default(); 4];
+                    for (x_out, &e_out_val) in e_out[..active_x_out].iter().enumerate() {
+                        let inner = compute_chunk(x_out);
+                        for k in 0..4 {
+                            outer[k].fmadd(e_out_val, inner[k]);
+                        }
+                    }
+                    outer.map(Accumulator::reduce)
+                };
+                self.eq.gruen_poly_from_evals(&totals, previous_claim, || {
+                    let mut sum = AkitaAccumulator::default();
+                    for (x_out, &e_out_val) in e_out[..active_x_out].iter().enumerate() {
+                        let base_pair = x_out << in_bits;
+                        let limit_in = (active_pairs - base_pair).min(in_len);
+                        let base = base_pair << 1;
+                        let mut inner = AkitaAccumulator::default();
+                        for (x_in, &e_in_val) in e_in[..limit_in].iter().enumerate() {
+                            inner.fmadd(e_in_val, signed2_residual(rows[base + 2 * x_in]));
+                        }
+                        sum.fmadd(e_out_val, inner.reduce());
+                    }
+                    sum.reduce()
                 })
             }
         };
@@ -1201,16 +1011,625 @@ impl ProveRounds<AkitaField> for SuperOneHotRowWeightProver {
 
     fn finish_rounds(&mut self, bind: AkitaField) -> Result<(), SumcheckError<AkitaField>> {
         self.bind(bind);
-        let RowWeightState::Dense(rows) = &self.state else {
-            unreachable!("SuperOneHotRowWeightProver ends in dense state");
+        let Signed2RangeState::Dense(rows) = &self.state else {
+            unreachable!("SuperSigned2RangeProver ends in dense state");
         };
-        debug_assert_eq!(rows.len(), 1);
-        self.final_claim = Some(rows[0]);
+        debug_assert!(rows.len() <= 1);
+        self.final_claim = Some(rows.first().copied().unwrap_or_default());
         Ok(())
     }
 }
 
-impl<T: ProvingTranscript> DynRelationWitness<AkitaField, T> for SuperOneHotRowWeightProver {
+impl<T: ProvingTranscript> DynRelationWitness<AkitaField, T> for SuperSigned2RangeProver {
+    fn degree(&self) -> usize {
+        5
+    }
+
+    fn input_claim(&self, _accumulator: &ProverOpeningAccumulator<AkitaField>) -> AkitaField {
+        AkitaField::default()
+    }
+
+    fn append_produced(
+        &self,
+        _accumulator: &mut ProverOpeningAccumulator<AkitaField>,
+        transcript: &mut T,
+        _sumcheck_challenges: &[AkitaField],
+    ) {
+        transcript.send_scalar(&self.final_claim.expect("SuperSigned2RangeProver finished"));
+    }
+}
+
+#[derive(Allocative)]
+enum BoolSubcubeState {
+    Round0,
+    Round1 {
+        r0: AkitaField,
+    },
+    Round2 {
+        r0: AkitaField,
+        r1: AkitaField,
+    },
+    Round3 {
+        r0: AkitaField,
+        r1: AkitaField,
+        r2: AkitaField,
+    },
+    Dense(Vec<AkitaField>),
+}
+
+/// Prover for `0 = Σ_{y ∈ {0,1}^v} eq(r_bool, y) · P(prefix || y) · (P(prefix || y) - 1)`.
+///
+/// Exploits the high sparsity of `OneHot(K=16)` (~94% zeros) via word-level zero skips and
+/// multiplication-free `eq_k` folding across Rounds 0..3, delaying dense allocation until
+/// `used_cells / 16` and truncating all trailing zero padding beyond `used_cells`.
+#[derive(Allocative)]
+struct SuperBooleanityProver {
+    group_index: usize,
+    #[allocative(skip)]
+    subcube: AlignedSubcube,
+    used_cells: usize,
+    #[allocative(skip)]
+    eq: GruenSplitEqPolynomial<AkitaField>,
+    #[allocative(skip)]
+    coeffs: Arc<Vec<i8>>,
+    state: BoolSubcubeState,
+    final_claim: Option<AkitaField>,
+    produced_point: Option<Vec<AkitaField>>,
+}
+
+impl SuperBooleanityProver {
+    fn new(
+        group_index: usize,
+        subcube: AlignedSubcube,
+        used_cells: usize,
+        coeffs: Arc<Vec<i8>>,
+        transcript: &mut impl Transcript,
+    ) -> Self {
+        let r_bool: Vec<AkitaField> = transcript.challenge_vector(subcube.vars);
+        let eq = GruenSplitEqPolynomial::new(&r_bool, BindingOrder::LowToHigh);
+        let used_cells = used_cells.min(1usize << subcube.vars);
+        let state = if subcube.vars >= 2 {
+            BoolSubcubeState::Round0
+        } else {
+            let slice = &coeffs[subcube.offset..subcube.offset + used_cells];
+            BoolSubcubeState::Dense(
+                slice
+                    .iter()
+                    .map(|&v| AkitaField::from_i64(i64::from(v)))
+                    .collect(),
+            )
+        };
+        Self {
+            group_index,
+            subcube,
+            used_cells,
+            eq,
+            coeffs,
+            state,
+            final_claim: None,
+            produced_point: None,
+        }
+    }
+
+    fn subcube_slice(&self) -> &[i8] {
+        let end = (self.subcube.offset + (1usize << self.subcube.vars)).min(self.coeffs.len());
+        &self.coeffs[self.subcube.offset..end]
+    }
+
+    fn bind(&mut self, challenge: AkitaField) {
+        self.eq.bind(challenge);
+        let state = std::mem::replace(&mut self.state, BoolSubcubeState::Dense(Vec::new()));
+        self.state = match state {
+            BoolSubcubeState::Round0 => BoolSubcubeState::Round1 { r0: challenge },
+            BoolSubcubeState::Round1 { r0 } => {
+                if self.subcube.vars >= 3 {
+                    BoolSubcubeState::Round2 { r0, r1: challenge }
+                } else {
+                    let eq2 = tensor_evals_l2h(&[r0, challenge]);
+                    let slice = self.subcube_slice();
+                    let quarter = self.used_cells.div_ceil(4);
+                    let dense: Vec<AkitaField> = (0..quarter)
+                        .map(|i| eval_i8_with_eq(&slice[4 * i..4 * i + 4], &eq2))
+                        .collect();
+                    BoolSubcubeState::Dense(dense)
+                }
+            }
+            BoolSubcubeState::Round2 { r0, r1 } => {
+                if self.subcube.vars >= 4 {
+                    BoolSubcubeState::Round3 {
+                        r0,
+                        r1,
+                        r2: challenge,
+                    }
+                } else {
+                    let eq3 = tensor_evals_l2h(&[r0, r1, challenge]);
+                    let slice = self.subcube_slice();
+                    let eighth = self.used_cells.div_ceil(8);
+                    let dense: Vec<AkitaField> = (0..eighth)
+                        .map(|i| eval_i8_with_eq(&slice[8 * i..8 * i + 8], &eq3))
+                        .collect();
+                    BoolSubcubeState::Dense(dense)
+                }
+            }
+            BoolSubcubeState::Round3 { r0, r1, r2 } => {
+                let eq4 = tensor_evals_l2h(&[r0, r1, r2, challenge]);
+                let slice = self.subcube_slice();
+                let blocks = self.used_cells.div_ceil(16);
+                let eval_block = |i: usize| -> AkitaField {
+                    let o = 16 * i;
+                    let lo = u64::from_ne_bytes([
+                        slice[o] as u8,
+                        slice[o + 1] as u8,
+                        slice[o + 2] as u8,
+                        slice[o + 3] as u8,
+                        slice[o + 4] as u8,
+                        slice[o + 5] as u8,
+                        slice[o + 6] as u8,
+                        slice[o + 7] as u8,
+                    ]);
+                    let hi = u64::from_ne_bytes([
+                        slice[o + 8] as u8,
+                        slice[o + 9] as u8,
+                        slice[o + 10] as u8,
+                        slice[o + 11] as u8,
+                        slice[o + 12] as u8,
+                        slice[o + 13] as u8,
+                        slice[o + 14] as u8,
+                        slice[o + 15] as u8,
+                    ]);
+                    if (lo | hi) == 0 {
+                        return AkitaField::default();
+                    }
+                    let mut acc = AkitaField::default();
+                    if lo != 0 {
+                        acc += eval_bool8_with_eq(lo, &slice[o..o + 8], &eq4[..8]);
+                    }
+                    if hi != 0 {
+                        acc += eval_bool8_with_eq(hi, &slice[o + 8..o + 16], &eq4[8..16]);
+                    }
+                    acc
+                };
+                let dense: Vec<AkitaField> = if blocks >= 4096 {
+                    (0..blocks).into_par_iter().map(eval_block).collect()
+                } else {
+                    (0..blocks).map(eval_block).collect()
+                };
+                BoolSubcubeState::Dense(dense)
+            }
+            BoolSubcubeState::Dense(mut rows) => {
+                bind_low_to_high(&mut rows, challenge);
+                BoolSubcubeState::Dense(rows)
+            }
+        };
+    }
+
+    fn opening_claim(&self) -> PackedOpeningClaim {
+        PackedOpeningClaim {
+            kind: PackedClaimKind::SubcubePoint {
+                subcube: self.subcube,
+                point: self
+                    .produced_point
+                    .as_ref()
+                    .expect("SuperBooleanityProver finished")
+                    .clone(),
+            },
+            claim: self.final_claim.expect("SuperBooleanityProver finished"),
+        }
+    }
+}
+
+fn fold_out_in_pair<F>(
+    e_out: &[AkitaField],
+    e_in: &[AkitaField],
+    inner_fn: F,
+) -> (AkitaField, AkitaField)
+where
+    F: Fn(usize, &[AkitaField]) -> (AkitaField, AkitaField) + Sync,
+{
+    if e_out.len() * e_in.len() >= 4096 {
+        let (acc0, acc2) = e_out
+            .par_iter()
+            .enumerate()
+            .fold(
+                || (AkitaAccumulator::default(), AkitaAccumulator::default()),
+                |(mut a0, mut a2), (x_out, &e_out_val)| {
+                    let (i0, i2) = inner_fn(x_out, e_in);
+                    a0.fmadd(e_out_val, i0);
+                    a2.fmadd(e_out_val, i2);
+                    (a0, a2)
+                },
+            )
+            .reduce(
+                || (AkitaAccumulator::default(), AkitaAccumulator::default()),
+                |(mut a0, mut a2), (b0, b2)| {
+                    a0.merge(b0);
+                    a2.merge(b2);
+                    (a0, a2)
+                },
+            );
+        (acc0.reduce(), acc2.reduce())
+    } else {
+        let mut a0 = AkitaAccumulator::default();
+        let mut a2 = AkitaAccumulator::default();
+        for (x_out, &e_out_val) in e_out.iter().enumerate() {
+            let (i0, i2) = inner_fn(x_out, e_in);
+            a0.fmadd(e_out_val, i0);
+            a2.fmadd(e_out_val, i2);
+        }
+        (a0.reduce(), a2.reduce())
+    }
+}
+
+impl ProveRounds<AkitaField> for SuperBooleanityProver {
+    fn num_rounds(&self) -> usize {
+        self.subcube.vars
+    }
+
+    fn prove_round(
+        &mut self,
+        bind: Option<AkitaField>,
+        round: usize,
+        previous_claim: AkitaField,
+    ) -> Result<UnivariatePoly<AkitaField>, SumcheckError<AkitaField>> {
+        if let Some(challenge) = bind {
+            self.bind(challenge);
+        }
+        let e_out = self.eq.e_out_current();
+        let e_in = self.eq.e_in_current();
+        let in_len = e_in.len();
+        let in_bits = in_len.trailing_zeros() as usize;
+
+        let res = match &self.state {
+            BoolSubcubeState::Round0 => {
+                let slice = self.subcube_slice();
+                let active_pairs = self.used_cells.div_ceil(2);
+                let active_x_out = active_pairs.div_ceil(in_len).min(e_out.len());
+                let (_, q2) = fold_out_in_pair(&e_out[..active_x_out], e_in, |x_out, e_in| {
+                    let base_pair = x_out << in_bits;
+                    let limit_in = (active_pairs - base_pair).min(in_len);
+                    let base = base_pair << 1;
+                    let seg = &slice[base..base + (limit_in << 1)];
+                    let mut c2 = AkitaField::default();
+                    let mut x_in = 0usize;
+                    while x_in + 4 <= limit_in {
+                        let o = 2 * x_in;
+                        let w = u64::from_ne_bytes([
+                            seg[o] as u8,
+                            seg[o + 1] as u8,
+                            seg[o + 2] as u8,
+                            seg[o + 3] as u8,
+                            seg[o + 4] as u8,
+                            seg[o + 5] as u8,
+                            seg[o + 6] as u8,
+                            seg[o + 7] as u8,
+                        ]);
+                        if w != 0 {
+                            if (w & 0xfe_fe_fe_fe_fe_fe_fe_fe) == 0 {
+                                // Only pairs where exactly one byte is 1 have (s1 - s0)^2 == 1.
+                                let even = w & 0x0001_0001_0001_0001;
+                                let odd = (w >> 8) & 0x0001_0001_0001_0001;
+                                let mut diff = even ^ odd;
+                                while diff != 0 {
+                                    let k = (diff.trailing_zeros() >> 4) as usize;
+                                    c2 += e_in[x_in + k];
+                                    diff &= diff - 1;
+                                }
+                            } else {
+                                for k in 0..4 {
+                                    let d = seg[o + 2 * k + 1] - seg[o + 2 * k];
+                                    if d == 1 || d == -1 {
+                                        c2 += e_in[x_in + k];
+                                    } else if d != 0 {
+                                        let d2 = i64::from(d) * i64::from(d);
+                                        c2 += AkitaField::from_i64(d2) * e_in[x_in + k];
+                                    }
+                                }
+                            }
+                        }
+                        x_in += 4;
+                    }
+                    while x_in < limit_in {
+                        let d = seg[2 * x_in + 1] - seg[2 * x_in];
+                        if d == 1 || d == -1 {
+                            c2 += e_in[x_in];
+                        } else if d != 0 {
+                            let d2 = i64::from(d) * i64::from(d);
+                            c2 += AkitaField::from_i64(d2) * e_in[x_in];
+                        }
+                        x_in += 1;
+                    }
+                    (AkitaField::default(), c2)
+                });
+                self.eq.gruen_poly_deg_3(
+                    AkitaField::default(),
+                    q2,
+                    previous_claim,
+                    AkitaField::default,
+                )
+            }
+            BoolSubcubeState::Round1 { r0 } => {
+                let r0 = *r0;
+                let vals = [
+                    AkitaField::default(),
+                    AkitaField::one() - r0,
+                    r0,
+                    AkitaField::one(),
+                ];
+                let mut q0_lut = [AkitaField::default(); 4];
+                for c in 0..4 {
+                    q0_lut[c] = vals[c] * (vals[c] - AkitaField::one());
+                }
+                let mut q2_lut = [AkitaField::default(); 16];
+                for c0 in 0..4 {
+                    for c1 in 0..4 {
+                        q2_lut[c0 * 4 + c1] = (vals[c1] - vals[c0]).square();
+                    }
+                }
+                let slice = self.subcube_slice();
+                let active_quads = self.used_cells.div_ceil(4);
+                let active_x_out = active_quads.div_ceil(in_len).min(e_out.len());
+                let (q0, q2) = fold_out_in_pair(&e_out[..active_x_out], e_in, |x_out, e_in| {
+                    let base_quad = x_out << in_bits;
+                    let limit_in = (active_quads - base_quad).min(in_len);
+                    let base = base_quad << 2;
+                    let seg = &slice[base..base + (limit_in << 2)];
+                    let mut in0 = AkitaAccumulator::default();
+                    let mut in2 = AkitaAccumulator::default();
+                    for (x_in, &e_in_val) in e_in[..limit_in].iter().enumerate() {
+                        let o = 4 * x_in;
+                        let w = u32::from_ne_bytes([
+                            seg[o] as u8,
+                            seg[o + 1] as u8,
+                            seg[o + 2] as u8,
+                            seg[o + 3] as u8,
+                        ]);
+                        if w == 0 {
+                            continue;
+                        }
+                        if (w & 0xfe_fe_fe_fe) == 0 {
+                            let c0 =
+                                usize::from(seg[o] as u8) | (usize::from(seg[o + 1] as u8) << 1);
+                            let c1 = usize::from(seg[o + 2] as u8)
+                                | (usize::from(seg[o + 3] as u8) << 1);
+                            if c0 == 1 || c0 == 2 {
+                                in0.fmadd(e_in_val, q0_lut[c0]);
+                            }
+                            if c0 != c1 {
+                                in2.fmadd(e_in_val, q2_lut[c0 * 4 + c1]);
+                            }
+                        } else {
+                            let v0 = eval_i8_with_eq(&seg[o..o + 2], &[AkitaField::one() - r0, r0]);
+                            let v1 =
+                                eval_i8_with_eq(&seg[o + 2..o + 4], &[AkitaField::one() - r0, r0]);
+                            in0.fmadd(e_in_val, v0 * (v0 - AkitaField::one()));
+                            in2.fmadd(e_in_val, (v1 - v0).square());
+                        }
+                    }
+                    (in0.reduce(), in2.reduce())
+                });
+                self.eq.gruen_poly_deg_3(q0, q2, previous_claim, || {
+                    let mut sum = AkitaAccumulator::default();
+                    for (x_out, &e_out_val) in e_out[..active_x_out].iter().enumerate() {
+                        let base_quad = x_out << in_bits;
+                        let limit_in = (active_quads - base_quad).min(in_len);
+                        let base = base_quad << 2;
+                        let mut inner = AkitaAccumulator::default();
+                        for (x_in, &e_in_val) in e_in[..limit_in].iter().enumerate() {
+                            let o = base + 4 * x_in;
+                            let v1 = eval_i8_with_eq(
+                                &slice[o + 2..o + 4],
+                                &[AkitaField::one() - r0, r0],
+                            );
+                            inner.fmadd(e_in_val, v1 * (v1 - AkitaField::one()));
+                        }
+                        sum.fmadd(e_out_val, inner.reduce());
+                    }
+                    sum.reduce()
+                })
+            }
+            BoolSubcubeState::Round2 { r0, r1 } => {
+                let eq2 = tensor_evals_l2h(&[*r0, *r1]);
+                let mut lut = [AkitaField::default(); 16];
+                for mask in 1..16usize {
+                    let mut v = AkitaField::default();
+                    for b in 0..4 {
+                        if ((mask >> b) & 1) != 0 {
+                            v += eq2[b];
+                        }
+                    }
+                    lut[mask] = v;
+                }
+                let slice = self.subcube_slice();
+                let active_octets = self.used_cells.div_ceil(8);
+                let active_x_out = active_octets.div_ceil(in_len).min(e_out.len());
+                let eval4 = |s: &[i8]| -> AkitaField {
+                    let w = u32::from_ne_bytes([s[0] as u8, s[1] as u8, s[2] as u8, s[3] as u8]);
+                    if w == 0 {
+                        AkitaField::default()
+                    } else if (w & 0xfe_fe_fe_fe) == 0 {
+                        let mask = usize::from(s[0] as u8)
+                            | (usize::from(s[1] as u8) << 1)
+                            | (usize::from(s[2] as u8) << 2)
+                            | (usize::from(s[3] as u8) << 3);
+                        lut[mask]
+                    } else {
+                        eval_i8_with_eq(s, &eq2)
+                    }
+                };
+                let (q0, q2) = fold_out_in_pair(&e_out[..active_x_out], e_in, |x_out, e_in| {
+                    let base_oct = x_out << in_bits;
+                    let limit_in = (active_octets - base_oct).min(in_len);
+                    let base = base_oct << 3;
+                    let seg = &slice[base..base + (limit_in << 3)];
+                    let mut in0 = AkitaAccumulator::default();
+                    let mut in2 = AkitaAccumulator::default();
+                    for (x_in, &e_in_val) in e_in[..limit_in].iter().enumerate() {
+                        let o = 8 * x_in;
+                        let w = u64::from_ne_bytes([
+                            seg[o] as u8,
+                            seg[o + 1] as u8,
+                            seg[o + 2] as u8,
+                            seg[o + 3] as u8,
+                            seg[o + 4] as u8,
+                            seg[o + 5] as u8,
+                            seg[o + 6] as u8,
+                            seg[o + 7] as u8,
+                        ]);
+                        if w == 0 {
+                            continue;
+                        }
+                        let v0 = eval4(&seg[o..o + 4]);
+                        let v1 = eval4(&seg[o + 4..o + 8]);
+                        in0.fmadd(e_in_val, v0 * (v0 - AkitaField::one()));
+                        in2.fmadd(e_in_val, (v1 - v0).square());
+                    }
+                    (in0.reduce(), in2.reduce())
+                });
+                self.eq.gruen_poly_deg_3(q0, q2, previous_claim, || {
+                    let mut sum = AkitaAccumulator::default();
+                    for (x_out, &e_out_val) in e_out[..active_x_out].iter().enumerate() {
+                        let base_oct = x_out << in_bits;
+                        let limit_in = (active_octets - base_oct).min(in_len);
+                        let base = base_oct << 3;
+                        let mut inner = AkitaAccumulator::default();
+                        for (x_in, &e_in_val) in e_in[..limit_in].iter().enumerate() {
+                            let o = base + 8 * x_in;
+                            let v1 = eval4(&slice[o + 4..o + 8]);
+                            inner.fmadd(e_in_val, v1 * (v1 - AkitaField::one()));
+                        }
+                        sum.fmadd(e_out_val, inner.reduce());
+                    }
+                    sum.reduce()
+                })
+            }
+            BoolSubcubeState::Round3 { r0, r1, r2 } => {
+                let eq3 = tensor_evals_l2h(&[*r0, *r1, *r2]);
+                let slice = self.subcube_slice();
+                let active_blocks = self.used_cells.div_ceil(16);
+                let active_x_out = active_blocks.div_ceil(in_len).min(e_out.len());
+                let (q0, q2) = fold_out_in_pair(&e_out[..active_x_out], e_in, |x_out, e_in| {
+                    let base_blk = x_out << in_bits;
+                    let limit_in = (active_blocks - base_blk).min(in_len);
+                    let base = base_blk << 4;
+                    let seg = &slice[base..base + (limit_in << 4)];
+                    let mut in0 = AkitaAccumulator::default();
+                    let mut in2 = AkitaAccumulator::default();
+                    for (x_in, &e_in_val) in e_in[..limit_in].iter().enumerate() {
+                        let o = 16 * x_in;
+                        let lo = u64::from_ne_bytes([
+                            seg[o] as u8,
+                            seg[o + 1] as u8,
+                            seg[o + 2] as u8,
+                            seg[o + 3] as u8,
+                            seg[o + 4] as u8,
+                            seg[o + 5] as u8,
+                            seg[o + 6] as u8,
+                            seg[o + 7] as u8,
+                        ]);
+                        let hi = u64::from_ne_bytes([
+                            seg[o + 8] as u8,
+                            seg[o + 9] as u8,
+                            seg[o + 10] as u8,
+                            seg[o + 11] as u8,
+                            seg[o + 12] as u8,
+                            seg[o + 13] as u8,
+                            seg[o + 14] as u8,
+                            seg[o + 15] as u8,
+                        ]);
+                        if (lo | hi) == 0 {
+                            continue;
+                        }
+                        let v0 = if lo == 0 {
+                            AkitaField::default()
+                        } else {
+                            eval_bool8_with_eq(lo, &seg[o..o + 8], &eq3)
+                        };
+                        let v1 = if hi == 0 {
+                            AkitaField::default()
+                        } else {
+                            eval_bool8_with_eq(hi, &seg[o + 8..o + 16], &eq3)
+                        };
+                        in0.fmadd(e_in_val, v0 * (v0 - AkitaField::one()));
+                        in2.fmadd(e_in_val, (v1 - v0).square());
+                    }
+                    (in0.reduce(), in2.reduce())
+                });
+                self.eq.gruen_poly_deg_3(q0, q2, previous_claim, || {
+                    let mut sum = AkitaAccumulator::default();
+                    for (x_out, &e_out_val) in e_out[..active_x_out].iter().enumerate() {
+                        let base_blk = x_out << in_bits;
+                        let limit_in = (active_blocks - base_blk).min(in_len);
+                        let base = base_blk << 4;
+                        let mut inner = AkitaAccumulator::default();
+                        for (x_in, &e_in_val) in e_in[..limit_in].iter().enumerate() {
+                            let o = base + 16 * x_in;
+                            let v1 = eval_i8_with_eq(&slice[o + 8..o + 16], &eq3);
+                            inner.fmadd(e_in_val, v1 * (v1 - AkitaField::one()));
+                        }
+                        sum.fmadd(e_out_val, inner.reduce());
+                    }
+                    sum.reduce()
+                })
+            }
+            BoolSubcubeState::Dense(rows) => {
+                let active_pairs = rows.len().div_ceil(2);
+                let active_x_out = active_pairs.div_ceil(in_len).min(e_out.len());
+                let full_pairs_total = rows.len() / 2;
+                let (q0, q2) = fold_out_in_pair(&e_out[..active_x_out], e_in, |x_out, e_in| {
+                    let base_pair = x_out << in_bits;
+                    let limit_in = (active_pairs - base_pair).min(in_len);
+                    let full_in = full_pairs_total.saturating_sub(base_pair).min(limit_in);
+                    let base = base_pair << 1;
+                    let mut in0 = AkitaAccumulator::default();
+                    let mut in2 = AkitaAccumulator::default();
+                    for (x_in, &e_in_val) in e_in[..full_in].iter().enumerate() {
+                        let v0 = rows[base + 2 * x_in];
+                        let diff = rows[base + 2 * x_in + 1] - v0;
+                        in0.fmadd(e_in_val, v0 * (v0 - AkitaField::one()));
+                        in2.fmadd(e_in_val, diff.square());
+                    }
+                    if full_in < limit_in {
+                        let x_in = full_in;
+                        let v0 = rows[base + 2 * x_in];
+                        let e_in_val = e_in[x_in];
+                        in0.fmadd(e_in_val, v0 * (v0 - AkitaField::one()));
+                        in2.fmadd(e_in_val, v0.square());
+                    }
+                    (in0.reduce(), in2.reduce())
+                });
+                self.eq.gruen_poly_deg_3(q0, q2, previous_claim, || {
+                    let mut sum = AkitaAccumulator::default();
+                    for (x_out, &e_out_val) in e_out[..active_x_out].iter().enumerate() {
+                        let base_pair = x_out << in_bits;
+                        let limit_in = (active_pairs - base_pair).min(in_len);
+                        let full_in = full_pairs_total.saturating_sub(base_pair).min(limit_in);
+                        let base = base_pair << 1;
+                        let mut inner = AkitaAccumulator::default();
+                        for (x_in, &e_in_val) in e_in[..full_in].iter().enumerate() {
+                            let v1 = rows[base + 2 * x_in + 1];
+                            inner.fmadd(e_in_val, v1 * (v1 - AkitaField::one()));
+                        }
+                        sum.fmadd(e_out_val, inner.reduce());
+                    }
+                    sum.reduce()
+                })
+            }
+        };
+        res.map_err(round_check_failed(round, previous_claim))
+    }
+
+    fn finish_rounds(&mut self, bind: AkitaField) -> Result<(), SumcheckError<AkitaField>> {
+        self.bind(bind);
+        let BoolSubcubeState::Dense(rows) = &self.state else {
+            unreachable!("SuperBooleanityProver ends in dense state");
+        };
+        debug_assert!(rows.len() <= 1);
+        self.final_claim = Some(rows.first().copied().unwrap_or_default());
+        Ok(())
+    }
+}
+
+impl<T: ProvingTranscript> DynRelationWitness<AkitaField, T> for SuperBooleanityProver {
     fn degree(&self) -> usize {
         3
     }
@@ -1225,128 +1644,718 @@ impl<T: ProvingTranscript> DynRelationWitness<AkitaField, T> for SuperOneHotRowW
         transcript: &mut T,
         _sumcheck_challenges: &[AkitaField],
     ) {
-        let claim = self
-            .final_claim
-            .expect("SuperOneHotRowWeightProver finished");
-        transcript.send_scalar(&claim);
+        transcript.send_scalar(&self.final_claim.expect("SuperBooleanityProver finished"));
     }
 }
 
 // ---------------------------------------------------------------------------
-// Parallel low-level sumcheck helpers using AkitaAccumulator
+// Low-to-High Zero-Mul Factored Opening Reduction Sumcheck Prover
 // ---------------------------------------------------------------------------
 
-fn fold_out_in_pair<F>(
-    e_out: &[AkitaField],
-    e_in: &[AkitaField],
-    inner: F,
-) -> (AkitaField, AkitaField)
-where
-    F: Fn(usize, &[AkitaField]) -> (AkitaField, AkitaField) + Sync,
-{
-    let total = e_out.len() * e_in.len();
-    if total >= 4096 && e_out.len() > 1 {
-        let (a0, a2) = e_out
-            .par_iter()
-            .enumerate()
-            .fold(
-                || (AkitaAccumulator::default(), AkitaAccumulator::default()),
-                |(mut o0, mut o2), (x_out, &e_out_val)| {
-                    let (i0, i2) = inner(x_out, e_in);
-                    o0.fmadd(e_out_val, i0);
-                    o2.fmadd(e_out_val, i2);
-                    (o0, o2)
-                },
-            )
-            .reduce(
-                || (AkitaAccumulator::default(), AkitaAccumulator::default()),
-                |(mut a0, mut a2), (b0, b2)| {
-                    a0.merge(b0);
-                    a2.merge(b2);
-                    (a0, a2)
-                },
-            );
-        (a0.reduce(), a2.reduce())
-    } else {
-        let mut o0 = AkitaAccumulator::default();
-        let mut o2 = AkitaAccumulator::default();
-        for (x_out, &e_out_val) in e_out.iter().enumerate() {
-            let (i0, i2) = inner(x_out, e_in);
-            o0.fmadd(e_out_val, i0);
-            o2.fmadd(e_out_val, i2);
+/// Once the remaining opening-reduction arity drops to `<= COLLAPSE_VARS` (`16K` cells = `256 KB`),
+/// scatter active spans and factored claims into full dense `(w, p)` vectors for the tail rounds.
+const COLLAPSE_VARS: usize = 14;
+/// Number of initial Low-to-High rounds computed directly on raw `i8` without field multiplications.
+const I8_ROUNDS: usize = 4;
+/// L1-hot chunk arity (`1024` elements = `16 KB`) used to parallelize `ActiveSpans` weight scatter.
+const SPAN_CHUNK_VARS: usize = 10;
+
+/// Evaluate the big-endian tensor product `⊗_j (a_j, b_j)` of length `1 << factors.len()`.
+fn tensor_evals(factors: &[(AkitaField, AkitaField)]) -> Vec<AkitaField> {
+    let mut table = Vec::with_capacity(1usize << factors.len());
+    table.push(AkitaField::one());
+    for &(a, b) in factors {
+        let cur = table.len();
+        table.resize(cur * 2, AkitaField::default());
+        for i in (0..cur).rev() {
+            let v = table[i];
+            table[2 * i] = v * a;
+            table[2 * i + 1] = v * b;
         }
-        (o0.reduce(), o2.reduce())
+    }
+    table
+}
+
+/// Evaluate a big-endian factored tensor at a single index `idx`.
+#[inline(always)]
+fn eval_factors_at(factors: &[(AkitaField, AkitaField)], idx: usize) -> AkitaField {
+    let m = factors.len();
+    let mut acc = AkitaField::one();
+    for (j, &(a, b)) in factors.iter().enumerate() {
+        let bit = (idx >> (m - 1 - j)) & 1;
+        acc *= if bit == 0 { a } else { b };
+    }
+    acc
+}
+
+/// One opening claim represented as a scaled tensor product over `[offset .. offset + 2^vars)`.
+#[derive(Clone)]
+struct FactoredClaim {
+    scale: AkitaField,
+    /// Current unscaled inner product `Σ_{x ∈ {0,1}^vars} P^(b)(offset + x) · W_factors(x)`,
+    /// allowing `dot1` to be derived algebraically from `dot0` without scanning odd halves.
+    eval: AkitaField,
+    last_dot0: AkitaField,
+    last_dot1: AkitaField,
+    offset: usize,
+    vars: usize,
+    /// Big-endian factors `(w(0), w(1))` of length `vars` (`factors[vars - 1]` is LSB).
+    factors: Vec<(AkitaField, AkitaField)>,
+}
+
+impl FactoredClaim {
+    fn from_opening(claim: &PackedOpeningClaim, weight: AkitaField) -> Self {
+        let eq_factors = |pt: &[AkitaField]| -> Vec<(AkitaField, AkitaField)> {
+            pt.iter().map(|&r| (AkitaField::one() - r, r)).collect()
+        };
+        let (offset, vars, factors) = match &claim.kind {
+            PackedClaimKind::SuperPoint { point } => (0, point.len(), eq_factors(point)),
+            PackedClaimKind::SubcubePoint { subcube, point } => {
+                (subcube.offset, subcube.vars, eq_factors(point))
+            }
+            PackedClaimKind::Segment {
+                segment,
+                orig_point,
+            } => {
+                let mut factors = Vec::with_capacity(segment.block_vars);
+                if let SegmentEncoding::Base4Block { log_digits, .. } = segment.encoding {
+                    for j in 0..log_digits {
+                        let exp = 1u32 << (log_digits - 1 - j);
+                        let pow4 = 1u64 << (2 * exp);
+                        factors.push((AkitaField::one(), AkitaField::from_u64(pow4)));
+                    }
+                }
+                factors.extend(eq_factors(orig_point));
+                (segment.cell_offset, segment.block_vars, factors)
+            }
+        };
+        Self {
+            scale: weight,
+            eval: claim.claim,
+            last_dot0: AkitaField::default(),
+            last_dot1: AkitaField::default(),
+            offset,
+            vars,
+            factors,
+        }
+    }
+
+    /// Evaluate `dot0` against aligned slices using a 2-level L2-resident split tensor (`e_hi`, `e_lo`).
+    fn split_dot_one<F>(factors: &[(AkitaField, AkitaField)], eval_one: F) -> AkitaField
+    where
+        F: Fn(usize, &[AkitaField]) -> AkitaField + Sync,
+    {
+        let m = factors.len();
+        if m == 0 {
+            return eval_one(0, &[AkitaField::one()]);
+        }
+        let hi_vars = m / 2;
+        let e_hi = tensor_evals(&factors[..hi_vars]);
+        let e_lo = tensor_evals(&factors[hi_vars..]);
+        if e_hi.len() >= 16 && (1usize << m) >= 16384 {
+            e_hi.par_iter()
+                .enumerate()
+                .fold(AkitaAccumulator::default, |mut acc, (hi, &eh)| {
+                    acc.fmadd(eh, eval_one(hi, &e_lo));
+                    acc
+                })
+                .reduce(AkitaAccumulator::default, |mut a, b| {
+                    a.merge(b);
+                    a
+                })
+                .reduce()
+        } else {
+            let mut acc = AkitaAccumulator::default();
+            for (hi, &eh) in e_hi.iter().enumerate() {
+                acc.fmadd(eh, eval_one(hi, &e_lo));
+            }
+            acc.reduce()
+        }
+    }
+
+    /// Evaluate `(dot0, dot1)` against two aligned slices (fallback when LSB weight `b == 0`).
+    fn split_dot<F>(factors: &[(AkitaField, AkitaField)], eval_pair: F) -> (AkitaField, AkitaField)
+    where
+        F: Fn(usize, &[AkitaField]) -> (AkitaField, AkitaField) + Sync,
+    {
+        let m = factors.len();
+        if m == 0 {
+            return eval_pair(0, &[AkitaField::one()]);
+        }
+        let hi_vars = m / 2;
+        let e_hi = tensor_evals(&factors[..hi_vars]);
+        let e_lo = tensor_evals(&factors[hi_vars..]);
+        if e_hi.len() >= 16 && (1usize << m) >= 16384 {
+            let (a0, a1) = e_hi
+                .par_iter()
+                .enumerate()
+                .fold(
+                    || (AkitaAccumulator::default(), AkitaAccumulator::default()),
+                    |(mut acc0, mut acc1), (hi, &eh)| {
+                        let (i0, i1) = eval_pair(hi, &e_lo);
+                        acc0.fmadd(eh, i0);
+                        acc1.fmadd(eh, i1);
+                        (acc0, acc1)
+                    },
+                )
+                .reduce(
+                    || (AkitaAccumulator::default(), AkitaAccumulator::default()),
+                    |(mut a0, mut a1), (b0, b1)| {
+                        a0.merge(b0);
+                        a1.merge(b1);
+                        (a0, a1)
+                    },
+                );
+            (a0.reduce(), a1.reduce())
+        } else {
+            let mut acc0 = AkitaAccumulator::default();
+            let mut acc1 = AkitaAccumulator::default();
+            for (hi, &eh) in e_hi.iter().enumerate() {
+                let (i0, i1) = eval_pair(hi, &e_lo);
+                acc0.fmadd(eh, i0);
+                acc1.fmadd(eh, i1);
+            }
+            (acc0.reduce(), acc1.reduce())
+        }
+    }
+
+    /// Update this claim after binding the current LSB variable to `r`.
+    fn bind_l2h(&mut self, r: AkitaField) {
+        if let Some((a, b)) = self.factors.pop() {
+            self.eval = self.last_dot0 + r * (self.last_dot1 - self.last_dot0);
+            self.scale *= a + r * (b - a);
+            self.vars -= 1;
+            self.offset >>= 1;
+        } else {
+            if (self.offset & 1) == 0 {
+                self.scale *= AkitaField::one() - r;
+            } else {
+                self.scale *= r;
+            }
+            self.offset >>= 1;
+        }
     }
 }
 
-fn fold_out_in_single<F>(e_out: &[AkitaField], e_in: &[AkitaField], inner: F) -> AkitaField
-where
-    F: Fn(usize, &[AkitaField]) -> AkitaField + Sync,
-{
-    let total = e_out.len() * e_in.len();
-    if total >= 4096 && e_out.len() > 1 {
-        e_out
-            .par_iter()
-            .enumerate()
-            .fold(AkitaAccumulator::default, |mut acc, (x_out, &e_out_val)| {
-                acc.fmadd(e_out_val, inner(x_out, e_in));
-                acc
-            })
-            .reduce(AkitaAccumulator::default, |mut a, b| {
-                a.merge(b);
-                a
-            })
-            .reduce()
-    } else {
-        let mut acc = AkitaAccumulator::default();
-        for (x_out, &e_out_val) in e_out.iter().enumerate() {
-            acc.fmadd(e_out_val, inner(x_out, e_in));
+/// Active non-zero range in original `coeffs` coordinates, aligned to `G = 1 << align_bits`.
+#[derive(Clone, Copy)]
+struct ActiveSpanSpec {
+    orig_start: usize,
+    orig_end: usize,
+    is_bool: bool,
+}
+
+fn build_active_spans(group: &CommitmentGroup, align: usize) -> Vec<ActiveSpanSpec> {
+    let total = 1usize << group.packed_vars();
+    let mut raw: Vec<ActiveSpanSpec> = group
+        .segments
+        .iter()
+        .map(|seg| {
+            let start = seg.cell_offset & !(align - 1);
+            let end = (seg.cell_offset + (1usize << seg.block_vars))
+                .next_multiple_of(align)
+                .min(total);
+            ActiveSpanSpec {
+                orig_start: start,
+                orig_end: end,
+                is_bool: matches!(seg.encoding, SegmentEncoding::Boolean),
+            }
+        })
+        .collect();
+    raw.sort_by_key(|s| (s.orig_start, s.orig_end));
+    let mut merged: Vec<ActiveSpanSpec> = Vec::with_capacity(raw.len());
+    for s in raw {
+        if let Some(last) = merged.last_mut() {
+            if s.orig_start <= last.orig_end {
+                last.orig_end = last.orig_end.max(s.orig_end);
+                last.is_bool = last.is_bool && s.is_bool;
+                continue;
+            }
         }
-        acc.reduce()
+        merged.push(s);
+    }
+    merged
+}
+
+/// Check whether `[lo, hi)` intersects `spans`, returning `None` if disjoint (all zeros),
+/// `Some(true)` if fully contained in a Boolean span, or `Some(false)` otherwise.
+#[inline(always)]
+fn classify_span_overlap(lo: usize, hi: usize, spans: &[ActiveSpanSpec]) -> Option<bool> {
+    let mut any = false;
+    let mut all_bool = true;
+    for s in spans {
+        if s.orig_end <= lo {
+            continue;
+        }
+        if s.orig_start >= hi {
+            break;
+        }
+        any = true;
+        if !s.is_bool {
+            all_bool = false;
+        }
+    }
+    if any {
+        Some(all_bool)
+    } else {
+        None
     }
 }
 
-/// Bind `v` low-to-high in place: `v[i] = v[2*i] + r * (v[2*i + 1] - v[2*i])`.
-fn bind_low_to_high(v: &mut Vec<AkitaField>, r: AkitaField) {
-    let half = v.len() / 2;
-    if half >= 4096 {
-        let next: Vec<AkitaField> = (0..half)
-            .into_par_iter()
-            .map(|i| {
-                let lo = v[2 * i];
-                lo + r * (v[2 * i + 1] - lo)
-            })
-            .collect();
-        *v = next;
-    } else {
-        for i in 0..half {
-            let lo = v[2 * i];
-            v[i] = lo + r * (v[2 * i + 1] - lo);
+/// Zero-multiplication Low-to-High `i8` even-half (`dot0`) dot product for Boolean spans (`{0, 1}`).
+/// Uses `m &= m - 1` bitscan so only `1`-bytes in the even half `0..q` are visited.
+fn dot0_i8_l2h_bool(slice: &[i8], e_lo: &[AkitaField], eq_b: &[AkitaField]) -> AkitaField {
+    let q = eq_b.len();
+    let mut acc0 = [AkitaField::default(); 8];
+    match q {
+        1 => {
+            let mut a0 = AkitaField::default();
+            let mut i = 0usize;
+            while i + 4 <= e_lo.len() {
+                let o = 2 * i;
+                let w = u64::from_ne_bytes([
+                    slice[o] as u8,
+                    slice[o + 1] as u8,
+                    slice[o + 2] as u8,
+                    slice[o + 3] as u8,
+                    slice[o + 4] as u8,
+                    slice[o + 5] as u8,
+                    slice[o + 6] as u8,
+                    slice[o + 7] as u8,
+                ]);
+                let mut m = w & 0x0001_0001_0001_0001;
+                if (w & 0x00fe_00fe_00fe_00fe) == 0 {
+                    while m != 0 {
+                        let k = (m.trailing_zeros() >> 4) as usize;
+                        a0 += e_lo[i + k];
+                        m &= m - 1;
+                    }
+                } else {
+                    for k in 0..4 {
+                        let s0 = slice[o + 2 * k];
+                        if s0 != 0 {
+                            a0 += AkitaField::from_i64(i64::from(s0)) * e_lo[i + k];
+                        }
+                    }
+                }
+                i += 4;
+            }
+            while i < e_lo.len() {
+                let s0 = slice[2 * i];
+                if s0 == 1 {
+                    a0 += e_lo[i];
+                } else if s0 != 0 {
+                    a0 += AkitaField::from_i64(i64::from(s0)) * e_lo[i];
+                }
+                i += 1;
+            }
+            return a0;
         }
-        v.truncate(half);
+        2 => {
+            let mut i = 0usize;
+            while i + 2 <= e_lo.len() {
+                let o = 4 * i;
+                let w = u64::from_ne_bytes([
+                    slice[o] as u8,
+                    slice[o + 1] as u8,
+                    slice[o + 2] as u8,
+                    slice[o + 3] as u8,
+                    slice[o + 4] as u8,
+                    slice[o + 5] as u8,
+                    slice[o + 6] as u8,
+                    slice[o + 7] as u8,
+                ]);
+                if (w & 0x0000_fefe_0000_fefe) == 0 {
+                    let mut m = w & 0x0000_0101_0000_0101;
+                    while m != 0 {
+                        let b = (m.trailing_zeros() >> 3) as usize;
+                        acc0[b & 1] += e_lo[i + (b >> 2)];
+                        m &= m - 1;
+                    }
+                } else {
+                    for k in 0..2 {
+                        let el = e_lo[i + k];
+                        let base = o + 4 * k;
+                        for j in 0..2 {
+                            let s = slice[base + j];
+                            if s != 0 {
+                                acc0[j] += AkitaField::from_i64(i64::from(s)) * el;
+                            }
+                        }
+                    }
+                }
+                i += 2;
+            }
+            while i < e_lo.len() {
+                let el = e_lo[i];
+                let base = 4 * i;
+                for j in 0..2 {
+                    let s = slice[base + j];
+                    if s == 1 {
+                        acc0[j] += el;
+                    } else if s != 0 {
+                        acc0[j] += AkitaField::from_i64(i64::from(s)) * el;
+                    }
+                }
+                i += 1;
+            }
+        }
+        4 => {
+            for (i, &el) in e_lo.iter().enumerate() {
+                let o = 8 * i;
+                let lo = u32::from_ne_bytes([
+                    slice[o] as u8,
+                    slice[o + 1] as u8,
+                    slice[o + 2] as u8,
+                    slice[o + 3] as u8,
+                ]);
+                if lo == 0 {
+                    continue;
+                }
+                if (lo & 0xfe_fe_fe_fe) == 0 {
+                    let mut m = lo;
+                    while m != 0 {
+                        let j = (m.trailing_zeros() >> 3) as usize;
+                        acc0[j] += el;
+                        m &= m - 1;
+                    }
+                } else {
+                    for j in 0..4 {
+                        let s = slice[o + j];
+                        if s != 0 {
+                            acc0[j] += AkitaField::from_i64(i64::from(s)) * el;
+                        }
+                    }
+                }
+            }
+        }
+        8 => {
+            for (i, &el) in e_lo.iter().enumerate() {
+                let o = 16 * i;
+                let lo = u64::from_ne_bytes([
+                    slice[o] as u8,
+                    slice[o + 1] as u8,
+                    slice[o + 2] as u8,
+                    slice[o + 3] as u8,
+                    slice[o + 4] as u8,
+                    slice[o + 5] as u8,
+                    slice[o + 6] as u8,
+                    slice[o + 7] as u8,
+                ]);
+                if lo == 0 {
+                    continue;
+                }
+                if (lo & 0xfe_fe_fe_fe_fe_fe_fe_fe) == 0 {
+                    let mut m = lo;
+                    while m != 0 {
+                        let j = (m.trailing_zeros() >> 3) as usize;
+                        acc0[j] += el;
+                        m &= m - 1;
+                    }
+                } else {
+                    for j in 0..8 {
+                        let s = slice[o + j];
+                        if s != 0 {
+                            acc0[j] += AkitaField::from_i64(i64::from(s)) * el;
+                        }
+                    }
+                }
+            }
+        }
+        _ => unreachable!("q is 1, 2, 4, or 8"),
+    }
+    let mut dot0 = AkitaField::default();
+    for j in 0..q {
+        dot0 += eq_b[j] * acc0[j];
+    }
+    dot0
+}
+
+/// Branchless, zero-multiplication Low-to-High `i8` even-half (`dot0`) dot product for signed-2
+/// spans (`s ∈ {-2, -1, 0, 1}`). Accumulates directly into 4 buckets indexed by `(s + 2) & 3`.
+fn dot0_i8_l2h_signed2(slice: &[i8], e_lo: &[AkitaField], eq_b: &[AkitaField]) -> AkitaField {
+    let q = eq_b.len();
+    let mut buckets = [[AkitaField::default(); 4]; 8];
+    match q {
+        1 => {
+            let b = &mut buckets[0];
+            for (i, &el) in e_lo.iter().enumerate() {
+                let s = slice[2 * i];
+                debug_assert!((-2..=1).contains(&s));
+                b[(s.wrapping_add(2) as u8 & 3) as usize] += el;
+            }
+            return b[3] - b[1] - b[0] - b[0];
+        }
+        2 => {
+            for (i, &el) in e_lo.iter().enumerate() {
+                let o = 4 * i;
+                let s0 = slice[o];
+                let s1 = slice[o + 1];
+                debug_assert!((-2..=1).contains(&s0) && (-2..=1).contains(&s1));
+                buckets[0][(s0.wrapping_add(2) as u8 & 3) as usize] += el;
+                buckets[1][(s1.wrapping_add(2) as u8 & 3) as usize] += el;
+            }
+        }
+        4 => {
+            for (i, &el) in e_lo.iter().enumerate() {
+                let o = 8 * i;
+                let lo = u32::from_ne_bytes([
+                    slice[o] as u8,
+                    slice[o + 1] as u8,
+                    slice[o + 2] as u8,
+                    slice[o + 3] as u8,
+                ]);
+                if lo == 0 {
+                    continue;
+                }
+                for j in 0..4 {
+                    let s = slice[o + j];
+                    debug_assert!((-2..=1).contains(&s));
+                    buckets[j][(s.wrapping_add(2) as u8 & 3) as usize] += el;
+                }
+            }
+        }
+        8 => {
+            for (i, &el) in e_lo.iter().enumerate() {
+                let o = 16 * i;
+                let lo = u64::from_ne_bytes([
+                    slice[o] as u8,
+                    slice[o + 1] as u8,
+                    slice[o + 2] as u8,
+                    slice[o + 3] as u8,
+                    slice[o + 4] as u8,
+                    slice[o + 5] as u8,
+                    slice[o + 6] as u8,
+                    slice[o + 7] as u8,
+                ]);
+                if lo == 0 {
+                    continue;
+                }
+                for j in 0..8 {
+                    let s = slice[o + j];
+                    debug_assert!((-2..=1).contains(&s));
+                    buckets[j][(s.wrapping_add(2) as u8 & 3) as usize] += el;
+                }
+            }
+        }
+        _ => unreachable!("q is 1, 2, 4, or 8"),
+    }
+    let mut dot0 = AkitaField::default();
+    for j in 0..q {
+        let b = &buckets[j];
+        let v0 = b[3] - b[1] - b[0] - b[0];
+        dot0 += eq_b[j] * v0;
+    }
+    dot0
+}
+
+/// Fallback two-half Low-to-High `i8` dot product used only when LSB weight `b == 0`.
+fn dot_pair_i8_l2h_fallback(
+    slice: &[i8],
+    e_lo: &[AkitaField],
+    eq_b: &[AkitaField],
+) -> (AkitaField, AkitaField) {
+    let q = eq_b.len();
+    let stride = 2 * q;
+    let mut acc0 = [AkitaField::default(); 8];
+    let mut acc1 = [AkitaField::default(); 8];
+    for (i, &el) in e_lo.iter().enumerate() {
+        let o = i * stride;
+        for j in 0..q {
+            let s0 = slice[o + j];
+            if s0 != 0 {
+                acc0[j] += AkitaField::from_i64(i64::from(s0)) * el;
+            }
+            let s1 = slice[o + q + j];
+            if s1 != 0 {
+                acc1[j] += AkitaField::from_i64(i64::from(s1)) * el;
+            }
+        }
+    }
+    let mut dot0 = AkitaField::default();
+    let mut dot1 = AkitaField::default();
+    for j in 0..q {
+        dot0 += eq_b[j] * acc0[j];
+        dot1 += eq_b[j] * acc1[j];
+    }
+    (dot0, dot1)
+}
+
+/// Fold `coeffs[orig_start..orig_end]` by `eq_full` (length `stride = 1 << b`) with zero muls.
+fn materialize_span_p(
+    coeffs: &[i8],
+    orig_start: usize,
+    orig_end: usize,
+    is_bool: bool,
+    eq_full: &[AkitaField],
+) -> Vec<AkitaField> {
+    let stride = eq_full.len();
+    let len = (orig_end - orig_start) / stride;
+    let slice = &coeffs[orig_start..orig_end];
+    let fold_one = |i: usize| -> AkitaField {
+        let o = i * stride;
+        let seg = &slice[o..o + stride];
+        if is_bool {
+            if stride == 16 {
+                let lo = u64::from_ne_bytes([
+                    seg[0] as u8,
+                    seg[1] as u8,
+                    seg[2] as u8,
+                    seg[3] as u8,
+                    seg[4] as u8,
+                    seg[5] as u8,
+                    seg[6] as u8,
+                    seg[7] as u8,
+                ]);
+                let hi = u64::from_ne_bytes([
+                    seg[8] as u8,
+                    seg[9] as u8,
+                    seg[10] as u8,
+                    seg[11] as u8,
+                    seg[12] as u8,
+                    seg[13] as u8,
+                    seg[14] as u8,
+                    seg[15] as u8,
+                ]);
+                if (lo | hi) == 0 {
+                    return AkitaField::default();
+                }
+                let mut acc = AkitaField::default();
+                if lo != 0 {
+                    acc += eval_bool8_with_eq(lo, &seg[..8], &eq_full[..8]);
+                }
+                if hi != 0 {
+                    acc += eval_bool8_with_eq(hi, &seg[8..16], &eq_full[8..16]);
+                }
+                return acc;
+            }
+            eval_i8_with_eq(seg, eq_full)
+        } else {
+            let mut b = [AkitaField::default(); 4];
+            for (&s, &w) in seg.iter().zip(eq_full) {
+                debug_assert!((-2..=1).contains(&s));
+                b[(s.wrapping_add(2) as u8 & 3) as usize] += w;
+            }
+            b[3] - b[1] - b[0] - b[0]
+        }
+    };
+    if len >= 4096 {
+        (0..len).into_par_iter().map(fold_one).collect()
+    } else {
+        (0..len).map(fold_one).collect()
     }
 }
 
-/// High-to-low degree-2 sumcheck round message for `Σ_i w[i] · p[i]` using deferred accumulation.
-fn degree2_round(
-    w: &[AkitaField],
-    p: &[AkitaField],
-    previous_claim: AkitaField,
-) -> UnivariatePoly<AkitaField> {
+/// Materialize `w` on `[span_base .. span_base + span_len)` (both multiples of `1 << SPAN_CHUNK_VARS`)
+/// in a single L1-cache-hot parallel write pass over `1024`-element chunks.
+fn materialize_span_w(
+    span_base: usize,
+    span_len: usize,
+    claims: &[FactoredClaim],
+) -> Vec<AkitaField> {
+    let span_end = span_base + span_len;
+    let chunk_size = 1usize << SPAN_CHUNK_VARS;
+    let num_chunks = span_len >> SPAN_CHUNK_VARS;
+
+    let mut large_claims: Vec<(&FactoredClaim, Vec<AkitaField>)> = Vec::new();
+    let mut small_by_chunk: Vec<Vec<&FactoredClaim>> = vec![Vec::new(); num_chunks];
+
+    for claim in claims {
+        let c_start = claim.offset;
+        let c_end = c_start + (1usize << claim.vars);
+        if c_end <= span_base || c_start >= span_end {
+            continue;
+        }
+        if claim.vars > SPAN_CHUNK_VARS {
+            let e_lo = tensor_evals(&claim.factors[claim.vars - SPAN_CHUNK_VARS..]);
+            large_claims.push((claim, e_lo));
+        } else {
+            let chunk_idx = (c_start - span_base) >> SPAN_CHUNK_VARS;
+            small_by_chunk[chunk_idx].push(claim);
+        }
+    }
+
+    let mut w = vec![AkitaField::default(); span_len];
+    w.par_chunks_mut(chunk_size)
+        .enumerate()
+        .for_each(|(chunk_idx, chunk)| {
+            let c_start = span_base + (chunk_idx << SPAN_CHUNK_VARS);
+            for (claim, e_lo) in &large_claims {
+                let cl_start = claim.offset;
+                let cl_end = cl_start + (1usize << claim.vars);
+                if c_start >= cl_start && c_start < cl_end {
+                    let hi_idx = (c_start - cl_start) >> SPAN_CHUNK_VARS;
+                    let s = claim.scale
+                        * eval_factors_at(&claim.factors[..claim.vars - SPAN_CHUNK_VARS], hi_idx);
+                    for (d, &el) in chunk.iter_mut().zip(e_lo.iter()) {
+                        *d += s * el;
+                    }
+                }
+            }
+            for &claim in &small_by_chunk[chunk_idx] {
+                let local = claim.offset - c_start;
+                if claim.vars == 0 {
+                    chunk[local] += claim.scale;
+                } else {
+                    let table = tensor_evals(&claim.factors);
+                    let s = claim.scale;
+                    for (d, &e) in chunk[local..local + table.len()].iter_mut().zip(&table) {
+                        *d += s * e;
+                    }
+                }
+            }
+        });
+    w
+}
+
+/// Materialize all remaining `FactoredClaim`s into a dense weight vector `w` of length `1 << cur_vars`.
+fn materialize_weights(cur_vars: usize, claims: &[FactoredClaim]) -> Vec<AkitaField> {
+    let len = 1usize << cur_vars;
+    let mut w = vec![AkitaField::default(); len];
+    for claim in claims {
+        let scale = claim.scale;
+        let offset = claim.offset;
+        let m = claim.vars;
+        if m == 0 {
+            w[offset] += scale;
+        } else if m <= 14 {
+            let table = tensor_evals(&claim.factors);
+            let dst = &mut w[offset..offset + table.len()];
+            for (d, &e) in dst.iter_mut().zip(&table) {
+                *d += scale * e;
+            }
+        } else {
+            let hi_vars = m / 2;
+            let lo_vars = m - hi_vars;
+            let e_hi = tensor_evals(&claim.factors[..hi_vars]);
+            let e_lo = tensor_evals(&claim.factors[hi_vars..]);
+            let dst = &mut w[offset..offset + (1usize << m)];
+            dst.par_chunks_mut(1usize << lo_vars)
+                .zip(e_hi.par_iter())
+                .for_each(|(chunk, &eh)| {
+                    let s = scale * eh;
+                    for (d, &el) in chunk.iter_mut().zip(&e_lo) {
+                        *d += s * el;
+                    }
+                });
+        }
+    }
+    w
+}
+
+fn degree2_l2h_pair(w: &[AkitaField], p: &[AkitaField]) -> (AkitaField, AkitaField) {
     let half = w.len() / 2;
-    let (c0, c2) = if half >= 2048 {
+    if half >= 2048 {
         let (a0, a2) = (0..half)
             .into_par_iter()
             .fold(
                 || (AkitaAccumulator::default(), AkitaAccumulator::default()),
-                |(mut c0, mut c2), i| {
-                    let w0 = w[i];
-                    let w1 = w[i + half];
-                    let p0 = p[i];
-                    let p1 = p[i + half];
-                    c0.fmadd(w0, p0);
-                    c2.fmadd(w1 - w0, p1 - p0);
-                    (c0, c2)
+                |(mut a0, mut a2), i| {
+                    let w0 = w[2 * i];
+                    let p0 = p[2 * i];
+                    a0.fmadd(w0, p0);
+                    a2.fmadd(w[2 * i + 1] - w0, p[2 * i + 1] - p0);
+                    (a0, a2)
                 },
             )
             .reduce(
@@ -1359,176 +2368,58 @@ fn degree2_round(
             );
         (a0.reduce(), a2.reduce())
     } else {
-        let mut c0 = AkitaAccumulator::default();
-        let mut c2 = AkitaAccumulator::default();
+        let mut a0 = AkitaAccumulator::default();
+        let mut a2 = AkitaAccumulator::default();
         for i in 0..half {
-            let w0 = w[i];
-            let w1 = w[i + half];
-            let p0 = p[i];
-            let p1 = p[i + half];
-            c0.fmadd(w0, p0);
-            c2.fmadd(w1 - w0, p1 - p0);
+            let w0 = w[2 * i];
+            let p0 = p[2 * i];
+            a0.fmadd(w0, p0);
+            a2.fmadd(w[2 * i + 1] - w0, p[2 * i + 1] - p0);
         }
-        (c0.reduce(), c2.reduce())
-    };
-    let c1 = previous_claim - c0 - c0 - c2;
-    UnivariatePoly::new(vec![c0, c1, c2])
-}
-
-/// Bind `v` high-to-low in place: `v[i] = v[i] + r * (v[i + half] - v[i])`.
-fn bind_high_to_low(v: &mut Vec<AkitaField>, r: AkitaField) {
-    let half = v.len() / 2;
-    let (lo, hi) = v.split_at_mut(half);
-    if half >= 4096 {
-        lo.par_iter_mut()
-            .zip(hi.par_iter())
-            .for_each(|(a, &b)| *a += r * (b - *a));
-    } else {
-        for (a, &b) in lo.iter_mut().zip(hi.iter()) {
-            *a += r * (b - *a);
-        }
+        (a0.reduce(), a2.reduce())
     }
-    v.truncate(half);
 }
-
-// ---------------------------------------------------------------------------
-// Generalized PackedGroupOpeningProver
-// ---------------------------------------------------------------------------
 
 #[derive(Allocative)]
-struct OneHotOpeningEntry {
-    /// Pre-scaled address weights `Σ (weight * W_addr(a))` of length `K`.
-    addr_w: Vec<AkitaField>,
-    /// Row-domain start offset in `indices`.
-    row_offset: usize,
-    /// Per-nibble powers of 16 (`[1]` for non-nibble claims, `[1, 16, ..., 16^{N-1}]` for nibbles).
-    nibble_scales: Vec<AkitaField>,
-    /// Accumulated `h_table[a] = Σ_{k, x} nibble_scale[k] * [indices[row_offset + k*R + x] == a] * eq_row[x]`.
-    h_table: Vec<AkitaField>,
-    #[allocative(skip)]
-    eq_row: Arc<Vec<AkitaField>>,
-    /// Whether this entry spans the entire packed row domain (`SuperPoint` / `SuperRowWeight`).
-    full_span: bool,
+struct DenseSpan {
+    base: usize,
+    w: Vec<AkitaField>,
+    p: Vec<AkitaField>,
 }
 
 #[derive(Allocative)]
 enum PackedProverState {
+    /// Rounds `0 .. i8_rounds` over raw `i8` coefficients in Low-to-High order (zero field muls).
+    I8Factored {
+        cur_vars: usize,
+        round: usize,
+        i8_rounds: usize,
+        #[allocative(skip)]
+        bound_r: Vec<AkitaField>,
+        #[allocative(skip)]
+        coeffs: Arc<Vec<i8>>,
+        #[allocative(skip)]
+        active_spans: Vec<ActiveSpanSpec>,
+        #[allocative(skip)]
+        claims: Vec<FactoredClaim>,
+    },
+    /// Intermediate rounds (`COLLAPSE_VARS < cur_vars <= V - i8_rounds`): compact dense `(w, p)`
+    /// stored only over non-zero active spans, skipping all zero-padded regions.
+    ActiveSpans {
+        cur_vars: usize,
+        spans: Vec<DenseSpan>,
+        #[allocative(skip)]
+        claims: Vec<FactoredClaim>,
+    },
+    /// Tail rounds (`cur_vars <= COLLAPSE_VARS`): full dense `(w, p)` (`<= 16K` elements = `256 KB`).
     Dense {
         w: Vec<AkitaField>,
         p: Vec<AkitaField>,
     },
-    DenseU8Row0 {
-        w: Vec<AkitaField>,
-        #[allocative(skip)]
-        coeffs: Arc<Vec<u8>>,
-    },
-    OneHotAddress {
-        k: usize,
-        address_vars: usize,
-        bound_addr: Vec<AkitaField>,
-        entries: Vec<OneHotOpeningEntry>,
-        #[allocative(skip)]
-        indices: Arc<Vec<Option<u8>>>,
-    },
-    OneHotRow0 {
-        k: usize,
-        w: Vec<AkitaField>,
-        addr_evals: Vec<AkitaField>,
-        #[allocative(skip)]
-        indices: Arc<Vec<Option<u8>>>,
-    },
 }
 
-fn address_weight_table(
-    claim: &PackedOpeningClaim,
-    k: usize,
-    address_vars: usize,
-    weight: AkitaField,
-) -> Result<Vec<AkitaField>, ProofVerifyError> {
-    match &claim.kind {
-        PackedClaimKind::SuperPoint { addr_point, .. } => {
-            Ok(EqPolynomial::evals_with_scaling(addr_point, Some(weight)))
-        }
-        PackedClaimKind::SuperRowWeight { .. } => Ok(vec![weight; k]),
-        PackedClaimKind::Segment {
-            segment,
-            orig_point,
-        } => match segment.encoding {
-            SegmentEncoding::Direct { orig_addr_vars } => {
-                let (orig_addr, _) = orig_point
-                    .split_at_checked(orig_addr_vars)
-                    .ok_or_else(|| opening_error("one-hot opening shorter than address arity"))?;
-                let pad = address_vars.checked_sub(orig_addr_vars).ok_or_else(|| {
-                    opening_error("original address arity exceeds packed address arity")
-                })?;
-                if pad == 0 {
-                    Ok(EqPolynomial::evals_with_scaling(orig_addr, Some(weight)))
-                } else {
-                    let mut table = vec![AkitaField::default(); k];
-                    let sub = EqPolynomial::evals_with_scaling(orig_addr, Some(weight));
-                    table[..sub.len()].copy_from_slice(&sub);
-                    Ok(table)
-                }
-            }
-            SegmentEncoding::DirectZeroOmitted => {
-                let (orig_addr, _) = orig_point
-                    .split_at_checked(4)
-                    .ok_or_else(|| opening_error("one-hot opening shorter than 4 address vars"))?;
-                let shift = weight * eq_bits_mle(0, orig_addr);
-                let mut table = EqPolynomial::evals_with_scaling(orig_addr, Some(weight));
-                for entry in &mut table {
-                    *entry -= shift;
-                }
-                Ok(table)
-            }
-            SegmentEncoding::SplitOneHot { orig_addr_vars } => {
-                let hi_bits = orig_addr_vars
-                    .checked_sub(4)
-                    .ok_or_else(|| opening_error("invalid SplitOneHot arity"))?;
-                let r_addr_lo = orig_point.get(hi_bits..orig_addr_vars).ok_or_else(|| {
-                    opening_error("split one-hot opening shorter than address arity")
-                })?;
-                Ok(EqPolynomial::evals_with_scaling(r_addr_lo, Some(weight)))
-            }
-            SegmentEncoding::Base4High => {
-                let mut table = Vec::with_capacity(16);
-                let w1 = weight;
-                let w2 = w1 + w1;
-                let w3 = w2 + w1;
-                let vals = [AkitaField::default(), w1, w2, w3];
-                for v in vals {
-                    for _ in 0..4 {
-                        table.push(v);
-                    }
-                }
-                Ok(table)
-            }
-            SegmentEncoding::Base4Low => {
-                let mut table = Vec::with_capacity(16);
-                let w1 = weight;
-                let w2 = w1 + w1;
-                let w3 = w2 + w1;
-                let vals = [AkitaField::default(), w1, w2, w3];
-                for _ in 0..4 {
-                    table.extend_from_slice(&vals);
-                }
-                Ok(table)
-            }
-            SegmentEncoding::NibbleBlock { .. } => {
-                let mut table = Vec::with_capacity(16);
-                let mut cur = AkitaField::default();
-                for _ in 0..16 {
-                    table.push(cur);
-                    cur += weight;
-                }
-                Ok(table)
-            }
-        },
-    }
-}
-
-/// Prover member for reducing all opening claims of one packed Akita super-polynomial `P` to
-/// a single evaluation claim `P(r_sc) = c`.
+/// Prover member reducing all segment and check openings on one `AtlasSigned2` super-polynomial
+/// to a single evaluation claim `P(r_sc) = c` in Low-to-High binding order.
 #[derive(Allocative)]
 struct PackedGroupOpeningProver {
     packed_vars: usize,
@@ -1541,268 +2432,43 @@ impl PackedGroupOpeningProver {
     #[tracing::instrument(skip_all, name = "akita::PackedGroupOpeningProver::new")]
     fn new(
         group: &CommitmentGroup,
-        packed_witness: &PackedWitness,
+        coeffs: &Arc<Vec<i8>>,
         claims: &[PackedOpeningClaim],
         rho: AkitaField,
     ) -> Result<Self, ProofVerifyError> {
-        let packed_vars = group.layout.num_vars();
+        let packed_vars = group.packed_vars();
         let weights = rho_powers(rho, claims.len());
         let input_claim = claims
             .iter()
             .zip(&weights)
             .fold(AkitaField::default(), |acc, (c, &w)| acc + w * c.claim);
+        let factored: Vec<FactoredClaim> = claims
+            .iter()
+            .zip(&weights)
+            .map(|(c, &w)| FactoredClaim::from_opening(c, w))
+            .collect();
 
-        let state = match (group.layout.one_hot_width(), packed_witness) {
-            (None, PackedWitness::Dense { .. }) | (None, PackedWitness::DenseU8 { .. }) => {
-                let total_len = 1usize << packed_vars;
-                let mut unique_pts: Vec<Vec<AkitaField>> = Vec::new();
-                let mut pt_to_idx: HashMap<Vec<AkitaField>, usize> = HashMap::new();
-                let mut by_span: BTreeMap<(usize, usize), Vec<(AkitaField, usize)>> =
-                    BTreeMap::new();
-                for (claim, &weight) in claims.iter().zip(&weights) {
-                    let PackedClaimKind::Segment {
-                        segment,
-                        orig_point,
-                    } = &claim.kind
-                    else {
-                        return Err(opening_error("unexpected super claim in dense Akita group"));
-                    };
-                    let idx = if let Some(&existing) = pt_to_idx.get(orig_point) {
-                        existing
-                    } else {
-                        let new_idx = unique_pts.len();
-                        pt_to_idx.insert(orig_point.clone(), new_idx);
-                        unique_pts.push(orig_point.clone());
-                        new_idx
-                    };
-                    let block_len = 1usize << segment.block_row_vars;
-                    by_span
-                        .entry((segment.row_offset, block_len))
-                        .or_default()
-                        .push((weight, idx));
-                }
-                let eq_tables: Vec<Vec<AkitaField>> = unique_pts
-                    .par_iter()
-                    .map(|pt| EqPolynomial::evals(pt))
-                    .collect();
-                let mut w = vec![AkitaField::default(); total_len];
-                let mut slices = Vec::with_capacity(by_span.len());
-                let mut cursor = 0usize;
-                let mut rest = w.as_mut_slice();
-                for ((row_offset, block_len), entries) in by_span {
-                    let skip = row_offset - cursor;
-                    let (_, after_skip) = rest.split_at_mut(skip);
-                    let (slice, tail) = after_skip.split_at_mut(block_len);
-                    slices.push((slice, entries));
-                    cursor = row_offset + block_len;
-                    rest = tail;
-                }
-                slices.into_par_iter().for_each(|(slice, entries)| {
-                    for (weight, eq_idx) in entries {
-                        let eq = &eq_tables[eq_idx];
-                        if slice.len() >= 16384 {
-                            slice
-                                .par_chunks_mut(4096)
-                                .zip(eq.par_chunks(4096))
-                                .for_each(|(dst_c, src_c)| {
-                                    for (dst, &e) in dst_c.iter_mut().zip(src_c) {
-                                        *dst += weight * e;
-                                    }
-                                });
-                        } else {
-                            for (dst, &e) in slice.iter_mut().zip(eq.iter()) {
-                                *dst += weight * e;
-                            }
-                        }
-                    }
-                });
-                match packed_witness {
-                    PackedWitness::DenseU8 { coeffs } if coeffs.len() > 1 => {
-                        PackedProverState::DenseU8Row0 {
-                            w,
-                            coeffs: coeffs.clone(),
-                        }
-                    }
-                    PackedWitness::DenseU8 { coeffs } => PackedProverState::Dense {
-                        w,
-                        p: vec![AkitaField::from_u64(u64::from(coeffs[0]))],
-                    },
-                    PackedWitness::Dense { coeffs } => PackedProverState::Dense {
-                        w,
-                        p: coeffs.clone(),
-                    },
-                    PackedWitness::OneHot { .. } => unreachable!(),
-                }
+        let state = if packed_vars <= COLLAPSE_VARS {
+            let w = materialize_weights(packed_vars, &factored);
+            let mut p: Vec<AkitaField> = coeffs
+                .iter()
+                .map(|&v| AkitaField::from_i64(i64::from(v)))
+                .collect();
+            p.resize(1usize << packed_vars, AkitaField::default());
+            PackedProverState::Dense { w, p }
+        } else {
+            let collapse_round = packed_vars - COLLAPSE_VARS;
+            let i8_rounds = I8_ROUNDS.min(collapse_round);
+            let active_spans = build_active_spans(group, group_span_align(packed_vars));
+            PackedProverState::I8Factored {
+                cur_vars: packed_vars,
+                round: 0,
+                i8_rounds,
+                bound_r: Vec::with_capacity(i8_rounds),
+                coeffs: coeffs.clone(),
+                active_spans,
+                claims: factored,
             }
-            (Some(k), PackedWitness::OneHot { indices, .. }) => {
-                let address_vars = k.ilog2() as usize;
-
-                // Deduplicate unique row points and compute their Eq tables in parallel.
-                let mut unique_rows: Vec<Vec<AkitaField>> = Vec::new();
-                let mut row_key_to_idx: HashMap<Vec<AkitaField>, usize> = HashMap::new();
-                let mut claim_row_idx: Vec<usize> = Vec::with_capacity(claims.len());
-                for claim in claims {
-                    let r_row: std::borrow::Cow<'_, [AkitaField]> = match &claim.kind {
-                        PackedClaimKind::SuperPoint { row_point, .. }
-                        | PackedClaimKind::SuperRowWeight { row_point } => {
-                            std::borrow::Cow::Borrowed(row_point.as_slice())
-                        }
-                        PackedClaimKind::Segment {
-                            segment,
-                            orig_point,
-                        } => match segment.encoding {
-                            SegmentEncoding::Direct { orig_addr_vars } => {
-                                std::borrow::Cow::Borrowed(&orig_point[orig_addr_vars..])
-                            }
-                            SegmentEncoding::DirectZeroOmitted => {
-                                std::borrow::Cow::Borrowed(&orig_point[4..])
-                            }
-                            SegmentEncoding::SplitOneHot { orig_addr_vars } => {
-                                let hi_bits = orig_addr_vars - 4;
-                                let mut combined = Vec::with_capacity(orig_point.len() - 4);
-                                combined.extend_from_slice(&orig_point[..hi_bits]);
-                                combined.extend_from_slice(&orig_point[orig_addr_vars..]);
-                                std::borrow::Cow::Owned(combined)
-                            }
-                            SegmentEncoding::Base4High
-                            | SegmentEncoding::Base4Low
-                            | SegmentEncoding::NibbleBlock { .. } => {
-                                std::borrow::Cow::Borrowed(orig_point.as_slice())
-                            }
-                        },
-                    };
-                    let idx = if let Some(&existing) = row_key_to_idx.get(r_row.as_ref()) {
-                        existing
-                    } else {
-                        let new_idx = unique_rows.len();
-                        let owned = r_row.into_owned();
-                        row_key_to_idx.insert(owned.clone(), new_idx);
-                        unique_rows.push(owned);
-                        new_idx
-                    };
-                    claim_row_idx.push(idx);
-                }
-                let eq_tables: Vec<Arc<Vec<AkitaField>>> = unique_rows
-                    .par_iter()
-                    .map(|r| Arc::new(EqPolynomial::evals(r)))
-                    .collect();
-
-                // Group claims sharing `(full_span, row_offset, row_idx, log_nibbles)` so
-                // paired Base4High + Base4Low claims at the same segment & point fuse into ONE
-                // `h_table` pass and ONE `w` scatter pass!
-                type FusionKey = (bool, usize, usize, usize);
-                let mut fused_order: Vec<FusionKey> = Vec::new();
-                let mut fused_addr_w: HashMap<FusionKey, Vec<AkitaField>> = HashMap::new();
-
-                for ((claim, &weight), &r_idx) in claims.iter().zip(&weights).zip(&claim_row_idx) {
-                    let (full_span, row_offset, log_nibbles) = match &claim.kind {
-                        PackedClaimKind::SuperPoint { .. }
-                        | PackedClaimKind::SuperRowWeight { .. } => (true, 0usize, 0usize),
-                        PackedClaimKind::Segment { segment, .. } => match segment.encoding {
-                            SegmentEncoding::NibbleBlock { log_nibbles, .. } => {
-                                (false, segment.row_offset, log_nibbles)
-                            }
-                            _ => (false, segment.row_offset, 0usize),
-                        },
-                    };
-                    let addr_w = address_weight_table(claim, k, address_vars, weight)?;
-                    let key = (full_span, row_offset, r_idx, log_nibbles);
-                    if let Some(existing) = fused_addr_w.get_mut(&key) {
-                        for (dst, src) in existing.iter_mut().zip(addr_w) {
-                            *dst += src;
-                        }
-                    } else {
-                        fused_order.push(key);
-                        fused_addr_w.insert(key, addr_w);
-                    }
-                }
-
-                let entries: Vec<OneHotOpeningEntry> = fused_order
-                    .into_par_iter()
-                    .map(|key| {
-                        let (full_span, row_offset, r_idx, log_nibbles) = key;
-                        let addr_w = fused_addr_w[&key].clone();
-                        let eq_row = eq_tables[r_idx].clone();
-                        let num_nibbles = 1usize << log_nibbles;
-                        let mut nibble_scales = Vec::with_capacity(num_nibbles);
-                        let mut p16 = AkitaField::one();
-                        let sixteen = AkitaField::from_u64(16);
-                        for _ in 0..num_nibbles {
-                            nibble_scales.push(p16);
-                            p16 *= sixteen;
-                        }
-
-                        let mut h_table = vec![AkitaField::default(); k];
-                        let orig_rows = eq_row.len();
-                        for (nib_k, &scale) in nibble_scales.iter().enumerate() {
-                            let start = row_offset + nib_k * orig_rows;
-                            let row_slice = &indices[start..start + orig_rows];
-                            if orig_rows >= 16384 && num_nibbles == 1 {
-                                let partial = row_slice
-                                    .par_chunks(4096)
-                                    .zip(eq_row.par_chunks(4096))
-                                    .fold(
-                                        || vec![AkitaField::default(); k],
-                                        |mut sums, (idx_chunk, e_chunk)| {
-                                            for (&idx, &e) in idx_chunk.iter().zip(e_chunk) {
-                                                if let Some(a) = idx {
-                                                    sums[usize::from(a)] += e;
-                                                }
-                                            }
-                                            sums
-                                        },
-                                    )
-                                    .reduce(
-                                        || vec![AkitaField::default(); k],
-                                        |mut a, b| {
-                                            for (x, y) in a.iter_mut().zip(b) {
-                                                *x += y;
-                                            }
-                                            a
-                                        },
-                                    );
-                                for (dst, src) in h_table.iter_mut().zip(partial) {
-                                    *dst += src;
-                                }
-                            } else if scale == AkitaField::one() {
-                                for (&idx, &e) in row_slice.iter().zip(eq_row.iter()) {
-                                    if let Some(a) = idx {
-                                        h_table[usize::from(a)] += e;
-                                    }
-                                }
-                            } else {
-                                let mut sub = vec![AkitaField::default(); k];
-                                for (&idx, &e) in row_slice.iter().zip(eq_row.iter()) {
-                                    if let Some(a) = idx {
-                                        sub[usize::from(a)] += e;
-                                    }
-                                }
-                                for (dst, src) in h_table.iter_mut().zip(sub) {
-                                    *dst += scale * src;
-                                }
-                            }
-                        }
-
-                        OneHotOpeningEntry {
-                            addr_w,
-                            row_offset,
-                            nibble_scales,
-                            h_table,
-                            eq_row,
-                            full_span,
-                        }
-                    })
-                    .collect();
-
-                PackedProverState::OneHotAddress {
-                    k,
-                    address_vars,
-                    bound_addr: Vec::with_capacity(address_vars),
-                    entries,
-                    indices: indices.clone(),
-                }
-            }
-            _ => return Err(opening_error("mismatched packed witness and group layout")),
         };
 
         Ok(Self {
@@ -1814,245 +2480,110 @@ impl PackedGroupOpeningProver {
     }
 
     fn bind_challenge(&mut self, r: AkitaField) {
-        let transition = match &mut self.state {
-            PackedProverState::Dense { w, p } => {
-                bind_high_to_low(w, r);
-                bind_high_to_low(p, r);
-                0u8
-            }
-            PackedProverState::DenseU8Row0 { .. } => 3u8,
-            PackedProverState::OneHotRow0 { .. } => 2u8,
-            PackedProverState::OneHotAddress {
-                address_vars,
-                bound_addr,
-                entries,
-                ..
+        let state = std::mem::replace(
+            &mut self.state,
+            PackedProverState::Dense {
+                w: Vec::new(),
+                p: Vec::new(),
+            },
+        );
+        self.state = match state {
+            PackedProverState::I8Factored {
+                cur_vars,
+                round,
+                i8_rounds,
+                mut bound_r,
+                coeffs,
+                active_spans,
+                mut claims,
             } => {
-                bound_addr.push(r);
-                for entry in entries.iter_mut() {
-                    bind_high_to_low(&mut entry.addr_w, r);
-                    bind_high_to_low(&mut entry.h_table, r);
+                for c in &mut claims {
+                    c.bind_l2h(r);
                 }
-                u8::from(bound_addr.len() == *address_vars)
+                bound_r.push(r);
+                let next_vars = cur_vars - 1;
+                let next_round = round + 1;
+                if next_round < i8_rounds {
+                    PackedProverState::I8Factored {
+                        cur_vars: next_vars,
+                        round: next_round,
+                        i8_rounds,
+                        bound_r,
+                        coeffs,
+                        active_spans,
+                        claims,
+                    }
+                } else {
+                    let eq_full = tensor_evals_l2h(&bound_r);
+                    if next_vars <= COLLAPSE_VARS {
+                        let mut p =
+                            materialize_span_p(coeffs.as_slice(), 0, coeffs.len(), false, &eq_full);
+                        p.resize(1usize << next_vars, AkitaField::default());
+                        let w = materialize_weights(next_vars, &claims);
+                        PackedProverState::Dense { w, p }
+                    } else {
+                        let spans: Vec<DenseSpan> = active_spans
+                            .iter()
+                            .map(|spec| {
+                                let base = spec.orig_start >> next_round;
+                                let len = (spec.orig_end - spec.orig_start) >> next_round;
+                                let p = materialize_span_p(
+                                    coeffs.as_slice(),
+                                    spec.orig_start,
+                                    spec.orig_end,
+                                    spec.is_bool,
+                                    &eq_full,
+                                );
+                                let w = materialize_span_w(base, len, &claims);
+                                DenseSpan { base, w, p }
+                            })
+                            .collect();
+                        PackedProverState::ActiveSpans {
+                            cur_vars: next_vars,
+                            spans,
+                            claims,
+                        }
+                    }
+                }
+            }
+            PackedProverState::ActiveSpans {
+                cur_vars,
+                mut spans,
+                mut claims,
+            } => {
+                for span in &mut spans {
+                    bind_low_to_high(&mut span.p, r);
+                    bind_low_to_high(&mut span.w, r);
+                    span.base >>= 1;
+                }
+                for c in &mut claims {
+                    c.bind_l2h(r);
+                }
+                let next_vars = cur_vars - 1;
+                if next_vars <= COLLAPSE_VARS {
+                    let mut p_full = vec![AkitaField::default(); 1usize << next_vars];
+                    for span in spans {
+                        p_full[span.base..span.base + span.p.len()].copy_from_slice(&span.p);
+                    }
+                    let w_full = materialize_weights(next_vars, &claims);
+                    PackedProverState::Dense {
+                        w: w_full,
+                        p: p_full,
+                    }
+                } else {
+                    PackedProverState::ActiveSpans {
+                        cur_vars: next_vars,
+                        spans,
+                        claims,
+                    }
+                }
+            }
+            PackedProverState::Dense { mut w, mut p } => {
+                bind_low_to_high(&mut w, r);
+                bind_low_to_high(&mut p, r);
+                PackedProverState::Dense { w, p }
             }
         };
-
-        if transition == 1 {
-            let PackedProverState::OneHotAddress {
-                k,
-                bound_addr,
-                entries,
-                indices,
-                ..
-            } = std::mem::replace(
-                &mut self.state,
-                PackedProverState::Dense {
-                    w: Vec::new(),
-                    p: Vec::new(),
-                },
-            )
-            else {
-                unreachable!()
-            };
-            let addr_evals = EqPolynomial::evals(&bound_addr);
-            let total_rows = indices.len();
-            let mut w = vec![AkitaField::default(); total_rows];
-
-            // 1. Apply full-span entries (`SuperBooleanity`, `SuperRowWeight`) in parallel.
-            type SegmentScatter = (AkitaField, Vec<AkitaField>, Arc<Vec<AkitaField>>);
-            let mut full_entries: Vec<(AkitaField, Arc<Vec<AkitaField>>)> = Vec::new();
-            let mut seg_by_span: BTreeMap<(usize, usize), Vec<SegmentScatter>> = BTreeMap::new();
-            for entry in entries {
-                let scale = entry.addr_w[0];
-                if entry.full_span {
-                    full_entries.push((scale, entry.eq_row));
-                } else {
-                    let block_len = entry.nibble_scales.len() * entry.eq_row.len();
-                    seg_by_span
-                        .entry((entry.row_offset, block_len))
-                        .or_default()
-                        .push((scale, entry.nibble_scales, entry.eq_row));
-                }
-            }
-            if !full_entries.is_empty() {
-                if total_rows >= 4096 {
-                    w.par_chunks_mut(4096).enumerate().for_each(|(c, chunk)| {
-                        let base = c * 4096;
-                        for (scale, eq_row) in &full_entries {
-                            let s = *scale;
-                            let src = &eq_row[base..base + chunk.len()];
-                            for (dst, &e) in chunk.iter_mut().zip(src) {
-                                *dst += s * e;
-                            }
-                        }
-                    });
-                } else {
-                    for (scale, eq_row) in &full_entries {
-                        for (dst, &e) in w.iter_mut().zip(eq_row.iter()) {
-                            *dst += *scale * e;
-                        }
-                    }
-                }
-            }
-
-            // 2. Apply disjoint segment blocks in parallel across `w`.
-            let mut slices = Vec::with_capacity(seg_by_span.len());
-            let mut cursor = 0usize;
-            let mut rest = w.as_mut_slice();
-            for ((row_offset, block_len), group_entries) in seg_by_span {
-                let skip = row_offset - cursor;
-                let (_, after_skip) = rest.split_at_mut(skip);
-                let (slice, tail) = after_skip.split_at_mut(block_len);
-                slices.push((slice, group_entries));
-                cursor = row_offset + block_len;
-                rest = tail;
-            }
-            slices.into_par_iter().for_each(|(slice, group_entries)| {
-                for (scale, nibble_scales, eq_row) in group_entries {
-                    let orig_rows = eq_row.len();
-                    for (nib_k, &nib_scale) in nibble_scales.iter().enumerate() {
-                        let coeff = scale * nib_scale;
-                        let target = &mut slice[nib_k * orig_rows..(nib_k + 1) * orig_rows];
-                        if orig_rows >= 16384 {
-                            target
-                                .par_chunks_mut(4096)
-                                .zip(eq_row.par_chunks(4096))
-                                .for_each(|(dst_c, src_c)| {
-                                    for (dst, &e) in dst_c.iter_mut().zip(src_c) {
-                                        *dst += coeff * e;
-                                    }
-                                });
-                        } else {
-                            for (dst, &e) in target.iter_mut().zip(eq_row.iter()) {
-                                *dst += coeff * e;
-                            }
-                        }
-                    }
-                }
-            });
-
-            if total_rows == 1 {
-                let p0 = indices[0].map_or(AkitaField::default(), |a| addr_evals[usize::from(a)]);
-                self.state = PackedProverState::Dense { w, p: vec![p0] };
-            } else {
-                self.state = PackedProverState::OneHotRow0 {
-                    k,
-                    w,
-                    addr_evals,
-                    indices,
-                };
-            }
-        } else if transition == 2 {
-            let PackedProverState::OneHotRow0 {
-                k,
-                mut w,
-                addr_evals,
-                indices,
-            } = std::mem::replace(
-                &mut self.state,
-                PackedProverState::Dense {
-                    w: Vec::new(),
-                    p: Vec::new(),
-                },
-            )
-            else {
-                unreachable!()
-            };
-            let half = indices.len() / 2;
-            bind_high_to_low(&mut w, r);
-            let p: Vec<AkitaField> = if k == 16 {
-                let mut val = [AkitaField::default(); 17];
-                val[1..17].copy_from_slice(&addr_evals);
-                let mut bind_lut = [AkitaField::default(); 289];
-                for i in 0..17 {
-                    let v0 = val[i];
-                    for j in 0..17 {
-                        bind_lut[i * 17 + j] = v0 + r * (val[j] - v0);
-                    }
-                }
-                if half >= 4096 {
-                    (0..half)
-                        .into_par_iter()
-                        .map(|i| {
-                            let i0 = indices[i].map_or(0usize, |a| usize::from(a) + 1);
-                            let i1 = indices[i + half].map_or(0usize, |a| usize::from(a) + 1);
-                            bind_lut[i0 * 17 + i1]
-                        })
-                        .collect()
-                } else {
-                    (0..half)
-                        .map(|i| {
-                            let i0 = indices[i].map_or(0usize, |a| usize::from(a) + 1);
-                            let i1 = indices[i + half].map_or(0usize, |a| usize::from(a) + 1);
-                            bind_lut[i0 * 17 + i1]
-                        })
-                        .collect()
-                }
-            } else {
-                (0..half)
-                    .into_par_iter()
-                    .map(|i| {
-                        let p0 = indices[i]
-                            .map_or(AkitaField::default(), |a| addr_evals[usize::from(a)]);
-                        let p1 = indices[i + half]
-                            .map_or(AkitaField::default(), |a| addr_evals[usize::from(a)]);
-                        p0 + r * (p1 - p0)
-                    })
-                    .collect()
-            };
-            self.state = PackedProverState::Dense { w, p };
-        } else if transition == 3 {
-            let PackedProverState::DenseU8Row0 { mut w, coeffs } = std::mem::replace(
-                &mut self.state,
-                PackedProverState::Dense {
-                    w: Vec::new(),
-                    p: Vec::new(),
-                },
-            ) else {
-                unreachable!()
-            };
-            let half = coeffs.len() / 2;
-            bind_high_to_low(&mut w, r);
-            let mut lut = [AkitaField::default(); 16];
-            for d0 in 0..4u64 {
-                let f0 = AkitaField::from_u64(d0);
-                for d1 in 0..4u64 {
-                    let f1 = AkitaField::from_u64(d1);
-                    lut[((d0 as usize) << 2) | (d1 as usize)] = f0 + r * (f1 - f0);
-                }
-            }
-            let p: Vec<AkitaField> = if half >= 4096 {
-                (0..half)
-                    .into_par_iter()
-                    .map(|i| {
-                        let d0 = coeffs[i];
-                        let d1 = coeffs[i + half];
-                        if d0 < 4 && d1 < 4 {
-                            lut[((d0 as usize) << 2) | (d1 as usize)]
-                        } else {
-                            let f0 = AkitaField::from_u64(u64::from(d0));
-                            let f1 = AkitaField::from_u64(u64::from(d1));
-                            f0 + r * (f1 - f0)
-                        }
-                    })
-                    .collect()
-            } else {
-                (0..half)
-                    .map(|i| {
-                        let d0 = coeffs[i];
-                        let d1 = coeffs[i + half];
-                        if d0 < 4 && d1 < 4 {
-                            lut[((d0 as usize) << 2) | (d1 as usize)]
-                        } else {
-                            let f0 = AkitaField::from_u64(u64::from(d0));
-                            let f1 = AkitaField::from_u64(u64::from(d1));
-                            f0 + r * (f1 - f0)
-                        }
-                    })
-                    .collect()
-            };
-            self.state = PackedProverState::Dense { w, p };
-        }
     }
 
     fn reduced_claim(&self) -> AkitaField {
@@ -2075,150 +2606,125 @@ impl ProveRounds<AkitaField> for PackedGroupOpeningProver {
         if let Some(r) = bind {
             self.bind_challenge(r);
         }
-        let poly = match &self.state {
-            PackedProverState::Dense { w, p } => degree2_round(w, p, previous_claim),
-            PackedProverState::DenseU8Row0 { w, coeffs } => {
-                let half = coeffs.len() / 2;
-                let (c0, c2) = if half >= 2048 {
-                    let (a0, a2) = (0..half)
-                        .into_par_iter()
-                        .fold(
-                            || (AkitaAccumulator::default(), AkitaAccumulator::default()),
-                            |(mut c0, mut c2), i| {
-                                let d0 = coeffs[i];
-                                let d1 = coeffs[i + half];
-                                if d0 != 0 {
-                                    c0.fmadd_u64(w[i], u64::from(d0));
-                                }
-                                if d0 != d1 {
-                                    let diff = i64::from(d1) - i64::from(d0);
-                                    c2.fmadd_i64(w[i + half] - w[i], diff);
-                                }
-                                (c0, c2)
-                            },
-                        )
-                        .reduce(
-                            || (AkitaAccumulator::default(), AkitaAccumulator::default()),
-                            |(mut a0, mut a2), (b0, b2)| {
-                                a0.merge(b0);
-                                a2.merge(b2);
-                                (a0, a2)
-                            },
-                        );
-                    (a0.reduce(), a2.reduce())
-                } else {
-                    let mut c0 = AkitaAccumulator::default();
-                    let mut c2 = AkitaAccumulator::default();
-                    for i in 0..half {
-                        let d0 = coeffs[i];
-                        let d1 = coeffs[i + half];
-                        if d0 != 0 {
-                            c0.fmadd_u64(w[i], u64::from(d0));
-                        }
-                        if d0 != d1 {
-                            let diff = i64::from(d1) - i64::from(d0);
-                            c2.fmadd_i64(w[i + half] - w[i], diff);
-                        }
-                    }
-                    (c0.reduce(), c2.reduce())
-                };
-                let c1 = previous_claim - c0 - c0 - c2;
-                UnivariatePoly::new(vec![c0, c1, c2])
+        let (c0, c2) = match &mut self.state {
+            PackedProverState::Dense { w, p } => degree2_l2h_pair(w, p),
+            PackedProverState::ActiveSpans { spans, .. } => {
+                let mut total0 = AkitaField::default();
+                let mut total2 = AkitaField::default();
+                for span in spans.iter() {
+                    let (s0, s2) = degree2_l2h_pair(&span.w, &span.p);
+                    total0 += s0;
+                    total2 += s2;
+                }
+                (total0, total2)
             }
-            PackedProverState::OneHotRow0 {
-                w,
-                addr_evals,
-                indices,
+            PackedProverState::I8Factored {
+                round,
+                bound_r,
+                coeffs,
+                active_spans,
+                claims,
                 ..
             } => {
-                let half = indices.len() / 2;
-                let (c0, c2) = if half >= 2048 {
-                    let (a0, a2) = (0..half)
-                        .into_par_iter()
-                        .fold(
-                            || (AkitaAccumulator::default(), AkitaAccumulator::default()),
-                            |(mut c0, mut c2), i| {
-                                let idx0 = indices[i];
-                                let idx1 = indices[i + half];
-                                match (idx0, idx1) {
-                                    (None, None) => {}
-                                    (Some(a0), None) => {
-                                        let p0 = addr_evals[usize::from(a0)];
-                                        let w0 = w[i];
-                                        let w1 = w[i + half];
-                                        c0.fmadd(w0, p0);
-                                        c2.fmadd(w0 - w1, p0);
+                let slice = coeffs.as_slice();
+                let slice_len = slice.len();
+                let eq_b = tensor_evals_l2h(bound_r);
+                let q = 1usize << *round;
+                let stride = 2 * q;
+                let spans = active_spans.as_slice();
+                claims
+                    .par_iter_mut()
+                    .map(|claim| {
+                        if claim.vars == 0 {
+                            let pair = claim.offset >> 1;
+                            let orig_base = pair * stride;
+                            let p0 = if orig_base + q <= slice_len {
+                                eval_i8_with_eq(&slice[orig_base..orig_base + q], &eq_b)
+                            } else {
+                                AkitaField::default()
+                            };
+                            let p1 = if orig_base + stride <= slice_len {
+                                eval_i8_with_eq(&slice[orig_base + q..orig_base + stride], &eq_b)
+                            } else {
+                                AkitaField::default()
+                            };
+                            if (claim.offset & 1) == 0 {
+                                (claim.scale * p0, claim.scale * (p0 - p1))
+                            } else {
+                                (AkitaField::default(), claim.scale * (p1 - p0))
+                            }
+                        } else {
+                            let (a, b) = claim.factors[claim.vars - 1];
+                            let rest = &claim.factors[..claim.vars - 1];
+                            let lo_bits = rest.len() - (rest.len() / 2);
+                            let base_pair = claim.offset >> 1;
+                            let (dot0, dot1) = if let Some(b_inv) = b.inverse() {
+                                let dot0 = FactoredClaim::split_dot_one(rest, |hi, e_lo| {
+                                    let pair_start = base_pair + (hi << lo_bits);
+                                    let orig_lo = pair_start * stride;
+                                    if orig_lo >= slice_len {
+                                        return AkitaField::default();
                                     }
-                                    (None, Some(a1)) => {
-                                        let p1 = addr_evals[usize::from(a1)];
-                                        c2.fmadd(w[i + half] - w[i], p1);
+                                    let orig_hi = (orig_lo + e_lo.len() * stride).min(slice_len);
+                                    let eff_e_lo = &e_lo[..(orig_hi - orig_lo) / stride];
+                                    match classify_span_overlap(orig_lo, orig_hi, spans) {
+                                        None => AkitaField::default(),
+                                        Some(true) => dot0_i8_l2h_bool(
+                                            &slice[orig_lo..orig_hi],
+                                            eff_e_lo,
+                                            &eq_b,
+                                        ),
+                                        Some(false) => dot0_i8_l2h_signed2(
+                                            &slice[orig_lo..orig_hi],
+                                            eff_e_lo,
+                                            &eq_b,
+                                        ),
                                     }
-                                    (Some(a0), Some(a1)) => {
-                                        let p0 = addr_evals[usize::from(a0)];
-                                        let p1 = addr_evals[usize::from(a1)];
-                                        let w0 = w[i];
-                                        let w1 = w[i + half];
-                                        c0.fmadd(w0, p0);
-                                        c2.fmadd(w1 - w0, p1 - p0);
+                                });
+                                let dot1 = (claim.eval - a * dot0) * b_inv;
+                                (dot0, dot1)
+                            } else {
+                                FactoredClaim::split_dot(rest, |hi, e_lo| {
+                                    let pair_start = base_pair + (hi << lo_bits);
+                                    let orig_lo = pair_start * stride;
+                                    if orig_lo >= slice_len {
+                                        return (AkitaField::default(), AkitaField::default());
                                     }
-                                }
-                                (c0, c2)
-                            },
-                        )
-                        .reduce(
-                            || (AkitaAccumulator::default(), AkitaAccumulator::default()),
-                            |(mut a0, mut a2), (b0, b2)| {
-                                a0.merge(b0);
-                                a2.merge(b2);
-                                (a0, a2)
-                            },
-                        );
-                    (a0.reduce(), a2.reduce())
-                } else {
-                    let mut c0 = AkitaAccumulator::default();
-                    let mut c2 = AkitaAccumulator::default();
-                    for i in 0..half {
-                        let p0 = indices[i]
-                            .map_or(AkitaField::default(), |a| addr_evals[usize::from(a)]);
-                        let p1 = indices[i + half]
-                            .map_or(AkitaField::default(), |a| addr_evals[usize::from(a)]);
-                        let w0 = w[i];
-                        let w1 = w[i + half];
-                        c0.fmadd(w0, p0);
-                        c2.fmadd(w1 - w0, p1 - p0);
-                    }
-                    (c0.reduce(), c2.reduce())
-                };
-                let c1 = previous_claim - c0 - c0 - c2;
-                UnivariatePoly::new(vec![c0, c1, c2])
-            }
-            PackedProverState::OneHotAddress { entries, .. } => {
-                let mut c0 = AkitaAccumulator::default();
-                let mut c2 = AkitaAccumulator::default();
-                for entry in entries {
-                    let half = entry.addr_w.len() / 2;
-                    for i in 0..half {
-                        let a0 = entry.addr_w[i];
-                        let a1 = entry.addr_w[i + half];
-                        let h0 = entry.h_table[i];
-                        let h1 = entry.h_table[i + half];
-                        c0.fmadd(a0, h0);
-                        c2.fmadd(a1 - a0, h1 - h0);
-                    }
-                }
-                let c0 = c0.reduce();
-                let c2 = c2.reduce();
-                let c1 = previous_claim - c0 - c0 - c2;
-                UnivariatePoly::new(vec![c0, c1, c2])
+                                    let orig_hi = (orig_lo + e_lo.len() * stride).min(slice_len);
+                                    let eff_e_lo = &e_lo[..(orig_hi - orig_lo) / stride];
+                                    if classify_span_overlap(orig_lo, orig_hi, spans).is_none() {
+                                        (AkitaField::default(), AkitaField::default())
+                                    } else {
+                                        dot_pair_i8_l2h_fallback(
+                                            &slice[orig_lo..orig_hi],
+                                            eff_e_lo,
+                                            &eq_b,
+                                        )
+                                    }
+                                })
+                            };
+                            claim.last_dot0 = dot0;
+                            claim.last_dot1 = dot1;
+                            (
+                                claim.scale * a * dot0,
+                                claim.scale * (b - a) * (dot1 - dot0),
+                            )
+                        }
+                    })
+                    .reduce(
+                        || (AkitaField::default(), AkitaField::default()),
+                        |(a0, a2), (b0, b2)| (a0 + b0, a2 + b2),
+                    )
             }
         };
-        Ok(poly)
+        let c1 = previous_claim - c0 - c0 - c2;
+        Ok(UnivariatePoly::new(vec![c0, c1, c2]))
     }
 
     fn finish_rounds(&mut self, bind: AkitaField) -> Result<(), SumcheckError<AkitaField>> {
         self.bind_challenge(bind);
         let PackedProverState::Dense { p, .. } = &self.state else {
-            unreachable!("packed opening prover ends in dense row state");
+            unreachable!("packed opening prover ends in dense state");
         };
         debug_assert_eq!(p.len(), 1);
         self.final_eval = Some(p[0]);
@@ -2249,7 +2755,7 @@ impl<T: ProvingTranscript> DynRelationWitness<AkitaField, T> for PackedGroupOpen
 // Prover preprocessing & main entry point
 // ---------------------------------------------------------------------------
 
-type SetupKey = (GroupLayout, usize, [u8; 32]);
+type SetupKey = (GroupLayout, [u8; 32]);
 
 /// Model preprocessing for repeated Akita proofs on the CPU.
 pub struct ProverPreprocessing<'a> {
@@ -2272,7 +2778,7 @@ impl<'a> ProverPreprocessing<'a> {
                         let (prover_setup, verifier_setup) =
                             AkitaScheme::setup(group.setup.clone()).map_err(opening_error)?;
                         Ok((
-                            (group.layout, 1, group.digest),
+                            (group.layout, group.digest),
                             prover_setup,
                             verifier_setup,
                             group,
@@ -2286,7 +2792,7 @@ impl<'a> ProverPreprocessing<'a> {
                         let (prover_setup, verifier_setup) =
                             AkitaScheme::setup(group.setup.clone()).map_err(opening_error)?;
                         Ok((
-                            (group.layout, 1, group.digest),
+                            (group.layout, group.digest),
                             prover_setup,
                             verifier_setup,
                             group,
@@ -2325,7 +2831,7 @@ impl<'a> ProverPreprocessing<'a> {
     }
 
     fn setup(&self, group: &CommitmentGroup) -> Result<Arc<AkitaProverSetup>, ProofVerifyError> {
-        let key = (group.layout, 1, group.digest);
+        let key = (group.layout, group.digest);
         let mut setups = self.setups.lock().map_err(opening_error)?;
         if let Some(setup) = setups.get(&key) {
             return Ok(setup.clone());
@@ -2378,7 +2884,6 @@ fn prove_preprocessed(
         .verifier
         .commitment_plan(witness_shapes(&originals)?)?;
 
-    // Resolve setups first (usually instant cache hits from `ProverPreprocessing::new`).
     let setups: Vec<Arc<AkitaProverSetup>> = plan
         .groups
         .iter()
@@ -2391,11 +2896,9 @@ fn prove_preprocessed(
             .iter()
             .zip(setups)
             .map(|(group, setup)| {
-                let (packed_witness, group_witness) = pack_group_witness(group, &originals)?;
-                let (commitment, hint) = group_witness
-                    .commit(&setup, group.digest)
-                    .map_err(opening_error)?;
-                Ok((packed_witness, group_witness, setup, commitment, hint))
+                let (coeffs, group_witness) = pack_group_witness(group, &originals)?;
+                let (commitment, hint) = group_witness.commit(&setup).map_err(opening_error)?;
+                Ok((coeffs, setup, commitment, hint))
             })
             .collect::<Result<Vec<_>, ProofVerifyError>>()?
     } else {
@@ -2403,27 +2906,20 @@ fn prove_preprocessed(
             .par_iter()
             .zip(setups.into_par_iter())
             .map(|(group, setup)| {
-                let (packed_witness, group_witness) = pack_group_witness(group, &originals)?;
-                let (commitment, hint) = group_witness
-                    .commit(&setup, group.digest)
-                    .map_err(opening_error)?;
-                Ok((packed_witness, group_witness, setup, commitment, hint))
+                let (coeffs, group_witness) = pack_group_witness(group, &originals)?;
+                let (commitment, hint) = group_witness.commit(&setup).map_err(opening_error)?;
+                Ok((coeffs, setup, commitment, hint))
             })
             .collect::<Result<Vec<_>, ProofVerifyError>>()?
     };
 
-    let mut packed_witnesses = Vec::with_capacity(plan.groups.len());
+    let mut packed_coeffs = Vec::with_capacity(plan.groups.len());
     let mut commitments = Vec::with_capacity(plan.groups.len());
     let mut commitment_bytes = Vec::new();
-    for (packed_witness, group_witness, setup, commitment, hint) in committed_groups {
-        bincode::serde::encode_into_std_write(
-            &commitment,
-            &mut commitment_bytes,
-            bincode::config::standard(),
-        )
-        .map_err(opening_error)?;
-        packed_witnesses.push(packed_witness);
-        commitments.push((group_witness, setup, commitment, hint));
+    for (coeffs, setup, commitment, hint) in committed_groups {
+        commitment_bytes.extend_from_slice(&commitment.encode().map_err(opening_error)?);
+        packed_coeffs.push(coeffs);
+        commitments.push((setup, commitment, hint));
     }
 
     #[cfg(test)]
@@ -2444,88 +2940,59 @@ fn prove_preprocessed(
     }
     iop(schedule, &mut prover);
 
-    // 1. Batched super-polynomial Booleanity + RowWeight checks on OneHot groups,
-    //    plus any legacy per-polynomial checks on fallback dense groups.
-    let dense_checks = plan.dense_coefficient_checks()?;
-    let mut super_bool_provers = Vec::new();
-    let mut super_rw_provers = Vec::new();
-    for (group_index, (group, witness)) in plan.groups.iter().zip(&packed_witnesses).enumerate() {
-        if let PackedWitness::OneHot { indices, .. } = witness {
-            super_bool_provers.push(SuperOneHotBooleanityProver::new(
+    // 1. Batched sub-cube signed-2 range checks and Boolean sub-cube checks.
+    let mut range_provers = Vec::new();
+    let mut bool_provers = Vec::new();
+    for (group_index, (group, coeffs)) in plan.groups.iter().zip(&packed_coeffs).enumerate() {
+        for &subcube in &group.base4_subcubes {
+            let used_cells = subcube_used_cells(group, subcube);
+            range_provers.push(SuperSigned2RangeProver::new(
                 group_index,
-                group,
-                indices.clone(),
+                subcube,
+                used_cells,
+                coeffs.clone(),
                 &mut prover.transcript,
             ));
-            if group.needs_row_weight() {
-                super_rw_provers.push(SuperOneHotRowWeightProver::new(
-                    group_index,
-                    group,
-                    indices.clone(),
-                    &mut prover.transcript,
-                ));
-            }
+        }
+        for &subcube in &group.bool_subcubes {
+            let used_cells = subcube_used_cells(group, subcube);
+            bool_provers.push(SuperBooleanityProver::new(
+                group_index,
+                subcube,
+                used_cells,
+                coeffs.clone(),
+                &mut prover.transcript,
+            ));
         }
     }
-    let mut dense_provers: Vec<Box<dyn DynRelationWitness<AkitaField, Blake2bProver>>> =
-        Vec::with_capacity(dense_checks.len());
-    for check in dense_checks {
-        let setup = check.draw(&mut prover.transcript);
-        if check.one_hot_address_vars().is_some() {
-            let witnesses = check
-                .polynomials()
-                .iter()
-                .map(|id| match &originals[id] {
-                    MultilinearPolynomial::OneHot(poly) => Ok(poly),
-                    _ => Err(opening_error("missing original one-hot witness")),
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            dense_provers.push(Box::new(BooleanityProver::new(check, setup, &witnesses)?));
-        } else {
-            let digits = check
-                .polynomials()
-                .iter()
-                .map(|id| originals[id].clone())
-                .collect();
-            dense_provers.push(Box::new(DigitRangeProver::new(check, setup, digits)?));
-        }
-    }
-
-    if !super_bool_provers.is_empty() || !super_rw_provers.is_empty() || !dense_provers.is_empty() {
+    if !range_provers.is_empty() || !bool_provers.is_empty() {
         let mut witnesses: Vec<&mut dyn DynRelationWitness<AkitaField, Blake2bProver>> =
-            Vec::with_capacity(
-                super_bool_provers.len() + super_rw_provers.len() + dense_provers.len(),
-            );
-        for p in &mut super_bool_provers {
+            Vec::with_capacity(range_provers.len() + bool_provers.len());
+        for p in &mut range_provers {
             witnesses.push(p);
         }
-        for p in &mut super_rw_provers {
+        for p in &mut bool_provers {
             witnesses.push(p);
-        }
-        for p in &mut dense_provers {
-            witnesses.push(&mut **p);
         }
         let r_check =
             prove_relation_batch(witnesses, &mut prover.accumulator, &mut prover.transcript);
-        for p in &mut super_bool_provers {
+        for p in &mut range_provers {
             let rounds = p.num_rounds();
-            let ch = &r_check[r_check.len() - rounds..];
-            let (ch_addr, ch_row) = ch.split_at(p.address_vars);
-            p.produced_point = Some((low_to_high_point(ch_addr), low_to_high_point(ch_row)));
+            p.produced_point = Some(low_to_high_point(&r_check[r_check.len() - rounds..]));
         }
-        for p in &mut super_rw_provers {
+        for p in &mut bool_provers {
             let rounds = p.num_rounds();
-            let ch = &r_check[r_check.len() - rounds..];
-            p.produced_point = Some(low_to_high_point(ch));
+            p.produced_point = Some(low_to_high_point(&r_check[r_check.len() - rounds..]));
         }
     }
 
+    // 2. Reduce all opening claims of each packed super-polynomial to a single evaluation.
     if !plan.groups.is_empty() {
         let mut extra_by_group: Vec<Vec<PackedOpeningClaim>> = vec![Vec::new(); plan.groups.len()];
-        for p in &super_bool_provers {
+        for p in &range_provers {
             extra_by_group[p.group_index].push(p.opening_claim());
         }
-        for p in &super_rw_provers {
+        for p in &bool_provers {
             extra_by_group[p.group_index].push(p.opening_claim());
         }
 
@@ -2533,10 +3000,10 @@ fn prove_preprocessed(
         let mut group_provers: Vec<PackedGroupOpeningProver> = plan
             .groups
             .iter()
-            .zip(&packed_witnesses)
+            .zip(&packed_coeffs)
             .zip(extra_by_group)
             .enumerate()
-            .map(|(group_index, ((group, packed_witness), extra))| {
+            .map(|(group_index, ((group, coeffs), extra))| {
                 let claims = collect_group_openings(
                     &plan,
                     group_index,
@@ -2547,7 +3014,7 @@ fn prove_preprocessed(
                         .map(|(id, (point, claim))| (id, point.r.as_slice(), *claim)),
                     extra,
                 )?;
-                PackedGroupOpeningProver::new(group, packed_witness, &claims, rho)
+                PackedGroupOpeningProver::new(group, coeffs, &claims, rho)
             })
             .collect::<Result<_, ProofVerifyError>>()?;
         let witnesses: Vec<&mut dyn DynRelationWitness<AkitaField, Blake2bProver>> = group_provers
@@ -2557,7 +3024,8 @@ fn prove_preprocessed(
         let r_sumcheck =
             prove_relation_batch(witnesses, &mut prover.accumulator, &mut prover.transcript);
 
-        let tag = protocol_tag(OPENING_TAG);
+        // 3. Draw every opening seed BEFORE generating proofs (matching verifier order),
+        //    then prove openings (in parallel when there are multiple groups).
         let seeds: Vec<[u8; 32]> = (0..plan.groups.len())
             .map(|_| opening_seed(&mut prover.transcript))
             .collect();
@@ -2568,27 +3036,42 @@ fn prove_preprocessed(
             .zip(&group_provers)
             .zip(seeds)
             .map(|(((group, commit_data), group_prover), seed)| {
-                let point = group.point(&r_sumcheck)?.to_vec();
+                let prefix = r_sumcheck
+                    .len()
+                    .checked_sub(group.packed_vars())
+                    .ok_or_else(|| opening_error("Akita group exceeds batch opening arity"))?;
+                let point = low_to_high_point(&r_sumcheck[prefix..]);
                 let value = group_prover.reduced_claim();
-                Ok((commit_data, point, value, seed))
+                Ok((group.layout, commit_data, point, value, seed))
             })
             .collect::<Result<Vec<_>, ProofVerifyError>>()?;
 
-        type CommittedGroup = (
-            Group,
+        type CommittedGroupData = (
             Arc<AkitaProverSetup>,
             atlas_pcs::akita::AkitaCommitment,
             atlas_pcs::akita::AkitaProverHint,
         );
-        type ProveTask = (CommittedGroup, Vec<AkitaField>, AkitaField, [u8; 32]);
-        let prove_one = |((witness, setup, commitment, hint), point, value, seed): ProveTask|
+        type ProveTask = (
+            GroupLayout,
+            CommittedGroupData,
+            Vec<AkitaField>,
+            AkitaField,
+            [u8; 32],
+        );
+        let prove_one = |(layout, (setup, commitment, hint), point, value, seed): ProveTask|
          -> Result<Vec<u8>, ProofVerifyError> {
-            let mut opening = prover_transcript::<Keccak>(&tag, &seed);
-            let proof = witness
-                .prove_opening(&setup, &commitment, hint, &point, &[value], &mut opening)
-                .map_err(opening_error)?;
-            bincode::serde::encode_to_vec(&proof, bincode::config::standard())
-                .map_err(opening_error)
+            let proof = prove_opening(
+                &setup,
+                layout,
+                &commitment,
+                hint,
+                &point,
+                value,
+                OPENING_TAG,
+                &seed,
+            )
+            .map_err(opening_error)?;
+            proof.encode().map_err(opening_error)
         };
 
         let encoded_proofs: Vec<Vec<u8>> = if prove_inputs.len() <= 1 {
@@ -2771,9 +3254,7 @@ mod tests {
             Tensor::construct((0..512).map(|i| i % 16).collect(), vec![512]),
         ];
         let planned = plan_witness_groups(&model, &inputs).unwrap();
-        // Native OneHot(K=16) and paired base-4 GlobalRemainderDigit pack into ONE OneHot(K=16) group.
         assert_eq!(planned.len(), 1);
-        assert_eq!(planned[0].layout.one_hot_width(), Some(16));
         assert!(planned[0]
             .polynomials
             .iter()
@@ -2783,7 +3264,7 @@ mod tests {
     }
 
     #[test]
-    fn proves_and_verifies_small_gather_and_digits_in_one_hot_k16() {
+    fn proves_and_verifies_small_gather_and_digits_in_signed2() {
         let mut builder = ModelBuilder::new();
         let dictionary = builder.constant(Tensor::construct((1..=8).collect(), vec![8, 1]));
         let indices = builder.input(vec![8]);
@@ -2799,7 +3280,6 @@ mod tests {
 
         let groups = plan_witness_groups(&model, &inputs).unwrap();
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].layout.one_hot_width(), Some(16));
         assert!(groups[0]
             .polynomials
             .contains(&CommittedPoly::GatherRa(gathered)));
@@ -2813,7 +3293,7 @@ mod tests {
     }
 
     #[test]
-    fn proves_and_verifies_split_one_hot_for_wide_gather() {
+    fn proves_and_verifies_wide_gather_in_signed2() {
         let mut builder = ModelBuilder::new();
         let dictionary = builder.constant(Tensor::construct((1..=32).collect(), vec![32, 1]));
         let indices = builder.input(vec![8]);
@@ -2824,7 +3304,6 @@ mod tests {
 
         let groups = plan_witness_groups(&model, &inputs).unwrap();
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].layout.one_hot_width(), Some(16));
         assert!(groups[0]
             .polynomials
             .contains(&CommittedPoly::GatherRa(gathered)));
@@ -2849,7 +3328,6 @@ mod tests {
         let groups = plan_witness_groups(&model, &inputs).unwrap();
         let gather = CommittedPoly::GatherRa(gathered);
         assert_eq!(groups.len(), 1);
-        assert_eq!(groups[0].layout.one_hot_width(), Some(16));
         assert!(groups[0].layout.num_vars() > 8);
         assert!(groups[0].polynomials.contains(&gather));
 
@@ -2889,20 +3367,20 @@ mod tests {
         });
         let groups = plan_witness_groups(&model, &inputs).unwrap();
         assert_eq!(groups.len(), 1);
-        // 10 * 1024 + 8 * 512 = 14336 rows -> 2^14 rows + 4 address vars = 18 vars.
-        assert_eq!(groups[0].layout, GroupLayout::new(18, Some(16)).unwrap());
+        // 10 * 1024 + 8 * 512 = 14336 rows * 16 = 229376 -> 2^18 cells.
+        assert_eq!(groups[0].layout, GroupLayout::new(18).unwrap());
         assert_eq!(groups[0].polynomials.len(), expected.len());
         let (proof, io) = prove(&model, &inputs).unwrap();
         verify(&proof, &model, &io).unwrap();
     }
 
     #[test]
-    fn rejects_multi_hot_and_non_boolean_super_one_hot_claims() {
+    fn rejects_tampered_super_range_and_booleanity_claims() {
         use atlas_sumcheck::opening_proof::VerifierOpeningAccumulator;
         use atlas_sumcheck::relation::verify_relation_batch;
         use atlas_transcript::{Blake2bVerifier, VerifyingTranscript};
         use jolt_atlas_verifier::onnx_proof::akita::{
-            SuperOneHotBooleanityVerifier, SuperOneHotRowWeightVerifier,
+            SuperBooleanityVerifier, SuperSigned2RangeVerifier,
         };
 
         let mut shapes = BTreeMap::new();
@@ -2910,55 +3388,207 @@ mod tests {
             CommittedPoly::GlobalRemainderDigit(0, 0),
             WitnessShape::new(10, None).unwrap(),
         );
+        shapes.insert(
+            CommittedPoly::GatherRa(0),
+            WitnessShape::new(10, Some(16)).unwrap(),
+        );
         let plan = CommitmentPlan::new(&shapes, schedule_artifacts().unwrap()).unwrap();
         let group = &plan.groups[0];
-        let valid_indices = Arc::new(vec![Some(3u8); 1 << group.packed_row_vars()]);
-        let mut prover_t = Blake2bProver::new(b"super-check-test");
-        let mut rw =
-            SuperOneHotRowWeightProver::new(0, group, valid_indices.clone(), &mut prover_t);
-        let mut p_acc = ProverOpeningAccumulator::new();
-        let r_p = prove_relation_batch(vec![&mut rw], &mut p_acc, &mut prover_t);
-        rw.produced_point = Some(low_to_high_point(&r_p));
-        let mut bytes = prover_t.into_narg();
+        let b4_sub = group.base4_subcubes[0];
+        let bool_sub = group.bool_subcubes[0];
 
-        // Honest proof passes.
+        let mut coeffs = vec![0i8; 1 << group.packed_vars()];
+        for (i, c) in coeffs.iter_mut().enumerate() {
+            if i >= bool_sub.offset && i < bool_sub.offset + (1 << bool_sub.vars) {
+                *c = (i % 2) as i8;
+            } else if i >= b4_sub.offset && i < b4_sub.offset + (1 << b4_sub.vars) {
+                *c = ((i % 4) as i8) - 2;
+            }
+        }
+        let coeffs = Arc::new(coeffs);
+
+        // 1. Honest SuperSigned2Range roundtrip and tamper rejection.
+        let mut prover_t = Blake2bProver::new(b"super-range-test");
+        let mut rp = SuperSigned2RangeProver::new(
+            0,
+            b4_sub,
+            1 << b4_sub.vars,
+            coeffs.clone(),
+            &mut prover_t,
+        );
+        let mut p_acc = ProverOpeningAccumulator::new();
+        let r_p = prove_relation_batch(vec![&mut rp], &mut p_acc, &mut prover_t);
+        rp.produced_point = Some(low_to_high_point(&r_p));
+        let mut bytes = prover_t.into_narg();
         {
-            let mut verifier_t = Blake2bVerifier::new(b"super-check-test", bytes.clone());
-            let rw_v = SuperOneHotRowWeightVerifier::draw(0, group, &mut verifier_t);
+            let mut verifier_t = Blake2bVerifier::new(b"super-range-test", bytes.clone());
+            let rv = SuperSigned2RangeVerifier::draw(0, b4_sub, &mut verifier_t);
             let mut v_acc = VerifierOpeningAccumulator::new();
-            verify_relation_batch(vec![&rw_v], &mut v_acc, &mut verifier_t).unwrap();
+            verify_relation_batch(vec![&rv], &mut v_acc, &mut verifier_t).unwrap();
             verifier_t.finish().unwrap();
         }
-        // Flipping the final claimed scalar (last 16 bytes) must be rejected.
         let last = bytes.len() - 1;
         bytes[last] ^= 0x01;
         {
-            let mut verifier_t = Blake2bVerifier::new(b"super-check-test", bytes);
-            let rw_v = SuperOneHotRowWeightVerifier::draw(0, group, &mut verifier_t);
+            let mut verifier_t = Blake2bVerifier::new(b"super-range-test", bytes);
+            let rv = SuperSigned2RangeVerifier::draw(0, b4_sub, &mut verifier_t);
             let mut v_acc = VerifierOpeningAccumulator::new();
-            assert!(verify_relation_batch(vec![&rw_v], &mut v_acc, &mut verifier_t).is_err());
+            assert!(verify_relation_batch(vec![&rv], &mut v_acc, &mut verifier_t).is_err());
         }
 
-        // Honest SuperOneHotBooleanity roundtrip and tamper rejection.
+        // 2. Honest SuperBooleanity roundtrip and tamper rejection.
         let mut prover_t = Blake2bProver::new(b"super-bool-test");
-        let mut bp = SuperOneHotBooleanityProver::new(0, group, valid_indices, &mut prover_t);
+        let mut bp = SuperBooleanityProver::new(
+            0,
+            bool_sub,
+            1 << bool_sub.vars,
+            coeffs.clone(),
+            &mut prover_t,
+        );
         let mut p_acc = ProverOpeningAccumulator::new();
         let _ = prove_relation_batch(vec![&mut bp], &mut p_acc, &mut prover_t);
         let mut bytes = prover_t.into_narg();
         {
             let mut verifier_t = Blake2bVerifier::new(b"super-bool-test", bytes.clone());
-            let bp_v = SuperOneHotBooleanityVerifier::draw(0, group, &mut verifier_t);
+            let bv = SuperBooleanityVerifier::draw(0, bool_sub, &mut verifier_t);
             let mut v_acc = VerifierOpeningAccumulator::new();
-            verify_relation_batch(vec![&bp_v], &mut v_acc, &mut verifier_t).unwrap();
+            verify_relation_batch(vec![&bv], &mut v_acc, &mut verifier_t).unwrap();
             verifier_t.finish().unwrap();
         }
         let last = bytes.len() - 1;
         bytes[last] ^= 0x01;
         {
             let mut verifier_t = Blake2bVerifier::new(b"super-bool-test", bytes);
-            let bp_v = SuperOneHotBooleanityVerifier::draw(0, group, &mut verifier_t);
+            let bv = SuperBooleanityVerifier::draw(0, bool_sub, &mut verifier_t);
             let mut v_acc = VerifierOpeningAccumulator::new();
-            assert!(verify_relation_batch(vec![&bp_v], &mut v_acc, &mut verifier_t).is_err());
+            assert!(verify_relation_batch(vec![&bv], &mut v_acc, &mut verifier_t).is_err());
         }
+
+        // 3. Direct witness soundness: out-of-range value in BoolSubcube (-1) must fail verification.
+        let mut bad_bool = (*coeffs).clone();
+        bad_bool[bool_sub.offset + 7] = -1;
+        let mut prover_t = Blake2bProver::new(b"bad-bool-witness");
+        let mut bp = SuperBooleanityProver::new(
+            0,
+            bool_sub,
+            1 << bool_sub.vars,
+            Arc::new(bad_bool),
+            &mut prover_t,
+        );
+        let mut p_acc = ProverOpeningAccumulator::new();
+        let _ = prove_relation_batch(vec![&mut bp], &mut p_acc, &mut prover_t);
+        let bad_bytes = prover_t.into_narg();
+        let mut verifier_t = Blake2bVerifier::new(b"bad-bool-witness", bad_bytes);
+        let bv = SuperBooleanityVerifier::draw(0, bool_sub, &mut verifier_t);
+        let mut v_acc = VerifierOpeningAccumulator::new();
+        assert!(verify_relation_batch(vec![&bv], &mut v_acc, &mut verifier_t).is_err());
+    }
+
+    #[test]
+    fn packed_opening_prover_active_spans_roundtrips_and_rejects_forgery() {
+        use atlas_algebra::poly::eq::EqPolynomial;
+        use atlas_sumcheck::opening_proof::VerifierOpeningAccumulator;
+        use atlas_sumcheck::relation::verify_relation_batch;
+        use atlas_transcript::{Blake2bVerifier, VerifyingTranscript};
+        use jolt_atlas_verifier::onnx_proof::akita::PackedGroupOpeningVerifier;
+
+        // Construct a V = 20 group with a large sparse zero gap between base-4 and Boolean
+        // sub-cubes so PackedGroupOpeningProver exercises I8Factored -> ActiveSpans -> Dense.
+        let mut shapes = BTreeMap::new();
+        shapes.insert(
+            CommittedPoly::GlobalRemainderDigit(0, 0),
+            WitnessShape::new(17, None).unwrap(),
+        );
+        shapes.insert(
+            CommittedPoly::GatherRa(0),
+            WitnessShape::new(19, Some(16)).unwrap(),
+        );
+        let plan = CommitmentPlan::new(&shapes, schedule_artifacts().unwrap()).unwrap();
+        let group = &plan.groups[0];
+        assert_eq!(group.packed_vars(), 20);
+
+        let mut coeffs = vec![0i8; 1 << group.packed_vars()];
+        for seg in &group.segments {
+            let len = 1usize << seg.block_vars;
+            match seg.encoding {
+                SegmentEncoding::Boolean => {
+                    for i in (0..len).step_by(17) {
+                        coeffs[seg.cell_offset + i] = 1;
+                    }
+                }
+                SegmentEncoding::ShiftedBase4 => {
+                    for i in 0..len {
+                        coeffs[seg.cell_offset + i] = ((i % 4) as i8) - 2;
+                    }
+                }
+                SegmentEncoding::Base4Block { .. } => unreachable!(),
+            }
+        }
+        let coeffs = Arc::new(coeffs);
+
+        let mut claims = Vec::new();
+        let mut seed_t = Blake2bProver::new(b"active-spans-points");
+        for seg in &group.segments {
+            let pt: Vec<AkitaField> = seed_t.challenge_vector(seg.orig_vars);
+            let eq = EqPolynomial::<AkitaField>::evals(&pt);
+            let mut eval = AkitaField::default();
+            for (i, &w) in eq.iter().enumerate() {
+                eval += w * AkitaField::from_i64(i64::from(coeffs[seg.cell_offset + i]));
+            }
+            claims.push(PackedOpeningClaim {
+                kind: PackedClaimKind::Segment {
+                    segment: *seg,
+                    orig_point: pt,
+                },
+                claim: eval,
+            });
+        }
+        for &sub in group.base4_subcubes.iter().chain(&group.bool_subcubes) {
+            let pt: Vec<AkitaField> = seed_t.challenge_vector(sub.vars);
+            let eq = EqPolynomial::<AkitaField>::evals(&pt);
+            let mut eval = AkitaField::default();
+            for (i, &w) in eq.iter().enumerate() {
+                eval += w * AkitaField::from_i64(i64::from(coeffs[sub.offset + i]));
+            }
+            claims.push(PackedOpeningClaim {
+                kind: PackedClaimKind::SubcubePoint {
+                    subcube: sub,
+                    point: pt,
+                },
+                claim: eval,
+            });
+        }
+        let rho: AkitaField = seed_t.challenge_scalar();
+
+        let mut prover_t = Blake2bProver::new(b"active-spans-opening");
+        let mut opener = PackedGroupOpeningProver::new(group, &coeffs, &claims, rho).unwrap();
+        let mut p_acc = ProverOpeningAccumulator::new();
+        let r_sc = prove_relation_batch(vec![&mut opener], &mut p_acc, &mut prover_t);
+        let r_be = low_to_high_point(&r_sc);
+        let expected_eval = {
+            let eq = EqPolynomial::<AkitaField>::evals(&r_be);
+            eq.iter()
+                .zip(coeffs.iter())
+                .fold(AkitaField::default(), |acc, (&w, &c)| {
+                    acc + w * AkitaField::from_i64(i64::from(c))
+                })
+        };
+        assert_eq!(opener.reduced_claim(), expected_eval);
+
+        let bytes = prover_t.into_narg();
+        let mut verifier_t = Blake2bVerifier::new(b"active-spans-opening", bytes.clone());
+        let gv = PackedGroupOpeningVerifier::new(group, claims.clone(), rho);
+        let mut v_acc = VerifierOpeningAccumulator::new();
+        verify_relation_batch(vec![&gv], &mut v_acc, &mut verifier_t).unwrap();
+        assert_eq!(gv.reduced_claim(), Some(expected_eval));
+        verifier_t.finish().unwrap();
+
+        // Tampering any claim must fail verification.
+        let mut forged_claims = claims;
+        forged_claims[0].claim += AkitaField::one();
+        let mut verifier_t = Blake2bVerifier::new(b"active-spans-opening", bytes);
+        let gv = PackedGroupOpeningVerifier::new(group, forged_claims, rho);
+        let mut v_acc = VerifierOpeningAccumulator::new();
+        assert!(verify_relation_batch(vec![&gv], &mut v_acc, &mut verifier_t).is_err());
     }
 }

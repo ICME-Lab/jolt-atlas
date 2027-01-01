@@ -5,15 +5,24 @@ edition = "2021"
 description = "The atlas polynomial commitment interface and the BitZ scheme."
 
 [features]
-akita = [
+akita-verifier = [
     "atlas-algebra/akita",
-    "atlas-sumcheck/akita",
-    "dep:jolt-akita",
-    "dep:jolt-openings",
-    "dep:jolt-poly",
-    "dep:jolt-transcript",
+    "dep:akita-challenges",
+    "dep:akita-config",
+    "dep:akita-error",
+    "dep:akita-params",
+    "dep:akita-schedules",
+    "dep:akita-serialization",
+    "dep:akita-types",
+    "dep:akita-verifier",
 ]
-akita-schedule-generator = ["akita", "dep:akita-config", "dep:akita-params", "dep:akita-planner"]
+akita = [
+    "akita-verifier",
+    "atlas-sumcheck/akita",
+    "dep:akita-cpu-backend",
+    "dep:akita-pcs",
+]
+akita-schedule-generator = ["akita", "dep:akita-planner"]
 
 [[bin]]
 name = "generate_akita_schedules"
@@ -25,15 +34,20 @@ required-features = ["akita-schedule-generator"]
 common.workspace = true
 atlas-algebra.workspace = true
 atlas-transcript.workspace = true
-jolt-akita = { workspace = true, optional = true }
-jolt-openings = { workspace = true, optional = true }
-jolt-poly = { workspace = true, optional = true }
-jolt-transcript = { workspace = true, optional = true }
 
-# Match the Akita revision selected by jolt-akita.
-akita-config = { git = "https://github.com/LayerZero-Labs/akita.git", rev = "d50f700fb1a292395a717cef0e6f437c7ce2cdb1", default-features = false, optional = true }
-akita-params = { git = "https://github.com/LayerZero-Labs/akita.git", rev = "d50f700fb1a292395a717cef0e6f437c7ce2cdb1", default-features = false, optional = true }
-akita-planner = { git = "https://github.com/LayerZero-Labs/akita.git", rev = "d50f700fb1a292395a717cef0e6f437c7ce2cdb1", default-features = false, optional = true }
+# Optional Akita PCS crates (verifier-only surface behind `akita-verifier`,
+# prover surface added behind `akita`).
+akita-challenges = { workspace = true, optional = true }
+akita-config = { workspace = true, optional = true }
+akita-cpu-backend = { workspace = true, optional = true }
+akita-error = { workspace = true, optional = true }
+akita-params = { workspace = true, optional = true }
+akita-pcs = { workspace = true, optional = true }
+akita-planner = { workspace = true, optional = true }
+akita-schedules = { workspace = true, optional = true }
+akita-serialization = { workspace = true, optional = true }
+akita-types = { workspace = true, optional = true }
+akita-verifier = { workspace = true, optional = true }
 
 # The Merkle tree of the BitZ commitment.
 blake3.workspace = true

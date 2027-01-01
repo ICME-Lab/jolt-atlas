@@ -21,8 +21,13 @@
 //! masked prefix (`prove_masked_prefix`) closed by Whiteout's $\ell_2$ $\Sigma$-protocol and
 //! two-group clear completion (`CompletionFp64Z19`/`Z20` + `CompletionFp64Aux2`).
 
+pub mod adv_checks;
+pub mod adv_table;
+pub mod full_36l;
 pub mod gpu_source;
+pub mod poly_sc;
 pub mod schedule;
+pub mod shake_transcript;
 pub mod sym;
 pub mod token_commit;
 pub mod transformer;

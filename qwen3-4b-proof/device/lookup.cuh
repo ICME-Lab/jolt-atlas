@@ -924,18 +924,21 @@ inline void signed_eval(Program& p,const void* data,int cols,int depth,const E* 
     signed_values<<<cols*groups,256,0,p.s>>>(partial,data,true,weights,1<<depth,groups);
     reduce_values<<<cols,256,0,p.s>>>(out,partial,groups);
 }
-inline Query dictionary_end(Program& p,Test a,const E* d,const E* z,const device::Stack& late,Column& col){
+inline Query dictionary_end_raw(Program& p,Test a,const E* d,const E* z,const void* late_source,Column& col){
     Scope tmp(p.a);
     auto pairs=p.a.get<E>(2*CELLS);
     auto eta=p.draw();
     table_pairs<<<blocks(CELLS),256,0,p.s>>>(pairs,p.model,a,d,z,eta,p.mail);
     auto last=batch<2>(p,pairs,DB,BITS,false);
     auto y=p.emit(8*DB);
-    signed_eval(p,late.source,8*DB,BITS,last.point,y);
+    signed_eval(p,late_source,8*DB,BITS,last.point,y);
     auto alpha=p.grab(DB+2);
     column_tags<<<1,32,0,p.s>>>(alpha,y,last.point,p.mail);
     col.r=last.point;col.alpha=alpha;col.unit=alpha+DB;
     return {last.point,y};
+}
+inline Query dictionary_end(Program& p,Test a,const E* d,const E* z,const device::Stack& late,Column& col){
+    return dictionary_end_raw(p,a,d,z,late.source,col);
 }
 
 struct Coeff {

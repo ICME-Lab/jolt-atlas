@@ -220,6 +220,26 @@ G void zk_extract_cnt_bits(Trace x, int n_bits, B* __restrict__ out_bits) {
     }
 }
 
+struct ZkIopState {
+    bool prepared{false};
+    bool phase1_done{false};
+    size_t saved_arena_pos{0};
+    Shape shape{};
+    B* head{};
+    E* fields{};
+    E* masked{};
+    E* pads{};
+    E* coins{};
+    Keys keys{};
+    Forms f{};
+    Rows rows{};
+    E* hist{};
+    E* sums_out{};
+    Program* prog{};
+    int cm_slot_begin{-1};
+    int pow22_slot{-1};
+};
+
 struct ZkGpuContext {
     cudaStream_t s{};
     Model model{};
@@ -236,6 +256,7 @@ struct ZkGpuContext {
     Mail* mail{};
     int hist_mode{1};
     bool initialized{false};
+    ZkIopState iop{};
 };
 
 static ZkGpuContext g_ctx;
@@ -291,7 +312,9 @@ inline void init_context(const char* weights_path, const char* reg_path) {
 
     size_t free_mem = 0, total_mem = 0;
     GPU(cudaMemGetInfo(&free_mem, &total_mem));
-    size_t arena_gib = (free_mem < (size_t(16) << 30)) ? 10 : 14;
+    size_t arena_gib = (free_mem >= (size_t(18) << 30)) ? 16
+                     : (free_mem >= (size_t(16) << 30)) ? 14
+                                                        : 10;
     if (const char* env = std::getenv("Q4_ARENA_GIB")) arena_gib = std::stoull(env);
     g_ctx.arena = new Arena(arena_gib << 30);
     g_ctx.ids = g_ctx.arena->get<U32>(T + 8);
@@ -417,6 +440,296 @@ inline S* group_ptr(int group_idx, size_t& live) {
     }
 }
 
+inline void reset_iop_state() {
+    if (g_ctx.iop.prog) {
+        delete g_ctx.iop.prog;
+        g_ctx.iop.prog = nullptr;
+    }
+    if (g_ctx.iop.prepared) {
+        g_ctx.arena->pos = g_ctx.iop.saved_arena_pos;
+    }
+    g_ctx.iop = {};
+}
+
+// Phase 0: run 36-layer integer inference, populate `trace_src` (2^30 signed i16s), and build
+// prover-local `Q4Head38` `Advice` bytes so Rust can commit `C_adv` and `C_trace` and derive
+// Whiteout's `zk_init_seed` before starting the masked 36-layer IOP.
+inline int run_iop_prepare(
+    const U32* req_words,
+    int live,
+    int resp,
+    int keep,
+    B* out_head_buf,
+    int max_head_len,
+    int* out_head_len,
+    double* out_forward_ms
+) {
+    need(g_ctx.initialized, "zk_gpu not initialized");
+    reset_iop_state();
+    g_ctx.iop.saved_arena_pos = g_ctx.arena->pos;
+    g_ctx.iop.prepared = true;
+    g_ctx.iop.shape = Shape{live, resp, keep};
+
+    g_ctx.iop.head = g_ctx.arena->get<B>(MAX_PUBLIC);
+    g_ctx.iop.fields = g_ctx.arena->get<E>(MAX_FIELDS);
+    g_ctx.iop.masked = g_ctx.arena->get<E>(MAX_FIELDS);
+    g_ctx.iop.pads = g_ctx.arena->get<E>(7716);
+    g_ctx.iop.coins = g_ctx.arena->get<E>(12 * 1024 * 1024);
+    g_ctx.iop.keys = Keys{g_ctx.arena->get<int>(NEG + POS)};
+
+    GPU(cudaMemcpyAsync(g_ctx.ids, req_words, (T + 8) * 4, cudaMemcpyHostToDevice, g_ctx.s));
+    GPU(cudaMemsetAsync(g_ctx.mail, 0, sizeof(Mail), g_ctx.s));
+
+    Program p{
+        g_ctx.iop.shape,
+        g_ctx.model,
+        g_ctx.trace,
+        g_ctx.s,
+        *g_ctx.arena,
+        g_ctx.ids,
+        g_ctx.mail,
+        g_ctx.iop.head,
+        g_ctx.iop.fields,
+        g_ctx.iop.coins,
+    };
+    p.low_vram = true;
+
+    auto t0 = Clock::now();
+    infer(p, *g_ctx.blas);
+    exterior(p, g_ctx.iop.keys);
+    row_witness<<<blocks(ROWS), 256, 0, g_ctx.s>>>(p.x, p.mail);
+    {
+        Scope tmp(*g_ctx.arena);
+        auto h = p.a.get<unsigned>(256 * BASE + 16 * RAD);
+        GPU(cudaMemsetAsync(h, 0, 4 * (256 * BASE + 16 * RAD), g_ctx.s));
+        if (g_ctx.hist_mode == 2)
+            count_words<<<256, 1024, 131072, g_ctx.s>>>(p.x.word_lo, p.x.word_hi, WIDE * M, h);
+        else if (g_ctx.hist_mode == 1)
+            count_words_64k<<<256, 1024, 65536, g_ctx.s>>>(p.x.word_lo, p.x.word_hi, WIDE * M, h);
+        else
+            histogram<16, 256><<<32768, 256, 0, g_ctx.s>>>(p.x, h, p.mail);
+        histogram<20, 16><<<32768, 256, 0, g_ctx.s>>>(p.x, h + 256 * BASE, p.mail);
+        count_bits<16, 256><<<blocks(BASE), 256, 0, g_ctx.s>>>(h, g_ctx.trace_src + CNT * M);
+        count_bits<20, 16><<<blocks(RAD), 256, 0, g_ctx.s>>>(h + 256 * BASE, g_ctx.trace_src + CNT * M + NDIG);
+        GPU(cudaMemsetAsync(p.head + TOTAL_AT, 0, 128, g_ctx.s));
+        column_ones<<<dim3(512, 32), 256, 0, g_ctx.s>>>(p.head, g_ctx.trace_src + CNT * M);
+
+        auto nj = p.a.get<unsigned>(3 * ROWS + 1);
+        auto dummy_root = p.a.get<U>(32);
+        GPU(cudaMemsetAsync(dummy_root, 0, 32 * sizeof(U), g_ctx.s));
+        sizes<<<blocks(3 * ROWS + 1), 256, 0, g_ctx.s>>>(p.x, nj);
+        scan(p, nj, 3 * ROWS + 1);
+        lead_bytes<<<2048, 256, 0, g_ctx.s>>>(p.h, p.x, p.head, p.mail, dummy_root, nj);
+    }
+    GPU(cudaStreamSynchronize(g_ctx.s));
+    *out_forward_ms = elapsed(t0);
+
+    auto stat = device::download(g_ctx.mail, 1)[0];
+    if (stat.err) {
+        fprintf(stderr, "q4_zk_gpu_iop_prepare err=%u\n", stat.err);
+        reset_iop_state();
+        return int(stat.err);
+    }
+    int pub_len = int(stat.public_len);
+    if (pub_len <= 0 || pub_len > max_head_len) {
+        fprintf(stderr, "q4_zk_gpu_iop_prepare head len %d exceeds %d\n", pub_len, max_head_len);
+        reset_iop_state();
+        return -2;
+    }
+    GPU(cudaMemcpy(out_head_buf, g_ctx.iop.head, size_t(pub_len), cudaMemcpyDeviceToHost));
+    *out_head_len = pub_len;
+    return 0;
+}
+
+// Phase 1: run masked 36-layer IOP (`ranges` -> `directions` -> `exact` -> `lookup::other` ->
+// `pack_hist`) on GPU, populating `g_ctx.late_src` (2^26 signed i16s) for Rust to commit `C_late`!
+inline int run_iop_phase1(
+    const B* zk_init_seed_32,
+    const U* zk_pads_u64,
+    U32* out_nonce24,
+    double* out_phase1_ms
+) {
+    need(g_ctx.iop.prepared && !g_ctx.iop.phase1_done, "iop_phase1 requires prepared state");
+    auto t0 = Clock::now();
+
+    GPU(cudaMemsetAsync(g_ctx.mail, 0, sizeof(Mail), g_ctx.s));
+    GPU(cudaMemcpyAsync(g_ctx.mail->seed, zk_init_seed_32, 32, cudaMemcpyHostToDevice, g_ctx.s));
+    GPU(cudaMemcpyAsync(g_ctx.iop.pads, zk_pads_u64, 7716 * sizeof(E), cudaMemcpyHostToDevice, g_ctx.s));
+
+    g_ctx.iop.prog = new Program{
+        g_ctx.iop.shape,
+        g_ctx.model,
+        g_ctx.trace,
+        g_ctx.s,
+        *g_ctx.arena,
+        g_ctx.ids,
+        g_ctx.mail,
+        g_ctx.iop.head,
+        g_ctx.iop.fields,
+        g_ctx.iop.coins,
+    };
+    Program& p = *g_ctx.iop.prog;
+    p.started = true;
+    p.low_vram = true;
+    p.zk_pads = g_ctx.iop.pads;
+    p.zk_masked = g_ctx.iop.masked;
+    p.zk_pad_cursor = 0;
+    p.zk_unmasked_begin = -1;
+    p.zk_unmasked_end = -1;
+
+    Forms& f = g_ctx.iop.f;
+    f.r = ranges(p, g_ctx.trace_src);
+    f.a = directions(p, f.r);
+    f.e = exact(p, false);
+    f.test = make_test(p, f.a, g_ctx.iop.keys);
+    other(p, f.test);
+
+    // Phase-1 half of `bind_table`: build weighted histogram and pack `g_ctx.late_src`!
+    g_ctx.iop.rows = Rows{p.a.get<E>(NF * T), p.a.get<E>(A * T), p.a.get<E>(A * T)};
+    g_ctx.iop.hist = p.a.get<E>(CELLS);
+    g_ctx.iop.sums_out = p.a.get<E>(32768);
+    {
+        Scope tmp(p.a);
+        WeightedBins bin{empty(p, CELLS, false)};
+        prepare_weights<<<blocks(A * T), 256, 0, p.s>>>(g_ctx.iop.rows, f.test);
+        ff_hist<<<1024, 256, 0, p.s>>>(p.x, f.test, bin, g_ctx.iop.rows);
+        att_hist<<<1024, 256, 0, p.s>>>(p.x, f.test, bin, g_ctx.iop.rows);
+        pack_hist<<<32768, 256, 0, p.s>>>(
+            f.test, p.model, bin, g_ctx.iop.hist, g_ctx.late_src, g_ctx.iop.sums_out);
+    }
+
+    GPU(cudaStreamSynchronize(p.s));
+    *out_phase1_ms = elapsed(t0);
+
+    auto stat = device::download(g_ctx.mail, 1)[0];
+    if (stat.err) {
+        fprintf(stderr, "q4_zk_gpu_iop_phase1 err=%u\n", stat.err);
+        reset_iop_state();
+        return int(stat.err);
+    }
+    U32 n24 = 0;
+    GPU(cudaMemcpy(&n24, p.fields, sizeof(U32), cudaMemcpyDeviceToHost));
+    *out_nonce24 = n24;
+    g_ctx.iop.phase1_done = true;
+    return 0;
+}
+
+// Phase 2: absorb Rust's 256-byte hiding `cm_late`, complete masked `lookup` (`price<22>`,
+// `dictionary_end_raw`, 5 `fraction`s), `moments`, `matrix`, `trace_end`, and `draw(10)`.
+// Returns all 7,716 clear fields, 7,716 masked fields, `nonce22`, and `chain_end[32]`.
+inline int run_iop_phase2(
+    const B* cm_late_256,
+    U* out_clear_u64,
+    U* out_masked_u64,
+    U32* out_nonce22,
+    B* out_chain_end_32,
+    double* out_phase2_ms
+) {
+    need(g_ctx.iop.prepared && g_ctx.iop.phase1_done && g_ctx.iop.prog, "iop_phase2 requires phase1");
+    auto t0 = Clock::now();
+    Program& p = *g_ctx.iop.prog;
+    Forms& f = g_ctx.iop.f;
+
+    // Absorb 256-byte `cm_late` (16 unmasked `E` slots) + masked `o_total`!
+    int cm_begin = p.nf;
+    E* cm_slot = p.emit(16);
+    GPU(cudaMemcpyAsync(cm_slot, cm_late_256, 256, cudaMemcpyHostToDevice, p.s));
+    p.zk_unmasked_begin = cm_begin;
+    p.zk_unmasked_end = cm_begin + 16;
+    g_ctx.iop.cm_slot_begin = cm_begin;
+
+    p.total<1>(p.emit(), g_ctx.iop.sums_out, 32768);
+
+    // `price<22>` calls `draw(0)` (absorbing `cm_late` + `o_total`), emits 1 nonce slot, grinds PoW!
+    g_ctx.iop.pow22_slot = p.nf;
+    auto poles = price<22>(p);
+
+    // Complete `lookup` (`dictionary_end_raw` + 5 `fraction`s + `discharge`)
+    auto v = pieces();
+    Column col{};
+    {
+        dictionary_end_raw(p, f.test, g_ctx.iop.hist, poles, g_ctx.late_src, col);
+        int start = 0;
+        for (size_t i = 0, j; i < v.size(); i = j) {
+            j = i + 1;
+            while (j < v.size() && v[j].offset) j++;
+            fraction(p, f.test, v.data() + i, v.data() + j, poles, col, j == v.size(), start, g_ctx.iop.rows);
+            start += v[i].n;
+        }
+    }
+    auto g_alloc = [&]() { return p.a.get<E>(A * T); };
+    Coeff o{p.a.get<E>(2 * NF * T), p.a.get<E>(2 * NF * K), g_alloc(), g_alloc(), g_alloc(),
+            g_alloc(), g_alloc(), g_alloc(), g_alloc(), p.a.get<E>(1)};
+    E *gTag{}, *wTag{};
+    for (auto& t : v) {
+        if (!t.offset) {
+            gTag = p.draw();
+            wTag = p.grab();
+            weight_tag<<<1, 1, 0, p.s>>>(wTag, gTag, t.mix, col.unit);
+        }
+        t.g = gTag;
+        t.w = wTag;
+        int d = bits(t.n / t.step);
+        if (t.kind == Gate) gate_coeff<<<blocks(t.used * K), 256, 0, p.s>>>(f.test, t, o, d);
+        if (t.kind == Triangle) triangle_coeff<<<blocks(t.used * T), 256, 0, p.s>>>(t, o, d);
+        if (t.kind == Diagonal) diagonal_coeff<<<blocks(t.used * T), 256, 0, p.s>>>(t, o, d);
+    }
+    col.g = gTag;
+    col.rho = p.draw();
+    o.column = col;
+    auto eta = p.draw();
+    discharge<<<blocks(A), 256, 0, p.s>>>(f.test, o, eta);
+    f.o = o;
+
+    f.m = moments(p, f.r, f.o);
+    Query q_model{};
+    f.q = matrix(p, f.r, f.e, f.test, f.o, false, &q_model);
+    (void)trace_end(p, f, g_ctx.trace_src);
+    // Final `draw(10)` absorbs `lin_value` (masked) and matches `ShakeMaskedIo::finish` bit-for-bit!
+    (void)p.draw(10);
+
+    GPU(cudaStreamSynchronize(p.s));
+    *out_phase2_ms = elapsed(t0);
+
+    auto stat = device::download(g_ctx.mail, 1)[0];
+    if (stat.err) {
+        fprintf(stderr, "q4_zk_gpu_iop_phase2 err=%u\n", stat.err);
+        reset_iop_state();
+        return int(stat.err);
+    }
+    if (p.zk_pad_cursor != 7716 || p.nf != 7734) {
+        fprintf(stderr, "q4_zk_gpu_iop_phase2 slot count mismatch: pad_cursor=%d nf=%d\n",
+                p.zk_pad_cursor, p.nf);
+        reset_iop_state();
+        return -3;
+    }
+
+    std::vector<E> h_clear(p.nf), h_masked(p.nf);
+    GPU(cudaMemcpy(h_clear.data(), p.fields, size_t(p.nf) * sizeof(E), cudaMemcpyDeviceToHost));
+    GPU(cudaMemcpy(h_masked.data(), p.zk_masked, size_t(p.nf) * sizeof(E), cudaMemcpyDeviceToHost));
+
+    // Extract nonce22 and `chain_end[32]`
+    U32 n22 = 0;
+    std::memcpy(&n22, &h_clear[g_ctx.iop.pow22_slot], sizeof(U32));
+    *out_nonce22 = n22;
+    std::memcpy(out_chain_end_32, stat.seed, 32);
+
+    // Pack the exact 7,716 clear & masked fields (skipping slot 0 = nonce24, [cm_begin, cm_begin+16), pow22_slot)
+    int out_idx = 0;
+    for (int i = 0; i < p.nf; i++) {
+        if (i == 0 || (i >= cm_begin && i < cm_begin + 16) || i == g_ctx.iop.pow22_slot) continue;
+        out_clear_u64[2 * out_idx] = h_clear[i].c0;
+        out_clear_u64[2 * out_idx + 1] = h_clear[i].c1;
+        out_masked_u64[2 * out_idx] = h_masked[i].c0;
+        out_masked_u64[2 * out_idx + 1] = h_masked[i].c1;
+        out_idx++;
+    }
+    need(out_idx == 7716, "packed masked field count != 7716");
+
+    reset_iop_state();
+    return 0;
+}
+
 } // namespace q4
 
 #ifdef Q4_ZK_SHARED
@@ -428,6 +741,59 @@ int q4_zk_gpu_init(const char* weights_path, const char* reg_path) {
         return 0;
     } catch (const std::exception& e) {
         fprintf(stderr, "q4_zk_gpu_init: %s\n", e.what());
+        return -1;
+    }
+}
+
+int q4_zk_gpu_iop_prepare(
+    const uint32_t* req_words,
+    int live,
+    int resp,
+    int keep,
+    uint8_t* out_head_buf,
+    int max_head_len,
+    int* out_head_len,
+    double* out_forward_ms
+) {
+    try {
+        return q4::run_iop_prepare(
+            req_words, live, resp, keep, out_head_buf, max_head_len, out_head_len, out_forward_ms);
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_iop_prepare: %s\n", e.what());
+        q4::reset_iop_state();
+        return -1;
+    }
+}
+
+int q4_zk_gpu_iop_phase1(
+    const uint8_t* zk_init_seed_32,
+    const uint64_t* zk_pads_u64,
+    uint32_t* out_nonce24,
+    double* out_phase1_ms
+) {
+    try {
+        return q4::run_iop_phase1(zk_init_seed_32, zk_pads_u64, out_nonce24, out_phase1_ms);
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_iop_phase1: %s\n", e.what());
+        q4::reset_iop_state();
+        return -1;
+    }
+}
+
+int q4_zk_gpu_iop_phase2(
+    const uint8_t* cm_late_256,
+    uint64_t* out_clear_u64,
+    uint64_t* out_masked_u64,
+    uint32_t* out_nonce22,
+    uint8_t* out_chain_end_32,
+    double* out_phase2_ms
+) {
+    try {
+        return q4::run_iop_phase2(
+            cm_late_256, out_clear_u64, out_masked_u64, out_nonce22, out_chain_end_32, out_phase2_ms);
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_iop_phase2: %s\n", e.what());
+        q4::reset_iop_state();
         return -1;
     }
 }

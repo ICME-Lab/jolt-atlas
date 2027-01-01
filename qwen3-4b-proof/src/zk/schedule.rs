@@ -476,3 +476,216 @@ impl ZkJointBundle {
         Ok((plan, pad_params, sigma, harness))
     }
 }
+
+/// Complete planned `N`-group Whiteout opening bundle (e.g. 6 groups
+/// `[C_in(11), C_out(11), C_adv(22), C_late(26), C_trace(30), C_model(32)]`)
+/// where every group is a standalone 256-byte hiding `ZkWord` commitment (`Q64Ext2Profile`)
+/// opened jointly inside a single Whiteout masked prefix, Sigma protocol, and completion PCS.
+pub struct ZkMultiBundle {
+    pub vars: Vec<usize>,
+    pub config: AkitaZkConfig,
+    /// Single-group producer catalogs for the first `N - 1` precommitted groups.
+    pub producer_catalogs: Vec<TrustedScheduleCatalog<ZkWord>>,
+    /// Joint `N`-group catalog for committing the final group (`model`) and opening all `N` groups.
+    pub joint_catalog: TrustedScheduleCatalog<ZkWord>,
+    pub selection: OpeningScheduleSelection,
+    pub schedule: FoldSchedule,
+    pub geometry: ResidualGeometry,
+    pub w_k_len: usize,
+    pub scheme: AkitaCommitmentScheme<ZkWord>,
+    pub pcs_setup: akita_cpu_backend::AkitaProverSetup<F>,
+    pub verifier: akita_verifier::AkitaVerifier<ZkWord>,
+}
+
+impl ZkMultiBundle {
+    /// Plan a certified `N`-group Whiteout opening bundle (`N >= 2`).
+    pub fn plan(vars: &[usize], cut_level: u32, d_res: usize) -> Result<Self, AkitaError> {
+        if vars.len() < 2 {
+            return Err(AkitaError::InvalidSetup(
+                "ZkMultiBundle requires at least 2 groups".into(),
+            ));
+        }
+        let cfg = AkitaZkConfig::new(cut_level, 7, d_res)?;
+        let n = vars.len();
+        let mut producer_catalogs = Vec::with_capacity(n - 1);
+        let mut pre_profiles = Vec::with_capacity(n - 1);
+        for &v in &vars[..n - 1] {
+            let cat = cached_catalog(&format!("zk-pre2-d1024-{v}-c{cut_level}-d{d_res}"), || {
+                // Find a valid ZK producer schedule for group `v`, stepping `cut` down if
+                // `v` is small (e.g. `v = 11` for 1,024-token `C_in`/`C_out`).
+                let mut last_err = None;
+                let mut found = None;
+                'search: for &dr in &[d_res, 128, 64] {
+                    for c in (1..=cut_level).rev() {
+                        if let Ok(sub_cfg) = AkitaZkConfig::new(c, 7, dr) {
+                            match plan_single_zk(v, sub_cfg) {
+                                Ok(s) => {
+                                    found = Some(s);
+                                    break 'search;
+                                }
+                                Err(e) => last_err = Some(e),
+                            }
+                        }
+                    }
+                }
+                let s = match found {
+                    Some(s) => s,
+                    None => return Err(last_err.unwrap()),
+                };
+                let p = s.root.params.own_group().profile;
+                TrustedScheduleCatalog::<ZkWord>::try_from_rows(
+                    [(CommittedGroupBatchProfile::from_profiles(vec![p])?, s)],
+                    CHUNKS,
+                )
+            })?;
+            let prof = cat
+                .catalog()
+                .rows()
+                .next()
+                .ok_or_else(|| AkitaError::InvalidSetup("missing single producer row".into()))?
+                .profiles()
+                .final_group;
+            producer_catalogs.push(cat);
+            pre_profiles.push(prof);
+        }
+
+        let contract = ZkWord::committed_source_contract()?;
+        let pre_contracts = vec![contract; n - 1];
+        let vars_tag: String = vars
+            .iter()
+            .map(|v| v.to_string())
+            .collect::<Vec<_>>()
+            .join("-");
+        let joint_catalog = cached_catalog(
+            &format!("zk-multi-d1024-{vars_tag}-c{cut_level}-d{d_res}"),
+            || {
+                let key = ScheduleLookupKey {
+                    precommitteds: pre_profiles.clone(),
+                    ..ScheduleLookupKey::single(PolynomialGroupLayout::new(vars[n - 1], 1))
+                };
+                let policy = policy_of::<ZkWord>(CHUNKS);
+                let joint = find_zk_schedule(
+                    &key,
+                    contract,
+                    &pre_contracts,
+                    &policy,
+                    ZkWord::ring_challenge_config,
+                    ZkOpeningSchedule::from_config(cfg),
+                )?;
+                let schedule = joint.schedule;
+                let final_p = schedule.root.params.own_group().profile;
+                let mut all_p = pre_profiles.clone();
+                all_p.push(final_p);
+                let joint_profiles = CommittedGroupBatchProfile::from_profiles(all_p)?;
+                TrustedScheduleCatalog::<ZkWord>::try_from_rows(
+                    [(joint_profiles, schedule)],
+                    CHUNKS,
+                )
+            },
+        )?;
+
+        let row = joint_catalog
+            .catalog()
+            .rows()
+            .next()
+            .ok_or_else(|| AkitaError::InvalidSetup("missing multi joint ZK row".into()))?;
+        let selection = row.selection();
+        let schedule = row.schedule().clone();
+        let admitted = AdmittedZkSchedule::new(&schedule, contract, ZkWord::EXT_DEGREE)?;
+        let geometry = ResidualGeometry::new(admitted, F::MODULUS_BITS)?;
+        let w_k_len = schedule.recursive_folds[cut_level as usize - 1].output_witness_len;
+
+        let scheme = AkitaCommitmentScheme::new(joint_catalog.clone());
+        let max_vars = *vars.iter().max().unwrap();
+        let pcs_setup = scheme.setup_prover(max_vars, n)?;
+        let verifier = scheme.verifier(scheme.setup_verifier(&pcs_setup)?)?;
+
+        Ok(Self {
+            vars: vars.to_vec(),
+            config: cfg,
+            producer_catalogs,
+            joint_catalog,
+            selection,
+            schedule,
+            geometry,
+            w_k_len,
+            scheme,
+            pcs_setup,
+            verifier,
+        })
+    }
+
+    pub fn group_profiles(&self) -> Vec<GroupCommitPhaseParams> {
+        let mut out: Vec<GroupCommitPhaseParams> = self
+            .producer_catalogs
+            .iter()
+            .map(|c| c.catalog().rows().next().unwrap().profiles().final_group)
+            .collect();
+        out.push(self.schedule.root.params.own_group().profile);
+        out
+    }
+
+    pub fn build_zk_tail(
+        &self,
+        pad_layout: &PadLayout,
+    ) -> Result<
+        (
+            AkitaZkL2Plan,
+            PadCommitmentParams,
+            SigmaParams,
+            Q64CompletionHarness,
+        ),
+        AkitaError,
+    > {
+        let (plan, pad_params) =
+            PadCommitmentParams::plan_for_residual(&self.geometry, self.w_k_len, pad_layout)?;
+        let sigma = SigmaParams::from_l2_plan(&plan)?;
+        let seed = self.pcs_setup.expanded.descriptor().setup_seed.clone();
+        let shape_setup = AkitaZkSetup::<Q64Ext2Profile, ()>::new_verifier_only(
+            seed,
+            pad_params,
+            pad_layout,
+            Some((self.geometry.clone(), self.w_k_len)),
+            sigma.clone(),
+            (),
+        )?;
+        let nu_z = plan.projection.nu_z() as usize;
+        let nu_aux = shape_setup.layout().nu_aux;
+        let harness = Q64CompletionHarness::build(nu_z, nu_aux, plan.z_linf_bound);
+        Ok((plan, pad_params, sigma, harness))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn six_group_whiteout_schedule_plans_cleanly() {
+        std::thread::Builder::new()
+            .stack_size(64 << 20)
+            .spawn(|| {
+                for &v_io in &[12usize, 13, 14] {
+                    let t0 = std::time::Instant::now();
+                    match ZkMultiBundle::plan(&[v_io, v_io, 22, 26, 30, 32], 4, 256) {
+                        Ok(b) => {
+                            eprintln!(
+                                "OK 6-group [{v_io},{v_io},22,26,30,32] cut=4 d_res=256 in {:.2}s: w_k_len={}, commitment_len={:?}",
+                                t0.elapsed().as_secs_f64(),
+                                b.w_k_len,
+                                b.geometry.commitment_len(),
+                            );
+                            return;
+                        }
+                        Err(e) => {
+                            eprintln!("v_io={v_io} err: {e}");
+                        }
+                    }
+                }
+                panic!("no valid v_io found");
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}

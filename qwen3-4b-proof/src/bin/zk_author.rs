@@ -7,10 +7,20 @@
 
 use akita_cpu_backend::CpuBackend;
 use jolt_field::Ring;
-use qwen3_4b_proof::model::{H, PIN, T, V};
+use qwen3_4b_proof::lead::Advice;
+use qwen3_4b_proof::model::{Registration, H, PIN, T, V};
 use qwen3_4b_proof::policy::{Policy, Request};
+use qwen3_4b_proof::wire::{self, Wire};
+use qwen3_4b_proof::zk::adv_table::{
+    pack_adv_table, pack_token_group_salted, ADV_GROUP_VARS, TOKEN_GROUP_VARS,
+};
+use qwen3_4b_proof::zk::full_36l::{
+    build_full_36l_verifier_setup, commit_model_group_6, commit_single_group,
+    compute_full_36l_pad_layout, prove_full_36l_zk, verify_full_36l_zk, Full36lProof,
+    Full36lSizeBreakdown, Full36lStatement,
+};
 use qwen3_4b_proof::zk::gpu_source::GpuZkRuntime;
-use qwen3_4b_proof::zk::schedule::ZkJointBundle;
+use qwen3_4b_proof::zk::schedule::{ZkJointBundle, ZkMultiBundle};
 use qwen3_4b_proof::zk::token_commit::Q64TokenCommitter;
 use qwen3_4b_proof::zk::transformer::compute_full_transformer_pad_layout;
 use qwen3_4b_proof::zk::zero_leak::{PrivateEditEntry, PrivateJumpEntry, PrivateShortlistEntry};
@@ -209,6 +219,73 @@ struct ReceiptReport {
     tamper_checks_passed: usize,
 }
 
+#[derive(Deserialize)]
+struct Batch36lJob {
+    name: String,
+    request_json: String,
+    out_proof: String,
+    out_stmt: String,
+}
+
+#[derive(Serialize)]
+struct Full36lOpeningDump {
+    vars: usize,
+    cut_level: u32,
+    d_res: usize,
+    model_pin_hex: String,
+    c_in_hex: String,
+    c_out_hex: String,
+    c_model_hex: String,
+    hiding_in_hex: String,
+    hiding_out_hex: String,
+    prompt_tokens: Vec<u32>,
+    response_tokens: Vec<u32>,
+    salt_in: Vec<i8>,
+    salt_out: Vec<i8>,
+}
+
+#[derive(Serialize)]
+struct Full36lReceiptReport {
+    profile: &'static str,
+    groups: [usize; 6],
+    cut_level: u32,
+    d_res: usize,
+    c_in_hex: String,
+    c_out_hex: String,
+    c_model_hex: String,
+    prompt_tokens_len: usize,
+    response_tokens_len: usize,
+    edits_live: usize,
+    dirs_live: usize,
+    jumps_live: usize,
+    shortlists_live: usize,
+    num_pads: usize,
+    num_operand_pads: usize,
+    sigma_param: u32,
+    z_linf_bound: u32,
+    nu_z: usize,
+    forward_ms: f64,
+    commit_adv_trace_ms: f64,
+    pad_commit_ms: f64,
+    stream1_gpu_ms: f64,
+    commit_late_ms: f64,
+    stream2_cpu_ms: f64,
+    masked_prefix_ms: f64,
+    gpu_eval_mle_ms: f64,
+    gpu_pack_ms: f64,
+    gpu_fold_ms: f64,
+    gpu_pack_calls: u64,
+    gpu_fold_calls: u64,
+    sigma_ms: f64,
+    completion_ms: f64,
+    sigma_attempts: usize,
+    prove_total_ms: f64,
+    verify_ms: f64,
+    proof_bytes: usize,
+    size_breakdown: Full36lSizeBreakdown,
+    tamper_checks_passed: usize,
+}
+
 fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() < 2 {
@@ -272,7 +349,7 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "--full-transformer" => {
                 full_transformer = true;
             }
-            "--model-weights" => {
+            "--model-weights" | "--weights" => {
                 i += 1;
                 model_weights_path = Some(args[i].clone());
             }
@@ -964,6 +1041,503 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             verify_zk_inference_with_setup(&bundle, &pad_layout, &v_setup, &stmt, &proof)?;
             let verify_ms = t_v.elapsed().as_secs_f64() * 1000.0;
             eprintln!("verified_zk {:.3} ms {} bytes", verify_ms, wire_bytes.len());
+            Ok(())
+        }
+        "prove-batch-36l" => {
+            if args.len() < 5 {
+                return Err(
+                    "prove-batch-36l requires MANIFEST_JSON REG_FILE OUT_SUMMARY_JSON --weights W --gpu-lib SO"
+                        .into(),
+                );
+            }
+            let jobs: Vec<Batch36lJob> = serde_json::from_slice(&std::fs::read(&args[2])?)?;
+            let reg_file = Path::new(&args[3]);
+            let out_summary_path = Path::new(&args[4]);
+            let w_path = model_weights_path
+                .as_deref()
+                .ok_or("prove-batch-36l requires --weights WEIGHTS_BIN")?;
+            let so_path = gpu_lib_path
+                .as_deref()
+                .ok_or("prove-batch-36l requires --gpu-lib LIBQWEN3_ZK_GPU_SO")?;
+
+            let reg = Registration::read(reg_file)
+                .map_err(|e| format!("read registration {}: {e}", reg_file.display()))?;
+            let group_vars = [
+                TOKEN_GROUP_VARS,
+                TOKEN_GROUP_VARS,
+                ADV_GROUP_VARS,
+                26,
+                30,
+                32,
+            ];
+
+            let t_plan = Instant::now();
+            let bundle = ZkMultiBundle::plan(&group_vars, cut_level, d_res)?;
+            let pad_layout = compute_full_36l_pad_layout(&bundle)?;
+            let (plan, pad_params, sigma, harness) = bundle.build_zk_tail(&pad_layout)?;
+            let v_setup = build_full_36l_verifier_setup(
+                &bundle,
+                &pad_layout,
+                pad_params,
+                sigma.clone(),
+                &harness,
+            )?;
+            let backend = CpuBackend::<F, E>::new(bundle.pcs_setup.expanded.clone())?;
+            let plan_ms = t_plan.elapsed().as_secs_f64() * 1000.0;
+            eprintln!(
+                "full36l_plan_ok {:.1}ms groups={:?} cut={} d_res={} pads={} ops={} nu_z={} sigma={} z_linf={}",
+                plan_ms,
+                group_vars,
+                cut_level,
+                d_res,
+                pad_layout.num_pads,
+                pad_layout.operand_pads.len(),
+                plan.projection.nu_z(),
+                plan.sigma,
+                plan.z_linf_bound,
+            );
+
+            let t_gpu = Instant::now();
+            let gpu_rt = GpuZkRuntime::load(Path::new(so_path), Path::new(w_path), reg_file)?;
+            let gpu_init_ms = t_gpu.elapsed().as_secs_f64() * 1000.0;
+
+            let t_m = Instant::now();
+            let model_table = read_i16_table(Path::new(w_path), 1usize << 32, 2);
+            let c_model_group =
+                commit_model_group_6(&bundle, &backend, model_table, Some(&gpu_rt))?;
+            let c_model_bytes = qwen3_4b_proof::zk::encode_group_commitment(&c_model_group.0);
+            let model_commit_ms = t_m.elapsed().as_secs_f64() * 1000.0;
+            eprintln!(
+                "full36l_model_committed {:.1}ms gpu_init={:.1}ms c_model={}",
+                model_commit_ms,
+                gpu_init_ms,
+                &to_hex(&c_model_bytes)[..16],
+            );
+
+            let mut results = serde_json::Map::new();
+            results.insert("plan_ms".into(), serde_json::json!(plan_ms));
+            results.insert("gpu_init_ms".into(), serde_json::json!(gpu_init_ms));
+            results.insert("model_commit_ms".into(), serde_json::json!(model_commit_ms));
+            results.insert(
+                "c_model_hex".into(),
+                serde_json::json!(to_hex(&c_model_bytes)),
+            );
+            let mut job_reports = serde_json::Map::new();
+
+            for (j_idx, job) in jobs.iter().enumerate() {
+                let req = Request::read(Path::new(&job.request_json))
+                    .map_err(|e| format!("read request {}: {e}", job.request_json))?;
+                let live = req.prompt.len() + req.response.len() - 1;
+                let resp = req.response.len();
+                let keep = match req.policy {
+                    Policy::Greedy => 1usize,
+                    Policy::Sample { .. } => 20usize,
+                };
+                let req_bytes = wire::input(&req);
+                let req_words: Vec<u32> = req_bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|c| u32::from_le_bytes(*c))
+                    .collect();
+
+                gpu_rt.reset_counters();
+                let mut job_seed = rng_seed;
+                job_seed[0] ^= (j_idx as u8).wrapping_add(1);
+                let mut rng = ChaCha20Rng::from_seed(job_seed);
+
+                // Phase 0: 36-layer GPU forward inference + trace materialization + local Advice
+                let (head_buf, forward_ms) = gpu_rt.iop_prepare(&req_words, live, resp, keep)?;
+                let mut wire_head = Wire::open(&reg.pin, &req, &head_buf, false)
+                    .map_err(|e| format!("parse local GPU Advice: {e}"))?;
+                let advice = Advice::read(&mut wire_head, &req)
+                    .map_err(|e| format!("validate local GPU Advice: {e}"))?;
+                let edits_live: usize = advice.edits.iter().map(|v| v.len()).sum();
+                let dirs_live = advice.dirs.len();
+                let jumps_live: usize = advice.dirs.iter().map(|(_, d)| d.jumps.len()).sum();
+                let shortlists_live: usize = advice.screens.iter().map(|s| s.entries.len()).sum();
+
+                // Sample 6,144-byte LHL blinding salts for statement-fixed `C_in` and `C_out`
+                use rand_core::RngCore;
+                let salt_len = (1usize << TOKEN_GROUP_VARS) - 2 * T;
+                let mut salt_in_raw = vec![0u8; salt_len];
+                let mut salt_out_raw = vec![0u8; salt_len];
+                rng.fill_bytes(&mut salt_in_raw);
+                rng.fill_bytes(&mut salt_out_raw);
+                let salt_in: Vec<i8> = salt_in_raw.into_iter().map(|b| b as i8).collect();
+                let salt_out: Vec<i8> = salt_out_raw.into_iter().map(|b| b as i8).collect();
+
+                let c_in_i16 = Arc::new(pack_token_group_salted(&req.prompt, &salt_in)?);
+                let c_out_i16 = Arc::new(pack_token_group_salted(&req.response, &salt_out)?);
+                let c_adv_i16 = Arc::new(pack_adv_table(&req, &advice)?);
+
+                let t_cm = Instant::now();
+                let (c_in_cm, c_in_h) =
+                    commit_single_group(&bundle, &backend, 0, Arc::clone(&c_in_i16), None, None)?;
+                let (c_out_cm, c_out_h) =
+                    commit_single_group(&bundle, &backend, 1, Arc::clone(&c_out_i16), None, None)?;
+                let (c_adv_cm, c_adv_h) =
+                    commit_single_group(&bundle, &backend, 2, Arc::clone(&c_adv_i16), None, None)?;
+                let trace_table = gpu_rt.download_group(1, 1usize << 30)?;
+                let (c_trace_cm, c_trace_h) =
+                    commit_single_group(&bundle, &backend, 4, trace_table, Some(&gpu_rt), Some(1))?;
+                let commit_adv_trace_ms = t_cm.elapsed().as_secs_f64() * 1000.0;
+
+                let c_in_bytes = qwen3_4b_proof::zk::encode_group_commitment(&c_in_cm);
+                let c_out_bytes = qwen3_4b_proof::zk::encode_group_commitment(&c_out_cm);
+                let hiding_in_hex = to_hex(&c_in_h.hiding_randomness()?.to_bytes());
+                let hiding_out_hex = to_hex(&c_out_h.hiding_randomness()?.to_bytes());
+                let stmt = Full36lStatement {
+                    model_pin: reg.pin,
+                    c_in_bytes: c_in_bytes.clone(),
+                    c_out_bytes: c_out_bytes.clone(),
+                    c_model_bytes: c_model_bytes.clone(),
+                };
+
+                let (proof, mut timings) = prove_full_36l_zk(
+                    &bundle,
+                    &backend,
+                    &pad_layout,
+                    pad_params,
+                    sigma.clone(),
+                    &harness,
+                    &reg,
+                    &stmt,
+                    &req,
+                    &advice,
+                    (c_in_cm, c_in_h, c_in_i16),
+                    (c_out_cm, c_out_h, c_out_i16),
+                    (c_adv_cm, c_adv_h, c_adv_i16),
+                    (c_trace_cm, c_trace_h),
+                    c_model_group.clone(),
+                    Some(&gpu_rt),
+                    |zk_init_seed, s1_pads, commit_late_fn| {
+                        let (nonce24, _p1_ms) =
+                            gpu_rt.iop_phase1(&zk_init_seed, s1_pads).map_err(|_| {
+                                jolt_zk::masking::ZkError::InvalidRelation {
+                                    reason: "GPU iop_phase1 failed",
+                                }
+                            })?;
+                        let late_table = gpu_rt.download_group(0, 1usize << 26).map_err(|_| {
+                            jolt_zk::masking::ZkError::InvalidRelation {
+                                reason: "GPU download late failed",
+                            }
+                        })?;
+                        let cm_late = commit_late_fn(late_table)?;
+                        let (clear_fields, masked_fields, nonce22, _chain_end, _p2_ms) = gpu_rt
+                            .iop_phase2(&cm_late)
+                            .map_err(|_| jolt_zk::masking::ZkError::InvalidRelation {
+                                reason: "GPU iop_phase2 failed",
+                            })?;
+                        // Self-audit GPU masked fields == clear + pad bit-for-bit!
+                        for (i, ((&c, &p), &m)) in clear_fields
+                            .iter()
+                            .zip(s1_pads)
+                            .zip(&masked_fields)
+                            .enumerate()
+                        {
+                            if c + p != m {
+                                eprintln!("GPU mask mismatch at Stream 1 field {i}");
+                                return Err(jolt_zk::masking::ZkError::InvalidRelation {
+                                    reason: "GPU masked field mismatch",
+                                });
+                            }
+                        }
+                        Ok((clear_fields, nonce24, nonce22))
+                    },
+                    |[pt_late, pt_trace, pt_model]| {
+                        let e_late = gpu_rt.eval_mle(0, pt_late).map_err(|_| {
+                            jolt_zk::masking::ZkError::InvalidRelation {
+                                reason: "GPU eval_mle late failed",
+                            }
+                        })?;
+                        let e_trace = gpu_rt.eval_mle(1, pt_trace).map_err(|_| {
+                            jolt_zk::masking::ZkError::InvalidRelation {
+                                reason: "GPU eval_mle trace failed",
+                            }
+                        })?;
+                        let e_model = gpu_rt.eval_mle(2, pt_model).map_err(|_| {
+                            jolt_zk::masking::ZkError::InvalidRelation {
+                                reason: "GPU eval_mle model failed",
+                            }
+                        })?;
+                        Ok([e_late, e_trace, e_model])
+                    },
+                    &mut rng,
+                )?;
+                timings.commit_adv_trace_ms = commit_adv_trace_ms;
+                let prove_total_ms = forward_ms + commit_adv_trace_ms + timings.total_ms;
+
+                let gpu_eval_mle_ms = gpu_rt.eval_mle_ns.load(Ordering::Relaxed) as f64 / 1e6;
+                let gpu_pack_ms = gpu_rt.pack_ns.load(Ordering::Relaxed) as f64 / 1e6;
+                let gpu_fold_ms = gpu_rt.fold_ns.load(Ordering::Relaxed) as f64 / 1e6;
+                let gpu_pack_calls = gpu_rt.pack_calls.load(Ordering::Relaxed);
+                let gpu_fold_calls = gpu_rt.fold_calls.load(Ordering::Relaxed);
+
+                let wire_bytes = proof.to_bytes()?;
+                let breakdown = proof.size_breakdown()?;
+                let out_proof_path = Path::new(&job.out_proof);
+                let out_stmt_path = Path::new(&job.out_stmt);
+                if let Some(p) = out_proof_path.parent() {
+                    std::fs::create_dir_all(p)?;
+                }
+                if let Some(p) = out_stmt_path.parent() {
+                    std::fs::create_dir_all(p)?;
+                }
+                std::fs::write(out_proof_path, &wire_bytes)?;
+                std::fs::write(out_stmt_path, serde_json::to_vec_pretty(&stmt)?)?;
+
+                let opening_dump = Full36lOpeningDump {
+                    vars: TOKEN_GROUP_VARS,
+                    cut_level,
+                    d_res,
+                    model_pin_hex: to_hex(&reg.pin),
+                    c_in_hex: to_hex(&c_in_bytes),
+                    c_out_hex: to_hex(&c_out_bytes),
+                    c_model_hex: to_hex(&c_model_bytes),
+                    hiding_in_hex,
+                    hiding_out_hex,
+                    prompt_tokens: req.prompt.clone(),
+                    response_tokens: req.response.clone(),
+                    salt_in,
+                    salt_out,
+                };
+                std::fs::write(
+                    out_stmt_path.with_extension("openings.json"),
+                    serde_json::to_vec_pretty(&opening_dump)?,
+                )?;
+
+                // Independent CPU-only verification (ZERO GPU, ZERO weights.bin, ZERO Advice!)
+                let decoded = Full36lProof::from_bytes(&wire_bytes)?;
+                let t_v = Instant::now();
+                verify_full_36l_zk(&bundle, &pad_layout, &v_setup, &reg, &stmt, &decoded)?;
+                let verify_ms = t_v.elapsed().as_secs_f64() * 1000.0;
+
+                // 4 negative tamper checks
+                let mut tamper_ok = 0usize;
+                {
+                    let mut bad = stmt.clone();
+                    bad.c_in_bytes[0] ^= 1;
+                    assert!(verify_full_36l_zk(
+                        &bundle,
+                        &pad_layout,
+                        &v_setup,
+                        &reg,
+                        &bad,
+                        &decoded
+                    )
+                    .is_err());
+                    tamper_ok += 1;
+                }
+                {
+                    let mut bad = stmt.clone();
+                    bad.c_out_bytes[0] ^= 1;
+                    assert!(verify_full_36l_zk(
+                        &bundle,
+                        &pad_layout,
+                        &v_setup,
+                        &reg,
+                        &bad,
+                        &decoded
+                    )
+                    .is_err());
+                    tamper_ok += 1;
+                }
+                {
+                    let mut bad = decoded.clone();
+                    bad.stream1_masked_fields[0] += E::new(F::from_u64(1), F::from_u64(0));
+                    assert!(
+                        verify_full_36l_zk(&bundle, &pad_layout, &v_setup, &reg, &stmt, &bad)
+                            .is_err()
+                    );
+                    tamper_ok += 1;
+                }
+                {
+                    let mut bad = decoded.clone();
+                    bad.akita_zk_proof.sigma.lift[0] ^= 0x10;
+                    assert!(
+                        verify_full_36l_zk(&bundle, &pad_layout, &v_setup, &reg, &stmt, &bad)
+                            .is_err()
+                    );
+                    tamper_ok += 1;
+                }
+
+                let rep = Full36lReceiptReport {
+                    profile: "Q64Ext2Profile (p = 2^64 - 59, E = F_{p^2}, 169-bit ADPS16 Q-SVP, full 36-layer zero-caveat)",
+                    groups: group_vars,
+                    cut_level,
+                    d_res,
+                    c_in_hex: to_hex(&c_in_bytes),
+                    c_out_hex: to_hex(&c_out_bytes),
+                    c_model_hex: to_hex(&c_model_bytes),
+                    prompt_tokens_len: req.prompt.len(),
+                    response_tokens_len: req.response.len(),
+                    edits_live,
+                    dirs_live,
+                    jumps_live,
+                    shortlists_live,
+                    num_pads: pad_layout.num_pads,
+                    num_operand_pads: pad_layout.operand_pads.len(),
+                    sigma_param: plan.sigma,
+                    z_linf_bound: plan.z_linf_bound,
+                    nu_z: plan.projection.nu_z() as usize,
+                    forward_ms,
+                    commit_adv_trace_ms,
+                    pad_commit_ms: timings.pad_commit_ms,
+                    stream1_gpu_ms: timings.stream1_gpu_ms,
+                    commit_late_ms: timings.commit_late_ms,
+                    stream2_cpu_ms: timings.stream2_cpu_ms,
+                    masked_prefix_ms: timings.masked_prefix_ms,
+                    gpu_eval_mle_ms,
+                    gpu_pack_ms,
+                    gpu_fold_ms,
+                    gpu_pack_calls,
+                    gpu_fold_calls,
+                    sigma_ms: timings.sigma_ms,
+                    completion_ms: timings.completion_ms,
+                    sigma_attempts: timings.sigma_attempts,
+                    prove_total_ms,
+                    verify_ms,
+                    proof_bytes: wire_bytes.len(),
+                    size_breakdown: breakdown,
+                    tamper_checks_passed: tamper_ok,
+                };
+                eprintln!(
+                    "[36L:{}] total={:.1}ms (fwd={:.1} cm_at={:.1} pad={:.1} s1_gpu={:.1} cm_l={:.1} s2_cpu={:.1} pref={:.1}[pack={:.1}/{} fold={:.1}/{}] sig={:.1} comp={:.1} att={}) verify={:.2}ms bytes={} tamper={}/4",
+                    job.name,
+                    rep.prove_total_ms,
+                    rep.forward_ms,
+                    rep.commit_adv_trace_ms,
+                    rep.pad_commit_ms,
+                    rep.stream1_gpu_ms,
+                    rep.commit_late_ms,
+                    rep.stream2_cpu_ms,
+                    rep.masked_prefix_ms,
+                    rep.gpu_pack_ms,
+                    rep.gpu_pack_calls,
+                    rep.gpu_fold_ms,
+                    rep.gpu_fold_calls,
+                    rep.sigma_ms,
+                    rep.completion_ms,
+                    rep.sigma_attempts,
+                    rep.verify_ms,
+                    rep.proof_bytes,
+                    rep.tamper_checks_passed,
+                );
+                job_reports.insert(job.name.clone(), serde_json::to_value(&rep)?);
+            }
+            results.insert("jobs".into(), serde_json::Value::Object(job_reports));
+            let text = serde_json::to_string_pretty(&serde_json::Value::Object(results))?;
+            if let Some(p) = out_summary_path.parent() {
+                std::fs::create_dir_all(p)?;
+            }
+            std::fs::write(out_summary_path, &text)?;
+            println!("{text}");
+            Ok(())
+        }
+        "verify-36l" => {
+            if args.len() < 5 {
+                return Err("verify-36l requires REG_FILE STMT_JSON PROOF_FILE".into());
+            }
+            let reg = Registration::read(Path::new(&args[2]))
+                .map_err(|e| format!("read registration: {e}"))?;
+            let stmt: Full36lStatement = serde_json::from_slice(&std::fs::read(&args[3])?)?;
+            let wire_bytes = std::fs::read(&args[4])?;
+            let proof = Full36lProof::from_bytes(&wire_bytes)?;
+
+            let group_vars = [
+                TOKEN_GROUP_VARS,
+                TOKEN_GROUP_VARS,
+                ADV_GROUP_VARS,
+                26,
+                30,
+                32,
+            ];
+            let bundle = ZkMultiBundle::plan(&group_vars, cut_level, d_res)?;
+            let pad_layout = compute_full_36l_pad_layout(&bundle)?;
+            let (_plan, pad_params, sigma, harness) = bundle.build_zk_tail(&pad_layout)?;
+            let v_setup =
+                build_full_36l_verifier_setup(&bundle, &pad_layout, pad_params, sigma, &harness)?;
+
+            let t_v = Instant::now();
+            verify_full_36l_zk(&bundle, &pad_layout, &v_setup, &reg, &stmt, &proof)?;
+            let verify_ms = t_v.elapsed().as_secs_f64() * 1000.0;
+
+            // Optional 4th arg: OPENINGS_JSON to cross-verify ZkWord(vars=13) hiding openings via recommit_hiding!
+            if args.len() >= 6 && !args[5].starts_with("--") {
+                #[derive(Deserialize)]
+                struct OpenIn {
+                    c_in_hex: String,
+                    c_out_hex: String,
+                    hiding_in_hex: String,
+                    hiding_out_hex: String,
+                    prompt_tokens: Vec<u32>,
+                    response_tokens: Vec<u32>,
+                    salt_in: Vec<i8>,
+                    salt_out: Vec<i8>,
+                }
+                let decode_hex = |s: &str| -> Result<Vec<u8>, String> {
+                    if !s.len().is_multiple_of(2) {
+                        return Err("odd hex len".into());
+                    }
+                    (0..s.len() / 2)
+                        .map(|i| {
+                            u8::from_str_radix(&s[2 * i..2 * i + 2], 16).map_err(|e| e.to_string())
+                        })
+                        .collect()
+                };
+                let open: OpenIn = serde_json::from_slice(&std::fs::read(&args[5])?)?;
+                let backend = CpuBackend::<F, E>::new(bundle.pcs_setup.expanded.clone())?;
+                let profiles = bundle.group_profiles();
+                let exp_in =
+                    qwen3_4b_proof::zk::decode_group_commitment(profiles[0], &stmt.c_in_bytes)?;
+                let exp_out =
+                    qwen3_4b_proof::zk::decode_group_commitment(profiles[1], &stmt.c_out_bytes)?;
+                if to_hex(&stmt.c_in_bytes) != open.c_in_hex
+                    || to_hex(&stmt.c_out_bytes) != open.c_out_hex
+                {
+                    return Err("openings.json hex differs from statement commitment bytes!".into());
+                }
+                let rand_in = akita_cpu_backend::HidingRandomness::from_bytes(&decode_hex(
+                    &open.hiding_in_hex,
+                )?)?;
+                let rand_out = akita_cpu_backend::HidingRandomness::from_bytes(&decode_hex(
+                    &open.hiding_out_hex,
+                )?)?;
+                let in_poly = akita_cpu_backend::custom_source::SignedBlockPoly::shared_i16(
+                    Arc::new(pack_token_group_salted(&open.prompt_tokens, &open.salt_in)?),
+                    TOKEN_GROUP_VARS,
+                )?;
+                let out_poly = akita_cpu_backend::custom_source::SignedBlockPoly::shared_i16(
+                    Arc::new(pack_token_group_salted(
+                        &open.response_tokens,
+                        &open.salt_out,
+                    )?),
+                    TOKEN_GROUP_VARS,
+                )?;
+                let src_in = backend.import_source(vec![in_poly])?;
+                let src_out = backend.import_source(vec![out_poly])?;
+                backend.recommit_hiding(
+                    &bundle.producer_catalogs[0],
+                    &src_in,
+                    akita_cpu_backend::GroupContext::scheduler_without_precommitted_groups(),
+                    &rand_in,
+                    exp_in.commitment(),
+                )?;
+                backend.recommit_hiding(
+                    &bundle.producer_catalogs[1],
+                    &src_out,
+                    akita_cpu_backend::GroupContext::scheduler_without_precommitted_groups(),
+                    &rand_out,
+                    exp_out.commitment(),
+                )?;
+                eprintln!("verified_openings_36l C_in & C_out 256-byte ZkWord(vars=13) recommit_hiding EXACT MATCH");
+            }
+            eprintln!(
+                "verified_full_36l_zk {:.3} ms {} bytes",
+                verify_ms,
+                wire_bytes.len()
+            );
             Ok(())
         }
         other => Err(format!("unknown subcommand: {other}").into()),

@@ -557,7 +557,7 @@ template<int C> inline E* continue_layer(Program& p,E* v,E* part,int n,
     constexpr int TAIL_M=C==1?128:64;
     for(int j=begin;j<n;j++){
         int m=1<<(n-j-1),grid=blocks(m);
-        if(m<=TAIL_M && !(j==1&&word.low)){
+        if(m<=TAIL_M && !(j==1&&word.low) && p.zk_pads==nullptr){
             int rem=n-j;
             E* dst_final=v-2*C;
             finish_tail_layer<C><<<1,256,0,p.s>>>(v,dst_final,p.mail,p.fields,p.coins,

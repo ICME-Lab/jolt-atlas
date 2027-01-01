@@ -275,6 +275,11 @@ struct Program{
     E* coins;
     int nf{},nc{},absorbed{};
     bool started{},low_vram{};
+    const E* zk_pads{};
+    E* zk_masked{};
+    int zk_pad_cursor{};
+    int zk_unmasked_begin{-1};
+    int zk_unmasked_end{-1};
     E* emit(int n=1){
         E* v=fields+nf;nf+=n;need(nf<=MAX_FIELDS,"too many fields");return v;
     }

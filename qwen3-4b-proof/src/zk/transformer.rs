@@ -462,6 +462,123 @@ impl SymLinear {
         self.band_basis(BASIS_CONST, p, dst, src, weights);
     }
 
+    /// Evaluate the 11-scalar public weight basis (`weight[b] + grids[b]`), rotary scalar,
+    /// and accumulated `goal` at `(col, time, plane)` without running the sumcheck reduction
+    /// (used by `full_36l::replay_stream1_36l` so Stream 2 can close `goal` & `total_weight`).
+    pub fn evaluate_public_weights(
+        self,
+        r: &Registration,
+        col: &[E],
+        time: &[E],
+        plane: &[E],
+    ) -> ([E; LINEAR_BASIS_LEN], E, Sym) {
+        let mut phases = [[E::zero(); 64]; 4];
+        for (idx, v) in phases.iter_mut().enumerate() {
+            for (j, (&x, &w)) in self.rotary[idx / 2].iter().zip(time).enumerate() {
+                let t = x * w;
+                for (a, &c) in v.iter_mut().zip(&r.phase[((idx % 2) * T + j) * 64..][..64]) {
+                    *a += scale(t, c);
+                }
+            }
+        }
+        let shared: Vec<_> = self.profiles.iter().map(|x| dot(x, time)).collect();
+        let grids = self
+            .grids
+            .par_iter()
+            .fold(
+                || [E::zero(); LINEAR_BASIS_LEN],
+                |mut acc, g| {
+                    g.evaluate(time, col, plane, &mut acc);
+                    acc
+                },
+            )
+            .reduce(
+                || [E::zero(); LINEAR_BASIS_LEN],
+                |mut a, b| {
+                    for (x, y) in a.iter_mut().zip(b) {
+                        *x += y;
+                    }
+                    a
+                },
+            );
+        let rotary = (0..2 * L)
+            .into_par_iter()
+            .map(|i| {
+                let l = i / 2;
+                let mut labels = [[E::zero(); 4]; 2];
+                for b in if i % 2 == 0 { 0..8 } else { 8..10 } {
+                    let v = plane[Y + 12 * l + b];
+                    for (label, tag) in labels.iter_mut().zip(self.rotary_tags[10 * l + b]) {
+                        for (a, z) in label.iter_mut().zip(tag) {
+                            *a += z * v;
+                        }
+                    }
+                }
+                let head = &r.head[128 * i..];
+                let mut acc = E::zero();
+                for (k, &v) in col.iter().enumerate() {
+                    let j = k % 64;
+                    let mut x = E::zero();
+                    for (a, label) in labels.iter().enumerate() {
+                        let lane = &self.rotary_lanes[a];
+                        let h = lane[k ^ 64] * phases[2 * a + 1][j];
+                        x += label[k / 128]
+                            * (lane[k] * phases[2 * a][j] + if k & 64 == 0 { h } else { -h });
+                    }
+                    acc += scale(v * x, head[k % 128]);
+                }
+                acc
+            })
+            .reduce(E::zero, |x, y| x + y);
+
+        let bands: [[[E; 4]; 4]; 2] = std::array::from_fn(|b| {
+            std::array::from_fn(|j| {
+                std::array::from_fn(|k| {
+                    dot(
+                        &self.band_lanes[b][128 * j..][..128],
+                        &col[128 * k..][..128],
+                    )
+                })
+            })
+        });
+        let weight = self
+            .planes
+            .into_par_iter()
+            .zip(plane.par_iter().copied())
+            .fold(
+                || [E::zero(); LINEAR_BASIS_LEN],
+                |mut acc, (u, tag)| {
+                    for (basis, t, k) in u.rank {
+                        acc[basis] += tag * dot(&t, time) * dot(&k, col);
+                    }
+                    for (basis, i, v) in u.sparse {
+                        acc[basis] += tag * time[i / K] * col[i % K] * v;
+                    }
+                    for band in u.bands {
+                        let [(i, x), (j, y)] = band.weights;
+                        acc[band.basis] += tag
+                            * (x * shared[i] + y * shared[j])
+                            * bands[band.src.0][band.src.1][band.dst];
+                    }
+                    acc
+                },
+            )
+            .reduce(
+                || [E::zero(); LINEAR_BASIS_LEN],
+                |mut a, b| {
+                    for (x, y) in a.iter_mut().zip(b) {
+                        *x += y;
+                    }
+                    a
+                },
+            );
+        let mut combined = [E::zero(); LINEAR_BASIS_LEN];
+        for b in 0..LINEAR_BASIS_LEN {
+            combined[b] = weight[b] + grids[b];
+        }
+        (combined, rotary, self.goal)
+    }
+
     /// Close the 30-var linear trace sumcheck against the 11-scalar `basis_syms` and
     /// an optional masked correction `weight_corr` (covering private sparse jumps/banks/screens).
     pub fn finish<Io: ZkMaskedIo>(

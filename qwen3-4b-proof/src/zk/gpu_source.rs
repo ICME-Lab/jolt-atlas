@@ -86,6 +86,20 @@ type FnInferExtract = unsafe extern "C" fn(
     *mut f64,
 ) -> c_int;
 
+type FnIopPrepare = unsafe extern "C" fn(
+    *const u32,
+    c_int,
+    c_int,
+    c_int,
+    *mut u8,
+    c_int,
+    *mut c_int,
+    *mut f64,
+) -> c_int;
+type FnIopPhase1 = unsafe extern "C" fn(*const u8, *const u64, *mut u32, *mut f64) -> c_int;
+type FnIopPhase2 =
+    unsafe extern "C" fn(*const u8, *mut u64, *mut u64, *mut u32, *mut u8, *mut f64) -> c_int;
+
 /// Live GPU-accelerated Whiteout runtime backed by `libqwen3_zk_gpu.so`.
 pub struct GpuZkRuntime {
     _handle: *mut c_void,
@@ -96,6 +110,9 @@ pub struct GpuZkRuntime {
     fn_pack: FnPack,
     fn_fold_csr: FnFoldCsr,
     fn_infer_extract: FnInferExtract,
+    fn_iop_prepare: Option<FnIopPrepare>,
+    fn_iop_phase1: Option<FnIopPhase1>,
+    fn_iop_phase2: Option<FnIopPhase2>,
     pub audit: bool,
     pub pack_ns: AtomicU64,
     pub fold_ns: AtomicU64,
@@ -156,6 +173,12 @@ impl GpuZkRuntime {
         let fn_fold_csr: FnFoldCsr = unsafe { load_sym(handle, "q4_zk_gpu_fold_csr")? };
         let fn_infer_extract: FnInferExtract =
             unsafe { load_sym(handle, "q4_zk_gpu_infer_extract")? };
+        let fn_iop_prepare: Option<FnIopPrepare> =
+            unsafe { load_sym(handle, "q4_zk_gpu_iop_prepare").ok() };
+        let fn_iop_phase1: Option<FnIopPhase1> =
+            unsafe { load_sym(handle, "q4_zk_gpu_iop_phase1").ok() };
+        let fn_iop_phase2: Option<FnIopPhase2> =
+            unsafe { load_sym(handle, "q4_zk_gpu_iop_phase2").ok() };
 
         let c_w =
             CString::new(weights_path.to_string_lossy().as_ref()).map_err(|e| e.to_string())?;
@@ -176,6 +199,9 @@ impl GpuZkRuntime {
             fn_pack,
             fn_fold_csr,
             fn_infer_extract,
+            fn_iop_prepare,
+            fn_iop_phase1,
+            fn_iop_phase2,
             audit,
             pack_ns: AtomicU64::new(0),
             fold_ns: AtomicU64::new(0),
@@ -293,6 +319,129 @@ impl GpuZkRuntime {
             matches: matches as usize,
             forward_ms,
         })
+    }
+
+    /// Phase 0 of the full 36-layer masked Whiteout IOP: runs integer 36-layer inference on GPU,
+    /// populates `trace_src` (`2^30` signed `i16`s), and returns the prover-local `Q4Head38`
+    /// `Advice` bytes plus `forward_ms`.
+    pub fn iop_prepare(
+        &self,
+        req_words: &[u32],
+        live: usize,
+        resp: usize,
+        keep: usize,
+    ) -> Result<(Vec<u8>, f64), String> {
+        let f = self
+            .fn_iop_prepare
+            .ok_or("libqwen3_zk_gpu.so missing q4_zk_gpu_iop_prepare")?;
+        let max_len = 8 << 20;
+        let mut head = vec![0u8; max_len];
+        let mut out_len: c_int = 0;
+        let mut forward_ms: f64 = 0.0;
+        let rc = unsafe {
+            f(
+                req_words.as_ptr(),
+                live as c_int,
+                resp as c_int,
+                keep as c_int,
+                head.as_mut_ptr(),
+                max_len as c_int,
+                &mut out_len,
+                &mut forward_ms,
+            )
+        };
+        if rc != 0 {
+            return Err(format!("q4_zk_gpu_iop_prepare failed with rc={rc}"));
+        }
+        head.truncate(out_len as usize);
+        Ok((head, forward_ms))
+    }
+
+    /// Phase 1 of the full 36-layer masked Whiteout IOP: runs masked `ranges` -> `directions` ->
+    /// `exact` -> `lookup::other` -> `pack_hist`, populating `late_src` (`2^26` signed `i16`s)
+    /// and returning `(nonce24, phase1_ms)`.
+    pub fn iop_phase1(&self, zk_init_seed: &[u8; 32], zk_pads: &[E]) -> Result<(u32, f64), String> {
+        let f = self
+            .fn_iop_phase1
+            .ok_or("libqwen3_zk_gpu.so missing q4_zk_gpu_iop_phase1")?;
+        if zk_pads.len() != crate::zk::shake_transcript::FULL_36L_MASKED_FIELDS {
+            return Err(format!(
+                "iop_phase1 expected 7716 pads, got {}",
+                zk_pads.len()
+            ));
+        }
+        let mut pads_u64 = Vec::with_capacity(zk_pads.len() * 2);
+        for p in zk_pads {
+            pads_u64.push(p.coeffs[0].to_canonical_u64());
+            pads_u64.push(p.coeffs[1].to_canonical_u64());
+        }
+        let mut nonce24: u32 = 0;
+        let mut phase1_ms: f64 = 0.0;
+        let rc = unsafe {
+            f(
+                zk_init_seed.as_ptr(),
+                pads_u64.as_ptr(),
+                &mut nonce24,
+                &mut phase1_ms,
+            )
+        };
+        if rc != 0 {
+            return Err(format!("q4_zk_gpu_iop_phase1 failed with rc={rc}"));
+        }
+        Ok((nonce24, phase1_ms))
+    }
+
+    /// Phase 2 of the full 36-layer masked Whiteout IOP: absorbs `cm_late` (256 B), completes
+    /// masked `lookup` (`price<22>`, `dictionary_end`, 5 `fraction`s), `moments`, `matrix`,
+    /// `trace_end`, and `draw(10)`. Returns `(clear_fields, masked_fields, nonce22, chain_end, phase2_ms)`.
+    #[allow(clippy::type_complexity)]
+    pub fn iop_phase2(
+        &self,
+        cm_late: &[u8],
+    ) -> Result<(Vec<E>, Vec<E>, u32, [u8; 32], f64), String> {
+        let f = self
+            .fn_iop_phase2
+            .ok_or("libqwen3_zk_gpu.so missing q4_zk_gpu_iop_phase2")?;
+        if cm_late.len() != 256 {
+            return Err(format!(
+                "iop_phase2 expected 256-byte cm_late, got {}",
+                cm_late.len()
+            ));
+        }
+        let n = crate::zk::shake_transcript::FULL_36L_MASKED_FIELDS;
+        let mut clear_u64 = vec![0u64; n * 2];
+        let mut masked_u64 = vec![0u64; n * 2];
+        let mut nonce22: u32 = 0;
+        let mut chain_end = [0u8; 32];
+        let mut phase2_ms: f64 = 0.0;
+        let rc = unsafe {
+            f(
+                cm_late.as_ptr(),
+                clear_u64.as_mut_ptr(),
+                masked_u64.as_mut_ptr(),
+                &mut nonce22,
+                chain_end.as_mut_ptr(),
+                &mut phase2_ms,
+            )
+        };
+        if rc != 0 {
+            return Err(format!("q4_zk_gpu_iop_phase2 failed with rc={rc}"));
+        }
+        let mut clear = Vec::with_capacity(n);
+        let mut masked = Vec::with_capacity(n);
+        for (&c, &m) in clear_u64
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(masked_u64.as_chunks::<2>().0)
+        {
+            if c[0] >= P || c[1] >= P || m[0] >= P || m[1] >= P {
+                return Err("noncanonical E returned from q4_zk_gpu_iop_phase2".into());
+            }
+            clear.push(E::new(F::from_u64(c[0]), F::from_u64(c[1])));
+            masked.push(E::new(F::from_u64(m[0]), F::from_u64(m[1])));
+        }
+        Ok((clear, masked, nonce22, chain_end, phase2_ms))
     }
 
     pub fn download_group(&self, group_idx: usize, len: usize) -> Result<Arc<Vec<i16>>, String> {

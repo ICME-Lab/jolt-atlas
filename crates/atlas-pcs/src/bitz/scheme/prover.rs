@@ -99,26 +99,45 @@ impl<'a> Coefficients<'a> {
         }
     }
 
-    /// The bits a coefficient needs, and whether the kind is shifted.
+    /// The tight bit width each coefficient needs, and whether the kind is shifted.
+    ///
+    /// Signed kinds (`I32`, `I64`) use the smallest `bits in 1..=64` such that every value fits
+    /// in `[-2^(bits - 1), 2^(bits - 1))`, shifted by `+2^(bits - 1)`.
     fn bits(&self) -> (u8, bool) {
-        fn width<T: Copy + Sync>(values: &[T], to_u64: impl Fn(T) -> u64 + Sync) -> u8 {
+        fn unsigned_width<T: Copy + Sync>(values: &[T], to_u64: impl Fn(T) -> u64 + Sync) -> u8 {
             let max = values.par_iter().map(|&v| to_u64(v)).max().unwrap_or(0);
             (u64::BITS - max.leading_zeros()).max(1) as u8
         }
+        fn signed_width<T: Copy + Sync>(values: &[T], to_i64: impl Fn(T) -> i64 + Sync) -> u8 {
+            let max_mag = values
+                .par_iter()
+                .map(|&v| {
+                    let x = to_i64(v);
+                    if x >= 0 {
+                        x as u64
+                    } else {
+                        (!x) as u64
+                    }
+                })
+                .max()
+                .unwrap_or(0);
+            ((u64::BITS - max_mag.leading_zeros()) + 1) as u8
+        }
         match self {
             Self::Bool(_) | Self::OneHot { .. } => (1, false),
-            Self::U8(c) => (width(c, u64::from), false),
-            Self::U16(c) => (width(c, u64::from), false),
-            Self::U32(c) => (width(c, u64::from), false),
-            Self::U64(c) => (width(c, |v| v), false),
-            Self::I32(_) => (32, true),
-            Self::I64(_) => (64, true),
+            Self::U8(c) => (unsigned_width(c, u64::from), false),
+            Self::U16(c) => (unsigned_width(c, u64::from), false),
+            Self::U32(c) => (unsigned_width(c, u64::from), false),
+            Self::U64(c) => (unsigned_width(c, |v| v), false),
+            Self::I32(c) => (signed_width(c, i64::from), true),
+            Self::I64(c) => (signed_width(c, |v| v), true),
         }
     }
 
     /// Writes plane `bit` into `words`, which start zeroed: bit `j` of the plane at position
-    /// `j mod 64` of word `j / 64`.
-    fn write_plane(&self, bit: usize, words: &mut [u64]) {
+    /// `j mod 64` of word `j / 64`. `total_bits` is the polynomial's committed width from
+    /// [`Self::bits`], used for the signed shift `2^(total_bits - 1)`.
+    fn write_plane(&self, bit: usize, total_bits: u8, words: &mut [u64]) {
         fn pack<T: Copy>(values: &[T], bit: usize, words: &mut [u64], to_u64: impl Fn(T) -> u64) {
             for (word, chunk) in words.iter_mut().zip(values.chunks(64)) {
                 *word = chunk
@@ -127,14 +146,15 @@ impl<'a> Coefficients<'a> {
                     .fold(0, |acc, (i, &v)| acc | ((to_u64(v) >> bit) & 1) << i);
             }
         }
+        let signed_shift = 1i128 << (total_bits - 1);
         match self {
             Self::Bool(c) => pack(c, bit, words, u64::from),
             Self::U8(c) => pack(c, bit, words, u64::from),
             Self::U16(c) => pack(c, bit, words, u64::from),
             Self::U32(c) => pack(c, bit, words, u64::from),
             Self::U64(c) => pack(c, bit, words, |v| v),
-            Self::I32(c) => pack(c, bit, words, |v| (v as i64 + (1 << 31)) as u64),
-            Self::I64(c) => pack(c, bit, words, |v| (v as i128 + (1 << 63)) as u64),
+            Self::I32(c) => pack(c, bit, words, |v| (v as i128 + signed_shift) as u64),
+            Self::I64(c) => pack(c, bit, words, |v| (v as i128 + signed_shift) as u64),
             Self::OneHot { indices, .. } => {
                 let cycles = indices.len();
                 for (cycle, index) in indices.iter().enumerate() {
@@ -207,7 +227,7 @@ where
         taken = first_column * words_per_column + len;
     }
     runs.into_par_iter()
-        .for_each(|(run, slot, bit)| coefficients[slot].write_plane(bit, run));
+        .for_each(|(run, slot, bit)| coefficients[slot].write_plane(bit, shapes[slot].bits, run));
 
     let (commitment, committed) = bitz::commit(words, &params);
     let batch = Arc::new(Batch {

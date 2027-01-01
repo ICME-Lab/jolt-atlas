@@ -182,16 +182,31 @@ impl Weight {
                     .times(Gf128::ONE + r, Gf128::ONE + x)
                     .plus(&tensor.times(r, x))
             });
-        // On a cube point of the free variables the remaining factors are `eq(r_free, z) ⊗ 1`.
+        // `s ↦ Σ_v batching[v] · (prefix · (s ⊗ 1))_v` is F_2-linear in `s`: precompute its
+        // value on the 128 basis elements β_k = x^k once, then evaluate each `eq(r_free, z)`
+        // by XORing the basis images at its set bits.
+        let mut basis = [Gf128::ZERO; PACKING];
+        for (k, slot) in basis.iter_mut().enumerate() {
+            *slot = prefix
+                .times(Gf128(1u128 << k), Gf128::ONE)
+                .rows
+                .iter()
+                .zip(&self.batching)
+                .fold(Gf128::ZERO, |acc, (&row, &w)| acc + w * row);
+        }
         Ok(eq_table(free)
             .iter()
             .map(|&scalar| {
-                prefix
-                    .times(scalar, Gf128::ONE)
-                    .rows
-                    .iter()
-                    .zip(&self.batching)
-                    .fold(Gf128::ZERO, |acc, (&row, &w)| acc + w * row)
+                let mut acc = Gf128::ZERO;
+                let mut bits = scalar.0;
+                while bits != 0 {
+                    let k = bits.trailing_zeros() as usize;
+                    if let Some(&b) = basis.get(k) {
+                        acc += b;
+                    }
+                    bits &= bits - 1;
+                }
+                acc
             })
             .collect())
     }

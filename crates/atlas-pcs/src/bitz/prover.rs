@@ -4,7 +4,7 @@ use super::gf128::{Gf128, GENERATOR};
 use super::integers::{sample_prime, Wide};
 use super::pack::pack;
 use super::params::Params;
-use super::proof::{bind_statement, eq_table, Commitment, Proof};
+use super::proof::{bind_statement, eq_table, ColumnSums, Commitment, Proof};
 use super::{gkr, grinding, ligerito, ring_switch};
 use atlas_algebra::field::fp128::Fp128;
 use atlas_transcript::Transcript;
@@ -66,9 +66,9 @@ pub fn prove<T: Transcript>(
     transcript: &mut T,
 ) -> (Fp128, Proof) {
     assert_eq!(row_point.len(), params.log_rows, "row point length");
-    assert_eq!(
-        column_weights.len(),
-        1 << params.log_columns,
+    let active_columns = column_weights.len();
+    assert!(
+        active_columns > 0 && active_columns <= 1 << params.log_columns,
         "column weight count"
     );
     let Committed {
@@ -80,10 +80,13 @@ pub fn prove<T: Transcript>(
         |table: &[Fp128]| -> Vec<u128> { table.iter().map(|x| x.to_canonical_u128()).collect() };
     let (row_lifts, column_lifts) = (lift(&eq_table(row_point)), lift(column_weights));
 
+    let words_per_column = (1usize << params.log_rows) / 64;
+    let active_words = &words[..active_columns * words_per_column];
+
     // Round 1: the claim over the integers, then its projection onto a random prime.
     let span = tracing::info_span!("bitz_projection").entered();
     #[allow(clippy::expect_used)]
-    let lifted_claim = column_sums(words, &row_lifts)
+    let lifted_claim = column_sums(active_words, &row_lifts)
         .iter()
         .zip(&column_lifts)
         .map(|(&sum, &weight)| Wide::product(sum, weight))
@@ -104,15 +107,16 @@ pub fn prove<T: Transcript>(
     let prime = sample_prime(params.prime_low_bits, params.prime_high_bits, transcript)
         .expect("a prime is among the transcript's candidates");
 
-    // Round 2: one integer per column, small enough to be an exponent.
+    // Round 2: one integer per active column, small enough to be an exponent, sparsely encoded.
     let row_residues: Vec<u128> = row_lifts.par_iter().map(|&lift| lift % prime).collect();
-    let column_sums: Vec<u128> = column_sums(words, &row_residues)
+    let dense_column_sums: Vec<u128> = column_sums(active_words, &row_residues)
         .into_iter()
         .map(|(low, high)| {
             debug_assert_eq!(high, 0, "a column sum of residues fits 128 bits");
             low
         })
         .collect();
+    let column_sums = ColumnSums::from_dense(&dense_column_sums);
     transcript.append_serializable(&column_sums);
     drop(span);
 
@@ -131,8 +135,11 @@ pub fn prove<T: Transcript>(
     );
     debug_assert!(outputs
         .iter()
-        .zip(&column_sums)
+        .zip(&dense_column_sums)
         .all(|(&output, &sum)| output == GENERATOR.pow(sum)));
+    debug_assert!(outputs[active_columns..]
+        .iter()
+        .all(|&output| output == Gf128::ONE));
 
     drop(span);
 

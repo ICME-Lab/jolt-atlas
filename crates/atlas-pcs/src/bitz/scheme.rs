@@ -108,6 +108,8 @@ struct Placement {
 pub struct Layout {
     log_rows: usize,
     log_columns: usize,
+    /// Number of occupied columns (`1..=2^log_columns`); trailing columns are zero.
+    occupied_columns: usize,
     /// `planes[slot][bit]`.
     planes: Vec<Vec<Placement>>,
 }
@@ -115,7 +117,9 @@ pub struct Layout {
 impl Layout {
     /// The layout of a batch of shapes, or `None` if a shape is malformed or the batch does
     /// not fit a commitment. Planes are placed largest first, each at the next free column, so
-    /// every plane is aligned to its own size.
+    /// every plane is aligned to its own size. Among row counts that achieve the smallest total
+    /// matrix size (within two doublings of the square split so projection PoW stays modest),
+    /// chooses the largest `log_rows` to minimize `column_sums` in the proof.
     pub fn new(shapes: &[Shape]) -> Option<Self> {
         let mut total_bits = 0u128;
         for shape in shapes {
@@ -128,7 +132,46 @@ impl Layout {
             return None;
         }
         let log_total = (128 - (total_bits - 1).leading_zeros()) as usize;
-        let log_rows = log_total.max(MIN_VARS).div_ceil(2).max(MIN_LOG_ROWS);
+        let base_log_rows = log_total.max(MIN_VARS).div_ceil(2).max(MIN_LOG_ROWS);
+
+        let occupied_for = |log_rows: usize| -> Option<(usize, usize)> {
+            let mut next_column = 0usize;
+            for shape in shapes {
+                let log_cols = (shape.num_vars as usize).saturating_sub(log_rows);
+                let per_plane = 1usize.checked_shl(log_cols as u32)?;
+                let cols = per_plane.checked_mul(shape.bits as usize)?;
+                next_column = next_column.checked_add(cols)?;
+            }
+            let log_columns = (usize::BITS - (next_column - 1).leading_zeros()) as usize;
+            let log_columns = log_columns.max(MIN_VARS.saturating_sub(log_rows));
+            if log_rows + log_columns > MAX_VARS {
+                return None;
+            }
+            Some((next_column, log_columns))
+        };
+
+        let mut best: Option<(usize, usize, usize)> = None; // (log_rows, occupied, log_columns)
+        for delta in 0..=2 {
+            let lr = base_log_rows + delta;
+            if lr >= MAX_VARS {
+                break;
+            }
+            let Some((occ, lc)) = occupied_for(lr) else {
+                continue;
+            };
+            let take = match best {
+                None => true,
+                Some((best_lr, best_occ, best_lc)) => {
+                    let new_total = lr + lc;
+                    let old_total = best_lr + best_lc;
+                    new_total < old_total || (new_total == old_total && occ < best_occ)
+                }
+            };
+            if take {
+                best = Some((lr, occ, lc));
+            }
+        }
+        let (log_rows, occupied_columns, log_columns) = best?;
 
         let mut order: Vec<(usize, usize, usize)> = shapes
             .iter()
@@ -161,14 +204,11 @@ impl Layout {
             };
             next_column = next_column.checked_add(1usize.checked_shl(log_columns as u32)?)?;
         }
-        let log_columns = (usize::BITS - (next_column - 1).leading_zeros()) as usize;
-        let log_columns = log_columns.max(MIN_VARS.saturating_sub(log_rows));
-        if log_rows + log_columns > MAX_VARS {
-            return None;
-        }
+        debug_assert_eq!(next_column, occupied_columns);
         Some(Self {
             log_rows,
             log_columns,
+            occupied_columns,
             planes,
         })
     }
@@ -226,7 +266,7 @@ fn opening_weights(
         .split_at_checked(len - log_rows)
         .ok_or_else(|| malformed("point"))?;
 
-    let mut columns = vec![zero; 1usize << layout.log_columns];
+    let mut columns = vec![zero; layout.occupied_columns];
     let mut shift = zero;
     for (&slot, &coeff) in slots.iter().zip(coeffs) {
         let shape = shapes
@@ -305,6 +345,20 @@ impl CommitmentScheme for BitzScheme {
         U: std::borrow::Borrow<MultilinearPolynomial<Fp128>> + Sync,
     {
         prover::commit(polys)
+    }
+
+    fn commitments_from_batch(
+        batch_commitment: &Self::BatchCommitment,
+        count: usize,
+    ) -> Option<Result<Vec<Self::Commitment>, ProofVerifyError>> {
+        Some(if batch_commitment.shapes.len() == count {
+            Ok((0..count as u32).map(BitzSlot).collect())
+        } else {
+            Err(ProofVerifyError::Malformed(format!(
+                "BitZ: batch commitment has {} shapes, expected {count}",
+                batch_commitment.shapes.len()
+            )))
+        })
     }
 
     /// A polynomial is its bit planes: one committed without a shift has coefficients below
@@ -587,7 +641,10 @@ mod tests {
             }),
             "short transcript"
         );
-        assert!(reject(&|o| o.proof.proof.column_sums[0] ^= 1), "proof");
+        assert!(
+            reject(&|o| o.proof.proof.column_sums.values[0] ^= 1),
+            "proof"
+        );
         // The same proof under another seed of the caller's transcript.
         assert!(check(&honest, 7).is_err());
     }

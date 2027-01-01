@@ -43,6 +43,16 @@ pub trait CommitmentScheme: Clone + Sync + Send + 'static {
     where
         U: Borrow<MultilinearPolynomial<Self::Field>> + Sync;
 
+    /// Derive the `count` per-polynomial commitments deterministically from `batch_commitment`
+    /// when the batch commitment already binds every polynomial in order. Returns `None` if each
+    /// polynomial's commitment must be sent in the transcript separately.
+    fn commitments_from_batch(
+        _batch_commitment: &Self::BatchCommitment,
+        _count: usize,
+    ) -> Option<Result<Vec<Self::Commitment>, ProofVerifyError>> {
+        None
+    }
+
     /// The number of bits the batch commitment bounds every coefficient of a polynomial by:
     /// `Some(b)` if the committed coefficients are integers in `[0, 2^b)` whatever the prover
     /// committed, `None` if the scheme gives no such bound for this polynomial.

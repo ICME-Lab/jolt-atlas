@@ -73,6 +73,112 @@ impl Tree {
         }
         path
     }
+
+    /// The deduplicated Merkle multi-proof authenticating every row in `sorted_unique_indices`
+    /// (strictly ascending, in range) against [`Self::root`].
+    pub fn open_multi(&self, sorted_unique_indices: &[usize]) -> Vec<Digest> {
+        assert!(
+            !sorted_unique_indices.is_empty(),
+            "multi-proof requires at least one leaf"
+        );
+        let depth = self.layers.len() - 1;
+        let mut proof = Vec::new();
+        let mut current = sorted_unique_indices.to_vec();
+        let mut next = Vec::with_capacity(current.len());
+        for layer in &self.layers[..depth] {
+            next.clear();
+            let mut i = 0;
+            while i < current.len() {
+                let idx = current[i];
+                if idx & 1 == 0 && i + 1 < current.len() && current[i + 1] == idx + 1 {
+                    next.push(idx >> 1);
+                    i += 2;
+                } else {
+                    proof.push(layer[idx ^ 1]);
+                    next.push(idx >> 1);
+                    i += 1;
+                }
+            }
+            std::mem::swap(&mut current, &mut next);
+        }
+        proof
+    }
+}
+
+/// Whether `rows` (concatenated, `width` symbols per row) are the rows at `sorted_unique_indices`
+/// of the matrix committed to by `root`, a tree of `2^depth` rows, authenticated by the
+/// deduplicated Merkle multi-proof `proof`.
+pub fn verify_multi(
+    root: &Digest,
+    depth: usize,
+    sorted_unique_indices: &[usize],
+    rows: &[Gf128],
+    width: usize,
+    proof: &[Digest],
+) -> bool {
+    if width == 0 || sorted_unique_indices.is_empty() {
+        return false;
+    }
+    let Some(expected_len) = sorted_unique_indices.len().checked_mul(width) else {
+        return false;
+    };
+    if rows.len() != expected_len {
+        return false;
+    }
+    let mut prev: Option<usize> = None;
+    for &idx in sorted_unique_indices {
+        if depth < usize::BITS as usize && idx >> depth != 0 {
+            return false;
+        }
+        if prev.is_some_and(|p| idx <= p) {
+            return false;
+        }
+        prev = Some(idx);
+    }
+
+    let mut current: Vec<(usize, Digest)> = sorted_unique_indices
+        .iter()
+        .zip(rows.chunks_exact(width))
+        .map(|(&idx, row)| (idx, hash_row(row)))
+        .collect();
+    let mut next: Vec<(usize, Digest)> = Vec::with_capacity(current.len());
+    let mut proof_pos = 0usize;
+
+    for _ in 0..depth {
+        next.clear();
+        let mut i = 0usize;
+        while i < current.len() {
+            let Some(&(idx, digest)) = current.get(i) else {
+                return false;
+            };
+            let parent = if idx & 1 == 0
+                && current
+                    .get(i + 1)
+                    .is_some_and(|&(next_idx, _)| next_idx == idx + 1)
+            {
+                let Some(&(_, right)) = current.get(i + 1) else {
+                    return false;
+                };
+                i += 2;
+                hash_node(&digest, &right)
+            } else {
+                let Some(sibling) = proof.get(proof_pos) else {
+                    return false;
+                };
+                proof_pos += 1;
+                i += 1;
+                if idx & 1 == 0 {
+                    hash_node(&digest, sibling)
+                } else {
+                    hash_node(sibling, &digest)
+                }
+            };
+            next.push((idx >> 1, parent));
+        }
+        std::mem::swap(&mut current, &mut next);
+    }
+
+    proof_pos == proof.len() && current.len() == 1 && current.first() == Some(&(0, *root))
 }
 
 /// Whether `row` is row `index` of the matrix committed to by `root`, a tree of `2^depth` rows.
@@ -150,5 +256,90 @@ mod tests {
             })
             .collect();
         assert_ne!(Tree::commit(&as_symbols, 4).root(), tree.root());
+    }
+
+    #[test]
+    fn multi_proof_verifies_subsets_and_rejects_tampering() {
+        for (rows, width) in [(1usize, 3usize), (2, 1), (16, 4), (64, 2)] {
+            let m = matrix(rows, width);
+            let tree = Tree::commit(&m, width);
+            let (root, depth) = (tree.root(), rows.trailing_zeros() as usize);
+            let subsets: Vec<Vec<usize>> = if rows == 1 {
+                vec![vec![0]]
+            } else if rows == 2 {
+                vec![vec![0], vec![1], vec![0, 1]]
+            } else {
+                vec![
+                    vec![0],
+                    vec![rows - 1],
+                    vec![0, 1],
+                    vec![1, 2, 5, 7, rows - 1],
+                    (0..rows).step_by(3).collect(),
+                    (0..rows).collect(),
+                ]
+            };
+            for indices in subsets {
+                let proof = tree.open_multi(&indices);
+                let flat: Vec<Gf128> = indices
+                    .iter()
+                    .flat_map(|&idx| &m[idx * width..(idx + 1) * width])
+                    .copied()
+                    .collect();
+                assert!(
+                    verify_multi(&root, depth, &indices, &flat, width, &proof),
+                    "rows={rows} indices={indices:?}"
+                );
+                if indices.len() == rows {
+                    assert!(proof.is_empty(), "full-tree opening needs zero siblings");
+                }
+                // Mutate a row symbol.
+                let mut bad_flat = flat.clone();
+                bad_flat[0] += Gf128::ONE;
+                assert!(!verify_multi(
+                    &root, depth, &indices, &bad_flat, width, &proof
+                ));
+                // Mutate, truncate, or append to proof.
+                if !proof.is_empty() {
+                    let mut bad_proof = proof.clone();
+                    bad_proof[0][0] ^= 1;
+                    assert!(!verify_multi(
+                        &root, depth, &indices, &flat, width, &bad_proof
+                    ));
+                    assert!(!verify_multi(
+                        &root,
+                        depth,
+                        &indices,
+                        &flat,
+                        width,
+                        &proof[..proof.len() - 1]
+                    ));
+                }
+                let mut extra_proof = proof.clone();
+                extra_proof.push([0u8; 32]);
+                assert!(!verify_multi(
+                    &root,
+                    depth,
+                    &indices,
+                    &flat,
+                    width,
+                    &extra_proof
+                ));
+                // Unsorted / duplicate indices rejected.
+                if indices.len() >= 2 {
+                    let mut rev = indices.clone();
+                    rev.reverse();
+                    assert!(!verify_multi(&root, depth, &rev, &flat, width, &proof));
+                    let mut dup = indices.clone();
+                    dup[1] = dup[0];
+                    assert!(!verify_multi(&root, depth, &dup, &flat, width, &proof));
+                }
+                // Out-of-range index rejected.
+                let mut oob = indices.clone();
+                *oob.last_mut().unwrap() = rows;
+                assert!(!verify_multi(&root, depth, &oob, &flat, width, &proof));
+            }
+            // Empty indices rejected.
+            assert!(!verify_multi(&root, depth, &[], &[], width, &[]));
+        }
     }
 }

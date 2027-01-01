@@ -210,10 +210,13 @@ pub fn read_commitments<F: JoltField, T: VerifyingTranscript, PCS: CommitmentSch
 ) -> Result<Commitments<PCS>, ProofVerifyError> {
     let batch = verifier.transcript.read_serializable()?;
     let committed = pp.schedule.committed();
-    let polys: Vec<PCS::Commitment> = committed
-        .iter()
-        .map(|_| verifier.transcript.read_serializable())
-        .collect::<Result<_, _>>()?;
+    let polys: Vec<PCS::Commitment> = match PCS::commitments_from_batch(&batch, committed.len()) {
+        Some(derived) => derived?,
+        None => committed
+            .iter()
+            .map(|_| verifier.transcript.read_serializable())
+            .collect::<Result<_, _>>()?,
+    };
     for (poly, commitment) in committed.iter().zip(&polys) {
         if let Some(bound) = committed_bits(poly) {
             let bits = PCS::coefficient_bits(&batch, commitment);

@@ -72,7 +72,34 @@ The Q40 residual, per-head QKV scales, Q12 tied embedding and 4096-unit integer 
 
 Q4Head38 uses one projected product at the last fraction transition. The public challenges follow the two transmitted cross terms for each group. Its CUDA author computes the attention cross terms by directional scans, folds the first two trace messages from eight signed products per quartet and records whole-word overflows in the weighted histogram. For each final range layer the author uses nine weighted statistics from each aligned block of short values. It restores the first four-way fold from those values after the second draw. Its application and native kernels share the same canonical single-carry field addition and explicit carry chain for two wide products. The independent reader checks the same claims for every GPU schedule. Use this reader with Q4Head38 and Q4Pair38 only. For Q4Head37 packets use the reader from repository revision `4185ba01d`.
 
-The author commits the trace, opens the model, trace and lookup table together and discloses 32 additional bit-column populations (128 bytes). The statement, fallback data and leaders are public. No zero-knowledge or whole-system security-bit claim is made. The 24-bit and 22-bit predicates price separate draws in the local analyses I0743 and I0744. The extraction assumptions, full reduction and adaptive transcript losses still require review. The paired reader checks both continuations. A capacity error, including excess unresolved candidates, unsupported integer ranges or exhaustion of a nonce search, fails the author.
+The author commits the trace, opens the model, trace and lookup table together and discloses 32 additional bit-column populations (128 bytes). The statement, fallback data and leaders are public. No zero-knowledge or whole-system security-bit claim is made for the clear `author` path. The 24-bit and 22-bit predicates price separate draws in the local analyses I0743 and I0744. The extraction assumptions, full reduction and adaptive transcript losses still require review. The paired reader checks both continuations. A capacity error, including excess unresolved candidates, unsupported integer ranges or exhaustion of a nonce search, fails the author.
+
+## Statistical zero-knowledge mode (Whiteout over `Q64Ext2Profile`)
+
+`src/zk/` and `src/bin/zk_author.rs` add a Whiteout statistical zero-knowledge layer over `Q64Ext2Profile` ($p = 2^{64} - 59$, $E = \mathbb{F}_{p^2}$, 169-bit ADPS16 Q-SVP) with `ZkWord` (`BalancedSignedDigit` 16-bit signed tables, ring dimension $D_A \le 1024$ for Q64 CRT headroom) and a unified masked opening across all three `[26, 30, 32]` groups (`lookup_hist`, `trace`, `model`). All four witness leaks in `lead::Advice` are replaced by masked zero-leak gadgets under 256-byte LHL-salted input/output token commitments $(C_{\mathrm{in}}, C_{\mathrm{out}})$:
+
+1. `ones[32]` (`CNT` column populations) -> `eq`-weighted degree-3 Booleanity sumcheck.
+2. `dirs` / `edits` / `jumps` -> private signed-edit and quadratic-jump sumchecks.
+3. Plaintext input tokens -> 1,024-read embedding LogUp bound to $C_{\mathrm{in}}$.
+4. Plaintext `screens` and output tokens -> private greedy shortlist rounding/tie-break check with 40-bit non-negative gap Booleanity plus teacher-forcing continuity sumcheck bound to $C_{\mathrm{out}}$.
+
+Run the local end-to-end Whiteout test suite (compact `[12, 12, 12]` geometry, indistinguishability check, and 8 negative tamper checks) or build the full binaries:
+
+```sh
+./demo.sh zk-test
+./demo.sh zk-build
+CUDA_ARCH=sm_120 ./demo.sh cuda-zk   # builds device/zk_gpu.cu -> build/plan/zk_gen
+```
+
+Measured on 1x RTX 5090 32 GB (live 36-layer integer trace extraction via `zk_gen trace`) + 48-vCPU host (`zk_author prove-batch --vars 26,30,32 --cut 4 --d-res 256 --production-geom`; one-time setup `88.8 ms`, 8 GiB model read `3,476.9 ms`, one-time 4B model commit `874.1 ms`; $\nu_z = 21$, $\sigma = 23{,}027$, $\|z\|_\infty \le 213{,}515$, 1,127 pads, 25 operand pads):
+
+| Workload (full `[26, 30, 32]`) | GPU trace | Whiteout ZK prove | Proof size | CPU verify | Sigma attempts |
+|---|---:|---:|---:|---:|---:|
+| `demo/history.json` (1,024 pos / 1,001 pred) | 169.6 ms | 2,691.6 ms | 94,237 B (92.0 KiB) | 13.5 ms | 1 |
+| zkARc policy compilation (98 -> 27 tok) | 164.7 ms | 2,812.0 ms | 94,253 B (92.0 KiB) | 14.0 ms | 1 |
+| zkARc action planning (52 -> 25 tok) | 164.3 ms | 2,703.7 ms | 94,222 B (92.0 KiB) | 15.2 ms | 1 |
+
+*Current scope:* `zk_author` executes the full `[26, 30, 32]` Whiteout 3-group hiding commitment and masked Akita opening alongside all four zero-leak `Advice` gadgets over live 36-layer traces (with `emb_table` currently using a deterministic stand-in table); porting the 36-layer transformer `layer`/`lookup`/`range` sumchecks from the clear CUDA `author` (`917--930 ms` on RTX 5090) into symbolic `Sym` masking and CUDA-offloading the Whiteout masked prefix remain follow-up work.
 
 ## Rebuild the archive from a repository checkout
 

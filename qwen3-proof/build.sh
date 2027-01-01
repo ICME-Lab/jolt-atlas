@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-version=b2a2506e0f3b4f86321106d253c4a8521c434e99
-archive=8bd1b9fbb70dff2a50492a2f075a8e6786bc64bb3ad975bda9d21cf2c5c7a51a
+version=5658dae258
+archive=9cd7efb4d859db6d2cecb71f8432563591a653ceea6ebb10637ed47a0abfd8a6
 mkdir -p build
 if [ ! -f build/akita.tar.gz ]; then
     curl -fsSL "https://codeload.github.com/LayerZero-Labs/akita/tar.gz/$version" -o build/akita.tmp
@@ -27,7 +27,7 @@ name="crates/akita-cpu-backend/src/sources/signed_blocks/owned.rs"
 dst=Path('build/akita')/name
 with tarfile.open("build/akita.tar.gz") as f:
     src=f.extractfile(next(p for p in f.getmembers() if p.name.endswith("/"+name))).read()
-if sha256(src).hexdigest()!='0bc28bf8d85bef25c0dfd54af40761b0f3701562ae34ff78987efb7f215724e4':
+if sha256(src).hexdigest()!='223c96760b0665c8f87377a3da7734a3b40d59207a65d0adcddba879848324cd':
     raise SystemExit("unexpected signed source")
 text=src.decode().replace("I16(Vec<i16>),","I16(Arc<Vec<i16>>),")
 before="        let blocks = SignedBlocks::i16(&values, num_vars)?;"

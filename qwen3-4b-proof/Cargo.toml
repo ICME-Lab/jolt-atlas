@@ -6,15 +6,44 @@ rust-version = "1.99.1"
 publish = false
 
 [dependencies]
-qwen3-akita = {path = "../qwen3-proof/native", features = ["joint"]}
+qwen3-akita = {path = "../qwen3-proof/native", features = ["joint", "whiteout"]}
 rayon = "1"
 sha3 = "0.12"
 shake = "0.1"
-jolt-field = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699", default-features = false, features = ["asm", "solinas"] }
+jolt-field = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "b30f2fe485b0fa5a581363569b4272229729a257", default-features = false, features = ["asm", "solinas"] }
+jolt-sumcheck = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "b30f2fe485b0fa5a581363569b4272229729a257", default-features = false }
+jolt-transcript = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "b30f2fe485b0fa5a581363569b4272229729a257", default-features = false, features = ["solinas"] }
+jolt-zk = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "b30f2fe485b0fa5a581363569b4272229729a257", default-features = false, features = ["masking-prover"] }
+akita-algebra = { path = "../qwen3-proof/build/akita/crates/akita-algebra" }
+akita-zk = { path = "../qwen3-proof/build/akita/crates/akita-zk", features = ["prover"] }
+akita-zk-common = { path = "../qwen3-proof/build/akita/crates/akita-zk-common" }
+akita-zk-prover = { path = "../qwen3-proof/build/akita/crates/akita-zk-prover" }
+akita-zk-verifier = { path = "../qwen3-proof/build/akita/crates/akita-zk-verifier" }
+akita-challenges = { path = "../qwen3-proof/build/akita/crates/akita-challenges" }
+akita-error = { path = "../qwen3-proof/build/akita/crates/akita-error" }
+akita-params = { path = "../qwen3-proof/build/akita/crates/akita-params" }
+akita-planner = { path = "../qwen3-proof/build/akita/crates/akita-planner" }
+akita-config = { path = "../qwen3-proof/build/akita/crates/akita-config" }
+akita-pcs = { path = "../qwen3-proof/build/akita/crates/akita-pcs" }
+akita-prover = { path = "../qwen3-proof/build/akita/crates/akita-prover" }
+akita-schedules = { path = "../qwen3-proof/build/akita/crates/akita-schedules" }
+akita-types = { path = "../qwen3-proof/build/akita/crates/akita-types" }
+akita-verifier = { path = "../qwen3-proof/build/akita/crates/akita-verifier" }
+akita-transcript = { path = "../qwen3-proof/build/akita/crates/akita-transcript", features = ["prover"] }
+akita-cpu-backend = { path = "../qwen3-proof/build/akita/crates/akita-cpu-backend", features = ["parallel"] }
+akita-serialization = { path = "../qwen3-proof/build/akita/crates/akita-serialization" }
+rand_chacha = "0.3"
+rand_core = "0.6"
+zeroize = "1.8"
 
 sha2 = "0.11"
 serde = {version = "1", features = ["derive"]}
 serde_json = "1"
+postcard = { version = "1", features = ["alloc"] }
 libm = "=0.2.16"
 
 [workspace]
+
+[profile.test]
+opt-level = 3
+debug = "line-tables-only"

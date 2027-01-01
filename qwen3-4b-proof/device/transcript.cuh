@@ -83,9 +83,33 @@ G void bulk(Mail* m,E* coins,int n){
     U v=sponge<6>(head,nullptr,0,31);
     samples(v,0,reinterpret_cast<U*>(coins+i*8),2*min(n-8*i,8));
 }
+G void mask_fields(const E* clear,const E* pads,E* out,int absorbed,int nf,
+                   int pad_cursor,int unmasked_begin,int unmasked_end){
+    int i=absorbed+gid();
+    if(i>=nf)return;
+    if(i>=unmasked_begin&&i<unmasked_end){
+        out[i]=clear[i];
+    }else{
+        int skip_before=(unmasked_begin>=absorbed&&unmasked_end<=i)?(unmasked_end-unmasked_begin):0;
+        int pi=pad_cursor+(i-absorbed)-skip_before;
+        out[i]=clear[i]+pads[pi];
+    }
+}
 inline E* Program::draw(int n){
     E* ptr=grab(n);
-    if(!started){
+    if(zk_pads!=nullptr){
+        need(started,"zk masked draw requires pre-seeded mail");
+        int count=nf-absorbed;
+        if(count>0){
+            int skip=(zk_unmasked_begin>=absorbed&&zk_unmasked_end<=nf)
+                ?(zk_unmasked_end-zk_unmasked_begin):0;
+            mask_fields<<<blocks(count),256,0,s>>>(
+                fields,zk_pads,zk_masked,absorbed,nf,zk_pad_cursor,
+                zk_unmasked_begin,zk_unmasked_end);
+            zk_pad_cursor+=(count-skip);
+        }
+        step_seed<<<1,32,0,s>>>(mail,zk_masked+absorbed,count*16,ptr,n);
+    }else if(!started){
         need(nf==0,"unexpected fields before seal");
         Scope scratch(a);
         U* tree=a.get<U>(4100);

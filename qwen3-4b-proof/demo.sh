@@ -55,6 +55,27 @@ case "${1:-check}" in
         nvcc -arch="$arch" -std=c++17 -O3 --expt-relaxed-constexpr -I"$app/build/cuda" \
             "$app/device/main.cu" "$app/build/cuda/$lib" -lcublas -l:libcrypto.so.3 -o "$plan/author"
         ;;
+    cuda-zk)
+        arch="${CUDA_ARCH:-sm_90}"
+        lib="build/$arch/libakita_cuda.a"
+        make -C "$app/build/cuda" -j"${JOBS:-4}" CUDA_ARCH="$arch" "$lib"
+        nvcc -arch="$arch" -std=c++17 -O3 --expt-relaxed-constexpr -I"$app/build/cuda" \
+            "$app/device/zk_gpu.cu" "$app/build/cuda/$lib" -lcublas -l:libcrypto.so.3 -o "$plan/zk_gen"
+        ;;
+    cuda-zk-lib)
+        arch="${CUDA_ARCH:-sm_120}"
+        mkdir -p "$plan"
+        nvcc -arch="$arch" -std=c++17 -O3 --expt-relaxed-constexpr -DQ4_ZK_SHARED \
+            -shared -Xcompiler -fPIC -I"$app/build/cuda" \
+            "$app/device/zk_gpu.cu" -lcublas -l:libcrypto.so.3 -o "$plan/libqwen3_zk_gpu.so"
+        ;;
+    zk-build)
+        "$app/../qwen3-proof/build.sh" --manifest-path "$app/Cargo.toml" --bin zk_author --bin zk_plan
+        ;;
+    zk-test)
+        cd "$app"
+        cargo +1.99.1 test --release --lib zk -- --nocapture
+        ;;
     prove|prove-pair)
         if (( $# != 4 )); then echo "demo.sh $1 WEIGHTS REQUEST OUTPUT" >&2; exit 2; fi
         work=$(mktemp -d)

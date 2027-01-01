@@ -143,3 +143,23 @@ Pow removed. The CPU used an optimized native Rust release build with
 [^4]: The comparison table uses 2^14 rows × 2^21 columns. Swapping the axes gave the same 86.86 ms commit time and changed opening time by less than 2%. Column aggregation through ring switch was profiled separately at the same input size and shape.
 [^5]: During fold response search, the prover uses the challenge to form a weighted sum of witness blocks. If the resulting response exceeds the bounds on its coefficients or norm, the prover retries with a new challenge.
 [^6]: Each time is the median across multiple runs. The verifier evaluates the public setup matrix directly. The benchmark omits Stage 3.
+
+
+## Qwen3-4B-Instruct-2507 GPU inference proofs (Akita, H100 and RTX 5090)
+
+`qwen3-4b-proof/` proves all 36 layers of Qwen3-4B-Instruct-2507 on a single
+GPU with Akita (`Ext2<Prime64Offset59>`, non-ZK; public token IDs). All runs
+below emit bit-for-bit identical proofs (matching the canonical `demo/*.proof`
+SHA-256 digests). On GPUs with less than 26 GiB free after loading weights
+(such as a 32 GiB RTX 5090), the prover automatically switches to a 12 GiB
+workspace (`28.74 GiB` total VRAM); on an 80 GB H100 it uses a 25 GiB
+workspace (`41.74 GiB` total VRAM). See
+[qwen3-4b-proof/docs/benchmarks.md](qwen3-4b-proof/docs/benchmarks.md) and
+[qwen3-4b-proof/docs/reproduction.md](qwen3-4b-proof/docs/reproduction.md) for
+exact setup, phase breakdowns, timing boundaries, and reproduction commands.
+
+| Request | Shape (`live / resp / keep`) | 1x H100 SXM (80 GB, 700 W) | 1x RTX 5090 (32 GiB) | Proof size | CPU Verify (`RAYON_NUM_THREADS=3`) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `history.json` (2-process warm median) | `1024 / 1001 / 1` (split) | 834.3--835.0 ms (1,199--1,200 TPS) | 850.4--850.7 ms (1,177 TPS) | 259,407 B (253.3 KiB) | 33.5--34.3 ms (Xeon 8468) / 25.6 ms (Ryzen 9950X) |
+| `sum.json` (short prompt) | `32 / 12 / 1` (split) | 826.6 ms (fixed 1024 grid) | 843.0 ms (fixed 1024 grid) | 208,025 B (203.1 KiB) | 33.6 ms (Xeon 8468) / 23.6 ms (Ryzen 9950X) |
+| `history.json` (paired format) | `1024 / 1001 / 1` (pair-split) | 1,473.2 ms (679.5 TPS) | 1,490.4 ms (671.7 TPS) | 463,494 B (452.6 KiB) | 73.1 ms (Xeon 8468) / 50.0 ms (Ryzen 9950X) |

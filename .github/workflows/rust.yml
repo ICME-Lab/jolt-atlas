@@ -166,6 +166,21 @@ jobs:
           cargo nextest run -p atlas-onnx-import --profile ci
           --run-ignored ignored-only -E 'not test(golden_zoo_big)'
 
+  qwen3-4b-proof:
+    name: Qwen3-4B CPU verification and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          toolchain: 1.99.1
+          components: rustfmt, clippy
+          cache: false
+      - run: ./qwen3-4b-proof/demo.sh check
+      - run: cargo +1.99.1 fmt --manifest-path qwen3-4b-proof/Cargo.toml --check
+      - run: cargo +1.99.1 test --manifest-path qwen3-4b-proof/Cargo.toml --locked
+      - run: cargo +1.99.1 clippy --manifest-path qwen3-4b-proof/Cargo.toml --locked --all-targets
+
   heavy-models:
     # Real GPT-2, BGE and Qwen2-0.5B: main, nightly, workflow_dispatch, and
     # PRs labelled `ci:heavy`; not `dev` pushes.

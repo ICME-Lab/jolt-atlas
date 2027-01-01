@@ -445,13 +445,17 @@ impl GpuZkRuntime {
     }
 
     pub fn download_group(&self, group_idx: usize, len: usize) -> Result<Arc<Vec<i16>>, String> {
-        let mut buf = vec![0i16; len];
+        let mut buf: Vec<i16> = Vec::with_capacity(len);
+        // SAFETY: `q4_zk_gpu_download_group` overwrites all `len * size_of::<i16>()` bytes via
+        // synchronous `cudaMemcpy(..., cudaMemcpyDeviceToHost)` when returning `rc == 0`.
+        // Avoiding `vec![0i16; len]` eliminates a ~200 ms single-threaded 2 GiB zero-fill.
         let rc = unsafe { (self.fn_download_group)(group_idx as c_int, buf.as_mut_ptr(), len) };
         if rc != 0 {
             return Err(format!(
                 "q4_zk_gpu_download_group({group_idx}) failed with rc={rc}"
             ));
         }
+        unsafe { buf.set_len(len) };
         Ok(Arc::new(buf))
     }
 

@@ -12,8 +12,9 @@ use crate::model::*;
 use crate::wire::{eq, eq_at, num, scale};
 use crate::zk::adv_table::{
     col_u15_e, dir_k_first, drive_batch_bilinear, drive_folded_dot, drive_open_cols,
-    drive_open_shifted_cols, drive_sumcheck, s2, s3a, sym_from_bits, sym_from_u15_limbs,
-    Stream1PublicCtx, Stream2Driver, Stream2Witness, BASE30, D_CAP, E_CAP, LIMB15, S_CAP,
+    drive_open_combs, drive_sumcheck, s2, s3a, spec_bits, spec_col, spec_oh, spec_sum, spec_u15,
+    sym_from_u15_limbs, LinearCheckBatcher, Stream1PublicCtx, Stream2Driver, Stream2Witness,
+    BASE30, D_CAP, E_CAP, LIMB15, S_CAP,
 };
 use crate::zk::poly_sc::{extract_sub_col_e, extract_sub_col_shifted_e, AdvBatchOpener, AdvRegion};
 use crate::zk::sym::{AppCheckCollector, Sym};
@@ -86,16 +87,6 @@ fn oh_val_e(
         }
     }
     out
-}
-
-fn sym_oh_val(syms: &[Sym], stride: i64) -> Sym {
-    let mut acc = Sym::zero();
-    for (k, s) in syms.iter().enumerate() {
-        if k != 0 {
-            acc.add_scaled_assign(s, num(stride * k as i64));
-        }
-    }
-    acc
 }
 
 // ============================================================================
@@ -193,48 +184,42 @@ where
         },
     )?;
 
-    // Open unshifted & shifted Sub1 columns at `pt`!
-    let mut cur_cols: Vec<usize> = vec![
-        s1::LIVE,
-        s1::IS_WINNER,
-        s1::SAME_T_NEXT,
-        s1::WIN_ID_LO,
-        s1::WIN_ID_HI,
-        s1::WIN_RND_LO,
-        s1::WIN_RND_HI,
-        s1::CAND_RND_LO,
-        s1::CAND_RND_HI,
+    // Open ONLY the 10 unshifted + 5 shifted logical linear combinations on Sub1 at `pt` (saves 311 pads!)
+    let mut t_spec = spec_oh(s1::T_LO, 32, 1);
+    t_spec.extend(spec_oh(s1::T_HI, 32, 32));
+    let mut id_spec = spec_oh(s1::ID_V, 16, 1);
+    id_spec.extend(spec_oh(s1::ID_U, 32, 16));
+    id_spec.extend(spec_oh(s1::ID_S, 16, 512));
+    id_spec.extend(spec_oh(s1::ID_Q, 19, 8192));
+    let cur_specs = vec![
+        spec_col(s1::LIVE),
+        spec_col(s1::IS_WINNER),
+        spec_col(s1::SAME_T_NEXT),
+        spec_u15(s1::WIN_ID_LO, 2),
+        spec_u15(s1::WIN_RND_LO, 2),
+        spec_u15(s1::CAND_RND_LO, 2),
+        t_spec.clone(),
+        id_spec.clone(),
+        spec_bits(s1::B_ORDER_DIFF, 18),
     ];
-    cur_cols.extend(s1::T_LO..s1::ID_Q + 19);
-    cur_cols.extend(s1::B_ORDER_DIFF..s1::B_ORDER_DIFF + 18);
-    let sv = drive_open_cols(drv, opener, AdvRegion::Sub1, &pt, &cur_cols)?;
-
-    let mut nxt_cols: Vec<usize> = vec![
-        s1::LIVE,
-        s1::WIN_ID_LO,
-        s1::WIN_ID_HI,
-        s1::WIN_RND_LO,
-        s1::WIN_RND_HI,
+    let sv = drive_open_combs(drv, opener, AdvRegion::Sub1, &pt, false, &cur_specs)?;
+    let nxt_specs = vec![
+        spec_col(s1::LIVE),
+        spec_u15(s1::WIN_ID_LO, 2),
+        spec_u15(s1::WIN_RND_LO, 2),
+        t_spec,
+        id_spec,
     ];
-    nxt_cols.extend(s1::T_LO..s1::ID_Q + 19);
-    let nv = drive_open_shifted_cols(drv, opener, AdvRegion::Sub1, &pt, &nxt_cols)?;
+    let nv = drive_open_combs(drv, opener, AdvRegion::Sub1, &pt, true, &nxt_specs)?;
 
     let eq_v = eq_at(&tau, &pt);
     let (live, is_w, same_t) = (&sv[0], &sv[1], &sv[2]);
-    let wid = sym_from_u15_limbs(&sv[3..5]);
-    let wr = sym_from_u15_limbs(&sv[5..7]);
-    let cr = sym_from_u15_limbs(&sv[7..9]);
-    let t_cur = &sym_oh_val(&sv[9..41], 1) + &sym_oh_val(&sv[41..73], 32);
-    let id_cur = &(&sym_oh_val(&sv[73..89], 1) + &sym_oh_val(&sv[89..121], 16))
-        + &(&sym_oh_val(&sv[121..137], 512) + &sym_oh_val(&sv[137..156], 8192));
-    let odiff = sym_from_bits(&sv[156..174]);
+    let (wid, wr, cr) = (sv[3].clone(), sv[4].clone(), sv[5].clone());
+    let (t_cur, id_cur, odiff) = (sv[6].clone(), sv[7].clone(), sv[8].clone());
 
     let live_n = &nv[0];
-    let wid_n = sym_from_u15_limbs(&nv[1..3]);
-    let wr_n = sym_from_u15_limbs(&nv[3..5]);
-    let t_next = &sym_oh_val(&nv[5..37], 1) + &sym_oh_val(&nv[37..69], 32);
-    let id_next = &(&sym_oh_val(&nv[69..85], 1) + &sym_oh_val(&nv[85..117], 16))
-        + &(&sym_oh_val(&nv[117..133], 512) + &sym_oh_val(&nv[133..152], 8192));
+    let (wid_n, wr_n, t_next, id_next) =
+        (nv[1].clone(), nv[2].clone(), nv[3].clone(), nv[4].clone());
 
     let one_m_live = &Sym::one() - live;
     let one_m_liven = &Sym::one() - live_n;
@@ -362,6 +347,9 @@ where
         },
         |v| {
             let (v_lin, v_sq, delta, a_val, w_fac) = (v[0], v[1], v[2], v[3], v[4]);
+            if v_lin.is_zero() && v_sq.is_zero() && w_fac.is_zero() {
+                return E::zero();
+            }
             let s_lo = &v[5..14];
             let s_hi = &v[14..23];
             let t_lo = &v[23..55];
@@ -370,63 +358,116 @@ where
             let j_u = &v[92..124];
             let j_v = &v[124..140];
             let ev_s = |arr: &[E]| -> E {
-                (0..9).fold(E::zero(), |a, sh| {
-                    let inn = (0..9).fold(E::zero(), |b, sl| {
-                        let s = 9 * sh + sl;
-                        if s < ST {
-                            b + s_lo[sl] * arr[s]
-                        } else {
-                            b
-                        }
-                    });
-                    a + s_hi[sh] * inn
-                })
-            };
-            let ev_t = |arr: &[E]| -> E {
-                (0..32).fold(E::zero(), |a, i| {
-                    let inn = (0..32).fold(E::zero(), |b, j| b + t_lo[j] * arr[32 * i + j]);
-                    a + t_hi[i] * inn
-                })
-            };
-            let g_st = ctx.p_g * ev_s(&ctx.p_stage) * ev_t(&ctx.p_axis);
-            let term_a = g_st * a_val * v_sq;
-            let mut pch = E::zero();
-            for b in 0..5 {
-                let mut u_acc = E::zero();
-                for u in 0..32 {
-                    let mut v_acc = E::zero();
-                    for vv in 0..16 {
-                        v_acc += j_v[vv] * ctx.p_channel[b * 512 + u * 16 + vv];
-                    }
-                    u_acc += j_u[u] * v_acc;
-                }
-                pch += j_b[b] * u_acc;
-            }
-            let term_b = scale(-ctx.p_rho * ctx.p_g, 2) * ev_s(&s_pl) * ev_t(&t_at) * pch * v_lin;
-            let term_c = -g_st * w_fac * delta;
-
-            let mut sb_l = E::zero();
-            for sh in 0..9 {
-                for sl in 0..9 {
-                    let s = 9 * sh + sl;
-                    if s >= ST {
+                let mut a = E::zero();
+                for sh in 0..9 {
+                    if s_hi[sh].is_zero() {
                         continue;
                     }
-                    let sp = s_hi[sh] * s_lo[sl];
-                    for b in 0..5 {
-                        sb_l += sp * j_b[b] * sb_lin[s][b];
+                    let mut inn = E::zero();
+                    for sl in 0..9 {
+                        let s = 9 * sh + sl;
+                        if s < ST && !s_lo[sl].is_zero() {
+                            inn += s_lo[sl] * arr[s];
+                        }
+                    }
+                    a += s_hi[sh] * inn;
+                }
+                a
+            };
+            let ev_t = |arr: &[E]| -> E {
+                let mut a = E::zero();
+                for i in 0..32 {
+                    if t_hi[i].is_zero() {
+                        continue;
+                    }
+                    let mut inn = E::zero();
+                    for j in 0..32 {
+                        if !t_lo[j].is_zero() {
+                            inn += t_lo[j] * arr[32 * i + j];
+                        }
+                    }
+                    a += t_hi[i] * inn;
+                }
+                a
+            };
+            let need_g_st =
+                !(v_sq.is_zero() || a_val.is_zero()) || !(w_fac.is_zero() || delta.is_zero());
+            let g_st = if need_g_st {
+                ctx.p_g * ev_s(&ctx.p_stage) * ev_t(&ctx.p_axis)
+            } else {
+                E::zero()
+            };
+            let term_a = if v_sq.is_zero() || a_val.is_zero() {
+                E::zero()
+            } else {
+                g_st * a_val * v_sq
+            };
+            let term_b = if v_lin.is_zero() {
+                E::zero()
+            } else {
+                let mut pch = E::zero();
+                for b in 0..5 {
+                    if j_b[b].is_zero() {
+                        continue;
+                    }
+                    let mut u_acc = E::zero();
+                    for u in 0..32 {
+                        if j_u[u].is_zero() {
+                            continue;
+                        }
+                        let mut v_acc = E::zero();
+                        for vv in 0..16 {
+                            if !j_v[vv].is_zero() {
+                                v_acc += j_v[vv] * ctx.p_channel[b * 512 + u * 16 + vv];
+                            }
+                        }
+                        u_acc += j_u[u] * v_acc;
+                    }
+                    pch += j_b[b] * u_acc;
+                }
+                scale(-ctx.p_rho * ctx.p_g, 2) * ev_s(&s_pl) * ev_t(&t_at) * pch * v_lin
+            };
+            let term_c = if w_fac.is_zero() || delta.is_zero() {
+                E::zero()
+            } else {
+                -g_st * w_fac * delta
+            };
+            let term_d = if w_fac.is_zero() {
+                E::zero()
+            } else {
+                let mut sb_l = E::zero();
+                for sh in 0..9 {
+                    if s_hi[sh].is_zero() {
+                        continue;
+                    }
+                    for sl in 0..9 {
+                        let s = 9 * sh + sl;
+                        if s >= ST || s_lo[sl].is_zero() {
+                            continue;
+                        }
+                        let sp = s_hi[sh] * s_lo[sl];
+                        for b in 0..5 {
+                            if !j_b[b].is_zero() {
+                                sb_l += sp * j_b[b] * sb_lin[s][b];
+                            }
+                        }
                     }
                 }
-            }
-            let mut lin_c = E::zero();
-            for u in 0..32 {
-                let mut v_acc = E::zero();
-                for vv in 0..16 {
-                    v_acc += j_v[vv] * ctx.lin_col[16 * u + vv];
+                let mut lin_c = E::zero();
+                for u in 0..32 {
+                    if j_u[u].is_zero() {
+                        continue;
+                    }
+                    let mut v_acc = E::zero();
+                    for vv in 0..16 {
+                        if !j_v[vv].is_zero() {
+                            v_acc += j_v[vv] * ctx.lin_col[16 * u + vv];
+                        }
+                    }
+                    lin_c += j_u[u] * v_acc;
                 }
-                lin_c += j_u[u] * v_acc;
-            }
-            let term_d = ctx.p_g * sb_l * ev_t(&t_al) * lin_c * w_fac;
+                ctx.p_g * sb_l * ev_t(&t_al) * lin_c * w_fac
+            };
             bj[0] * (term_a + term_b + term_c) + bj[1] * term_d
         },
     )?;
@@ -634,30 +675,33 @@ pub fn drive_sub2_validity_and_bridge<D>(
 where
     D: Stream2Driver<Witness = Stream2Witness<'static>>,
 {
-    // (i) Linear one-hot sum checks at ONE random point `r_lin in E^12` (0 rounds!)
+    // (i) Zero-pad linear one-hot sum checks at ONE random point `r_lin in E^12` (0 pads, 0 rounds!)
     {
         let r_lin: Vec<E> = (0..12).map(|_| drv.draw_coin()).collect();
-        let cols: Vec<usize> = (0..s2::D_IDX_HI + 16).collect();
-        let sv = drive_open_cols(drv, opener, AdvRegion::Sub2, &r_lin, &cols)?;
-        let live_r = &sv[s2::LIVE_ROW];
-        let live_j =
-            &(&sv[s2::JV_OH] + &sv[s2::JV_OH + 1]) + &(&sv[s2::JV_OH + 2] + &sv[s2::JV_OH + 3]);
-        let sum_r = |lo: usize, hi: usize| {
-            let mut s = Sym::zero();
-            for c in lo..hi {
-                s += &sv[c];
-            }
-            s
-        };
-        checks.assert_eq(&sum_r(s2::S_LO, s2::S_LO + 9), live_r);
-        checks.assert_eq(&sum_r(s2::S_HI, s2::S_HI + 9), live_r);
-        checks.assert_eq(&sum_r(s2::T_LO, s2::T_LO + 32), live_r);
-        checks.assert_eq(&sum_r(s2::T_HI, s2::T_HI + 32), live_r);
-        checks.assert_eq(&sum_r(s2::J_B, s2::J_B + 5), live_r);
-        checks.assert_eq(&sum_r(s2::J_V, s2::J_V + 16), live_r);
-        checks.assert_eq(&sum_r(s2::J_U, s2::J_U + 32), live_r);
-        checks.assert_eq(&sum_r(s2::D_IDX_LO, s2::D_IDX_LO + 16), &live_j);
-        checks.assert_eq(&sum_r(s2::D_IDX_HI, s2::D_IDX_HI + 16), &live_j);
+        let mut lc = LinearCheckBatcher::new();
+        for (lo, hi) in [
+            (s2::S_LO, s2::S_LO + 9),
+            (s2::S_HI, s2::S_HI + 9),
+            (s2::T_LO, s2::T_LO + 32),
+            (s2::T_HI, s2::T_HI + 32),
+            (s2::J_B, s2::J_B + 5),
+            (s2::J_V, s2::J_V + 16),
+            (s2::J_U, s2::J_U + 32),
+        ] {
+            let a = drv.draw_coin();
+            lc.add_spec(a, &spec_sum(lo, hi), E::one());
+            lc.add_term(a, s2::LIVE_ROW, -E::one());
+        }
+        let live_j_spec = spec_sum(s2::JV_OH, s2::JV_OH + 4);
+        for (lo, hi) in [
+            (s2::D_IDX_LO, s2::D_IDX_LO + 16),
+            (s2::D_IDX_HI, s2::D_IDX_HI + 16),
+        ] {
+            let a = drv.draw_coin();
+            lc.add_spec(a, &spec_sum(lo, hi), E::one());
+            lc.add_spec(a, &live_j_spec, -E::one());
+        }
+        lc.finish(opener, AdvRegion::Sub2, r_lin);
     }
 
     // (ii) Nonlinear row-local `eq`-sumcheck on `Sub2` (12 rounds, deg 4):
@@ -788,74 +832,66 @@ where
                 eq_v * acc
             },
         )?;
-        let mut c_cols = vec![
-            s2::SIGN_POS,
-            s2::SIGN_NEG,
-            s2::JV_OH,
-            s2::JV_OH + 1,
-            s2::JV_OH + 2,
-            s2::JV_OH + 3,
-            s2::LIVE_ROW,
-            s2::D_COPY_0,
-            s2::D_COPY_0 + 1,
-            s2::D_COPY_0 + 2,
-            s2::A_COPY_0,
-            s2::A_COPY_0 + 1,
-            s2::A_COPY_0 + 2,
-            s2::V_DA_0,
-            s2::V_DA_0 + 1,
-            s2::V_DA_0 + 2,
-            s2::EDIT_ACTIVE_T,
-            s2::EDIT_IS_AFTER,
+        // Open ONLY the 16 unshifted + 2 shifted logical linear combinations on Sub2 (saves 321 pads!)
+        let mut t_spec = spec_oh(s2::T_LO, 32, 1);
+        t_spec.extend(spec_oh(s2::T_HI, 32, 32));
+        let mut key_spec = spec_oh(s2::S_LO, 9, (T * H) as i64);
+        key_spec.extend(spec_oh(s2::S_HI, 9, (9 * T * H) as i64));
+        key_spec.extend(spec_oh(s2::T_LO, 32, H as i64));
+        key_spec.extend(spec_oh(s2::T_HI, 32, (32 * H) as i64));
+        key_spec.extend(spec_oh(s2::J_B, 5, 512));
+        key_spec.extend(spec_oh(s2::J_V, 16, 1));
+        key_spec.extend(spec_oh(s2::J_U, 32, 16));
+        let v_lin_spec = vec![
+            (s2::JV_OH, num(-2)),
+            (s2::JV_OH + 1, num(-1)),
+            (s2::JV_OH + 2, num(1)),
+            (s2::JV_OH + 3, num(2)),
         ];
-        c_cols.extend(s2::S_LO..s2::J_U + 32);
-        c_cols.extend(s2::B_KEY_DIFF..s2::BITS_END);
-        let sv = drive_open_cols(drv, opener, AdvRegion::Sub2, &pt, &c_cols)?;
-        let mut n_cols = vec![s2::LIVE_ROW];
-        n_cols.extend(s2::S_LO..s2::J_U + 32);
-        let nv = drive_open_shifted_cols(drv, opener, AdvRegion::Sub2, &pt, &n_cols)?;
+        let c_specs = vec![
+            spec_col(s2::SIGN_POS),
+            spec_col(s2::SIGN_NEG),
+            spec_sum(s2::JV_OH, s2::JV_OH + 4),
+            v_lin_spec,
+            spec_col(s2::LIVE_ROW),
+            spec_u15(s2::D_COPY_0, 3),
+            spec_u15(s2::A_COPY_0, 3),
+            spec_u15(s2::V_DA_0, 3),
+            spec_col(s2::EDIT_ACTIVE_T),
+            spec_col(s2::S_HI + 8),
+            spec_col(s2::S_LO),
+            t_spec,
+            key_spec.clone(),
+            spec_bits(s2::B_KEY_DIFF, 30),
+            spec_bits(s2::B_ACT_LO, 10),
+            spec_bits(s2::B_ACT_HI, 10),
+        ];
+        let sv = drive_open_combs(drv, opener, AdvRegion::Sub2, &pt, false, &c_specs)?;
+        let n_specs = vec![spec_col(s2::LIVE_ROW), key_spec];
+        let nv = drive_open_combs(drv, opener, AdvRegion::Sub2, &pt, true, &n_specs)?;
 
         let eq_v = eq_at(&tau, &pt);
         let (sp, sn) = (&sv[0], &sv[1]);
         let live_e = sp + sn;
-        let live_j = &(&sv[2] + &sv[3]) + &(&sv[4] + &sv[5]);
-        let mut v_lin = sv[2].scale_i64(-2);
-        v_lin -= &sv[3];
-        v_lin += &sv[4];
-        v_lin += &sv[5].scale_i64(2);
-        let lr = &sv[6];
-        let d_c = sym_from_u15_limbs(&sv[7..10]);
-        let a_c = sym_from_u15_limbs(&sv[10..13]);
-        let v_da = sym_from_u15_limbs(&sv[13..16]);
-        let eact = &sv[16];
-        let base_oh = 18;
-        let s_cur = &sym_oh_val(&sv[base_oh..base_oh + 9], 1)
-            + &sym_oh_val(&sv[base_oh + 9..base_oh + 18], 9);
-        let t_cur = &sym_oh_val(&sv[base_oh + 18..base_oh + 50], 1)
-            + &sym_oh_val(&sv[base_oh + 50..base_oh + 82], 32);
-        let j_cur = &(&sym_oh_val(&sv[base_oh + 82..base_oh + 87], 512)
-            + &sym_oh_val(&sv[base_oh + 87..base_oh + 103], 1))
-            + &sym_oh_val(&sv[base_oh + 103..base_oh + 135], 16);
-        let key = &(&s_cur.scale_i64(T as i64) + &t_cur).scale_i64(H as i64) + &j_cur;
-        let b_base = base_oh + 135;
-        let kdiff = sym_from_bits(&sv[b_base..b_base + 30]);
-        let act_lo = sym_from_bits(&sv[b_base + 30..b_base + 40]);
-        let act_hi = sym_from_bits(&sv[b_base + 40..b_base + 50]);
+        let live_j = sv[2].clone();
+        let v_lin = sv[3].clone();
+        let lr = &sv[4];
+        let d_c = sv[5].clone();
+        let a_c = sv[6].clone();
+        let v_da = sv[7].clone();
+        let eact = &sv[8];
+        let t_cur = sv[11].clone();
+        let key = sv[12].clone();
+        let kdiff = sv[13].clone();
+        let act_lo = sv[14].clone();
+        let act_hi = sv[15].clone();
 
         let lr_n = &nv[0];
-        let sn_cur = &sym_oh_val(&nv[1..10], 1) + &sym_oh_val(&nv[10..19], 9);
-        let tn_cur = &sym_oh_val(&nv[19..51], 1) + &sym_oh_val(&nv[51..83], 32);
-        let jn_cur = &(&sym_oh_val(&nv[83..88], 512) + &sym_oh_val(&nv[88..104], 1))
-            + &sym_oh_val(&nv[104..136], 16);
-        let key_n = &(&sn_cur.scale_i64(T as i64) + &tn_cur).scale_i64(H as i64) + &jn_cur;
+        let key_n = nv[1].clone();
 
         let is_s72 =
             drv.emit_field(|_| fin_v.as_ref().unwrap()[19] * fin_v.as_ref().unwrap()[20])?;
-        checks.assert_mul(
-            sv[base_oh + 9 + 8].clone(),
-            sv[base_oh].clone(),
-            is_s72.clone(),
-        );
+        checks.assert_mul(sv[9].clone(), sv[10].clone(), is_s72.clone());
         let mut eact_partner = (&Sym::one() - &live_e).mul_pub(eq_v * beta[6]);
         eact_partner.add_scaled_assign(&(&Sym::one() - &is_s72), eq_v * beta[7]);
         eact_partner.add_scaled_assign(&(&(&t_cur - first_sym) - &act_lo), eq_v * beta[8]);
@@ -960,15 +996,18 @@ where
             },
             |v| v[0] * v[1] * v[2],
         )?;
-        let d_cols: Vec<usize> = (s2::D_IDX_LO..s2::D_IDX_HI + 16).collect();
-        let sv = drive_open_cols(drv, opener, AdvRegion::Sub2, &pt_g1, &d_cols)?;
-        let mut lo_s = Sym::zero();
-        let mut hi_s = Sym::zero();
-        for b in 0..16 {
-            lo_s.add_scaled_assign(&sv[b], eq_rd_lo[b]);
-            hi_s.add_scaled_assign(&sv[16 + b], eq_rd_hi[b]);
-        }
-        checks.assert_mul(lo_s, hi_s.mul_pub(eq_at(&tau_g, &pt_g1)), fin_g1);
+        // Open ONLY 2 folded linear combinations (`lo_s`, `hi_s`) instead of 32 columns!
+        let lo_spec: Vec<(usize, E)> = (0..16).map(|b| (s2::D_IDX_LO + b, eq_rd_lo[b])).collect();
+        let hi_spec: Vec<(usize, E)> = (0..16).map(|b| (s2::D_IDX_HI + b, eq_rd_hi[b])).collect();
+        let sv = drive_open_combs(
+            drv,
+            opener,
+            AdvRegion::Sub2,
+            &pt_g1,
+            false,
+            &[lo_spec, hi_spec],
+        )?;
+        checks.assert_mul(sv[0].clone(), sv[1].mul_pub(eq_at(&tau_g, &pt_g1)), fin_g1);
 
         // Check 2: LHS (`Sub2`) == RHS (`Sub3a`)
         let bridge_val = drv.emit_field(|w| {
@@ -1028,29 +1067,30 @@ where
             },
             |v| v[0] * v[1] * v[2],
         )?;
-        let mut l_cols = vec![
-            s2::JV_OH,
-            s2::JV_OH + 1,
-            s2::JV_OH + 2,
-            s2::JV_OH + 3,
-            s2::D_COPY_0,
-            s2::D_COPY_0 + 1,
-            s2::D_COPY_0 + 2,
-            s2::A_COPY_0,
-            s2::A_COPY_0 + 1,
-            s2::A_COPY_0 + 2,
-        ];
-        l_cols.extend(s2::S_LO..s2::T_HI + 32);
-        let sv = drive_open_cols(drv, opener, AdvRegion::Sub2, &pt_lhs, &l_cols)?;
-        let lj = &(&sv[0] + &sv[1]) + &(&sv[2] + &sv[3]);
-        let d_s = sym_from_u15_limbs(&sv[4..7]);
-        let a_s = sym_from_u15_limbs(&sv[7..10]);
-        let s_s = &sym_oh_val(&sv[10..19], 1) + &sym_oh_val(&sv[19..28], 9);
-        let t_s = &sym_oh_val(&sv[28..60], 1) + &sym_oh_val(&sv[60..92], 32);
-        let mut val_s = &s_s.scale_i64(T as i64) + &t_s;
-        val_s.add_scaled_assign(&d_s, alpha_g);
-        val_s.add_scaled_assign(&a_s, alpha_g2);
-        checks.assert_mul(lj, val_s.mul_pub(eq_at(&tau_g, &pt_lhs)), fin_lhs);
+        // Open ONLY 2 folded combinations (`lj`, `val_s`) instead of 92 columns!
+        let mut val_spec = spec_oh(s2::S_LO, 9, T as i64);
+        val_spec.extend(spec_oh(s2::S_HI, 9, (9 * T) as i64));
+        val_spec.extend(spec_oh(s2::T_LO, 32, 1));
+        val_spec.extend(spec_oh(s2::T_HI, 32, 32));
+        for (c, w) in spec_u15(s2::D_COPY_0, 3) {
+            val_spec.push((c, alpha_g * w));
+        }
+        for (c, w) in spec_u15(s2::A_COPY_0, 3) {
+            val_spec.push((c, alpha_g2 * w));
+        }
+        let sv = drive_open_combs(
+            drv,
+            opener,
+            AdvRegion::Sub2,
+            &pt_lhs,
+            false,
+            &[spec_sum(s2::JV_OH, s2::JV_OH + 4), val_spec],
+        )?;
+        checks.assert_mul(
+            sv[0].clone(),
+            sv[1].mul_pub(eq_at(&tau_g, &pt_lhs)),
+            fin_lhs,
+        );
 
         // RHS on Sub3a (8 rounds, deg 2)
         let (pt_rhs, fin_rhs, _) = drive_sumcheck(
@@ -1081,23 +1121,19 @@ where
             },
             |v| v[0] * v[1],
         )?;
-        let mut r_cols = vec![
-            s3a::D_0,
-            s3a::D_0 + 1,
-            s3a::D_0 + 2,
-            s3a::A_0,
-            s3a::A_0 + 1,
-            s3a::A_0 + 2,
-        ];
-        r_cols.extend(s3a::S_LO..s3a::T_HI + 32);
-        let rv = drive_open_cols(drv, opener, AdvRegion::Sub3a, &pt_rhs, &r_cols)?;
-        let d_s = sym_from_u15_limbs(&rv[0..3]);
-        let a_s = sym_from_u15_limbs(&rv[3..6]);
-        let s_s = &sym_oh_val(&rv[6..15], 1) + &sym_oh_val(&rv[15..24], 9);
-        let t_s = &sym_oh_val(&rv[24..56], 1) + &sym_oh_val(&rv[56..88], 32);
-        let mut tbl_s = &s_s.scale_i64(T as i64) + &t_s;
-        tbl_s.add_scaled_assign(&d_s, alpha_g);
-        tbl_s.add_scaled_assign(&a_s, alpha_g2);
+        // Open ONLY 1 folded combination (`tbl_s`) instead of 88 columns!
+        let mut tbl_spec = spec_oh(s3a::S_LO, 9, T as i64);
+        tbl_spec.extend(spec_oh(s3a::S_HI, 9, (9 * T) as i64));
+        tbl_spec.extend(spec_oh(s3a::T_LO, 32, 1));
+        tbl_spec.extend(spec_oh(s3a::T_HI, 32, 32));
+        for (c, w) in spec_u15(s3a::D_0, 3) {
+            tbl_spec.push((c, alpha_g * w));
+        }
+        for (c, w) in spec_u15(s3a::A_0, 3) {
+            tbl_spec.push((c, alpha_g2 * w));
+        }
+        let rv = drive_open_combs(drv, opener, AdvRegion::Sub3a, &pt_rhs, false, &[tbl_spec])?;
+        let tbl_s = rv[0].clone();
         let eq_r = eq(&pt_rhs);
         let mut g_at_r = Sym::zero();
         for d in 0..D_CAP {
@@ -1250,29 +1286,53 @@ where
                 let bt_lo = &v[93..125];
                 let bt_hi = &v[125..157];
                 let ev_s = |arr: &[E]| -> E {
-                    (0..9).fold(E::zero(), |a, sh| {
-                        let inn = (0..9).fold(E::zero(), |b, sl| {
+                    let mut a = E::zero();
+                    for sh in 0..9 {
+                        if s_hi[sh].is_zero() {
+                            continue;
+                        }
+                        let mut inn = E::zero();
+                        for sl in 0..9 {
                             let s = 9 * sh + sl;
-                            if s < ST {
-                                b + s_lo[sl] * arr[s]
-                            } else {
-                                b
+                            if s < ST && !s_lo[sl].is_zero() {
+                                inn += s_lo[sl] * arr[s];
                             }
-                        });
-                        a + s_hi[sh] * inn
-                    })
+                        }
+                        a += s_hi[sh] * inn;
+                    }
+                    a
                 };
                 let ev_t = |arr: &[E]| -> E {
-                    (0..32).fold(E::zero(), |a, i| {
-                        let inn = (0..32).fold(E::zero(), |b, j| b + t_lo[j] * arr[32 * i + j]);
-                        a + t_hi[i] * inn
-                    })
+                    let mut a = E::zero();
+                    for i in 0..32 {
+                        if t_hi[i].is_zero() {
+                            continue;
+                        }
+                        let mut inn = E::zero();
+                        for j in 0..32 {
+                            if !t_lo[j].is_zero() {
+                                inn += t_lo[j] * arr[32 * i + j];
+                            }
+                        }
+                        a += t_hi[i] * inn;
+                    }
+                    a
                 };
                 let ev_bt = |arr: &[E]| -> E {
-                    (0..32).fold(E::zero(), |a, i| {
-                        let inn = (0..32).fold(E::zero(), |b, j| b + bt_lo[j] * arr[32 * i + j]);
-                        a + bt_hi[i] * inn
-                    })
+                    let mut a = E::zero();
+                    for i in 0..32 {
+                        if bt_hi[i].is_zero() {
+                            continue;
+                        }
+                        let mut inn = E::zero();
+                        for j in 0..32 {
+                            if !bt_lo[j].is_zero() {
+                                inn += bt_lo[j] * arr[32 * i + j];
+                            }
+                        }
+                        a += bt_hi[i] * inn;
+                    }
+                    a
                 };
 
                 let rs = ev_s(&ctx.rows_stage);
@@ -1489,117 +1549,111 @@ where
     }
 
     // 6b. Complete `Direction::read` bounds + exact base-2^30 120-bit crossing inequalities on `Sub3a`!
-    //     First: linear one-hot sums + limb == bit-plane checks at ONE random `r_lin in E^8` (0 rounds!).
+    //     First: zero-pad Schwartz-Zippel linear one-hot sums + limb == bit-plane + 13 carry range checks
+    //     at ONE random `r_lin in E^8` (0 pads, 0 rounds — saves 1,048 regular pads / 16.8 KiB!).
     {
         let r_lin: Vec<E> = (0..8).map(|_| drv.draw_coin()).collect();
-        let mut cols: Vec<usize> = (0..177).collect();
-        cols.extend(180..289);
-        cols.extend(s3a::BITS_START..s3a::B_CARRIES);
-        let sv = drive_open_cols(drv, opener, AdvRegion::Sub3a, &r_lin, &cols)?;
-        let at = |c: usize| -> &Sym {
-            if c < 177 {
-                &sv[c]
-            } else if c < 289 {
-                &sv[177 + (c - 180)]
-            } else {
-                &sv[177 + 109 + (c - s3a::BITS_START)]
-            }
-        };
-        let limbs_at = |c0: usize, n: usize| -> Sym {
-            let mut acc = Sym::zero();
-            let mut pw = E::one();
-            for k in 0..n {
-                acc.add_scaled_assign(at(c0 + k), pw);
-                pw *= num(LIMB15);
-            }
-            acc
-        };
-        let bits_at = |b0: usize, n: usize| -> Sym {
-            let mut acc = Sym::zero();
-            let mut pw = E::one();
-            for i in 0..n {
-                acc.add_scaled_assign(at(b0 + i), pw);
-                pw = pw + pw;
-            }
-            acc
-        };
-        let sum_r = |lo: usize, hi: usize| {
-            let mut s = Sym::zero();
-            for c in lo..hi {
-                s += at(c);
-            }
-            s
-        };
-        let live = at(s3a::LIVE);
-        let is_bank = sum_r(s3a::K_OH + 21, s3a::K_OH + 25);
-        checks.assert_eq(&sum_r(s3a::K_OH, s3a::K_OH + 25), live);
-        checks.assert_eq(&sum_r(s3a::S_LO, s3a::S_LO + 9), live);
-        checks.assert_eq(&sum_r(s3a::S_HI, s3a::S_HI + 9), live);
-        checks.assert_eq(&sum_r(s3a::T_LO, s3a::T_LO + 32), live);
-        checks.assert_eq(&sum_r(s3a::T_HI, s3a::T_HI + 32), live);
-        checks.assert_eq(&sum_r(s3a::BANK_HI, s3a::BANK_HI + 2), &is_bank);
-        checks.assert_eq(&sum_r(s3a::BANK_T_LO, s3a::BANK_T_LO + 32), &is_bank);
-        checks.assert_eq(&sum_r(s3a::BANK_T_HI, s3a::BANK_T_HI + 32), &is_bank);
+        let mut lc = LinearCheckBatcher::new();
+        let is_bank_spec = spec_sum(s3a::K_OH + 21, s3a::K_OH + 25);
+        for (lo, hi) in [
+            (s3a::K_OH, s3a::K_OH + 25),
+            (s3a::S_LO, s3a::S_LO + 9),
+            (s3a::S_HI, s3a::S_HI + 9),
+            (s3a::T_LO, s3a::T_LO + 32),
+            (s3a::T_HI, s3a::T_HI + 32),
+        ] {
+            let a = drv.draw_coin();
+            lc.add_spec(a, &spec_sum(lo, hi), E::one());
+            lc.add_term(a, s3a::LIVE, -E::one());
+        }
+        for (lo, hi) in [
+            (s3a::BANK_HI, s3a::BANK_HI + 2),
+            (s3a::BANK_T_LO, s3a::BANK_T_LO + 32),
+            (s3a::BANK_T_HI, s3a::BANK_T_HI + 32),
+        ] {
+            let a = drv.draw_coin();
+            lc.add_spec(a, &spec_sum(lo, hi), E::one());
+            lc.add_spec(a, &is_bank_spec, -E::one());
+        }
 
         // Linear limb == bit-plane identities (proving EVERY range bound!)
-        let c_val = limbs_at(s3a::C_LO, 2);
-        let d_val = limbs_at(s3a::D_0, 3);
-        let a_val = limbs_at(s3a::A_0, 3);
-        let dh_val = limbs_at(s3a::DHALF_0, 3);
-        let nrm_val = limbs_at(s3a::NORM_0, 3);
-        checks.assert_eq(&c_val, &bits_at(s3a::B_C, 17));
-        checks.assert_eq(
-            &(&live.scale_i64(BASE) - &c_val),
-            &bits_at(s3a::B_C_SLACK, 17),
-        );
-        checks.assert_eq(&d_val, &bits_at(s3a::B_D, 40));
-        checks.assert_eq(&d_val, &(&dh_val.scale_i64(2) + at(s3a::D_PARITY)));
-        checks.assert_eq(&nrm_val, &bits_at(s3a::B_NORM, 32));
-        let mut nrm_cap = live.scale_i64(2686977279);
-        nrm_cap.add_scaled_assign(at(s3a::S_ODD), num(168428799 - 2686977279));
-        checks.assert_eq(&(&nrm_cap - &nrm_val), &bits_at(s3a::B_NORM_SLACK, 32));
-        checks.assert_eq(
-            &(&live.scale_i64(64) - at(s3a::JUMP_COUNT)),
-            &bits_at(s3a::B_JUMP_CNT, 7),
-        );
-
-        // Base-2^30 limb reconstructions for `p, q, h, hq, ds, ps, pr`!
-        let p0 = limbs_at(s3a::P0_LO, 2);
-        let p1 = at(s3a::P1);
-        checks.assert_eq(&p0, &bits_at(s3a::B_P0, 30));
-        checks.assert_eq(p1, &bits_at(s3a::B_P1, 10));
-        checks.assert_eq(&d_val, &(&p0 + &p1.scale_i64(BASE30)));
-        let h0 = limbs_at(s3a::H0_LO, 2);
-        let h1 = at(s3a::H1);
-        checks.assert_eq(&h0, &bits_at(s3a::B_H0, 30));
-        checks.assert_eq(h1, &bits_at(s3a::B_H1, 10));
-        checks.assert_eq(&a_val, &(&h0 + &h1.scale_i64(BASE30)));
+        for (c0, n_l, b0, n_b) in [
+            (s3a::C_LO, 2, s3a::B_C, 17),
+            (s3a::D_0, 3, s3a::B_D, 40),
+            (s3a::NORM_0, 3, s3a::B_NORM, 32),
+            (s3a::P0_LO, 2, s3a::B_P0, 30),
+            (s3a::P1, 1, s3a::B_P1, 10),
+            (s3a::H0_LO, 2, s3a::B_H0, 30),
+            (s3a::H1, 1, s3a::B_H1, 10),
+        ] {
+            let a = drv.draw_coin();
+            lc.add_spec(a, &spec_u15(c0, n_l), E::one());
+            lc.add_spec(a, &spec_bits(b0, n_b), -E::one());
+        }
+        // live*BASE - c == B_C_SLACK
+        {
+            let a = drv.draw_coin();
+            lc.add_term(a, s3a::LIVE, num(BASE));
+            lc.add_spec(a, &spec_u15(s3a::C_LO, 2), -E::one());
+            lc.add_spec(a, &spec_bits(s3a::B_C_SLACK, 17), -E::one());
+        }
+        // d == 2*dhalf + d_parity
+        {
+            let a = drv.draw_coin();
+            lc.add_spec(a, &spec_u15(s3a::D_0, 3), E::one());
+            lc.add_spec(a, &spec_u15(s3a::DHALF_0, 3), num(-2));
+            lc.add_term(a, s3a::D_PARITY, -E::one());
+        }
+        // norm_cap - norm == B_NORM_SLACK
+        {
+            let a = drv.draw_coin();
+            lc.add_term(a, s3a::LIVE, num(2686977279));
+            lc.add_term(a, s3a::S_ODD, num(168428799 - 2686977279));
+            lc.add_spec(a, &spec_u15(s3a::NORM_0, 3), -E::one());
+            lc.add_spec(a, &spec_bits(s3a::B_NORM_SLACK, 32), -E::one());
+        }
+        // 64*live - jump_count == B_JUMP_CNT
+        {
+            let a = drv.draw_coin();
+            lc.add_term(a, s3a::LIVE, num(64));
+            lc.add_term(a, s3a::JUMP_COUNT, -E::one());
+            lc.add_spec(a, &spec_bits(s3a::B_JUMP_CNT, 7), -E::one());
+        }
+        // d == p0 + 2^30 * p1, a == h0 + 2^30 * h1
+        {
+            let a = drv.draw_coin();
+            lc.add_spec(a, &spec_u15(s3a::D_0, 3), E::one());
+            lc.add_spec(a, &spec_u15(s3a::P0_LO, 2), -E::one());
+            lc.add_term(a, s3a::P1, num(-BASE30));
+        }
+        {
+            let a = drv.draw_coin();
+            lc.add_spec(a, &spec_u15(s3a::A_0, 3), E::one());
+            lc.add_spec(a, &spec_u15(s3a::H0_LO, 2), -E::one());
+            lc.add_term(a, s3a::H1, num(-BASE30));
+        }
         for l in 0..3 {
-            checks.assert_eq(
-                &limbs_at(s3a::Q_LIMBS + 2 * l, 2),
-                &bits_at(s3a::B_Q + 30 * l, 30),
-            );
-            checks.assert_eq(
-                &limbs_at(s3a::HQ_LIMBS + 2 * l, 2),
-                &bits_at(s3a::B_HQ + 30 * l, 30),
-            );
-            checks.assert_eq(
-                &limbs_at(s3a::PR_LIMBS + 2 * l, 2),
-                &bits_at(s3a::B_PR_LO + 30 * l, 30),
-            );
+            for (c0, b0) in [
+                (s3a::Q_LIMBS + 2 * l, s3a::B_Q + 30 * l),
+                (s3a::HQ_LIMBS + 2 * l, s3a::B_HQ + 30 * l),
+                (s3a::PR_LIMBS + 2 * l, s3a::B_PR_LO + 30 * l),
+            ] {
+                let a = drv.draw_coin();
+                lc.add_spec(a, &spec_u15(c0, 2), E::one());
+                lc.add_spec(a, &spec_bits(b0, 30), -E::one());
+            }
         }
         for l in 0..4 {
-            checks.assert_eq(
-                &limbs_at(s3a::DS_LIMBS + 2 * l, 2),
-                &bits_at(s3a::B_DS + 30 * l, 30),
-            );
-            checks.assert_eq(
-                &limbs_at(s3a::PS_LIMBS + 2 * l, 2),
-                &bits_at(s3a::B_PS + 30 * l, 30),
-            );
+            for (c0, b0) in [
+                (s3a::DS_LIMBS + 2 * l, s3a::B_DS + 30 * l),
+                (s3a::PS_LIMBS + 2 * l, s3a::B_PS + 30 * l),
+            ] {
+                let a = drv.draw_coin();
+                lc.add_spec(a, &spec_u15(c0, 2), E::one());
+                lc.add_spec(a, &spec_bits(b0, 30), -E::one());
+            }
         }
-        // Range-check ALL 13 base-2^30 carries + pr3 in [-2^32, 2^32) via ONE zero-pad
-        // random linear combination pushed directly onto `opener` (saves 429 regular pads / 6.9 KB!).
+        // Range-check ALL 13 base-2^30 carries + pr3 in [-2^32, 2^32) in the SAME zero-pad batch!
         let carry_specs: [(usize, usize); 13] = [
             (s3a::CP_CARRY, 2),
             (s3a::CP_CARRY + 2, 2),
@@ -1615,20 +1669,17 @@ where
             (s3a::PRC_CARRY + 3, 3),
             (s3a::PR_LIMBS + 6, 3),
         ];
-        let mut carry_cols_lc: Vec<(usize, E)> = Vec::with_capacity(13 * s3a::CARRY_BITS);
-        let mut carry_target = Sym::zero();
         for (ci, &(c0, n_l)) in carry_specs.iter().enumerate() {
-            let alpha = drv.draw_coin();
-            let cv = limbs_at(c0, n_l);
-            let shifted = &cv + &live.scale_i64(1i64 << 32);
-            carry_target.add_scaled_assign(&shifted, alpha);
-            let mut pw = E::one();
-            for b in 0..s3a::CARRY_BITS {
-                carry_cols_lc.push((s3a::B_CARRIES + ci * s3a::CARRY_BITS + b, alpha * pw));
-                pw = pw + pw;
-            }
+            let a = drv.draw_coin();
+            lc.add_spec(a, &spec_u15(c0, n_l), E::one());
+            lc.add_term(a, s3a::LIVE, num(1i64 << 32));
+            lc.add_spec(
+                a,
+                &spec_bits(s3a::B_CARRIES + ci * s3a::CARRY_BITS, s3a::CARRY_BITS),
+                -E::one(),
+            );
         }
-        opener.push_linear(AdvRegion::Sub3a, r_lin, carry_cols_lc, carry_target);
+        lc.finish(opener, AdvRegion::Sub3a, r_lin);
     }
 
     //     Second: ONE 8-round degree-4 `eq`-sumcheck on `Sub3a` verifying ALL nonlinear
@@ -1887,122 +1938,177 @@ where
                 eq_v * acc
             },
         )?;
-        // Open ALL referenced Sub3a columns (unshifted & shifted) at `pt` and assert the EXACT
-        // terminal equation in ONE `ProductRow`!
-        let mut c3_cols: Vec<usize> = vec![s3a::LIVE, s3a::C_IS_FIRST, s3a::S_ODD];
-        c3_cols.extend(s3a::K_OH..s3a::K_OH + 25);
-        c3_cols.extend(s3a::S_LO..s3a::T_HI + 32);
-        c3_cols.extend(180..289);
-        c3_cols.extend(s3a::B_C_FIRST_SLACK..s3a::B_C_FIRST_SLACK + 17);
-        c3_cols.extend(s3a::B_CROSS_ABS..s3a::B_IMP_SIGN + 1);
-        c3_cols.extend(s3a::B_U_DIFF..s3a::B_U_DIFF + 17);
-        let sv = drive_open_cols(drv, opener, AdvRegion::Sub3a, &pt, &c3_cols)?;
+        // Open ONLY the 58 logical unshifted + 2 shifted combinations on Sub3a at `pt` (saves 393 pads!)
+        let mut u_spec = spec_oh(s3a::S_LO, 9, T as i64);
+        u_spec.extend(spec_oh(s3a::S_HI, 9, (9 * T) as i64));
+        u_spec.extend(spec_oh(s3a::T_LO, 32, 1));
+        u_spec.extend(spec_oh(s3a::T_HI, 32, 32));
+        let m_spec: Vec<(usize, E)> = (0..25).map(|k| (s3a::K_OH + k, num(m_by_k[k]))).collect();
+        let first_spec: Vec<(usize, E)> = (0..25)
+            .map(|k| (s3a::K_OH + k, num(first_by_k[k])))
+            .collect();
+        let is_bank_spec = spec_sum(s3a::K_OH + 21, s3a::K_OH + 25);
+        let t_bank_spec: Vec<(usize, E)> = (21..25)
+            .map(|k| (s3a::K_OH + k, num(m_by_k[k] / RAD)))
+            .collect();
+        let sl_odd_spec: Vec<(usize, E)> = (1..9)
+            .step_by(2)
+            .map(|k| (s3a::S_LO + k, E::one()))
+            .collect();
+        let sh_odd_spec: Vec<(usize, E)> = (1..9)
+            .step_by(2)
+            .map(|k| (s3a::S_HI + k, E::one()))
+            .collect();
+        let c3_specs = vec![
+            spec_col(s3a::LIVE),                 // 0
+            spec_col(s3a::C_IS_FIRST),           // 1
+            spec_col(s3a::S_ODD),                // 2
+            spec_col(s3a::K_OH),                 // 3: k0
+            m_spec,                              // 4
+            first_spec,                          // 5
+            is_bank_spec,                        // 6
+            t_bank_spec,                         // 7
+            u_spec.clone(),                      // 8: u_cur
+            sl_odd_spec,                         // 9
+            sh_odd_spec,                         // 10
+            spec_u15(s3a::C_LO, 2),              // 11
+            spec_u15(s3a::D_0, 3),               // 12
+            spec_u15(s3a::A_0, 3),               // 13
+            spec_u15(s3a::ALPHA_0, 3),           // 14
+            spec_u15(s3a::BETA_LO, 2),           // 15
+            spec_u15(s3a::CAP_0, 3),             // 16
+            spec_u15(s3a::CROSS_0, 5),           // 17
+            spec_u15(s3a::IMPROVE_0, 4),         // 18
+            spec_u15(s3a::P0_LO, 2),             // 19
+            spec_col(s3a::P1),                   // 20
+            spec_u15(s3a::Q_LIMBS, 2),           // 21
+            spec_u15(s3a::Q_LIMBS + 2, 2),       // 22
+            spec_u15(s3a::Q_LIMBS + 4, 2),       // 23
+            spec_u15(s3a::CP_CARRY, 2),          // 24
+            spec_u15(s3a::CP_CARRY + 2, 2),      // 25
+            spec_u15(s3a::H0_LO, 2),             // 26
+            spec_col(s3a::H1),                   // 27
+            spec_u15(s3a::HQ_LIMBS, 2),          // 28
+            spec_u15(s3a::HQ_LIMBS + 2, 2),      // 29
+            spec_u15(s3a::HQ_LIMBS + 4, 2),      // 30
+            spec_u15(s3a::CH_CARRY, 2),          // 31
+            spec_u15(s3a::CH_CARRY + 2, 2),      // 32
+            spec_u15(s3a::DS_LIMBS, 2),          // 33
+            spec_u15(s3a::DS_LIMBS + 2, 2),      // 34
+            spec_u15(s3a::DS_LIMBS + 4, 2),      // 35
+            spec_u15(s3a::DS_LIMBS + 6, 2),      // 36
+            spec_u15(s3a::DC_CARRY, 3),          // 37
+            spec_u15(s3a::DC_CARRY + 3, 3),      // 38
+            spec_u15(s3a::DC_CARRY + 6, 3),      // 39
+            spec_u15(s3a::PS_LIMBS, 2),          // 40
+            spec_u15(s3a::PS_LIMBS + 2, 2),      // 41
+            spec_u15(s3a::PS_LIMBS + 4, 2),      // 42
+            spec_u15(s3a::PS_LIMBS + 6, 2),      // 43
+            spec_u15(s3a::PC_CARRY, 3),          // 44
+            spec_u15(s3a::PC_CARRY + 3, 3),      // 45
+            spec_u15(s3a::PC_CARRY + 6, 3),      // 46
+            spec_u15(s3a::PR_LIMBS, 2),          // 47
+            spec_u15(s3a::PR_LIMBS + 2, 2),      // 48
+            spec_u15(s3a::PR_LIMBS + 4, 2),      // 49
+            spec_u15(s3a::PR_LIMBS + 6, 3),      // 50
+            spec_u15(s3a::PRC_CARRY, 3),         // 51
+            spec_u15(s3a::PRC_CARRY + 3, 3),     // 52
+            spec_u15(s3a::CROSS_0, 2),           // 53: r0
+            spec_u15(s3a::CROSS_0 + 2, 2),       // 54: r1
+            spec_col(s3a::CROSS_0 + 4),          // 55: r2
+            spec_u15(s3a::IMPROVE_0, 2),         // 56: im0
+            spec_u15(s3a::IMPROVE_0 + 2, 2),     // 57: im1
+            spec_u15(s3a::NORM_0, 2),            // 58: n0
+            spec_col(s3a::NORM_0 + 2),           // 59: n1
+            spec_bits(s3a::B_C_FIRST_SLACK, 17), // 60
+            spec_bits(s3a::B_CROSS_ABS, 61),     // 61
+            spec_col(s3a::B_CROSS_SIGN),         // 62
+            spec_bits(s3a::B_IMP_ABS, 54),       // 63
+            spec_col(s3a::B_IMP_SIGN),           // 64
+            spec_bits(s3a::B_U_DIFF, 17),        // 65
+        ];
+        let sv = drive_open_combs(drv, opener, AdvRegion::Sub3a, &pt, false, &c3_specs)?;
+        let nv = drive_open_combs(
+            drv,
+            opener,
+            AdvRegion::Sub3a,
+            &pt,
+            true,
+            &[spec_col(s3a::LIVE), u_spec],
+        )?;
 
-        let mut n3_cols = vec![s3a::LIVE];
-        n3_cols.extend(s3a::S_LO..s3a::T_HI + 32);
-        let nv = drive_open_shifted_cols(drv, opener, AdvRegion::Sub3a, &pt, &n3_cols)?;
-
-        // Map `sv` cleanly by exact offset
         let live = &sv[0];
         let c_isf = &sv[1];
         let s_odd = &sv[2];
-        let k_oh = &sv[3..28];
-        let s_lo = &sv[28..37];
-        let s_hi = &sv[37..46];
-        let t_lo = &sv[46..78];
-        let t_hi = &sv[78..110];
-        let raw_base = 110; // maps col `c in 180..289` -> `sv[raw_base + (c - 180)]`
-        let at_raw = |c: usize| -> &Sym { &sv[raw_base + (c - 180)] };
-        let l_raw = |c0: usize, n: usize| -> Sym {
-            sym_from_u15_limbs(&sv[raw_base + (c0 - 180)..raw_base + (c0 - 180) + n])
-        };
-        let b_base = raw_base + 109;
-        let c_fsl = sym_from_bits(&sv[b_base..b_base + 17]);
-        let crs_abs = sym_from_bits(&sv[b_base + 17..b_base + 78]);
-        let crs_sgn = &sv[b_base + 78];
-        let imp_abs = sym_from_bits(&sv[b_base + 79..b_base + 133]);
-        let imp_sgn = &sv[b_base + 133];
-        let u_diff = sym_from_bits(&sv[b_base + 134..b_base + 151]);
+        let k0 = &sv[3];
+        let m_val = sv[4].clone();
+        let first_val = sv[5].clone();
+        let is_bank = sv[6].clone();
+        let t_bank = sv[7].clone();
+        let u_cur = sv[8].clone();
+        let sl_odd = sv[9].clone();
+        let sh_odd = sv[10].clone();
+        let c_v = sv[11].clone();
+        let d_v = sv[12].clone();
+        let a_v = sv[13].clone();
+        let al_v = sv[14].clone();
+        let be_v = sv[15].clone();
+        let cap_v = sv[16].clone();
+        let crs_v = sv[17].clone();
+        let imp_v = sv[18].clone();
+        let p0 = sv[19].clone();
+        let p1 = &sv[20];
+        let q0 = sv[21].clone();
+        let q1 = sv[22].clone();
+        let q2 = sv[23].clone();
+        let cp0 = sv[24].clone();
+        let cp1 = sv[25].clone();
+        let h0 = sv[26].clone();
+        let h1 = &sv[27];
+        let hq0 = sv[28].clone();
+        let hq1 = sv[29].clone();
+        let hq2 = sv[30].clone();
+        let ch0 = sv[31].clone();
+        let ch1 = sv[32].clone();
+        let ds0 = sv[33].clone();
+        let ds1 = sv[34].clone();
+        let ds2 = sv[35].clone();
+        let ds3 = sv[36].clone();
+        let dc0 = sv[37].clone();
+        let dc1 = sv[38].clone();
+        let dc2 = sv[39].clone();
+        let ps0 = sv[40].clone();
+        let ps1 = sv[41].clone();
+        let ps2 = sv[42].clone();
+        let ps3 = sv[43].clone();
+        let pc0 = sv[44].clone();
+        let pc1 = sv[45].clone();
+        let pc2 = sv[46].clone();
+        let pr0 = sv[47].clone();
+        let pr1 = sv[48].clone();
+        let pr2 = sv[49].clone();
+        let pr3 = sv[50].clone();
+        let prc0 = sv[51].clone();
+        let prc1 = sv[52].clone();
+        let r0 = sv[53].clone();
+        let r1 = sv[54].clone();
+        let r2 = &sv[55];
+        let im0 = sv[56].clone();
+        let im1 = sv[57].clone();
+        let n0 = sv[58].clone();
+        let n1 = &sv[59];
+        let c_fsl = sv[60].clone();
+        let crs_abs = sv[61].clone();
+        let crs_sgn = &sv[62];
+        let imp_abs = sv[63].clone();
+        let imp_sgn = &sv[64];
+        let u_diff = sv[65].clone();
 
         let live_n = &nv[0];
-        let u_cur = &(&sym_oh_val(s_lo, 1) + &sym_oh_val(s_hi, 9)).scale_i64(T as i64)
-            + &(&sym_oh_val(t_lo, 1) + &sym_oh_val(t_hi, 32));
-        let u_nxt = &(&sym_oh_val(&nv[1..10], 1) + &sym_oh_val(&nv[10..19], 9)).scale_i64(T as i64)
-            + &(&sym_oh_val(&nv[19..51], 1) + &sym_oh_val(&nv[51..83], 32));
-
-        let k0 = &k_oh[0];
+        let u_nxt = nv[1].clone();
         let k_pos = live - k0;
-        let mut m_val = Sym::zero();
-        let mut first_val = Sym::zero();
-        let mut is_bank = Sym::zero();
-        let mut t_bank = Sym::zero();
-        for k in 0..25 {
-            m_val.add_scaled_assign(&k_oh[k], num(m_by_k[k]));
-            first_val.add_scaled_assign(&k_oh[k], num(first_by_k[k]));
-            if k > 20 {
-                is_bank += &k_oh[k];
-                t_bank.add_scaled_assign(&k_oh[k], num(m_by_k[k] / RAD));
-            }
-        }
         let non_bank = live - &is_bank;
         let step = &m_val - live;
-        let c_v = l_raw(s3a::C_LO, 2);
-        let d_v = l_raw(s3a::D_0, 3);
-        let a_v = l_raw(s3a::A_0, 3);
-        let al_v = l_raw(s3a::ALPHA_0, 3);
-        let be_v = l_raw(s3a::BETA_LO, 2);
-        let cap_v = l_raw(s3a::CAP_0, 3);
-        let nrm_v = l_raw(s3a::NORM_0, 3);
-        let crs_v = l_raw(s3a::CROSS_0, 5);
-        let imp_v = l_raw(s3a::IMPROVE_0, 4);
-        let p0 = l_raw(s3a::P0_LO, 2);
-        let p1 = at_raw(s3a::P1);
-        let q0 = l_raw(s3a::Q_LIMBS, 2);
-        let q1 = l_raw(s3a::Q_LIMBS + 2, 2);
-        let q2 = l_raw(s3a::Q_LIMBS + 4, 2);
-        let cp0 = l_raw(s3a::CP_CARRY, 2);
-        let cp1 = l_raw(s3a::CP_CARRY + 2, 2);
-        let h0 = l_raw(s3a::H0_LO, 2);
-        let h1 = at_raw(s3a::H1);
-        let hq0 = l_raw(s3a::HQ_LIMBS, 2);
-        let hq1 = l_raw(s3a::HQ_LIMBS + 2, 2);
-        let hq2 = l_raw(s3a::HQ_LIMBS + 4, 2);
-        let ch0 = l_raw(s3a::CH_CARRY, 2);
-        let ch1 = l_raw(s3a::CH_CARRY + 2, 2);
-        let ds0 = l_raw(s3a::DS_LIMBS, 2);
-        let ds1 = l_raw(s3a::DS_LIMBS + 2, 2);
-        let ds2 = l_raw(s3a::DS_LIMBS + 4, 2);
-        let ds3 = l_raw(s3a::DS_LIMBS + 6, 2);
-        let dc0 = l_raw(s3a::DC_CARRY, 3);
-        let dc1 = l_raw(s3a::DC_CARRY + 3, 3);
-        let dc2 = l_raw(s3a::DC_CARRY + 6, 3);
-        let ps0 = l_raw(s3a::PS_LIMBS, 2);
-        let ps1 = l_raw(s3a::PS_LIMBS + 2, 2);
-        let ps2 = l_raw(s3a::PS_LIMBS + 4, 2);
-        let ps3 = l_raw(s3a::PS_LIMBS + 6, 2);
-        let pc0 = l_raw(s3a::PC_CARRY, 3);
-        let pc1 = l_raw(s3a::PC_CARRY + 3, 3);
-        let pc2 = l_raw(s3a::PC_CARRY + 6, 3);
-        let pr0 = l_raw(s3a::PR_LIMBS, 2);
-        let pr1 = l_raw(s3a::PR_LIMBS + 2, 2);
-        let pr2 = l_raw(s3a::PR_LIMBS + 4, 2);
-        let pr3 = l_raw(s3a::PR_LIMBS + 6, 3);
-        let prc0 = l_raw(s3a::PRC_CARRY, 3);
-        let prc1 = l_raw(s3a::PRC_CARRY + 3, 3);
-        let mut sl_odd = Sym::zero();
-        let mut sh_odd = Sym::zero();
-        for k in (1..9).step_by(2) {
-            sl_odd += &s_lo[k];
-            sh_odd += &s_hi[k];
-        }
-        let r0 = l_raw(s3a::CROSS_0, 2);
-        let r1 = l_raw(s3a::CROSS_0 + 2, 2);
-        let r2 = at_raw(s3a::CROSS_0 + 4);
-        let im0 = l_raw(s3a::IMPROVE_0, 2);
-        let im1 = l_raw(s3a::IMPROVE_0 + 2, 2);
-        let n0 = l_raw(s3a::NORM_0, 2);
-        let n1 = at_raw(s3a::NORM_0 + 2);
-        let _ = nrm_v;
 
         let mut tg0 = live.scale_i64(536870912);
         tg0.add_scaled_assign(s_odd, num(167772160 - 536870912));

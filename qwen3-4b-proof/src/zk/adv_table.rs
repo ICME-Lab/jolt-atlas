@@ -32,8 +32,8 @@ use crate::model::*;
 use crate::policy::Request;
 use crate::wire::{dot, eq, eq_at, num, scale};
 use crate::zk::poly_sc::{
-    eval_sub_col, extract_sub_col_e, prove_binary_pow, prove_generic_sumcheck,
-    sym_assert_bits_boolean, sym_binary_pow, sym_reduce_deg, AdvBatchOpener, AdvRegion,
+    extract_sub_col_e, prove_binary_pow, prove_generic_sumcheck, sym_assert_bits_boolean,
+    sym_binary_pow, sym_reduce_deg, AdvBatchOpener, AdvRegion,
 };
 use crate::zk::sym::{AppCheckCollector, Sym};
 use crate::zk::ZkMaskedIo;
@@ -2450,34 +2450,41 @@ where
         let mut cur = 1usize << bits;
         for _ in 0..bits {
             let half = cur / 2;
-            let round_evals: Vec<E> = if half >= 2048 {
+            let round_evals: Vec<E> = if half >= 32 || (half >= 8 && n_polys >= 64) {
                 (0..half)
                     .into_par_iter()
                     .fold(
-                        || (vec![E::zero(); degree], vec![E::zero(); n_polys]),
-                        |(mut acc, mut buf), i| {
+                        || {
+                            (
+                                vec![E::zero(); degree],
+                                vec![E::zero(); n_polys],
+                                vec![E::zero(); n_polys],
+                            )
+                        },
+                        |(mut acc, mut buf, mut step), i| {
                             for m in 0..n_polys {
-                                buf[m] = polys[m][2 * i];
+                                let a = polys[m][2 * i];
+                                let b = polys[m][2 * i + 1];
+                                buf[m] = a;
+                                step[m] = b - a;
                             }
                             acc[0] += eval_integrand(&buf);
-                            for k in 2..=degree {
+                            if degree >= 2 {
                                 for m in 0..n_polys {
-                                    let a = polys[m][2 * i];
-                                    let b = polys[m][2 * i + 1];
-                                    let diff = b - a;
-                                    buf[m] = match k {
-                                        2 => b + diff,
-                                        3 => b + diff + diff,
-                                        4 => b + diff + diff + diff,
-                                        _ => a + scale(diff, k as i64),
-                                    };
+                                    buf[m] = polys[m][2 * i + 1] + step[m];
                                 }
-                                acc[k - 1] += eval_integrand(&buf);
+                                acc[1] += eval_integrand(&buf);
+                                for k in 3..=degree {
+                                    for m in 0..n_polys {
+                                        buf[m] += step[m];
+                                    }
+                                    acc[k - 1] += eval_integrand(&buf);
+                                }
                             }
-                            (acc, buf)
+                            (acc, buf, step)
                         },
                     )
-                    .map(|(acc, _)| acc)
+                    .map(|(acc, _, _)| acc)
                     .reduce(
                         || vec![E::zero(); degree],
                         |mut a, b| {
@@ -2490,24 +2497,26 @@ where
             } else {
                 let mut acc = vec![E::zero(); degree];
                 let mut buf = vec![E::zero(); n_polys];
+                let mut step = vec![E::zero(); n_polys];
                 for i in 0..half {
                     for m in 0..n_polys {
-                        buf[m] = polys[m][2 * i];
+                        let a = polys[m][2 * i];
+                        let b = polys[m][2 * i + 1];
+                        buf[m] = a;
+                        step[m] = b - a;
                     }
                     acc[0] += eval_integrand(&buf);
-                    for k in 2..=degree {
+                    if degree >= 2 {
                         for m in 0..n_polys {
-                            let a = polys[m][2 * i];
-                            let b = polys[m][2 * i + 1];
-                            let diff = b - a;
-                            buf[m] = match k {
-                                2 => b + diff,
-                                3 => b + diff + diff,
-                                4 => b + diff + diff + diff,
-                                _ => a + scale(diff, k as i64),
-                            };
+                            buf[m] = polys[m][2 * i + 1] + step[m];
                         }
-                        acc[k - 1] += eval_integrand(&buf);
+                        acc[1] += eval_integrand(&buf);
+                        for k in 3..=degree {
+                            for m in 0..n_polys {
+                                buf[m] += step[m];
+                            }
+                            acc[k - 1] += eval_integrand(&buf);
+                        }
                     }
                 }
                 acc
@@ -2519,7 +2528,7 @@ where
             let r = drv.draw_coin();
             pt.push(r);
             goal_sym = crate::zk::poly_sc::sym_eval_univariate_deg(&goal_sym, &msg_syms, r);
-            if half >= 2048 {
+            if half >= 4096 {
                 for p in &mut polys {
                     let next: Vec<E> = p[..cur]
                         .par_chunks_exact(2)
@@ -2527,6 +2536,12 @@ where
                         .collect();
                     p[..half].copy_from_slice(&next);
                 }
+            } else if n_polys >= 8 && half >= 16 {
+                polys.par_iter_mut().for_each(|p| {
+                    for i in 0..half {
+                        p[i] = p[2 * i] + (p[2 * i + 1] - p[2 * i]) * r;
+                    }
+                });
             } else {
                 for p in &mut polys {
                     for i in 0..half {
@@ -2563,9 +2578,18 @@ pub fn drive_open_cols<D: Stream2Driver<Witness = Stream2Witness<'static>>>(
     row_pt: &[E],
     cols: &[usize],
 ) -> Result<Vec<Sym>, ZkError> {
+    let w_eq = drv.witness().map(|_| eq(row_pt));
     let mut syms = Vec::with_capacity(cols.len());
     for &c in cols {
-        let s = drv.emit_field(|w| eval_sub_col(w.c_adv, region, c, row_pt))?;
+        let s = drv.emit_field(|w| {
+            crate::zk::poly_sc::eval_sub_col_with_eq(
+                w.c_adv,
+                region,
+                c,
+                w_eq.as_ref().unwrap(),
+                false,
+            )
+        })?;
         syms.push(s);
     }
     let mut pairs = Vec::with_capacity(cols.len());
@@ -2587,10 +2611,18 @@ pub fn drive_open_shifted_cols<D: Stream2Driver<Witness = Stream2Witness<'static
     row_pt: &[E],
     cols: &[usize],
 ) -> Result<Vec<Sym>, ZkError> {
+    let w_eq = drv.witness().map(|_| eq(row_pt));
     let mut syms = Vec::with_capacity(cols.len());
     for &c in cols {
-        let s = drv
-            .emit_field(|w| crate::zk::poly_sc::eval_sub_col_shifted(w.c_adv, region, c, row_pt))?;
+        let s = drv.emit_field(|w| {
+            crate::zk::poly_sc::eval_sub_col_with_eq(
+                w.c_adv,
+                region,
+                c,
+                w_eq.as_ref().unwrap(),
+                true,
+            )
+        })?;
         syms.push(s);
     }
     let mut pairs = Vec::with_capacity(cols.len());
@@ -2602,6 +2634,157 @@ pub fn drive_open_shifted_cols<D: Stream2Driver<Witness = Stream2Witness<'static
     }
     opener.push_shifted_linear(region, row_pt.to_vec(), pairs, combined);
     Ok(syms)
+}
+
+/// Open a batch of **public linear combinations** of columns at `(region, row_pt, shifted)` by
+/// emitting ONE masked `Sym` per combination (instead of one per raw bit/limb/one-hot column!)
+/// and folding all combinations into ONE `AdvBatchOpener` claim via Schwartz-Zippel coins.
+pub fn drive_open_combs<D: Stream2Driver<Witness = Stream2Witness<'static>>>(
+    drv: &mut D,
+    opener: &mut AdvBatchOpener,
+    region: AdvRegion,
+    row_pt: &[E],
+    shifted: bool,
+    specs: &[Vec<(usize, E)>],
+) -> Result<Vec<Sym>, ZkError> {
+    let w_eq = drv.witness().map(|_| eq(row_pt));
+    let mut syms = Vec::with_capacity(specs.len());
+    for spec in specs {
+        let s = drv.emit_field(|w| {
+            let we = w_eq.as_ref().unwrap();
+            let mut acc = E::zero();
+            for &(c, coeff) in spec {
+                if !coeff.is_zero() {
+                    acc += coeff
+                        * crate::zk::poly_sc::eval_sub_col_with_eq(w.c_adv, region, c, we, shifted);
+                }
+            }
+            acc
+        })?;
+        syms.push(s);
+    }
+    let mut merged: std::collections::BTreeMap<usize, E> = std::collections::BTreeMap::new();
+    let mut combined = Sym::zero();
+    for (spec, sym) in specs.iter().zip(&syms) {
+        let wt = drv.draw_coin();
+        combined.add_scaled_assign(sym, wt);
+        for &(c, coeff) in spec {
+            let prod = wt * coeff;
+            if !prod.is_zero() {
+                *merged.entry(c).or_insert_with(E::zero) += prod;
+            }
+        }
+    }
+    let pairs: Vec<(usize, E)> = merged.into_iter().filter(|&(_, v)| !v.is_zero()).collect();
+    if shifted {
+        opener.push_shifted_linear(region, row_pt.to_vec(), pairs, combined);
+    } else {
+        opener.push_linear(region, row_pt.to_vec(), pairs, combined);
+    }
+    Ok(syms)
+}
+
+#[inline]
+pub fn spec_col(col: usize) -> Vec<(usize, E)> {
+    vec![(col, E::one())]
+}
+
+#[inline]
+pub fn spec_u15(col0: usize, n: usize) -> Vec<(usize, E)> {
+    let mut out = Vec::with_capacity(n);
+    let mut pw = E::one();
+    let base = num(LIMB15);
+    for k in 0..n {
+        out.push((col0 + k, pw));
+        pw *= base;
+    }
+    out
+}
+
+#[inline]
+pub fn spec_bits(col0: usize, n: usize) -> Vec<(usize, E)> {
+    let mut out = Vec::with_capacity(n);
+    let mut pw = E::one();
+    for k in 0..n {
+        out.push((col0 + k, pw));
+        pw = pw + pw;
+    }
+    out
+}
+
+#[inline]
+pub fn spec_oh(col0: usize, len: usize, stride: i64) -> Vec<(usize, E)> {
+    let mut out = Vec::with_capacity(len);
+    for k in 1..len {
+        out.push((col0 + k, num(stride * k as i64)));
+    }
+    out
+}
+
+#[inline]
+pub fn spec_sum(lo: usize, hi: usize) -> Vec<(usize, E)> {
+    (lo..hi).map(|c| (c, E::one())).collect()
+}
+
+/// Zero-pad Schwartz-Zippel batcher for purely linear column identities at a random `row_pt`:
+/// accumulates `sum_i alpha_i * (LHS_i(row_pt) - RHS_i) == 0` into ONE `AdvBatchOpener` claim
+/// without emitting ANY masked field elements!
+pub struct LinearCheckBatcher {
+    cols: std::collections::BTreeMap<usize, E>,
+    rhs: Sym,
+}
+
+impl Default for LinearCheckBatcher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LinearCheckBatcher {
+    pub fn new() -> Self {
+        Self {
+            cols: std::collections::BTreeMap::new(),
+            rhs: Sym::zero(),
+        }
+    }
+
+    #[inline]
+    pub fn add_term(&mut self, alpha: E, col: usize, coeff: E) {
+        let v = alpha * coeff;
+        if !v.is_zero() {
+            *self.cols.entry(col).or_insert_with(E::zero) += v;
+        }
+    }
+
+    #[inline]
+    pub fn add_spec(&mut self, alpha: E, spec: &[(usize, E)], mult: E) {
+        let s = alpha * mult;
+        if s.is_zero() {
+            return;
+        }
+        for &(c, coeff) in spec {
+            let v = s * coeff;
+            if !v.is_zero() {
+                *self.cols.entry(c).or_insert_with(E::zero) += v;
+            }
+        }
+    }
+
+    #[inline]
+    pub fn add_rhs_const(&mut self, alpha: E, val: E) {
+        if !val.is_zero() {
+            self.rhs += Sym::constant(alpha * val);
+        }
+    }
+
+    pub fn finish(self, opener: &mut AdvBatchOpener, region: AdvRegion, row_pt: Vec<E>) {
+        let pairs: Vec<(usize, E)> = self
+            .cols
+            .into_iter()
+            .filter(|&(_, v)| !v.is_zero())
+            .collect();
+        opener.push_linear(region, row_pt, pairs, self.rhs);
+    }
 }
 
 /// Helper: emit/read a `Sym` binary power `base^k` from `n_bits` Boolean `Sym`s in lockstep!
@@ -2901,17 +3084,19 @@ where
         assert_eq!(ranges_v_hi.len(), 32);
         assert_eq!(ranges_w_hi.len(), 32);
 
-        // 1a. Capacity check (`k_j + s_j == N_CNT` for all `j in 0..32`) at random `tau_cap in E^5`
+        // 1a. Capacity check (`k_j + s_j == N_CNT` for all `j in 0..32`) at random `tau_cap in E^5` (0 pads!)
         let mut pt_cap: Vec<E> = (0..5).map(|_| drv.draw_coin()).collect();
         pt_cap.push(E::zero());
         pt_cap.push(E::zero());
-        let cap_cols: Vec<usize> = (0..s3b::BITS_END).collect();
-        let cap_vals = drive_open_cols(drv, &mut opener, AdvRegion::Sub3b, &pt_cap, &cap_cols)?;
-        let kj_cap = sym_from_bits(&cap_vals[0..s3b::ONES_BITS]);
-        let sj_cap = sym_from_bits(&cap_vals[s3b::ONES_BITS..2 * s3b::ONES_BITS]);
-        checks.assert_eq(&(&kj_cap + &sj_cap), &Sym::num(N_CNT as i64));
+        {
+            let mut lc = LinearCheckBatcher::new();
+            lc.add_spec(E::one(), &spec_bits(s3b::KAPPA, s3b::ONES_BITS), E::one());
+            lc.add_spec(E::one(), &spec_bits(s3b::SIGMA, s3b::ONES_BITS), E::one());
+            lc.add_rhs_const(E::one(), num(N_CNT as i64));
+            lc.finish(&mut opener, AdvRegion::Sub3b, pt_cap);
+        }
 
-        // 1b. Mass check (`sum_{j=0}^{31} 2^j k_j == 2^31`) via 5-bit `poly_eval_point(2)`
+        // 1b. Mass check (`sum_{j=0}^{31} 2^j k_j == 2^31`) via 5-bit `poly_eval_point(2)` (0 pads!)
         let mut pt_mass = Vec::with_capacity(7);
         let mut scale_2 = E::one();
         let mut xp = num(2);
@@ -2923,10 +3108,12 @@ where
         }
         pt_mass.push(E::zero());
         pt_mass.push(E::zero());
-        let mass_cols: Vec<usize> = (s3b::KAPPA..s3b::KAPPA + s3b::ONES_BITS).collect();
-        let mass_vals = drive_open_cols(drv, &mut opener, AdvRegion::Sub3b, &pt_mass, &mass_cols)?;
-        let mass_sym = sym_from_bits(&mass_vals).mul_pub(scale_2);
-        checks.assert_eq(&mass_sym, &Sym::num(1i64 << 31));
+        {
+            let mut lc = LinearCheckBatcher::new();
+            lc.add_spec(E::one(), &spec_bits(s3b::KAPPA, s3b::ONES_BITS), scale_2);
+            lc.add_rhs_const(E::one(), num(1i64 << 31));
+            lc.finish(&mut opener, AdvRegion::Sub3b, pt_mass);
+        }
 
         // 1c. Exact 20-layer 5-variable GKR binary-power over `j in 0..32`:
         //     `v[32+j] * w[32+j] == z1^N_CNT * prod_{b=0}^{20} (1 + kappa[j][b] * (r^{2^b} - 1))`
@@ -3058,7 +3245,14 @@ where
                     .collect();
                 vec![wb, ae]
             },
-            |v| v[0] * v[1] * (v[1] - E::one()),
+            |v| {
+                let a = v[1];
+                if a.is_zero() {
+                    E::zero()
+                } else {
+                    v[0] * a * (a - E::one())
+                }
+            },
         )?;
         let a_eval = drv.emit_field(|_| finals.as_ref().unwrap()[1])?;
         let w_val = eval_w_bool_at(&tau_bool, &pt_bool);
@@ -3158,39 +3352,26 @@ where
     })?;
     let p_out_x = c_out_claim.mul_pub(scale(scale_x, LIMB15 + 1));
 
-    // Open `Sub0` columns at `u_x`!
-    let mut ux_cols: Vec<usize> = (0..83).collect();
-    ux_cols.extend([
-        s0::C_IN_LO,
-        s0::C_IN_HI,
-        s0::TOK_OUT_LO,
-        s0::TOK_OUT_HI,
-        s0::IS_PROMPT,
-        s0::ACTIVE,
-        s0::IS_LAST,
-    ]);
-    let ux_vals = drive_open_cols(drv, &mut opener, AdvRegion::Sub0, &u_x, &ux_cols)?;
-    let tok_in_ux = {
-        let mut s = Sym::zero();
-        for v in 0..16 {
-            s.add_scaled_assign(&ux_vals[v], num(v as i64));
-        }
-        for u in 0..32 {
-            s.add_scaled_assign(&ux_vals[16 + u], num(16 * u as i64));
-        }
-        for k in 0..16 {
-            s.add_scaled_assign(&ux_vals[48 + k], num(512 * k as i64));
-        }
-        for q in 0..19 {
-            s.add_scaled_assign(&ux_vals[64 + q], num(8192 * q as i64));
-        }
-        s
-    };
-    let c_in_ux = sym_from_u15_limbs(&ux_vals[83..85]);
-    let tok_out_ux = sym_from_u15_limbs(&ux_vals[85..87]);
-    let is_prompt_ux = &ux_vals[87];
-    let active_ux = &ux_vals[88];
-    let is_last_ux = &ux_vals[89];
+    // Open ONLY the 6 needed linear combinations of `Sub0` at `u_x` (saves 84 pads!)
+    let mut tok_in_spec = spec_oh(s0::V_IN, 16, 1);
+    tok_in_spec.extend(spec_oh(s0::U_IN, 32, 16));
+    tok_in_spec.extend(spec_oh(s0::S_IN, 16, 512));
+    tok_in_spec.extend(spec_oh(s0::Q_IN, 19, 8192));
+    let ux_specs = vec![
+        tok_in_spec,
+        spec_u15(s0::C_IN_LO, 2),
+        spec_u15(s0::TOK_OUT_LO, 2),
+        spec_col(s0::IS_PROMPT),
+        spec_col(s0::ACTIVE),
+        spec_col(s0::IS_LAST),
+    ];
+    let ux_vals = drive_open_combs(drv, &mut opener, AdvRegion::Sub0, &u_x, false, &ux_specs)?;
+    let tok_in_ux = &ux_vals[0];
+    let c_in_ux = &ux_vals[1];
+    let tok_out_ux = &ux_vals[2];
+    let is_prompt_ux = &ux_vals[3];
+    let active_ux = &ux_vals[4];
+    let is_last_ux = &ux_vals[5];
 
     // (1) (X - 1) * scale_x * is_prompt(u_x) == X^{first + 1} - 1
     checks.assert_eq(
@@ -3216,102 +3397,95 @@ where
     })?;
     checks.assert_mul(last_tok.clone(), x_pow_end_m1, last_tok_x.clone());
     let mut expected_tok_in_x = c_in_ux.mul_pub(scale_x);
-    expected_tok_in_x.add_scaled_assign(&tok_out_ux, x_poly * scale_x);
+    expected_tok_in_x.add_scaled_assign(tok_out_ux, x_poly * scale_x);
     expected_tok_in_x.add_scaled_assign(&last_tok_x, -x_poly);
     checks.assert_eq(&tok_in_ux.mul_pub(scale_x), &expected_tok_in_x);
 
     // 3d. Batched `Sub0` row-local linear + quadratic checks (zero-outside `c_in`, `tok_out`,
     //     `last_tok`, `tok_in < V`, one-hot sums == 1, AND ALL `Screen` bounds on `Sub0`!):
-    //     First: Schwartz-Zippel linear checks at one random point `r_s0_lin in E^10` (0 rounds!).
+    //     First: zero-pad Schwartz-Zippel linear checks at one random point `r_s0_lin in E^10` (0 pads, 0 rounds!).
     {
         let r_lin: Vec<E> = (0..10).map(|_| drv.draw_coin()).collect();
-        let mut all_cols: Vec<usize> = (0..117).collect();
-        all_cols.extend(s0::BITS_START..s0::BITS_END);
-        let vals = drive_open_cols(drv, &mut opener, AdvRegion::Sub0, &r_lin, &all_cols)?;
-        let at = |c: usize| -> &Sym {
-            if c < 117 {
-                &vals[c]
-            } else {
-                &vals[117 + (c - s0::BITS_START)]
-            }
-        };
-        let bits_val = |b0: usize, n: usize| -> Sym {
-            let mut acc = Sym::zero();
-            let mut pw = E::one();
-            for i in 0..n {
-                acc.add_scaled_assign(at(b0 + i), pw);
-                pw = pw + pw;
-            }
-            acc
-        };
-        // One-hot sums == 1 everywhere on Sub0!
-        let sum_range = |lo: usize, hi: usize| {
-            let mut s = Sym::zero();
-            for c in lo..hi {
-                s += at(c);
-            }
-            s
-        };
-        checks.assert_eq(&sum_range(0, 16), &Sym::one());
-        checks.assert_eq(&sum_range(16, 48), &Sym::one());
-        checks.assert_eq(&sum_range(48, 64), &Sym::one());
-        checks.assert_eq(&sum_range(64, 83), &Sym::one());
-        // Linear limb == bit-plane reconstructions on Sub0!
-        let active = at(s0::ACTIVE);
-        checks.assert_eq(&(at(s0::STEP_U16) - active), &bits_val(s0::B_STEP_M1, 8));
-        checks.assert_eq(at(s0::SC_E), &bits_val(s0::B_SC_E, 5));
-        checks.assert_eq(
-            &(&active.scale_i64(26) - at(s0::SC_E)),
-            &bits_val(s0::B_SC_E_SLACK, 5),
-        );
-        checks.assert_eq(
-            &sym_from_u15_limbs(&vals[s0::NORM_LO..s0::NORM_LO + 2]),
-            &bits_val(s0::B_NORM, 30),
-        );
-        checks.assert_eq(
-            &sym_from_u15_limbs(&vals[s0::NORM_SLACK_LO..s0::NORM_SLACK_LO + 2]),
-            &bits_val(s0::B_NORM_SLACK, 30),
-        );
-        checks.assert_eq(
-            &sym_from_u15_limbs(&vals[s0::ERR_0..s0::ERR_0 + 4]),
-            &bits_val(s0::B_ERR, 52),
-        );
-        checks.assert_eq(
-            &sym_from_u15_limbs(&vals[s0::ERR_SLACK_0..s0::ERR_SLACK_0 + 4]),
-            &bits_val(s0::B_ERR_SLACK, 52),
-        );
-        checks.assert_eq(
-            &sym_from_u15_limbs(&vals[s0::CUT_REM_LO..s0::CUT_REM_LO + 2]),
-            &bits_val(s0::B_CUT_REM, 21),
-        );
-        checks.assert_eq(
-            &sym_from_u15_limbs(&vals[s0::CUT_REM_SLACK_LO..s0::CUT_REM_SLACK_LO + 2]),
-            &bits_val(s0::B_CUT_REM_SLACK, 21),
-        );
-        checks.assert_eq(at(s0::SC_CAP), &bits_val(s0::B_SC_CAP, 15));
-        checks.assert_eq(
-            &(&Sym::num(32767) - at(s0::SC_CAP)),
-            &bits_val(s0::B_SC_CAP_SLACK, 15),
-        );
-        checks.assert_eq(
-            &sym_from_u15_limbs(&vals[s0::CAP_CHECK_REM_LO..s0::CAP_CHECK_REM_LO + 2]),
-            &bits_val(s0::B_CAP_REM, 21),
-        );
-        checks.assert_eq(at(s0::WIN_RND_LO), &bits_val(s0::B_WIN_RND_LO, 15));
-        checks.assert_eq(at(s0::CUT_DIV_LO), &bits_val(s0::B_CUT_DIV_LO, 15));
-        // cut_rem + cut_rem_slack == active * (step - 1) = 8192 * step_u16 - active
-        let cut_rem = sym_from_u15_limbs(&vals[s0::CUT_REM_LO..s0::CUT_REM_LO + 2]);
-        let cut_rem_sl = sym_from_u15_limbs(&vals[s0::CUT_REM_SLACK_LO..s0::CUT_REM_SLACK_LO + 2]);
-        checks.assert_eq(
-            &(&cut_rem + &cut_rem_sl),
-            &(&at(s0::STEP_U16).scale_i64(8192) - active),
-        );
-        let cap_rem = sym_from_u15_limbs(&vals[s0::CAP_CHECK_REM_LO..s0::CAP_CHECK_REM_LO + 2]);
-        let cap_rem_sl = bits_val(s0::B_CAP_REM_SLACK, 21);
-        checks.assert_eq(
-            &(&cap_rem + &cap_rem_sl),
-            &(&at(s0::STEP_U16).scale_i64(8192) - active),
-        );
+        let mut lc = LinearCheckBatcher::new();
+        // 4 one-hot sums == 1 everywhere on Sub0
+        for (lo, hi) in [(0, 16), (16, 48), (48, 64), (64, 83)] {
+            let a = drv.draw_coin();
+            lc.add_spec(a, &spec_sum(lo, hi), E::one());
+            lc.add_rhs_const(a, E::one());
+        }
+        // step_u16 - active == B_STEP_M1
+        {
+            let a = drv.draw_coin();
+            lc.add_term(a, s0::STEP_U16, E::one());
+            lc.add_term(a, s0::ACTIVE, -E::one());
+            lc.add_spec(a, &spec_bits(s0::B_STEP_M1, 8), -E::one());
+        }
+        // sc_e == B_SC_E
+        {
+            let a = drv.draw_coin();
+            lc.add_term(a, s0::SC_E, E::one());
+            lc.add_spec(a, &spec_bits(s0::B_SC_E, 5), -E::one());
+        }
+        // 26*active - sc_e == B_SC_E_SLACK
+        {
+            let a = drv.draw_coin();
+            lc.add_term(a, s0::ACTIVE, num(26));
+            lc.add_term(a, s0::SC_E, -E::one());
+            lc.add_spec(a, &spec_bits(s0::B_SC_E_SLACK, 5), -E::one());
+        }
+        // norm, norm_slack, err, err_slack, cut_rem, cut_rem_slack, cap_rem == bit-planes
+        for (col0, n_l, b0, n_b) in [
+            (s0::NORM_LO, 2, s0::B_NORM, 30),
+            (s0::NORM_SLACK_LO, 2, s0::B_NORM_SLACK, 30),
+            (s0::ERR_0, 4, s0::B_ERR, 52),
+            (s0::ERR_SLACK_0, 4, s0::B_ERR_SLACK, 52),
+            (s0::CUT_REM_LO, 2, s0::B_CUT_REM, 21),
+            (s0::CUT_REM_SLACK_LO, 2, s0::B_CUT_REM_SLACK, 21),
+            (s0::CAP_CHECK_REM_LO, 2, s0::B_CAP_REM, 21),
+        ] {
+            let a = drv.draw_coin();
+            lc.add_spec(a, &spec_u15(col0, n_l), E::one());
+            lc.add_spec(a, &spec_bits(b0, n_b), -E::one());
+        }
+        // sc_cap == B_SC_CAP, 32767 - sc_cap == B_SC_CAP_SLACK, win_rnd_lo == B_WIN_RND_LO, cut_div_lo == B_CUT_DIV_LO
+        {
+            let a = drv.draw_coin();
+            lc.add_term(a, s0::SC_CAP, E::one());
+            lc.add_spec(a, &spec_bits(s0::B_SC_CAP, 15), -E::one());
+        }
+        {
+            let a = drv.draw_coin();
+            lc.add_term(a, s0::SC_CAP, E::one());
+            lc.add_spec(a, &spec_bits(s0::B_SC_CAP_SLACK, 15), E::one());
+            lc.add_rhs_const(a, num(32767));
+        }
+        {
+            let a = drv.draw_coin();
+            lc.add_term(a, s0::WIN_RND_LO, E::one());
+            lc.add_spec(a, &spec_bits(s0::B_WIN_RND_LO, 15), -E::one());
+        }
+        {
+            let a = drv.draw_coin();
+            lc.add_term(a, s0::CUT_DIV_LO, E::one());
+            lc.add_spec(a, &spec_bits(s0::B_CUT_DIV_LO, 15), -E::one());
+        }
+        // cut_rem + cut_rem_slack == 8192*step_u16 - active
+        {
+            let a = drv.draw_coin();
+            lc.add_spec(a, &spec_u15(s0::CUT_REM_LO, 2), E::one());
+            lc.add_spec(a, &spec_u15(s0::CUT_REM_SLACK_LO, 2), E::one());
+            lc.add_term(a, s0::STEP_U16, num(-8192));
+            lc.add_term(a, s0::ACTIVE, E::one());
+        }
+        // cap_rem + cap_rem_slack == 8192*step_u16 - active
+        {
+            let a = drv.draw_coin();
+            lc.add_spec(a, &spec_u15(s0::CAP_CHECK_REM_LO, 2), E::one());
+            lc.add_spec(a, &spec_bits(s0::B_CAP_REM_SLACK, 21), E::one());
+            lc.add_term(a, s0::STEP_U16, num(-8192));
+            lc.add_term(a, s0::ACTIVE, E::one());
+        }
+        lc.finish(&mut opener, AdvRegion::Sub0, r_lin);
     }
 
     // Second: ONE batched 10-round degree-4 `eq`-sumcheck on `Sub0` for ALL nonlinear
@@ -3414,71 +3588,53 @@ where
                 sum
             },
         )?;
-        // Open needed columns of Sub0 at `pt_s0` and verify exact terminal identity!
-        let mut s0_cols: Vec<usize> = vec![
-            s0::IS_PROMPT,
-            s0::ACTIVE,
-            s0::IS_LAST,
-            s0::C_IN_LO,
-            s0::C_IN_HI,
-            s0::TOK_OUT_LO,
-            s0::TOK_OUT_HI,
-            s0::Q_IN + 18,
-            s0::S_IN + 8,
-            s0::STEP_U16,
-            s0::SC_E,
-            s0::NORM_LO,
-            s0::NORM_HI,
-            s0::NORM_SLACK_LO,
-            s0::NORM_SLACK_HI,
-            s0::SC_CAP,
-            s0::ERR_0,
-            s0::ERR_0 + 1,
-            s0::ERR_0 + 2,
-            s0::ERR_0 + 3,
-            s0::ERR_SLACK_0,
-            s0::ERR_SLACK_0 + 1,
-            s0::ERR_SLACK_0 + 2,
-            s0::ERR_SLACK_0 + 3,
-            s0::WIN_RND_LO,
-            s0::WIN_RND_HI,
-            s0::CUT_DIV_LO,
-            s0::CUT_DIV_HI,
-            s0::CUT_REM_LO,
-            s0::CUT_REM_HI,
-            s0::CAP_IS_CLAMPED,
-            s0::CAP_CHECK_REM_LO,
-            s0::CAP_CHECK_REM_HI,
+        // Open ONLY the 24 logical linear combinations of Sub0 at `pt_s0` (saves 43 pads!)
+        let s0_specs = vec![
+            spec_col(s0::IS_PROMPT),
+            spec_col(s0::ACTIVE),
+            spec_col(s0::IS_LAST),
+            spec_col(s0::C_IN_LO),
+            spec_col(s0::C_IN_HI),
+            spec_col(s0::TOK_OUT_LO),
+            spec_col(s0::TOK_OUT_HI),
+            spec_col(s0::Q_IN + 18),
+            spec_col(s0::S_IN + 8),
+            spec_col(s0::STEP_U16),
+            spec_col(s0::SC_E),
+            spec_u15(s0::NORM_LO, 2),
+            spec_u15(s0::NORM_SLACK_LO, 2),
+            spec_col(s0::SC_CAP),
+            spec_u15(s0::ERR_0, 4),
+            spec_u15(s0::ERR_SLACK_0, 4),
+            spec_u15(s0::WIN_RND_LO, 2),
+            spec_u15(s0::CUT_DIV_LO, 2),
+            spec_u15(s0::CUT_REM_LO, 2),
+            spec_col(s0::CAP_IS_CLAMPED),
+            spec_u15(s0::CAP_CHECK_REM_LO, 2),
+            spec_sum(s0::S_IN + 9, s0::S_IN + 16),
+            spec_sum(s0::U_IN + 24, s0::U_IN + 32),
+            spec_bits(s0::B_CAP_Q_DIFF, 19),
         ];
-        s0_cols.extend(s0::S_IN + 9..s0::S_IN + 16);
-        s0_cols.extend(s0::U_IN + 24..s0::U_IN + 32);
-        s0_cols.extend(s0::B_CAP_Q_DIFF..s0::B_CAP_Q_DIFF + 19);
-        let sv = drive_open_cols(drv, &mut opener, AdvRegion::Sub0, &pt_s0, &s0_cols)?;
+        let sv = drive_open_combs(drv, &mut opener, AdvRegion::Sub0, &pt_s0, false, &s0_specs)?;
         let eq_v = eq_at(&tau_s0, &pt_s0);
         let (is_p, act, isl) = (&sv[0], &sv[1], &sv[2]);
         let (cin_lo, cin_hi, tout_lo, tout_hi) = (&sv[3], &sv[4], &sv[5], &sv[6]);
         let (q18, s8) = (&sv[7], &sv[8]);
         let step = sv[9].scale_i64(8192);
         let sc_e = &sv[10];
-        let norm = sym_from_u15_limbs(&sv[11..13]);
-        let norm_sl = sym_from_u15_limbs(&sv[13..15]);
-        let sc_cap = &sv[15];
-        let err = sym_from_u15_limbs(&sv[16..20]);
-        let err_sl = sym_from_u15_limbs(&sv[20..24]);
-        let win_rnd = sym_from_u15_limbs(&sv[24..26]);
-        let cut_div = sym_from_u15_limbs(&sv[26..28]);
-        let cut_rem = sym_from_u15_limbs(&sv[28..30]);
-        let clamped = &sv[30];
-        let cap_rem = sym_from_u15_limbs(&sv[31..33]);
-        let mut s_hi9 = Sym::zero();
-        for x in &sv[33..40] {
-            s_hi9 += x;
-        }
-        let mut u_hi24 = Sym::zero();
-        for x in &sv[40..48] {
-            u_hi24 += x;
-        }
-        let cap_q_diff = sym_from_bits(&sv[48..67]);
+        let norm = sv[11].clone();
+        let norm_sl = sv[12].clone();
+        let sc_cap = &sv[13];
+        let err = sv[14].clone();
+        let err_sl = sv[15].clone();
+        let win_rnd = sv[16].clone();
+        let cut_div = sv[17].clone();
+        let cut_rem = sv[18].clone();
+        let clamped = &sv[19];
+        let cap_rem = sv[20].clone();
+        let s_hi9 = sv[21].clone();
+        let u_hi24 = sv[22].clone();
+        let cap_q_diff = sv[23].clone();
 
         // Helper intermediate products for degree-3 terms (`q18*s8`, `step*sc_e`, `clamped*cap_q_diff`)
         let q18_s8 =
@@ -3842,13 +3998,23 @@ where
                 polys
             },
             |v| {
+                if v[0].is_zero() || v[1].is_zero() {
+                    return E::zero();
+                }
                 let mut wt = E::zero();
                 for a in 0..32 {
-                    wt += v[2 + a] * v[34 + a];
+                    if !v[2 + a].is_zero() {
+                        wt += v[2 + a] * v[34 + a];
+                    }
+                }
+                if wt.is_zero() {
+                    return E::zero();
                 }
                 let mut wh = E::zero();
                 for q in 0..19 {
-                    wh += v[66 + q] * v[85 + q];
+                    if !v[66 + q].is_zero() {
+                        wh += v[66 + q] * v[85 + q];
+                    }
                 }
                 v[0] * v[1] * wt * wh
             },
@@ -3972,13 +4138,23 @@ where
                 polys
             },
             |v| {
+                if v[0].is_zero() || v[1].is_zero() || v[2].is_zero() {
+                    return E::zero();
+                }
                 let mut wt = E::zero();
                 for a in 0..32 {
-                    wt += v[3 + a] * v[35 + a];
+                    if !v[3 + a].is_zero() {
+                        wt += v[3 + a] * v[35 + a];
+                    }
+                }
+                if wt.is_zero() {
+                    return E::zero();
                 }
                 let mut wh = E::zero();
                 for q in 0..19 {
-                    wh += v[67 + q] * v[86 + q];
+                    if !v[67 + q].is_zero() {
+                        wh += v[67 + q] * v[86 + q];
+                    }
                 }
                 v[0] * v[1] * v[2] * wt * wh
             },
@@ -4030,62 +4206,58 @@ where
         checks.assert_mul(a_pr, wt_val, awt.clone());
         checks.assert_mul(awt, wh_val.mul_pub(tr_at), fin_ex);
 
-        // (iv) Sub1 linear identities at one random point `r_s1_lin in E^12` (0 rounds!):
+        // (iv) Sub1 zero-pad linear identities at one random point `r_s1_lin in E^12` (0 pads, 0 rounds!):
         //      - all 6 one-hot sums == LIVE
         //      - exact rounding `score + LIVE * 2^21 == cand_rnd * 2^22 + cand_rem`
         //      - exact tie-break gap `gap == (win_rnd - cand_rnd)*V + (id - win_id)`
         //      - `cand_rem` & `gap` bit-plane reconstructions!
         {
             let r_lin: Vec<E> = (0..12).map(|_| drv.draw_coin()).collect();
-            let all_cols: Vec<usize> = (0..s1::BITS_END).collect();
-            let sv = drive_open_cols(drv, &mut opener, AdvRegion::Sub1, &r_lin, &all_cols)?;
-            let live = &sv[s1::LIVE];
-            let sum_r = |lo: usize, hi: usize| {
-                let mut s = Sym::zero();
-                for c in lo..hi {
-                    s += &sv[c];
-                }
-                s
-            };
-            checks.assert_eq(&sum_r(s1::T_LO, s1::T_LO + 32), live);
-            checks.assert_eq(&sum_r(s1::T_HI, s1::T_HI + 32), live);
-            checks.assert_eq(&sum_r(s1::ID_V, s1::ID_V + 16), live);
-            checks.assert_eq(&sum_r(s1::ID_U, s1::ID_U + 32), live);
-            checks.assert_eq(&sum_r(s1::ID_S, s1::ID_S + 16), live);
-            checks.assert_eq(&sum_r(s1::ID_Q, s1::ID_Q + 19), live);
-
-            let mut id_sym = Sym::zero();
-            for v in 0..16 {
-                id_sym.add_scaled_assign(&sv[s1::ID_V + v], num(v as i64));
+            let mut lc = LinearCheckBatcher::new();
+            for (lo, hi) in [
+                (s1::T_LO, s1::T_LO + 32),
+                (s1::T_HI, s1::T_HI + 32),
+                (s1::ID_V, s1::ID_V + 16),
+                (s1::ID_U, s1::ID_U + 32),
+                (s1::ID_S, s1::ID_S + 16),
+                (s1::ID_Q, s1::ID_Q + 19),
+            ] {
+                let a = drv.draw_coin();
+                lc.add_spec(a, &spec_sum(lo, hi), E::one());
+                lc.add_term(a, s1::LIVE, -E::one());
             }
-            for u in 0..32 {
-                id_sym.add_scaled_assign(&sv[s1::ID_U + u], num(16 * u as i64));
+            // score + LIVE * ROUND_BIAS - cand_rnd * UNIT - cand_rem == 0
+            {
+                let a = drv.draw_coin();
+                lc.add_spec(a, &spec_u15(s1::SCORE_0, 3), E::one());
+                lc.add_term(a, s1::LIVE, num(ROUND_BIAS));
+                lc.add_spec(a, &spec_u15(s1::CAND_RND_LO, 2), num(-UNIT));
+                lc.add_spec(a, &spec_u15(s1::CAND_REM_LO, 2), -E::one());
             }
-            for k in 0..16 {
-                id_sym.add_scaled_assign(&sv[s1::ID_S + k], num(512 * k as i64));
+            // gap - (win_rnd - cand_rnd)*V - (id - win_id) == 0
+            {
+                let a = drv.draw_coin();
+                lc.add_spec(a, &spec_u15(s1::GAP_0, 3), E::one());
+                lc.add_spec(a, &spec_u15(s1::WIN_RND_LO, 2), num(-(V as i64)));
+                lc.add_spec(a, &spec_u15(s1::CAND_RND_LO, 2), num(V as i64));
+                lc.add_spec(a, &spec_oh(s1::ID_V, 16, 1), -E::one());
+                lc.add_spec(a, &spec_oh(s1::ID_U, 32, 16), -E::one());
+                lc.add_spec(a, &spec_oh(s1::ID_S, 16, 512), -E::one());
+                lc.add_spec(a, &spec_oh(s1::ID_Q, 19, 8192), -E::one());
+                lc.add_spec(a, &spec_u15(s1::WIN_ID_LO, 2), E::one());
             }
-            for q in 0..19 {
-                id_sym.add_scaled_assign(&sv[s1::ID_Q + q], num(8192 * q as i64));
+            // cand_rem == B_CAND_REM, gap == B_GAP
+            {
+                let a = drv.draw_coin();
+                lc.add_spec(a, &spec_u15(s1::CAND_REM_LO, 2), E::one());
+                lc.add_spec(a, &spec_bits(s1::B_CAND_REM, 22), -E::one());
             }
-            let score = sym_from_u15_limbs(&sv[s1::SCORE_0..s1::SCORE_0 + 3]);
-            let cand_rnd = sym_from_u15_limbs(&sv[s1::CAND_RND_LO..s1::CAND_RND_LO + 2]);
-            let cand_rem = sym_from_u15_limbs(&sv[s1::CAND_REM_LO..s1::CAND_REM_LO + 2]);
-            let win_id = sym_from_u15_limbs(&sv[s1::WIN_ID_LO..s1::WIN_ID_LO + 2]);
-            let win_rnd = sym_from_u15_limbs(&sv[s1::WIN_RND_LO..s1::WIN_RND_LO + 2]);
-            let gap = sym_from_u15_limbs(&sv[s1::GAP_0..s1::GAP_0 + 3]);
-
-            checks.assert_eq(
-                &(&score + &live.scale_i64(ROUND_BIAS)),
-                &(&cand_rnd.scale_i64(UNIT) + &cand_rem),
-            );
-            let mut exp_gap = (&win_rnd - &cand_rnd).scale_i64(V as i64);
-            exp_gap += &(&id_sym - &win_id);
-            checks.assert_eq(&gap, &exp_gap);
-            checks.assert_eq(
-                &cand_rem,
-                &sym_from_bits(&sv[s1::B_CAND_REM..s1::B_CAND_REM + 22]),
-            );
-            checks.assert_eq(&gap, &sym_from_bits(&sv[s1::B_GAP..s1::B_GAP + 40]));
+            {
+                let a = drv.draw_coin();
+                lc.add_spec(a, &spec_u15(s1::GAP_0, 3), E::one());
+                lc.add_spec(a, &spec_bits(s1::B_GAP, 40), -E::one());
+            }
+            lc.finish(&mut opener, AdvRegion::Sub1, r_lin);
         }
 
         // (v) Winner membership + Sub1->Sub0 `(win_id, win_rnd)` polynomial binding at random `Y`:
@@ -4164,26 +4336,21 @@ where
             },
             |v| v[0] * v[1] * v[2] * v[3],
         )?;
-        let mut w1_cols = vec![
-            s1::IS_WINNER,
-            s1::WIN_ID_LO,
-            s1::WIN_ID_HI,
-            s1::WIN_RND_LO,
-            s1::WIN_RND_HI,
-        ];
-        w1_cols.extend(s1::T_LO..s1::T_HI + 32);
-        let sv = drive_open_cols(drv, &mut opener, AdvRegion::Sub1, &pt_w1, &w1_cols)?;
-        let mut yt_lo_s = Sym::zero();
-        for b in 0..32 {
-            yt_lo_s.add_scaled_assign(&sv[5 + b], y_pows_lo[b]);
+        // Open ONLY the 4 logical linear combinations on Sub1 at `pt_w1` (saves 65 pads!)
+        let mut val_spec = Vec::with_capacity(4);
+        for (c, w) in spec_u15(s1::WIN_ID_LO, 2) {
+            val_spec.push((c, a_sl * w));
         }
-        let mut yt_hi_s = Sym::zero();
-        for a in 0..32 {
-            yt_hi_s.add_scaled_assign(&sv[37 + a], y_pows_hi[a]);
+        for (c, w) in spec_u15(s1::WIN_RND_LO, 2) {
+            val_spec.push((c, a_sl2 * w));
         }
-        let mut val_s = Sym::one();
-        val_s.add_scaled_assign(&sym_from_u15_limbs(&sv[1..3]), a_sl);
-        val_s.add_scaled_assign(&sym_from_u15_limbs(&sv[3..5]), a_sl2);
+        let yt_lo_spec: Vec<(usize, E)> = (0..32).map(|b| (s1::T_LO + b, y_pows_lo[b])).collect();
+        let yt_hi_spec: Vec<(usize, E)> = (0..32).map(|a| (s1::T_HI + a, y_pows_hi[a])).collect();
+        let w1_specs = vec![spec_col(s1::IS_WINNER), val_spec, yt_lo_spec, yt_hi_spec];
+        let sv = drive_open_combs(drv, &mut opener, AdvRegion::Sub1, &pt_w1, false, &w1_specs)?;
+        let val_s = &sv[1] + &Sym::one();
+        let yt_lo_s = sv[2].clone();
+        let yt_hi_s = sv[3].clone();
         let p_a =
             drv.emit_field(|_| finals_w1.as_ref().unwrap()[0] * finals_w1.as_ref().unwrap()[1])?;
         let p_b =
@@ -4304,16 +4471,29 @@ where
                 polys
             },
             |v| {
+                if v[0].is_zero() || v[1].is_zero() {
+                    return E::zero();
+                }
                 let mut wt = E::zero();
                 for a in 0..32 {
-                    wt += v[2 + a] * v[34 + a];
+                    if !v[2 + a].is_zero() {
+                        wt += v[2 + a] * v[34 + a];
+                    }
+                }
+                if wt.is_zero() {
+                    return E::zero();
                 }
                 let mut wj = E::zero();
                 for b in 0..5 {
                     let jb = v[66 + b];
+                    if jb.is_zero() {
+                        continue;
+                    }
                     let mut inner = E::zero();
                     for u in 0..32 {
-                        inner += v[71 + u] * v[103 + b * 32 + u];
+                        if !v[71 + u].is_zero() {
+                            inner += v[71 + u] * v[103 + b * 32 + u];
+                        }
                     }
                     wj += jb * inner;
                 }
@@ -4476,6 +4656,9 @@ where
             },
             |v| {
                 let sgn = v[0];
+                if sgn.is_zero() {
+                    return E::zero();
+                }
                 let s_lo = &v[1..10];
                 let s_hi = &v[10..19];
                 let t_lo = &v[19..51];
@@ -4491,7 +4674,9 @@ where
                         if !ha.is_zero() {
                             let mut inner = E::zero();
                             for b in 0..32 {
-                                inner += t_lo[b] * arr[32 * a + b];
+                                if !t_lo[b].is_zero() {
+                                    inner += t_lo[b] * arr[32 * a + b];
+                                }
                             }
                             acc += ha * inner;
                         }
@@ -4505,7 +4690,9 @@ where
                         if !hu.is_zero() {
                             let mut inner = E::zero();
                             for vv in 0..16 {
-                                inner += j_v[vv] * arr[16 * u + vv];
+                                if !j_v[vv].is_zero() {
+                                    inner += j_v[vv] * arr[16 * u + vv];
+                                }
                             }
                             acc += hu * inner;
                         }
@@ -4530,7 +4717,9 @@ where
                             }
                             let mut jb_acc = E::zero();
                             for b in 0..5 {
-                                jb_acc += j_b[b] * tbl[s][b];
+                                if !j_b[b].is_zero() {
+                                    jb_acc += j_b[b] * tbl[s][b];
+                                }
                             }
                             acc += h * slv * jb_acc;
                         }
@@ -4541,10 +4730,13 @@ where
                 // Term 0: rows_tags29 * rows_stage[s] * rows_time[t] * p_channel[j]
                 let mut s_rows = E::zero();
                 for sh in 0..9 {
+                    if s_hi[sh].is_zero() {
+                        continue;
+                    }
                     let mut inner = E::zero();
                     for sl in 0..9 {
                         let s = 9 * sh + sl;
-                        if s < ST {
+                        if s < ST && !s_lo[sl].is_zero() {
                             inner += s_lo[sl] * ctx.rows_stage[s];
                         }
                     }
@@ -4553,11 +4745,19 @@ where
                 let t_rows = eval_t(&ctx.rows_time);
                 let mut j_pch = E::zero();
                 for b in 0..5 {
+                    if j_b[b].is_zero() {
+                        continue;
+                    }
                     let mut inner = E::zero();
                     for u in 0..32 {
+                        if j_u[u].is_zero() {
+                            continue;
+                        }
                         let mut iv = E::zero();
                         for vv in 0..16 {
-                            iv += j_v[vv] * ctx.p_channel[b * 512 + u * 16 + vv];
+                            if !j_v[vv].is_zero() {
+                                iv += j_v[vv] * ctx.p_channel[b * 512 + u * 16 + vv];
+                            }
                         }
                         inner += j_u[u] * iv;
                     }

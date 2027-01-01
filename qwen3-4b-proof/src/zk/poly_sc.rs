@@ -106,37 +106,43 @@ where
     let mut point = Vec::with_capacity(bits);
     for _ in 0..bits {
         let half = cur / 2;
-        let round_evals: Vec<E> = if half >= 2048 {
+        let round_evals: Vec<E> = if half >= 32 || (half >= 8 && n_polys >= 64) {
             (0..half)
                 .into_par_iter()
                 .fold(
-                    || (vec![E::zero(); degree], vec![E::zero(); n_polys]),
-                    |(mut acc, mut buf), i| {
+                    || {
+                        (
+                            vec![E::zero(); degree],
+                            vec![E::zero(); n_polys],
+                            vec![E::zero(); n_polys],
+                        )
+                    },
+                    |(mut acc, mut buf, mut step), i| {
                         // k = 0 -> slot 0
                         for m in 0..n_polys {
-                            buf[m] = polys[m][2 * i];
+                            let a = polys[m][2 * i];
+                            let b = polys[m][2 * i + 1];
+                            buf[m] = a;
+                            step[m] = b - a;
                         }
                         acc[0] += eval_integrand(&buf);
-                        // k = 2..=degree -> slot k - 1
-                        for k in 2..=degree {
+                        if degree >= 2 {
+                            // Jump to k = 2: a + 2*(b - a) = b + step
                             for m in 0..n_polys {
-                                let a = polys[m][2 * i];
-                                let b = polys[m][2 * i + 1];
-                                let d = b - a;
-                                // a + k * (b - a)
-                                buf[m] = match k {
-                                    2 => b + d,
-                                    3 => b + d + d,
-                                    4 => b + d + d + d,
-                                    _ => a + crate::wire::scale(d, k as i64),
-                                };
+                                buf[m] = polys[m][2 * i + 1] + step[m];
                             }
-                            acc[k - 1] += eval_integrand(&buf);
+                            acc[1] += eval_integrand(&buf);
+                            for k in 3..=degree {
+                                for m in 0..n_polys {
+                                    buf[m] += step[m];
+                                }
+                                acc[k - 1] += eval_integrand(&buf);
+                            }
                         }
-                        (acc, buf)
+                        (acc, buf, step)
                     },
                 )
-                .map(|(acc, _)| acc)
+                .map(|(acc, _, _)| acc)
                 .reduce(
                     || vec![E::zero(); degree],
                     |mut a, b| {
@@ -149,31 +155,33 @@ where
         } else {
             let mut acc = vec![E::zero(); degree];
             let mut buf = vec![E::zero(); n_polys];
+            let mut step = vec![E::zero(); n_polys];
             for i in 0..half {
                 for m in 0..n_polys {
-                    buf[m] = polys[m][2 * i];
+                    let a = polys[m][2 * i];
+                    let b = polys[m][2 * i + 1];
+                    buf[m] = a;
+                    step[m] = b - a;
                 }
                 acc[0] += eval_integrand(&buf);
-                for k in 2..=degree {
+                if degree >= 2 {
                     for m in 0..n_polys {
-                        let a = polys[m][2 * i];
-                        let b = polys[m][2 * i + 1];
-                        let d = b - a;
-                        buf[m] = match k {
-                            2 => b + d,
-                            3 => b + d + d,
-                            4 => b + d + d + d,
-                            _ => a + crate::wire::scale(d, k as i64),
-                        };
+                        buf[m] = polys[m][2 * i + 1] + step[m];
                     }
-                    acc[k - 1] += eval_integrand(&buf);
+                    acc[1] += eval_integrand(&buf);
+                    for k in 3..=degree {
+                        for m in 0..n_polys {
+                            buf[m] += step[m];
+                        }
+                        acc[k - 1] += eval_integrand(&buf);
+                    }
                 }
             }
             acc
         };
         let r = draw_round(&round_evals);
         point.push(r);
-        if half >= 2048 {
+        if half >= 4096 {
             for p in polys.iter_mut() {
                 let next: Vec<E> = p[..cur]
                     .par_chunks_exact(2)
@@ -181,6 +189,12 @@ where
                     .collect();
                 p[..half].copy_from_slice(&next);
             }
+        } else if n_polys >= 8 && half >= 16 {
+            polys.par_iter_mut().for_each(|p| {
+                for i in 0..half {
+                    p[i] = p[2 * i] + (p[2 * i + 1] - p[2 * i]) * r;
+                }
+            });
         } else {
             for p in polys.iter_mut() {
                 for i in 0..half {
@@ -600,15 +614,20 @@ impl AdvBatchOpener {
         let mut pt = Vec::with_capacity(22);
         for _ in 0..22 {
             let half = cur / 2;
-            let [g0, g2] = if half >= 4096 {
+            let [g0, g2] = if half >= 512 {
                 (0..half)
                     .into_par_iter()
                     .fold(
                         || [E::zero(); 2],
                         |mut acc, i| {
-                            let (w0, w1) = (w_full[2 * i], w_full[2 * i + 1]);
                             let (a0, a1) = (a_full[2 * i], a_full[2 * i + 1]);
-                            acc[0] += w0 * a0;
+                            if a0.is_zero() && a1.is_zero() {
+                                return acc;
+                            }
+                            let (w0, w1) = (w_full[2 * i], w_full[2 * i + 1]);
+                            if !a0.is_zero() {
+                                acc[0] += w0 * a0;
+                            }
                             let w2 = w1 + w1 - w0;
                             let a2 = a1 + a1 - a0;
                             acc[1] += w2 * a2;
@@ -619,9 +638,14 @@ impl AdvBatchOpener {
             } else {
                 let mut acc = [E::zero(); 2];
                 for i in 0..half {
-                    let (w0, w1) = (w_full[2 * i], w_full[2 * i + 1]);
                     let (a0, a1) = (a_full[2 * i], a_full[2 * i + 1]);
-                    acc[0] += w0 * a0;
+                    if a0.is_zero() && a1.is_zero() {
+                        continue;
+                    }
+                    let (w0, w1) = (w_full[2 * i], w_full[2 * i + 1]);
+                    if !a0.is_zero() {
+                        acc[0] += w0 * a0;
+                    }
                     let w2 = w1 + w1 - w0;
                     let a2 = a1 + a1 - a0;
                     acc[1] += w2 * a2;
@@ -630,7 +654,7 @@ impl AdvBatchOpener {
             };
             let r = draw_round(&[g0, g2]);
             pt.push(r);
-            if half >= 4096 {
+            if half >= 2048 {
                 let next_w: Vec<E> = w_full[..cur]
                     .par_chunks_exact(2)
                     .map(|p| p[0] + (p[1] - p[0]) * r)
@@ -679,8 +703,15 @@ impl AdvBatchOpener {
     }
 }
 
-/// Helper: dot product of a public vector with a committed column table at `row_pt`.
-pub fn eval_sub_col(c_adv: &[i16], region: AdvRegion, col: usize, row_pt: &[E]) -> E {
+/// Evaluate a committed column table against precomputed `eq(row_pt)` weights `w`.
+#[inline]
+pub fn eval_sub_col_with_eq(
+    c_adv: &[i16],
+    region: AdvRegion,
+    col: usize,
+    w: &[E],
+    shifted: bool,
+) -> E {
     let slice = match region {
         AdvRegion::Sub0 => {
             let off = col << 10;
@@ -704,14 +735,28 @@ pub fn eval_sub_col(c_adv: &[i16], region: AdvRegion, col: usize, row_pt: &[E]) 
         }
         AdvRegion::Full22 => panic!("use eval_signed_mle for Full22"),
     };
-    let w = eq(row_pt);
     let mut acc = E::zero();
-    for (&wi, &vi) in w.iter().zip(slice) {
-        if vi != 0 {
-            acc += crate::wire::scale(wi, i64::from(vi));
+    if shifted {
+        for i in 0..(slice.len() - 1) {
+            let vi = slice[i + 1];
+            if vi != 0 {
+                acc += crate::wire::scale(w[i], i64::from(vi));
+            }
+        }
+    } else {
+        for (&wi, &vi) in w.iter().zip(slice) {
+            if vi != 0 {
+                acc += crate::wire::scale(wi, i64::from(vi));
+            }
         }
     }
     acc
+}
+
+/// Helper: dot product of a public vector with a committed column table at `row_pt`.
+pub fn eval_sub_col(c_adv: &[i16], region: AdvRegion, col: usize, row_pt: &[E]) -> E {
+    let w = eq(row_pt);
+    eval_sub_col_with_eq(c_adv, region, col, &w, false)
 }
 
 /// Extract a single column from `c_adv` as a `Vec<E>` for sumcheck proving.

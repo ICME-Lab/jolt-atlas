@@ -98,23 +98,62 @@ impl<F: JoltField> EvalReductionInstance<F> {
             };
         };
         let num_vars = ri_vec.len();
-        // One coefficient per power up to the degree bound: the count the verifier reads.
-        let mut coefficients = h.coefficients().to_vec();
-        let count = h_coefficients(num_vars, self.openings.len());
-        assert!(
-            coefficients.len() <= count,
-            "h has {} coefficients, above its degree bound's {count}",
-            coefficients.len()
-        );
-        coefficients.resize(count, F::zero());
+        if num_vars == 0 {
+            return ReducedInstance {
+                r: Vec::new(),
+                claim: self.openings[0].1,
+            };
+        }
+        let n = self.openings.len();
+        let claims: Vec<F> = self.openings.iter().map(|(_, c)| *c).collect();
+        let q_len = h_coefficients(num_vars, n);
+        let q_coeffs = if q_len > 0 {
+            let degree_bound = num_vars * (n - 1);
+            let mut poly = h.coefficients().to_vec();
+            assert!(
+                poly.len() <= degree_bound + 1,
+                "h has {} coefficients, above its degree bound's {}",
+                poly.len(),
+                degree_bound + 1
+            );
+            poly.resize(degree_bound + 1, F::zero());
+            let interp = UnivariatePoly::from_evals(&claims);
+            for (dst, &c) in poly.iter_mut().zip(interp.coefficients()) {
+                *dst -= c;
+            }
+            for i in 0..n {
+                let root = F::from_u32(i as u32);
+                let mut acc = F::zero();
+                let len = poly.len();
+                for k in (1..len).rev() {
+                    acc = poly[k] + root * acc;
+                    poly[k] = acc;
+                }
+                poly.remove(0);
+            }
+            debug_assert_eq!(poly.len(), q_len);
+            poly
+        } else {
+            Vec::new()
+        };
         transcript.append_message(H_BEGIN_TRANSCRIPT_LABEL);
-        transcript.send_scalars(&coefficients);
+        if !q_coeffs.is_empty() {
+            transcript.send_scalars(&q_coeffs);
+        }
         transcript.append_message(H_END_TRANSCRIPT_LABEL);
         let x_prime: F::Challenge = transcript.challenge_scalar_optimized::<F>();
+        let x: F = x_prime.into();
+        let l_val = UnivariatePoly::from_evals(&claims).evaluate(x);
+        let z_val = (0..n).fold(F::one(), |acc, i| acc * (x - F::from_u32(i as u32)));
+        let q_val = if q_coeffs.is_empty() {
+            F::zero()
+        } else {
+            UnivariatePoly::new(q_coeffs).evaluate(x)
+        };
 
         ReducedInstance {
-            r: eval_on_l(&ri_vec, x_prime.into()),
-            claim: h.evaluate(x_prime.into()),
+            r: eval_on_l(&ri_vec, x),
+            claim: l_val + z_val * q_val,
         }
     }
 }

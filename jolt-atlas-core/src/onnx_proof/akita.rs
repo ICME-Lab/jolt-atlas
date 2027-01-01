@@ -1,30 +1,39 @@
-//! Plan Akita's commitment groups for a model execution.
+//! Pack Atlas witnesses by family into Akita commitment groups and prove openings on CPU.
 
 use super::coefficient_checks::{BooleanityProver, DigitRangeProver};
 use super::{
     prover::{iop, output_claim_at, polynomial_map},
     AtlasSharedPreprocessing, ONNXProof, Prover,
 };
+use allocative::Allocative;
 use atlas_algebra::{
     field::akita::AkitaField,
-    poly::multilinear::{MultilinearPolynomial, PolynomialEvaluation},
+    poly::{
+        eq::EqPolynomial, multilinear::MultilinearPolynomial, one_hot::OneHotPolynomial,
+        univariate::UnivariatePoly,
+    },
     utils::errors::ProofVerifyError,
 };
 use atlas_pcs::akita::{
     protocol_tag, prover_transcript, AkitaProverSetup, AkitaScheme, CommitmentScheme, Group,
     GroupLayout, Keccak,
 };
-use atlas_sumcheck::relation::prover::prove_relation;
+use atlas_sumcheck::{
+    engine::{prover::ProveRounds, SumcheckError},
+    opening_proof::prover::ProverOpeningAccumulator,
+    relation::prover::{prove_relation_batch, DynRelationWitness},
+};
 use atlas_trace::{trace::ModelExecutionIO, Model, Tensor};
-use atlas_transcript::{Blake2bProver, ProvingTranscript};
+use atlas_transcript::{Blake2bProver, ProvingTranscript, Transcript};
 use common::CommittedPoly;
 use jolt_atlas_verifier::onnx_proof::akita::{
-    opening_error, opening_seed, AkitaMessage, CommitmentGroup, WitnessShape, OPENING_TAG,
-    OUTPUT_SUMCHECK,
+    collect_group_openings, opening_error, opening_seed, rho_powers, AkitaMessage, CommitmentGroup,
+    PackedOpeningClaim, WitnessShape, OPENING_TAG, OUTPUT_SUMCHECK,
 };
 pub use jolt_atlas_verifier::onnx_proof::akita::{verify, Preprocessing as VerifierPreprocessing};
+use rayon::prelude::*;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{Arc, Mutex},
 };
 
@@ -42,6 +51,352 @@ fn witness_shapes(
             Ok((id, WitnessShape::new(layout.num_vars(), k)?))
         })
         .collect()
+}
+
+/// Build the single packed super-polynomial for `group` from the original witnesses.
+fn pack_group_witness(
+    group: &CommitmentGroup,
+    originals: &BTreeMap<CommittedPoly, MultilinearPolynomial<AkitaField>>,
+) -> Result<MultilinearPolynomial<AkitaField>, ProofVerifyError> {
+    match group.layout.one_hot_width() {
+        Some(k) => {
+            let total_rows = 1usize << group.packed_row_vars();
+            let mut indices: Vec<Option<u16>> = vec![None; total_rows];
+            for seg in &group.segments {
+                let MultilinearPolynomial::OneHot(poly) = &originals[&seg.poly] else {
+                    return Err(opening_error(
+                        "expected one-hot witness in native one-hot Akita group",
+                    ));
+                };
+                let len = poly.nonzero_indices.len();
+                indices[seg.row_offset..seg.row_offset + len]
+                    .copy_from_slice(&poly.nonzero_indices);
+            }
+            Ok(MultilinearPolynomial::OneHot(
+                OneHotPolynomial::from_indices(indices, k),
+            ))
+        }
+        None => {
+            let total_len = 1usize << group.layout.num_vars();
+            let mut coeffs = vec![AkitaField::default(); total_len];
+            for seg in &group.segments {
+                let poly_coeffs = originals[&seg.poly].coeffs();
+                let len = poly_coeffs.len();
+                coeffs[seg.row_offset..seg.row_offset + len].copy_from_slice(&poly_coeffs);
+            }
+            Ok(MultilinearPolynomial::from(coeffs))
+        }
+    }
+}
+
+/// High-to-low degree-2 sumcheck round message for `Σ_i w[i] · p[i]`.
+fn degree2_round(
+    w: &[AkitaField],
+    p: &[AkitaField],
+    previous_claim: AkitaField,
+) -> UnivariatePoly<AkitaField> {
+    let half = w.len() / 2;
+    let (c0, c2) = if half >= 1024 {
+        (0..half)
+            .into_par_iter()
+            .fold(
+                || (AkitaField::default(), AkitaField::default()),
+                |(c0, c2), i| {
+                    let w0 = w[i];
+                    let w1 = w[i + half];
+                    let p0 = p[i];
+                    let p1 = p[i + half];
+                    (c0 + w0 * p0, c2 + (w1 - w0) * (p1 - p0))
+                },
+            )
+            .reduce(
+                || (AkitaField::default(), AkitaField::default()),
+                |(a0, a2), (b0, b2)| (a0 + b0, a2 + b2),
+            )
+    } else {
+        let mut c0 = AkitaField::default();
+        let mut c2 = AkitaField::default();
+        for i in 0..half {
+            let w0 = w[i];
+            let w1 = w[i + half];
+            let p0 = p[i];
+            let p1 = p[i + half];
+            c0 += w0 * p0;
+            c2 += (w1 - w0) * (p1 - p0);
+        }
+        (c0, c2)
+    };
+    let c1 = previous_claim - c0 - c0 - c2;
+    UnivariatePoly::new(vec![c0, c1, c2])
+}
+
+/// Bind `v` high-to-low in place: `v[i] = v[i] + r * (v[i + half] - v[i])`.
+fn bind_high_to_low(v: &mut Vec<AkitaField>, r: AkitaField) {
+    let half = v.len() / 2;
+    let (lo, hi) = v.split_at_mut(half);
+    if half >= 2048 {
+        lo.par_iter_mut()
+            .zip(hi.par_iter())
+            .for_each(|(a, &b)| *a += r * (b - *a));
+    } else {
+        for (a, &b) in lo.iter_mut().zip(hi.iter()) {
+            *a += r * (b - *a);
+        }
+    }
+    v.truncate(half);
+}
+
+#[derive(Allocative)]
+struct OneHotOpeningEntry {
+    weight: AkitaField,
+    row_offset: usize,
+    addr_eq: Vec<AkitaField>,
+    h_table: Vec<AkitaField>,
+    #[allocative(skip)]
+    eq_row: Arc<Vec<AkitaField>>,
+}
+
+#[derive(Allocative)]
+enum PackedProverState {
+    Dense {
+        w: Vec<AkitaField>,
+        p: Vec<AkitaField>,
+    },
+    OneHotAddress {
+        address_vars: usize,
+        bound_addr: Vec<AkitaField>,
+        entries: Vec<OneHotOpeningEntry>,
+        #[allocative(skip)]
+        indices: Arc<Vec<Option<u16>>>,
+    },
+}
+
+/// Prover member for reducing all opening claims of one packed Akita super-polynomial `P` to
+/// a single evaluation claim `P(r_sc) = c`.
+#[derive(Allocative)]
+struct PackedGroupOpeningProver {
+    packed_vars: usize,
+    input_claim: AkitaField,
+    state: PackedProverState,
+    final_eval: Option<AkitaField>,
+}
+
+impl PackedGroupOpeningProver {
+    fn new(
+        group: &CommitmentGroup,
+        packed_poly: &MultilinearPolynomial<AkitaField>,
+        claims: &[PackedOpeningClaim],
+        rho: AkitaField,
+    ) -> Result<Self, ProofVerifyError> {
+        let packed_vars = group.layout.num_vars();
+        let weights = rho_powers(rho, claims.len());
+        let input_claim = claims
+            .iter()
+            .zip(&weights)
+            .fold(AkitaField::default(), |acc, (c, &w)| acc + w * c.claim);
+
+        let state = match group.layout.one_hot_width() {
+            None => {
+                let mut w = vec![AkitaField::default(); 1usize << packed_vars];
+                let mut eq_cache: HashMap<Vec<AkitaField>, Vec<AkitaField>> = HashMap::new();
+                for (claim, &weight) in claims.iter().zip(&weights) {
+                    let eq = eq_cache
+                        .entry(claim.orig_point.clone())
+                        .or_insert_with(|| EqPolynomial::evals(&claim.orig_point));
+                    let slice =
+                        &mut w[claim.segment.row_offset..claim.segment.row_offset + eq.len()];
+                    for (dst, &e) in slice.iter_mut().zip(eq.iter()) {
+                        *dst += weight * e;
+                    }
+                }
+                PackedProverState::Dense {
+                    w,
+                    p: packed_poly.coeffs(),
+                }
+            }
+            Some(k) => {
+                let address_vars = k.ilog2() as usize;
+                let MultilinearPolynomial::OneHot(oh) = packed_poly else {
+                    return Err(opening_error("expected packed one-hot polynomial"));
+                };
+                let indices = oh.nonzero_indices.clone();
+                let mut eq_row_cache: HashMap<Vec<AkitaField>, Arc<Vec<AkitaField>>> =
+                    HashMap::new();
+                for claim in claims {
+                    let r_row = &claim.orig_point[address_vars..];
+                    if !eq_row_cache.contains_key(r_row) {
+                        eq_row_cache.insert(r_row.to_vec(), Arc::new(EqPolynomial::evals(r_row)));
+                    }
+                }
+                let entries: Vec<OneHotOpeningEntry> = claims
+                    .par_iter()
+                    .zip(weights.par_iter())
+                    .map(|(claim, &weight)| {
+                        let (r_addr, r_row) = claim.orig_point.split_at(address_vars);
+                        let eq_row = eq_row_cache[r_row].clone();
+                        let mut h_table = vec![AkitaField::default(); k];
+                        let row_slice = &indices
+                            [claim.segment.row_offset..claim.segment.row_offset + eq_row.len()];
+                        for (&idx, &e) in row_slice.iter().zip(eq_row.iter()) {
+                            if let Some(a) = idx {
+                                h_table[usize::from(a)] += e;
+                            }
+                        }
+                        OneHotOpeningEntry {
+                            weight,
+                            row_offset: claim.segment.row_offset,
+                            addr_eq: EqPolynomial::evals(r_addr),
+                            h_table,
+                            eq_row,
+                        }
+                    })
+                    .collect();
+                PackedProverState::OneHotAddress {
+                    address_vars,
+                    bound_addr: Vec::with_capacity(address_vars),
+                    entries,
+                    indices,
+                }
+            }
+        };
+
+        Ok(Self {
+            packed_vars,
+            input_claim,
+            state,
+            final_eval: None,
+        })
+    }
+
+    fn bind_challenge(&mut self, r: AkitaField) {
+        let transition = match &mut self.state {
+            PackedProverState::Dense { w, p } => {
+                bind_high_to_low(w, r);
+                bind_high_to_low(p, r);
+                false
+            }
+            PackedProverState::OneHotAddress {
+                address_vars,
+                bound_addr,
+                entries,
+                ..
+            } => {
+                bound_addr.push(r);
+                for entry in entries.iter_mut() {
+                    bind_high_to_low(&mut entry.addr_eq, r);
+                    bind_high_to_low(&mut entry.h_table, r);
+                }
+                bound_addr.len() == *address_vars
+            }
+        };
+        if transition {
+            let PackedProverState::OneHotAddress {
+                bound_addr,
+                entries,
+                indices,
+                ..
+            } = std::mem::replace(
+                &mut self.state,
+                PackedProverState::Dense {
+                    w: Vec::new(),
+                    p: Vec::new(),
+                },
+            )
+            else {
+                unreachable!()
+            };
+            let addr_evals = EqPolynomial::evals(&bound_addr);
+            let p: Vec<AkitaField> = indices
+                .par_iter()
+                .map(|&idx| idx.map_or(AkitaField::default(), |a| addr_evals[usize::from(a)]))
+                .collect();
+            let mut w = vec![AkitaField::default(); indices.len()];
+            for entry in entries {
+                let scale = entry.weight * entry.addr_eq[0];
+                let slice = &mut w[entry.row_offset..entry.row_offset + entry.eq_row.len()];
+                for (dst, &e) in slice.iter_mut().zip(entry.eq_row.iter()) {
+                    *dst += scale * e;
+                }
+            }
+            self.state = PackedProverState::Dense { w, p };
+        }
+    }
+
+    fn reduced_claim(&self) -> AkitaField {
+        self.final_eval
+            .expect("packed Akita prover has finished all sumcheck rounds")
+    }
+}
+
+impl ProveRounds<AkitaField> for PackedGroupOpeningProver {
+    fn num_rounds(&self) -> usize {
+        self.packed_vars
+    }
+
+    fn prove_round(
+        &mut self,
+        bind: Option<AkitaField>,
+        _round: usize,
+        previous_claim: AkitaField,
+    ) -> Result<UnivariatePoly<AkitaField>, SumcheckError<AkitaField>> {
+        if let Some(r) = bind {
+            self.bind_challenge(r);
+        }
+        let poly = match &self.state {
+            PackedProverState::Dense { w, p } => degree2_round(w, p, previous_claim),
+            PackedProverState::OneHotAddress { entries, .. } => {
+                let mut c0 = AkitaField::default();
+                let mut c2 = AkitaField::default();
+                for entry in entries {
+                    let half = entry.addr_eq.len() / 2;
+                    let mut e0 = AkitaField::default();
+                    let mut e2 = AkitaField::default();
+                    for i in 0..half {
+                        let a0 = entry.addr_eq[i];
+                        let a1 = entry.addr_eq[i + half];
+                        let h0 = entry.h_table[i];
+                        let h1 = entry.h_table[i + half];
+                        e0 += a0 * h0;
+                        e2 += (a1 - a0) * (h1 - h0);
+                    }
+                    c0 += entry.weight * e0;
+                    c2 += entry.weight * e2;
+                }
+                let c1 = previous_claim - c0 - c0 - c2;
+                UnivariatePoly::new(vec![c0, c1, c2])
+            }
+        };
+        Ok(poly)
+    }
+
+    fn finish_rounds(&mut self, bind: AkitaField) -> Result<(), SumcheckError<AkitaField>> {
+        self.bind_challenge(bind);
+        let PackedProverState::Dense { p, .. } = &self.state else {
+            unreachable!("packed opening prover ends in dense row state");
+        };
+        debug_assert_eq!(p.len(), 1);
+        self.final_eval = Some(p[0]);
+        Ok(())
+    }
+}
+
+impl<T: ProvingTranscript> DynRelationWitness<AkitaField, T> for PackedGroupOpeningProver {
+    fn degree(&self) -> usize {
+        2
+    }
+
+    fn input_claim(&self, _accumulator: &ProverOpeningAccumulator<AkitaField>) -> AkitaField {
+        self.input_claim
+    }
+
+    fn append_produced(
+        &self,
+        _accumulator: &mut ProverOpeningAccumulator<AkitaField>,
+        transcript: &mut T,
+        _sumcheck_challenges: &[AkitaField],
+    ) {
+        transcript.send_scalar(&self.reduced_claim());
+    }
 }
 
 type SetupKey = (GroupLayout, usize, [u8; 32]);
@@ -80,7 +435,7 @@ impl<'a> ProverPreprocessing<'a> {
     }
 
     fn setup(&self, group: &CommitmentGroup) -> Result<Arc<AkitaProverSetup>, ProofVerifyError> {
-        let key = (group.layout, group.polynomials.len(), group.digest);
+        let key = (group.layout, 1, group.digest);
         let mut setups = self.setups.lock().map_err(opening_error)?;
         if let Some(setup) = setups.get(&key) {
             return Ok(setup.clone());
@@ -109,7 +464,6 @@ struct ProofSections {
 
 #[cfg(test)]
 struct OpeningSections {
-    evaluations: std::ops::Range<usize>,
     proof: std::ops::Range<usize>,
 }
 
@@ -135,23 +489,12 @@ fn prove_preprocessed(
         .verifier
         .commitment_plan(witness_shapes(&originals)?)?;
 
-    let mut padded = BTreeMap::new();
+    let mut packed_polys = Vec::with_capacity(plan.groups.len());
     let mut commitments = Vec::with_capacity(plan.groups.len());
     let mut commitment_bytes = Vec::new();
     for group in &plan.groups {
-        let polynomials = group
-            .polynomials
-            .iter()
-            .map(|id| {
-                group
-                    .layout
-                    .pad_polynomial(&originals[id])
-                    .map(|poly| (*id, poly.into_owned()))
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(opening_error)?;
-        let columns = polynomials.iter().map(|(_, poly)| poly).collect::<Vec<_>>();
-        let witness = Group::new(&columns).map_err(opening_error)?;
+        let packed_poly = pack_group_witness(group, &originals)?;
+        let witness = Group::new(&[&packed_poly]).map_err(opening_error)?;
         let setup = preprocessing.setup(group)?;
         let (commitment, hint) = witness
             .commit(&setup, group.digest)
@@ -162,7 +505,7 @@ fn prove_preprocessed(
             bincode::config::standard(),
         )
         .map_err(opening_error)?;
-        padded.extend(polynomials);
+        packed_polys.push(packed_poly);
         commitments.push((witness, setup, commitment, hint));
     }
     #[cfg(test)]
@@ -182,59 +525,78 @@ fn prove_preprocessed(
         }
     }
     iop(schedule, &mut prover);
-    for check in plan.coefficient_checks()? {
-        let setup = check.draw(&mut prover.transcript);
-        if check.one_hot_address_vars().is_some() {
-            let witnesses = check
-                .polynomials()
-                .iter()
-                .map(|id| match &originals[id] {
-                    MultilinearPolynomial::OneHot(poly) => Ok(poly),
-                    _ => Err(opening_error("missing original one-hot witness")),
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut check = BooleanityProver::new(check, setup, &witnesses)?;
-            prove_relation(&mut check, &mut prover.accumulator, &mut prover.transcript);
-        } else {
-            let digits = check
-                .polynomials()
-                .iter()
-                .map(|id| originals[id].clone())
-                .collect();
-            let mut check = DigitRangeProver::new(check, setup, digits)?;
-            prove_relation(&mut check, &mut prover.accumulator, &mut prover.transcript);
+    let checks = plan.coefficient_checks()?;
+    if !checks.is_empty() {
+        let mut provers: Vec<Box<dyn DynRelationWitness<AkitaField, Blake2bProver>>> =
+            Vec::with_capacity(checks.len());
+        for check in checks {
+            let setup = check.draw(&mut prover.transcript);
+            if check.one_hot_address_vars().is_some() {
+                let witnesses = check
+                    .polynomials()
+                    .iter()
+                    .map(|id| match &originals[id] {
+                        MultilinearPolynomial::OneHot(poly) => Ok(poly),
+                        _ => Err(opening_error("missing original one-hot witness")),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                provers.push(Box::new(BooleanityProver::new(check, setup, &witnesses)?));
+            } else {
+                let digits = check
+                    .polynomials()
+                    .iter()
+                    .map(|id| originals[id].clone())
+                    .collect();
+                provers.push(Box::new(DigitRangeProver::new(check, setup, digits)?));
+            }
         }
+        prove_relation_batch(
+            provers
+                .iter_mut()
+                .map(|p| &mut **p as &mut dyn DynRelationWitness<AkitaField, Blake2bProver>)
+                .collect(),
+            &mut prover.accumulator,
+            &mut prover.transcript,
+        );
     }
 
     if !plan.groups.is_empty() {
-        prover.accumulator.prepare_for_akita_sumcheck(
-            &padded,
-            &plan.padding,
-            &mut prover.transcript,
-        )?;
-        let point = prover
-            .accumulator
-            .prove_batch_opening_sumcheck(&mut prover.transcript);
-        let state = prover
-            .accumulator
-            .finalize_batch_opening_sumcheck(point, &mut prover.transcript);
+        let rho: AkitaField = prover.transcript.challenge_scalar();
+        let mut group_provers: Vec<PackedGroupOpeningProver> = plan
+            .groups
+            .iter()
+            .zip(&packed_polys)
+            .enumerate()
+            .map(|(group_index, (group, packed_poly))| {
+                let claims = collect_group_openings(
+                    &plan,
+                    group_index,
+                    prover
+                        .accumulator
+                        .openings
+                        .iter()
+                        .map(|(id, (point, claim))| (id, point.r.as_slice(), *claim)),
+                )?;
+                PackedGroupOpeningProver::new(group, packed_poly, &claims, rho)
+            })
+            .collect::<Result<_, ProofVerifyError>>()?;
+        let witnesses: Vec<&mut dyn DynRelationWitness<AkitaField, Blake2bProver>> = group_provers
+            .iter_mut()
+            .map(|p| p as &mut dyn DynRelationWitness<AkitaField, Blake2bProver>)
+            .collect();
+        let r_sumcheck =
+            prove_relation_batch(witnesses, &mut prover.accumulator, &mut prover.transcript);
+
         let tag = protocol_tag(OPENING_TAG);
-        for (group, (witness, setup, commitment, hint)) in plan.groups.iter().zip(commitments) {
-            let point = group.point(&state.r_sumcheck)?;
-            let values: Vec<_> = group
-                .polynomials
-                .iter()
-                .map(|id| padded[id].evaluate(point))
-                .collect();
-            #[cfg(test)]
-            let evaluations_start = prover.transcript.narg().len();
-            prover.transcript.send_scalars(&values);
-            #[cfg(test)]
-            let evaluations_end = prover.transcript.narg().len();
+        for ((group, (witness, setup, commitment, hint)), group_prover) in
+            plan.groups.iter().zip(commitments).zip(&group_provers)
+        {
+            let point = group.point(&r_sumcheck)?;
+            let value = group_prover.reduced_claim();
             let seed = opening_seed(&mut prover.transcript);
             let mut opening = prover_transcript::<Keccak>(&tag, &seed);
             let proof = witness
-                .prove_opening(&setup, &commitment, hint, point, &values, &mut opening)
+                .prove_opening(&setup, &commitment, hint, point, &[value], &mut opening)
                 .map_err(opening_error)?;
             let bytes = bincode::serde::encode_to_vec(&proof, bincode::config::standard())
                 .map_err(opening_error)?;
@@ -244,7 +606,6 @@ fn prove_preprocessed(
             #[cfg(test)]
             if let Some(sections) = sections.as_deref_mut() {
                 sections.openings.push(OpeningSections {
-                    evaluations: evaluations_start..evaluations_end,
                     proof: proof_start..prover.transcript.narg().len(),
                 });
             }
@@ -259,21 +620,15 @@ mod tests {
     use crate::onnx_proof::testing::ModelBuilder;
     use crate::onnx_proof::{range_bucket::BucketWitnesses, schedule::Schedule};
     use atlas_pcs::akita::schedule_artifacts;
-    use atlas_sumcheck::opening_proof::AkitaOpeningPadding;
-    use jolt_atlas_verifier::onnx_proof::akita::CommitmentPlan;
+    use jolt_atlas_verifier::onnx_proof::akita::{CommitmentPlan, PackedSegment};
 
-    /// A commitment layout and the witness polynomials assigned to it.
     #[derive(Clone, Debug, PartialEq, Eq)]
     struct WitnessGroup {
-        /// The shared polynomial representation and arity.
         layout: GroupLayout,
-        /// Witness identifiers in commitment order.
         polynomials: Vec<CommittedPoly>,
-        /// The original and committed domains for witnesses that need padding.
-        padding: BTreeMap<CommittedPoly, AkitaOpeningPadding>,
+        segments: Vec<PackedSegment>,
     }
 
-    /// Execute a model and plan groups for the witness used by Atlas's proof schedule.
     fn plan_witness_groups(
         model: &Model,
         inputs: &[Tensor<i32>],
@@ -293,18 +648,14 @@ mod tests {
             .iter()
             .map(|group| WitnessGroup {
                 layout: group.layout,
-                padding: group
-                    .polynomials
-                    .iter()
-                    .filter_map(|id| plan.padding.get(id).map(|&pad| (*id, pad)))
-                    .collect(),
                 polynomials: group.polynomials.clone(),
+                segments: group.segments.clone(),
             })
             .collect())
     }
 
     #[test]
-    fn proves_and_verifies_a_model_with_padded_one_hot_groups() {
+    fn proves_and_verifies_a_model_with_packed_one_hot_groups() {
         let mut builder = ModelBuilder::new();
         let dictionary = builder.constant(Tensor::construct((0..16).collect(), vec![16, 1]));
         let short = builder.input(vec![512]);
@@ -320,7 +671,7 @@ mod tests {
         });
         let planned = plan_witness_groups(&model, &inputs).unwrap();
         assert_eq!(planned.len(), 1);
-        assert_eq!(planned[0].padding.len(), 1);
+        assert_eq!(planned[0].polynomials.len(), 2);
         let preprocessing = ProverPreprocessing::new(&model).unwrap();
         let mut sections = ProofSections::default();
         let (proof, io) = prove_preprocessed(&preprocessing, &inputs, Some(&mut sections)).unwrap();
@@ -346,10 +697,10 @@ mod tests {
         verifier.verify(&second_proof, &second_io).unwrap();
 
         let [opening] = sections.openings.as_slice() else {
-            panic!("expected one padded commitment group");
+            panic!("expected one packed commitment group");
         };
         let [second_opening] = second_sections.openings.as_slice() else {
-            panic!("expected one padded commitment group in the second proof");
+            panic!("expected one packed commitment group in the second proof");
         };
         for (label, first_range, second_range) in [
             (
@@ -361,11 +712,6 @@ mod tests {
                 "opening proof",
                 opening.proof.clone(),
                 second_opening.proof.clone(),
-            ),
-            (
-                "evaluations",
-                opening.evaluations.clone(),
-                second_opening.evaluations.clone(),
             ),
         ] {
             let replacement = &second_proof.0[second_range];
@@ -421,6 +767,7 @@ mod tests {
             Tensor::construct((0..512).map(|i| i % 16).collect(), vec![512]),
         ];
         let planned = plan_witness_groups(&model, &inputs).unwrap();
+        assert_eq!(planned.len(), 2);
         assert!(planned
             .iter()
             .flat_map(|group| &group.polynomials)
@@ -430,7 +777,7 @@ mod tests {
     }
 
     #[test]
-    fn proves_and_verifies_a_model_with_padded_dense_groups() {
+    fn proves_and_verifies_a_model_with_packed_dense_groups() {
         let mut builder = ModelBuilder::new();
         let dictionary = builder.constant(Tensor::construct((1..=8).collect(), vec![8, 1]));
         let indices = builder.input(vec![8]);
@@ -445,18 +792,15 @@ mod tests {
         ];
 
         let groups = plan_witness_groups(&model, &inputs).unwrap();
-        let padded: BTreeMap<_, _> = groups
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].layout, GroupLayout::new(11, None).unwrap());
+        assert!(groups[0]
+            .polynomials
+            .contains(&CommittedPoly::GatherRa(gathered)));
+        assert!(groups[0]
+            .polynomials
             .iter()
-            .flat_map(|group| group.padding.keys().map(|&id| (id, group.layout)))
-            .collect();
-        let layout = GroupLayout::new(11, None).unwrap();
-        assert_eq!(
-            padded.get(&CommittedPoly::GatherRa(gathered)),
-            Some(&layout)
-        );
-        assert!(padded.iter().any(|(id, &group_layout)| {
-            matches!(id, CommittedPoly::GlobalRemainderDigit(..)) && group_layout == layout
-        }));
+            .any(|id| matches!(id, CommittedPoly::GlobalRemainderDigit(..))));
 
         let (proof, io) = prove(&model, &inputs).unwrap();
         verify(&proof, &model, &io).unwrap();
@@ -477,11 +821,10 @@ mod tests {
 
         let groups = plan_witness_groups(&model, &inputs).unwrap();
         let gather = CommittedPoly::GatherRa(gathered);
-        assert!(groups.iter().any(|group| {
-            group.layout.one_hot_width() == Some(16)
-                && group.layout.num_vars() > 8
-                && group.padding.contains_key(&gather)
-        }));
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].layout.one_hot_width(), Some(16));
+        assert!(groups[0].layout.num_vars() > 8);
+        assert!(groups[0].polynomials.contains(&gather));
 
         let (proof, io) = prove(&model, &inputs).unwrap();
         verify(&proof, &model, &io).unwrap();
@@ -494,7 +837,7 @@ mod tests {
     }
 
     #[test]
-    fn groups_the_witnesses_of_a_model_with_multiple_gathers() {
+    fn packs_multiple_gathers_into_a_single_group() {
         let mut builder = ModelBuilder::new();
         let dictionary = builder.constant(Tensor::construct((0..16).collect(), vec![16, 1]));
         let short = builder.input(vec![512]);
@@ -518,14 +861,11 @@ mod tests {
             )
         });
         let groups = plan_witness_groups(&model, &inputs).unwrap();
-        assert_eq!(groups.len(), 2);
-        assert_eq!(groups[0].layout, GroupLayout::new(14, Some(16)).unwrap());
-        assert_eq!(groups[0].polynomials, expected[..16]);
-        assert_eq!(groups[1].polynomials, expected[16..]);
-        assert_eq!(
-            groups[0].padding.keys().copied().collect::<Vec<_>>(),
-            expected[..8]
-        );
-        assert!(groups[1].padding.is_empty());
+        assert_eq!(groups.len(), 1);
+        // 10 * 1024 + 8 * 512 = 14336 rows -> 2^14 rows + 4 address vars = 18 vars.
+        assert_eq!(groups[0].layout, GroupLayout::new(18, Some(16)).unwrap());
+        assert_eq!(groups[0].polynomials.len(), expected.len());
+        let (proof, io) = prove(&model, &inputs).unwrap();
+        verify(&proof, &model, &io).unwrap();
     }
 }

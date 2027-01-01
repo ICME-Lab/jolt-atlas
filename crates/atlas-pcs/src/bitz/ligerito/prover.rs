@@ -1,6 +1,6 @@
 //! The Ligerito prover.
 
-use super::{Proof, RowOpening, Schedule};
+use super::{LevelOpening, Proof, Schedule};
 use crate::bitz::gf128::Gf128;
 use crate::bitz::grinding;
 use crate::bitz::merkle::{Digest, Tree};
@@ -33,11 +33,13 @@ impl Level {
         }
     }
 
-    fn open(&self, index: usize) -> RowOpening {
-        RowOpening {
-            row: self.encoded[index * self.width..(index + 1) * self.width].to_vec(),
-            path: self.tree.open(index),
+    fn open_multi(&self, sorted_unique_indices: &[usize]) -> LevelOpening {
+        let mut rows = Vec::with_capacity(sorted_unique_indices.len() * self.width);
+        for &index in sorted_unique_indices {
+            rows.extend_from_slice(&self.encoded[index * self.width..(index + 1) * self.width]);
         }
+        let proof = self.tree.open_multi(sorted_unique_indices);
+        LevelOpening { rows, proof }
     }
 }
 
@@ -105,13 +107,17 @@ pub fn prove<T: Transcript>(
         };
 
         let level = later.as_ref().unwrap_or(first);
+        proof
+            .nonces
+            .push(grinding::prove(schedule.query_pow_bits, transcript));
         let block_mask = (1usize << level.code.log_block()) - 1;
         let queried: Vec<usize> = (0..schedule.queries)
             .map(|_| transcript.challenge_u128() as usize & block_mask)
             .collect();
-        proof
-            .openings
-            .push(queried.par_iter().map(|&row| level.open(row)).collect());
+        let mut unique = queried.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        proof.openings.push(level.open_multi(&unique));
 
         if let Some(next) = next {
             proof

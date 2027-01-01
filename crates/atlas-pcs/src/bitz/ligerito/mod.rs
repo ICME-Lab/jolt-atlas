@@ -31,43 +31,133 @@ pub struct Schedule {
     pub log_inv_rate: usize,
     /// The number of rows opened at each level.
     pub queries: usize,
+    /// Proof-of-work bits required before sampling each level's query indices.
+    pub query_pow_bits: u32,
     /// The security target in bits.
     pub target_bits: u32,
 }
 
-/// The largest fold of the first level, and of every later level.
-const FIRST_FOLD: usize = 6;
-const LATER_FOLD: usize = 4;
+/// Default `log2` of the inverse RS code rate (rate 1/4: 0.678 soundness bits per query).
+const DEFAULT_LOG_INV_RATE: usize = 2;
+/// Default per-level query proof-of-work bits (~0.5 ms per level in parallel BLAKE3).
+const DEFAULT_QUERY_POW_BITS: u32 = 16;
 /// Folding stops once at most this many variables remain; they are sent in the clear.
-const MAX_FINAL_VARS: usize = 6;
+const MAX_FINAL_VARS: usize = 11;
 /// The fewest variables left after the first level, so its code has a message to encode.
 const MIN_ROW_VARS: usize = 3;
 
+/// Expected number of distinct leaves drawn in `queries` i.i.d. uniform draws from `2^depth`.
+fn expected_unique_leaves(depth: usize, queries: usize) -> f64 {
+    let leaves = (1u64 << depth.min(62)) as f64;
+    leaves * (1.0 - (1.0 - 1.0 / leaves).powi(queries as i32))
+}
+
+/// Expected number of sibling hashes in a deduplicated binary Merkle multi-proof for `queries`
+/// i.i.d. uniform leaves in a tree of `2^depth` leaves.
+fn expected_multiproof_hashes(depth: usize, queries: usize) -> f64 {
+    let n = (1u64 << depth.min(62)) as f64;
+    let q = queries as i32;
+    let mut total = 0.0;
+    for h in 0..depth {
+        let pairs = (1u64 << (depth - h - 1).min(62)) as f64;
+        let p_one_miss = (1.0 - (1u64 << h.min(62)) as f64 / n).powi(q);
+        let p_both_miss = if h + 1 < depth {
+            (1.0 - (1u64 << (h + 1).min(62)) as f64 / n).powi(q)
+        } else {
+            0.0
+        };
+        total += pairs * 2.0 * (p_one_miss - p_both_miss);
+    }
+    total
+}
+
 impl Schedule {
-    /// The schedule for a polynomial of `num_vars ≥ 4` variables at rate 1/2.
+    /// The schedule for a polynomial of `num_vars ≥ 4` variables, choosing the fold schedule
+    /// that minimizes expected proof size at unique-decoding soundness `target_bits`.
     pub fn new(num_vars: usize, target_bits: u32) -> Option<Self> {
-        if num_vars <= MIN_ROW_VARS {
+        Self::with_rate_and_pow(
+            num_vars,
+            DEFAULT_LOG_INV_RATE,
+            DEFAULT_QUERY_POW_BITS.min(target_bits / 4),
+            target_bits,
+        )
+    }
+
+    /// Build a schedule with explicit `log_inv_rate` and per-level `query_pow_bits`.
+    pub fn with_rate_and_pow(
+        num_vars: usize,
+        log_inv_rate: usize,
+        query_pow_bits: u32,
+        target_bits: u32,
+    ) -> Option<Self> {
+        if num_vars <= MIN_ROW_VARS || log_inv_rate == 0 {
             return None;
         }
-        let log_inv_rate = 1;
-        let mut folds = vec![FIRST_FOLD.min(num_vars - MIN_ROW_VARS)];
-        let mut remaining = num_vars - folds[0];
-        while remaining > MAX_FINAL_VARS {
-            let fold = LATER_FOLD.min(remaining - LATER_FOLD);
-            folds.push(fold);
-            remaining -= fold;
+        let per_query = -((1.0 + 0.5f64.powi(log_inv_rate as i32)) / 2.0).log2();
+        let max_levels = num_vars.saturating_sub(MIN_ROW_VARS).min(7);
+        let mut best: Option<(f64, Schedule)> = None;
+
+        for levels in 1..=max_levels {
+            let level_bits = (levels as f64).log2();
+            let req_bits = (target_bits as f64 - query_pow_bits as f64 + level_bits).max(0.0);
+            let queries = (req_bits / per_query).ceil().max(1.0) as usize;
+
+            // DP over (levels_left, remaining_vars) -> (min_bytes, best_fold).
+            let mut dp = vec![vec![(f64::INFINITY, 0usize); num_vars + 1]; levels + 1];
+            for (final_vars, slot) in dp[0]
+                .iter_mut()
+                .enumerate()
+                .take(MAX_FINAL_VARS.min(num_vars) + 1)
+                .skip(1)
+            {
+                *slot = (((1usize << final_vars) * 16) as f64, 0);
+            }
+            for lvls_left in 1..=levels {
+                for rem in 1..=num_vars {
+                    let min_row = if lvls_left == levels { MIN_ROW_VARS } else { 1 };
+                    let min_fold = if rem <= 6 { 1 } else { 2 };
+                    let max_fold = 6.min(rem.saturating_sub(min_row));
+                    for fold in min_fold..=max_fold {
+                        let next_rem = rem - fold;
+                        let tail_cost = dp[lvls_left - 1][next_rem].0;
+                        if !tail_cost.is_finite() {
+                            continue;
+                        }
+                        let depth = next_rem + log_inv_rate;
+                        let row_bytes =
+                            expected_unique_leaves(depth, queries) * ((1usize << fold) * 16) as f64;
+                        let mp_bytes = expected_multiproof_hashes(depth, queries) * 32.0;
+                        let overhead = (fold * 40 + 64) as f64;
+                        let total = row_bytes + mp_bytes + overhead + tail_cost;
+                        if total < dp[lvls_left][rem].0 {
+                            dp[lvls_left][rem] = (total, fold);
+                        }
+                    }
+                }
+            }
+            let cost = dp[levels][num_vars].0;
+            if cost.is_finite() && best.as_ref().is_none_or(|(b, _)| cost < *b) {
+                let mut folds = Vec::with_capacity(levels);
+                let mut rem = num_vars;
+                for lvls_left in (1..=levels).rev() {
+                    let fold = dp[lvls_left][rem].1;
+                    folds.push(fold);
+                    rem -= fold;
+                }
+                best = Some((
+                    cost,
+                    Self {
+                        num_vars,
+                        folds,
+                        log_inv_rate,
+                        queries,
+                        query_pow_bits,
+                        target_bits,
+                    },
+                ));
+            }
         }
-        let mut schedule = Self {
-            num_vars,
-            folds,
-            log_inv_rate,
-            queries: 0,
-            target_bits,
-        };
-        let level_bits = (schedule.levels() as f64).log2();
-        schedule.queries =
-            ((target_bits as f64 + level_bits) / schedule.per_query_bits()).ceil() as usize;
-        Some(schedule)
+        best.map(|(_, schedule)| schedule)
     }
 
     /// A word outside the unique-decoding radius passes one query with probability at most
@@ -76,10 +166,11 @@ impl Schedule {
         -((1.0 + 0.5f64.powi(self.log_inv_rate as i32)) / 2.0).log2()
     }
 
-    /// `−log2` of the probability that some level's queries all miss a word outside the
-    /// unique-decoding radius, by a union bound over the levels.
+    /// `−log2` of the probability per unit proof-of-work that some level's queries all miss a
+    /// word outside the unique-decoding radius, by a union bound over the levels.
     pub fn query_error_bits(&self) -> f64 {
-        self.queries as f64 * self.per_query_bits() - (self.levels() as f64).log2()
+        self.queries as f64 * self.per_query_bits() + self.query_pow_bits as f64
+            - (self.levels() as f64).log2()
     }
 
     pub fn levels(&self) -> usize {
@@ -120,14 +211,16 @@ impl Schedule {
     }
 }
 
-/// One opened row of a level's encoded matrix with its Merkle path.
+/// The deduplicated opened rows of one level's encoded matrix and their Merkle multi-proof.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RowOpening {
-    pub row: Vec<Gf128>,
-    pub path: Vec<Digest>,
+pub struct LevelOpening {
+    /// Concatenated rows for the sorted, deduplicated queried indices (`unique_rows * width`).
+    pub rows: Vec<Gf128>,
+    /// Deduplicated Merkle multi-proof sibling hashes authenticating `rows`.
+    pub proof: Vec<Digest>,
 }
 
-impl_canonical_struct!([] RowOpening { row, path });
+impl_canonical_struct!([] LevelOpening { rows, proof });
 
 /// A Ligerito opening proof.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,8 +231,8 @@ pub struct Proof {
     pub rounds: Vec<[Gf128; 2]>,
     /// The last fold, in the clear.
     pub final_values: Vec<Gf128>,
-    /// The opened rows of each level, in query order.
-    pub openings: Vec<Vec<RowOpening>>,
+    /// The opened rows and Merkle multi-proof of each level.
+    pub openings: Vec<LevelOpening>,
     /// The proof-of-work nonces, in the order the challenges they guard are drawn: one per
     /// sumcheck round and one per batching challenge.
     pub nonces: Vec<u64>,
@@ -235,12 +328,13 @@ mod tests {
                 schedule.folds.iter().sum::<usize>() + schedule.final_vars(),
                 num_vars
             );
-            // (3/4)^queries ≤ 2^-128 / levels.
-            let bits = schedule.queries as f64 * -(0.75f64.log2());
-            assert!(bits >= 128.0 + (schedule.levels() as f64).log2());
+            assert!(
+                schedule.query_error_bits() >= 128.0,
+                "num_vars={num_vars}: query_error_bits={}",
+                schedule.query_error_bits()
+            );
         }
         assert!(Schedule::new(3, 128).is_none());
-        assert_eq!(Schedule::new(22, 128).unwrap().folds, vec![6, 4, 4, 4]);
     }
 
     #[test]
@@ -271,12 +365,18 @@ mod tests {
 
     #[test]
     fn every_proof_field_is_checked() {
-        let instance = instance(13, 2);
+        let instance = instance(16, 2);
         let accepts =
             |proof: &Proof| check(&instance, &instance.root, instance.claim, proof).is_ok();
         assert!(accepts(&instance.proof));
         let levels = instance.schedule.levels();
         assert!(levels >= 2, "the instance has a recursion level");
+
+        for i in 0..instance.proof.nonces.len() {
+            let mut proof = instance.proof.clone();
+            proof.nonces[i] ^= 1;
+            assert!(!accepts(&proof), "nonce {i}");
+        }
 
         for i in 0..instance.proof.roots.len() {
             let mut proof = instance.proof.clone();
@@ -296,13 +396,19 @@ mod tests {
             assert!(!accepts(&proof), "final value {i}");
         }
         for level in 0..levels {
-            for query in [0, instance.schedule.queries - 1] {
+            let last_row = instance.proof.openings[level].rows.len() - 1;
+            for pos in [0, last_row] {
                 let mut proof = instance.proof.clone();
-                proof.openings[level][query].row[0] += Gf128::ONE;
-                assert!(!accepts(&proof), "row at level {level} query {query}");
-                let mut proof = instance.proof.clone();
-                proof.openings[level][query].path[0][0] ^= 1;
-                assert!(!accepts(&proof), "path at level {level} query {query}");
+                proof.openings[level].rows[pos] += Gf128::ONE;
+                assert!(!accepts(&proof), "row at level {level} pos {pos}");
+            }
+            if !instance.proof.openings[level].proof.is_empty() {
+                let last_hash = instance.proof.openings[level].proof.len() - 1;
+                for pos in [0, last_hash] {
+                    let mut proof = instance.proof.clone();
+                    proof.openings[level].proof[pos][0] ^= 1;
+                    assert!(!accepts(&proof), "path at level {level} pos {pos}");
+                }
             }
         }
         // Lengths.
@@ -316,10 +422,10 @@ mod tests {
         proof.final_values.push(Gf128::ZERO);
         assert!(!accepts(&proof));
         let mut proof = instance.proof.clone();
-        proof.openings[0].pop();
+        proof.openings[0].rows.pop();
         assert!(!accepts(&proof));
         let mut proof = instance.proof.clone();
-        proof.openings[0][0].row.pop();
+        proof.openings[0].proof.push([0; 32]);
         assert!(!accepts(&proof));
         let mut proof = instance.proof.clone();
         proof.roots.push([0; 32]);

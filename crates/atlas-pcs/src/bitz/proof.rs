@@ -42,6 +42,74 @@ impl Canonical for Wide {
     }
 }
 
+/// Sparse canonical encoding of the active columns' integer sums modulo the projection prime.
+///
+/// Bit `c` (LSB-first) of `nonzero_mask` is 1 iff column `c` has a nonzero sum; `values` holds
+/// those nonzero sums in ascending column order. Unused high bits of the last mask byte must
+/// be zero, and every entry of `values` must be nonzero.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColumnSums {
+    pub nonzero_mask: Vec<u8>,
+    pub values: Vec<u128>,
+}
+
+impl_canonical_struct!([] ColumnSums { nonzero_mask, values });
+
+impl ColumnSums {
+    /// Encode dense per-column sums sparsely, omitting zero entries.
+    pub fn from_dense(sums: &[u128]) -> Self {
+        let mut nonzero_mask = vec![0u8; sums.len().div_ceil(8)];
+        let mut values = Vec::new();
+        for (c, &sum) in sums.iter().enumerate() {
+            if sum != 0 {
+                if let Some(byte) = nonzero_mask.get_mut(c / 8) {
+                    *byte |= 1u8 << (c % 8);
+                }
+                values.push(sum);
+            }
+        }
+        Self {
+            nonzero_mask,
+            values,
+        }
+    }
+
+    /// Validate canonical encoding for `active_columns` columns and iterate `(column, sum)` for
+    /// every nonzero column.
+    pub fn decode_nonzero(&self, active_columns: usize) -> Option<Vec<(usize, u128)>> {
+        if self.nonzero_mask.len() != active_columns.div_ceil(8) {
+            return None;
+        }
+        let rem = active_columns % 8;
+        if rem != 0 {
+            let last = *self.nonzero_mask.last()?;
+            if last >> rem != 0 {
+                return None;
+            }
+        }
+        let mut out = Vec::with_capacity(self.values.len());
+        let mut pos = 0usize;
+        for (byte_idx, &byte) in self.nonzero_mask.iter().enumerate() {
+            let mut bits = byte;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                let col = byte_idx * 8 + bit;
+                let &val = self.values.get(pos)?;
+                if val == 0 {
+                    return None;
+                }
+                out.push((col, val));
+                pos += 1;
+                bits &= bits - 1;
+            }
+        }
+        if pos != self.values.len() {
+            return None;
+        }
+        Some(out)
+    }
+}
+
 /// A proof that `Σ_{row, column} eq(row point, row)·weight(column)·bit(row, column)` is a
 /// claimed value in Fp128, bit `(row, column)` being bit `row + 2^log_rows · column`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,9 +119,9 @@ pub struct Proof {
     pub lifted_claim: Wide,
     /// The proof-of-work nonce before the projection prime is drawn.
     pub projection_nonce: u64,
-    /// For each column, the inner product over the integers of its bits with the row table
-    /// reduced modulo the projection prime.
-    pub column_sums: Vec<u128>,
+    /// For each active column, the inner product over the integers of its bits with the row
+    /// table reduced modulo the projection prime, sparsely encoded without zero columns.
+    pub column_sums: ColumnSums,
     pub grand_product: gkr::Proof,
     /// The ring-switching columns of the claim the grand product leaves on the bits.
     pub ring_columns: Vec<Gf128>,

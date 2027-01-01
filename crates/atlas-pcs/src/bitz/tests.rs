@@ -234,16 +234,22 @@ fn every_proof_field_is_checked() {
     let mut proof = instance.proof.clone();
     proof.projection_nonce ^= 1;
     assert!(!instance.accepts(&proof), "projection nonce");
-    for column in 0..instance.proof.column_sums.len() {
+    for i in 0..instance.proof.column_sums.values.len() {
         let mut proof = instance.proof.clone();
-        proof.column_sums[column] ^= 1;
-        assert!(!instance.accepts(&proof), "column sum {column}");
+        proof.column_sums.values[i] ^= 1;
+        assert!(!instance.accepts(&proof), "column sum {i}");
     }
     let mut proof = instance.proof.clone();
-    proof.column_sums.pop();
+    proof.column_sums.values.pop();
     assert!(!instance.accepts(&proof));
     let mut proof = instance.proof.clone();
-    proof.column_sums[0] = u128::MAX;
+    proof.column_sums.nonzero_mask[0] ^= 1;
+    assert!(!instance.accepts(&proof));
+    let mut proof = instance.proof.clone();
+    proof.column_sums.values[0] = u128::MAX;
+    assert!(!instance.accepts(&proof));
+    let mut proof = instance.proof.clone();
+    proof.column_sums.values[0] = 0;
     assert!(!instance.accepts(&proof));
 
     for layer in 0..instance.proof.grand_product.layers.len() {
@@ -305,19 +311,19 @@ fn every_proof_field_is_checked() {
         assert!(!instance.accepts(&proof), "final value {index}");
     }
     for level in 0..instance.proof.opening.openings.len() {
-        for query in [0, instance.proof.opening.openings[level].len() - 1] {
+        let last_row = instance.proof.opening.openings[level].rows.len() - 1;
+        for pos in [0, last_row] {
             let mut proof = instance.proof.clone();
-            proof.opening.openings[level][query].row[0] += one;
-            assert!(
-                !instance.accepts(&proof),
-                "row at level {level} query {query}"
-            );
-            let mut proof = instance.proof.clone();
-            proof.opening.openings[level][query].path[0][0] ^= 1;
-            assert!(
-                !instance.accepts(&proof),
-                "path at level {level} query {query}"
-            );
+            proof.opening.openings[level].rows[pos] += one;
+            assert!(!instance.accepts(&proof), "row at level {level} pos {pos}");
+        }
+        if !instance.proof.opening.openings[level].proof.is_empty() {
+            let last_hash = instance.proof.opening.openings[level].proof.len() - 1;
+            for pos in [0, last_hash] {
+                let mut proof = instance.proof.clone();
+                proof.opening.openings[level].proof[pos][0] ^= 1;
+                assert!(!instance.accepts(&proof), "path at level {level} pos {pos}");
+            }
         }
     }
 }

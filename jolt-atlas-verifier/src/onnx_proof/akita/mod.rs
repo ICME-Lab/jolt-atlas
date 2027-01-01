@@ -2,7 +2,10 @@
 
 mod plan;
 mod wire;
-pub use plan::{CommitmentGroup, CommitmentPlan, WitnessShape};
+pub use plan::{
+    collect_group_openings, rho_powers, CommitmentGroup, CommitmentPlan,
+    PackedGroupOpeningVerifier, PackedOpeningClaim, PackedSegment, WitnessShape,
+};
 use wire::{decode_commitment, decode_opening_proof};
 
 use super::{
@@ -19,7 +22,10 @@ use atlas_pcs::akita::{
     protocol_tag, schedule_artifacts, verifier_transcript, verify_opening, AkitaScheduleArtifacts,
     Keccak,
 };
-use atlas_sumcheck::{opening_proof::SumcheckId, relation::verify_relation};
+use atlas_sumcheck::{
+    opening_proof::SumcheckId,
+    relation::{verify_relation_batch, DynRelationVerifier},
+};
 use atlas_trace::{trace::ModelExecutionIO, Model};
 use atlas_transcript::{Blake2bVerifier, Transcript, VerifyingTranscript};
 use std::{
@@ -228,10 +234,21 @@ fn verify_preprocessed(
         return Err(opening_error("trailing Akita commitments"));
     }
 
-    for check in plan.coefficient_checks()? {
-        let setup = check.draw(&mut verifier.transcript);
-        verify_relation(
-            &check.into_verifier(setup),
+    let checks = plan.coefficient_checks()?;
+    if !checks.is_empty() {
+        let verifiers: Vec<_> = checks
+            .into_iter()
+            .map(|check| {
+                let setup = check.draw(&mut verifier.transcript);
+                check.into_verifier(setup)
+            })
+            .collect();
+        let instances: Vec<&dyn DynRelationVerifier<AkitaField, Blake2bVerifier>> = verifiers
+            .iter()
+            .map(|v| v as &dyn DynRelationVerifier<AkitaField, Blake2bVerifier>)
+            .collect();
+        verify_relation_batch(
+            instances,
             &mut verifier.accumulator,
             &mut verifier.transcript,
         )?;
@@ -240,57 +257,61 @@ fn verify_preprocessed(
         return verifier.transcript.finish();
     }
 
-    verifier
-        .accumulator
-        .prepare_for_akita_sumcheck(&plan.padding, &mut verifier.transcript)?;
-    let point = verifier
-        .accumulator
-        .verify_batch_opening_sumcheck(&mut verifier.transcript)?;
-    let state = verifier
-        .accumulator
-        .finalize_batch_opening_sumcheck(point, &mut verifier.transcript)?;
-    let mut evals = BTreeMap::new();
-    for (group, commitment) in plan.groups.iter().zip(&commitments) {
-        let values = verifier.transcript.read_scalars(group.polynomials.len())?;
+    let rho: AkitaField = verifier.transcript.challenge_scalar();
+    let group_verifiers: Vec<PackedGroupOpeningVerifier> = plan
+        .groups
+        .iter()
+        .enumerate()
+        .map(|(group_index, group)| {
+            let claims = collect_group_openings(
+                &plan,
+                group_index,
+                verifier
+                    .accumulator
+                    .openings()
+                    .iter()
+                    .map(|(id, (point, claim))| (id, point.r.as_slice(), *claim)),
+            )?;
+            Ok(PackedGroupOpeningVerifier::new(
+                group.layout.num_vars(),
+                &claims,
+                rho,
+            ))
+        })
+        .collect::<Result<_, ProofVerifyError>>()?;
+    let instances: Vec<&dyn DynRelationVerifier<AkitaField, Blake2bVerifier>> = group_verifiers
+        .iter()
+        .map(|v| v as &dyn DynRelationVerifier<AkitaField, Blake2bVerifier>)
+        .collect();
+    let r_sumcheck = verify_relation_batch(
+        instances,
+        &mut verifier.accumulator,
+        &mut verifier.transcript,
+    )?;
+
+    let tag = protocol_tag(OPENING_TAG);
+    for ((group, commitment), group_verifier) in
+        plan.groups.iter().zip(&commitments).zip(&group_verifiers)
+    {
+        let value = group_verifier
+            .reduced_claim()
+            .ok_or_else(|| opening_error("missing reduced evaluation for packed Akita group"))?;
         let seed = opening_seed(&mut verifier.transcript);
         let AkitaMessage(bytes) = verifier.transcript.read_serializable()?;
         let proof = decode_opening_proof(&bytes)?;
         let setup = group.verifier_setup()?;
-        let tag = protocol_tag(OPENING_TAG);
         let mut opening = verifier_transcript::<Keccak>(&tag, &seed, &[]);
         verify_opening(
             &setup,
             group.layout,
             commitment,
-            group.point(&state.r_sumcheck)?,
-            &values,
+            group.point(&r_sumcheck)?,
+            &[value],
             &proof,
             &mut opening,
         )
         .map_err(opening_error)?;
         opening.check_eof().map_err(opening_error)?;
-        let scale = group.zero_extension_scale(&state.r_sumcheck)?;
-        evals.extend(
-            group
-                .polynomials
-                .iter()
-                .copied()
-                .zip(values.into_iter().map(|value| value * scale)),
-        );
-    }
-    let joint = state.polynomials.iter().zip(&state.poly_coeffs).try_fold(
-        AkitaField::default(),
-        |joint, (poly, &coeff)| {
-            let eval = evals
-                .get(poly)
-                .ok_or_else(|| opening_error("no Akita opening for a reduced claim"))?;
-            Ok(joint + coeff * *eval)
-        },
-    )?;
-    if joint != verifier.accumulator.compute_joint_claim(&state) {
-        return Err(opening_error(
-            "Akita evaluations do not match the Atlas opening reduction",
-        ));
     }
     verifier.transcript.finish()
 }

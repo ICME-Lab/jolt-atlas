@@ -124,8 +124,10 @@ pub(super) fn commit_witness_polynomials<
     let (batch, per_poly) = PCS::batch_commit_all(&polys, generators);
     let (commitments, hints): (Vec<PCS::Commitment>, Vec<_>) = per_poly.into_iter().unzip();
     transcript.send_serializable(&batch);
-    for commitment in &commitments {
-        transcript.send_serializable(commitment);
+    if PCS::commitments_from_batch(&batch, commitments.len()).is_none() {
+        for commitment in &commitments {
+            transcript.send_serializable(commitment);
+        }
     }
     (poly_map, hints)
 }

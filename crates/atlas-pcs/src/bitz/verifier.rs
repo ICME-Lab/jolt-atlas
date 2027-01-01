@@ -40,9 +40,10 @@ pub fn verify<T: Transcript>(
             row_point.len(),
         ));
     }
-    if column_weights.len() != 1 << params.log_columns {
+    let total_columns = 1usize << params.log_columns;
+    if column_weights.is_empty() || column_weights.len() > total_columns {
         return Err(ProofVerifyError::InvalidInputLength(
-            1 << params.log_columns,
+            total_columns,
             column_weights.len(),
         ));
     }
@@ -80,34 +81,41 @@ pub fn verify<T: Transcript>(
 
     // Round 2. Each column sum is at most 2^log_rows·(q − 1), below the generator's order, and
     // the sums combine to the lifted claim modulo q.
-    if proof.column_sums.len() != column_lifts.len() {
-        return Err(ProofVerifyError::Malformed("BitZ: column sum count".into()));
-    }
+    let nonzero_sums = proof
+        .column_sums
+        .decode_nonzero(column_lifts.len())
+        .ok_or_else(|| ProofVerifyError::Malformed("BitZ: column sums encoding".into()))?;
     let sum_bound = (prime - 1)
         .checked_shl(params.log_rows as u32)
         .filter(|bound| bound >> params.log_rows == prime - 1)
         .ok_or_else(|| rejected("parameters"))?;
-    if proof.column_sums.iter().any(|&sum| sum > sum_bound) {
+    if nonzero_sums.iter().any(|&(_, sum)| sum > sum_bound) {
         return Err(rejected("a column sum is out of range"));
     }
-    let combined = proof
-        .column_sums
-        .iter()
-        .zip(&column_lifts)
-        .fold(0, |acc, (&sum, &lift)| {
-            add_mod(acc, mul_mod(sum % prime, lift % prime, prime), prime)
-        });
+    let mut combined = 0u128;
+    for &(col, sum) in &nonzero_sums {
+        let lift = *column_lifts
+            .get(col)
+            .ok_or_else(|| ProofVerifyError::Malformed("BitZ: column index".into()))?;
+        combined = add_mod(combined, mul_mod(sum % prime, lift % prime, prime), prime);
+    }
     if combined != proof.lifted_claim.rem(prime) {
         return Err(rejected("the column sums do not combine to the claim"));
     }
     transcript.append_serializable(&proof.column_sums);
 
-    // Phase 3. In the exponent of the generator, each column sum is a product over its rows.
-    let outputs: Vec<Gf128> = proof
-        .column_sums
+    // Phase 3. In the exponent of the generator, each nonzero column sum is a product over its
+    // rows, and zero or trailing padding columns have product 1.
+    let nonzero_outputs: Vec<(usize, Gf128)> = nonzero_sums
         .par_iter()
-        .map(|&sum| GENERATOR.pow(sum))
+        .map(|&(col, sum)| (col, GENERATOR.pow(sum)))
         .collect();
+    let mut outputs = vec![Gf128::ONE; total_columns];
+    for (col, output) in nonzero_outputs {
+        if let Some(slot) = outputs.get_mut(col) {
+            *slot = output;
+        }
+    }
     let factors_plus_one: Vec<Gf128> = row_lifts
         .par_iter()
         .map(|&lift| GENERATOR.pow(lift % prime) + Gf128::ONE)

@@ -54,8 +54,8 @@ fn digest_op_gauntlet() {
         "op_gauntlet",
         imported.model,
         &inputs,
-        "cbf1dbc5324f9fd94977df5fa6d77ab514515b63a614da1badb23e2e42c7ad07",
-        "1989cb421ba28508e632d652b0e6869f60064e4dae5c422f66afc992b0f74757",
+        "696dbc94ff84f785855a58f1901bea255ffc0b09b55855b8282d3d41418ac1b6",
+        "f19595c7ed77d5a8ca7d3654e5566f9a85880a5609be9e2d05f6e7d06db0e7a8",
     );
 }
 
@@ -67,8 +67,8 @@ fn digest_gpt2_tiny() {
         "gpt2-tiny",
         imported.model,
         &inputs,
-        "d74870c0fe5dae0def7f65a3812b1bb9773d1993221bf0d1d6e610ca97e77995",
-        "231a24ec7a0dc340d7e142bfc151ce262048af5568676409f19fd8183f0f2ec5",
+        "503570a42a4807651e7dc7638f1f8c6a3491b58e62e31b283f4c172478f8db87",
+        "44ae13ca3298ece890382dc4ee4f12891f3803b7f378ef6e617edfc86f1df27d",
     );
 }
 
@@ -80,8 +80,8 @@ fn digest_qwen2_tiny() {
         "qwen2-tiny",
         imported.model,
         &inputs,
-        "8fff94d336c0fed23a202cecfa966baadf871890eb70f9e64ceebbcc89a69970",
-        "52f818167f72067ab2f9ca0236b7458492cc9317ee834306a439338a9bacb22f",
+        "bed7345a8554216d859d461281d56e93c36401a0010d504a40b64026216a9f5f",
+        "0cb57a29bfffaa1462a1486bee72c369a38fea139035823fd4d5066681b8d8ca",
     );
 }
 
@@ -93,7 +93,7 @@ fn digest_bge_tiny() {
         "bge-tiny",
         imported.model,
         &inputs,
-        "56a7356da0a2d0f679bc1013bc5858d9fa3353858501d9505a728187590d3f51",
-        "870fdb52dae7d682edbaf41b97cbda00b473a626e9cbd061dec98f73bd9097fa",
+        "df081d1b5cbe4122fe293b94219b37b3b23ca911b275f7fd8b08288c2abf6e9a",
+        "b6efab64a97a157a21c7f7863821ae23d9bc6239fc000f0f5fdae6a755324dd6",
     );
 }

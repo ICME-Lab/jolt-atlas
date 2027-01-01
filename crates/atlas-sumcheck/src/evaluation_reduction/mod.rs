@@ -31,11 +31,19 @@ pub const H_BEGIN_TRANSCRIPT_LABEL: &[u8] = b"UncompressedUniPoly_begin";
 /// Transcript label after the coefficients of `h`.
 const H_END_TRANSCRIPT_LABEL: &[u8] = b"UncompressedUniPoly_end";
 
-/// The number of coefficients of the restriction `h` of an `num_vars`-variate polynomial to
-/// the curve through `num_openings` points: its degree bound `num_vars·(num_openings − 1)`,
-/// plus one.
+/// The number of quotient coefficients sent for an `num_vars`-variate polynomial reduced
+/// across `num_openings` points.
+///
+/// The restriction `h(t) = P(l(t))` has degree at most `d = num_vars · (num_openings − 1)`,
+/// and its `num_openings` values `h(i) = v_i` for `i ∈ 0..num_openings` are already known to
+/// the verifier. Writing `h(t) = L(t) + Z(t) · q(t)` with `L` interpolating `(i, v_i)` and
+/// `Z(t) = ∏_{i < N} (t − i)`, only the `max(0, d + 1 − num_openings)` coefficients of `q`
+/// travel in the transcript.
 pub fn h_coefficients(num_vars: usize, num_openings: usize) -> usize {
-    num_vars * num_openings.saturating_sub(1) + 1
+    if num_openings <= 1 || num_vars == 0 {
+        return 0;
+    }
+    (num_vars * (num_openings - 1) + 1).saturating_sub(num_openings)
 }
 
 /// Public instance for one N-to-1 evaluation reduction round.
@@ -114,28 +122,49 @@ impl<F: JoltField> EvalReductionInstance<F> {
             return Ok(reduced_instance);
         }
 
-        let ri_vec = group_by_variable(&opening_points);
-
-        // The degree bound fixes how many coefficients are read.
-        transcript.append_message(H_BEGIN_TRANSCRIPT_LABEL);
-        let h = UnivariatePoly::new(
-            transcript.read_scalars(h_coefficients(n_vars, self.openings.len()))?,
-        );
-        transcript.append_message(H_END_TRANSCRIPT_LABEL);
-
-        for (i, (_, claim)) in self.openings.iter().enumerate() {
-            let eval_at_i = h.evaluate(F::from_u32(i as u32));
-            if eval_at_i != *claim {
+        if n_vars == 0 {
+            let expected = self.openings[0].1;
+            if let Some((i, (_, claim))) = self
+                .openings
+                .iter()
+                .enumerate()
+                .find(|(_, (_, c))| *c != expected)
+            {
                 return Err(ProofVerifyError::InvalidOpeningProof(format!(
-                    "h does not match opening claim at t={i}: expected h({i}) = {claim}, got {eval_at_i}"
+                    "constant evaluation reduction mismatch at t={i}: expected {expected}, got {claim}"
                 )));
             }
+            return Ok(ReducedInstance {
+                r: Vec::new(),
+                claim: expected,
+            });
         }
 
-        let x_prime = transcript.challenge_scalar_optimized::<F>();
+        let ri_vec = group_by_variable(&opening_points);
+        let claims: Vec<F> = self.openings.iter().map(|(_, c)| *c).collect();
+        let q_len = h_coefficients(n_vars, claims.len());
 
-        let expected_reduced_value = h.evaluate(x_prime.into());
-        let expected_r = eval_on_l(&ri_vec, x_prime.into());
+        // Read the quotient `q(t) = (h(t) − L(t)) / ∏_{i < N} (t − i)`.
+        transcript.append_message(H_BEGIN_TRANSCRIPT_LABEL);
+        let q_coeffs = if q_len > 0 {
+            transcript.read_scalars(q_len)?
+        } else {
+            Vec::new()
+        };
+        transcript.append_message(H_END_TRANSCRIPT_LABEL);
+
+        let x_prime = transcript.challenge_scalar_optimized::<F>();
+        let x: F = x_prime.into();
+
+        let l_val = UnivariatePoly::from_evals(&claims).evaluate(x);
+        let z_val = (0..claims.len()).fold(F::one(), |acc, i| acc * (x - F::from_u32(i as u32)));
+        let q_val = if q_coeffs.is_empty() {
+            F::zero()
+        } else {
+            UnivariatePoly::new(q_coeffs).evaluate(x)
+        };
+        let expected_reduced_value = l_val + z_val * q_val;
+        let expected_r = eval_on_l(&ri_vec, x);
 
         Ok(ReducedInstance {
             r: expected_r,
@@ -418,8 +447,8 @@ mod tests {
         let reduced_prover = instance
             .prove(&witness, &mut prover_tr)
             .expect("prover should succeed");
-        // Two openings of a 3-variate polynomial: h has degree at most 3.
-        assert_eq!(prover_tr.narg().len(), 4 * 16);
+        // Two openings of a 3-variate polynomial: h has degree ≤ 3, quotient q has degree ≤ 1 (2 scalars).
+        assert_eq!(prover_tr.narg().len(), 2 * 16);
 
         let mut verifier_tr = Blake2bVerifier::new(b"eval-reduction-test", prover_tr.into_narg());
         let reduced_verifier = instance
@@ -468,21 +497,21 @@ mod tests {
         let opening1: Opening<Fr> = (r1.clone().into(), v1);
         let opening2: Opening<Fr> = (r2.clone().into(), v2);
 
-        let witness = EvalReductionWitness { mle };
+        let witness = EvalReductionWitness { mle: mle.clone() };
 
         let mut prover_tr = Blake2bProver::new(b"eval-reduction-test");
         let instance = EvalReductionInstance::new(&[&opening1, &opening2]);
         let _reduced = instance.prove(&witness, &mut prover_tr).unwrap();
 
-        // Tamper h's constant coefficient, the stream's first scalar, so boundary checks fail.
+        // Tamper q's coefficient: the reconstructed h still matches the endpoints by construction,
+        // so the reduced claim diverges from the true polynomial at the random challenge point.
         let mut narg = prover_tr.into_narg();
-        let constant = Fr::decode(&narg[..16]).unwrap() + Fr::from_u64(1u64);
-        constant.encode(&mut narg[..16]).unwrap();
+        assert_eq!(narg.len(), h_coefficients(2, 2) * 16);
+        let coeff = Fr::decode(&narg[..16]).unwrap() + Fr::from_u64(1u64);
+        coeff.encode(&mut narg[..16]).unwrap();
         let mut verifier_tr = Blake2bVerifier::new(b"eval-reduction-test", narg);
-        let err = instance
-            .verify(&mut verifier_tr)
-            .expect_err("verifier should reject when h is tampered");
-        assert!(matches!(err, ProofVerifyError::InvalidOpeningProof(_)));
+        let reduced = instance.verify(&mut verifier_tr).unwrap();
+        assert_ne!(reduced.claim, mle.evaluate(&reduced.r));
     }
 
     /// The verifier reads as many coefficients as the degree bound allows, whatever the

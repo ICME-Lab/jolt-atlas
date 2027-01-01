@@ -154,14 +154,18 @@ mod tests {
     #[test]
     fn a_schedule_below_the_target_is_rejected() {
         let mut schedule = Schedule::new(23, 128).unwrap();
-        // 314 queries at rate 1/2 give (3/4)^314 = 2^-130.3, 2^-128.3 over the four levels.
-        assert_eq!((schedule.levels(), schedule.queries), (4, 314));
         assert!(schedule.query_error_bits() >= 128.0);
         assert!(Params::with_schedule(30, 128, schedule.clone()).is_some());
-        // 300 queries give (3/4)^300 = 2^-124.5, 2^-122.5 over the four levels.
-        schedule.queries = 300;
-        let bits = schedule.query_error_bits();
-        assert!((122.4..122.6).contains(&bits), "{bits}");
-        assert!(Params::with_schedule(30, 128, schedule).is_none());
+        // Lowering queries drops below target_bits and must be rejected.
+        let mut too_few = schedule.clone();
+        too_few.queries -= 5;
+        assert!(too_few.query_error_bits() < 128.0);
+        assert!(Params::with_schedule(30, 128, too_few).is_none());
+        // Lowering query_pow_bits without raising queries must also be rejected.
+        if schedule.query_pow_bits > 0 {
+            schedule.query_pow_bits -= 1;
+            assert!(schedule.query_error_bits() < 128.0);
+            assert!(Params::with_schedule(30, 128, schedule).is_none());
+        }
     }
 }

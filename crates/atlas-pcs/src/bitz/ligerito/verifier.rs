@@ -12,7 +12,7 @@
 use super::{Proof, Schedule};
 use crate::bitz::gf128::Gf128;
 use crate::bitz::grinding;
-use crate::bitz::merkle::{verify_row, Digest};
+use crate::bitz::merkle::{verify_multi, Digest};
 use crate::bitz::multilinear::{eq_table, tensor_expand};
 use crate::bitz::rs::Code;
 use atlas_algebra::utils::errors::ProofVerifyError;
@@ -106,29 +106,51 @@ pub fn verify<T: Transcript>(
             None
         };
 
-        if openings.len() != schedule.queries {
-            return Err(malformed("query count"));
-        }
+        grinding::verify(
+            schedule.query_pow_bits,
+            *nonces.next().ok_or_else(|| malformed("missing nonce"))?,
+            transcript,
+        )?;
         let block_mask = 1usize
             .checked_shl(log_block as u32)
             .ok_or_else(|| malformed("block length"))?
             - 1;
         let fold_weights = eq_table(fold_challenges);
-        let mut rows = Vec::with_capacity(openings.len());
-        let mut symbols = Vec::with_capacity(openings.len());
-        for opening in openings {
-            let row = transcript.challenge_u128() as usize & block_mask;
-            if opening.row.len() != fold_weights.len() {
-                return Err(malformed("opened row length"));
-            }
-            if !verify_row(&root, log_block, row, &opening.row, &opening.path) {
-                return Err(rejected("Merkle path"));
-            }
-            let symbol = fold_weights
-                .iter()
-                .zip(&opening.row)
-                .fold(Gf128::ZERO, |acc, (&w, &x)| acc + w * x);
-            rows.push(row);
+        let width = fold_weights.len();
+        let rows: Vec<usize> = (0..schedule.queries)
+            .map(|_| transcript.challenge_u128() as usize & block_mask)
+            .collect();
+        let mut unique = rows.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        if !verify_multi(
+            &root,
+            log_block,
+            &unique,
+            &openings.rows,
+            width,
+            &openings.proof,
+        ) {
+            return Err(rejected("Merkle multi-proof"));
+        }
+        let unique_symbols: Vec<Gf128> = openings
+            .rows
+            .chunks_exact(width)
+            .map(|row| {
+                fold_weights
+                    .iter()
+                    .zip(row)
+                    .fold(Gf128::ZERO, |acc, (&w, &x)| acc + w * x)
+            })
+            .collect();
+        let mut symbols = Vec::with_capacity(rows.len());
+        for &row in &rows {
+            let pos = unique
+                .binary_search(&row)
+                .map_err(|_| malformed("missing opened row"))?;
+            let &symbol = unique_symbols
+                .get(pos)
+                .ok_or_else(|| malformed("missing opened row"))?;
             symbols.push(symbol);
         }
 
@@ -155,15 +177,24 @@ pub fn verify<T: Transcript>(
                 root = next;
             }
             None => {
-                // The last fold is in the clear: check the opened rows against its encoding.
-                for (&row, &symbol) in rows.iter().zip(&symbols) {
-                    let generator_row = tensor_expand(&code.row_factors(row));
-                    let expected = generator_row
-                        .iter()
-                        .zip(&proof.final_values)
-                        .fold(Gf128::ZERO, |acc, (&g, &y)| acc + g * y);
-                    if expected != symbol {
-                        return Err(rejected("final codeword symbol"));
+                // The last fold is in the clear: check the unique opened rows against its encoding.
+                if log_block <= 16 {
+                    let encoded = code.encode_columns(&proof.final_values, 1);
+                    for (&row, &symbol) in unique.iter().zip(&unique_symbols) {
+                        if encoded.get(row) != Some(&symbol) {
+                            return Err(rejected("final codeword symbol"));
+                        }
+                    }
+                } else {
+                    for (&row, &symbol) in unique.iter().zip(&unique_symbols) {
+                        let generator_row = tensor_expand(&code.row_factors(row));
+                        let expected = generator_row
+                            .iter()
+                            .zip(&proof.final_values)
+                            .fold(Gf128::ZERO, |acc, (&g, &y)| acc + g * y);
+                        if expected != symbol {
+                            return Err(rejected("final codeword symbol"));
+                        }
                     }
                 }
             }

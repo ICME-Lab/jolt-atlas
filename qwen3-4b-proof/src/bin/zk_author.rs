@@ -7,22 +7,25 @@
 
 use akita_cpu_backend::CpuBackend;
 use jolt_field::Ring;
-use qwen3_4b_proof::model::{PIN, T, V};
-use qwen3_4b_proof::policy::Request;
+use qwen3_4b_proof::model::{H, PIN, T, V};
+use qwen3_4b_proof::policy::{Policy, Request};
+use qwen3_4b_proof::zk::gpu_source::GpuZkRuntime;
 use qwen3_4b_proof::zk::schedule::ZkJointBundle;
 use qwen3_4b_proof::zk::token_commit::Q64TokenCommitter;
+use qwen3_4b_proof::zk::transformer::compute_full_transformer_pad_layout;
 use qwen3_4b_proof::zk::zero_leak::{PrivateEditEntry, PrivateJumpEntry, PrivateShortlistEntry};
 use qwen3_4b_proof::zk::{
-    build_verifier_setup, commit_model_group, commit_request_groups, commit_shared_io_tokens,
-    compute_unified_pad_layout, prove_zk_inference, prove_zk_inference_with_committed,
-    verify_zk_inference_with_setup, ZkAppGeometry, ZkAppWitness, ZkInferenceProof,
-    ZkInferenceStatement,
+    build_verifier_setup, commit_model_group_with_gpu, commit_request_groups_with_gpu,
+    commit_shared_io_tokens, compute_unified_pad_layout, prove_zk_inference,
+    prove_zk_inference_with_committed_and_gpu, verify_zk_inference_with_setup, ZkAppGeometry,
+    ZkAppWitness, ZkInferenceProof, ZkInferenceStatement,
 };
 use qwen3_akita::{E, F};
 use rand_chacha::ChaCha20Rng;
 use rand_core::SeedableRng;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -187,10 +190,16 @@ struct ReceiptReport {
     z_linf_bound: u32,
     nu_z: usize,
     prove_ms: f64,
+    forward_ms: f64,
     commit_ms: f64,
     pad_commit_ms: f64,
     app_iop_ms: f64,
     masked_prefix_ms: f64,
+    gpu_eval_mle_ms: f64,
+    gpu_pack_ms: f64,
+    gpu_fold_ms: f64,
+    gpu_pack_calls: u64,
+    gpu_fold_calls: u64,
     sigma_ms: f64,
     completion_ms: f64,
     sigma_attempts: usize,
@@ -217,7 +226,10 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut dim_log2 = 9u8;
     let mut rng_seed = [0x5au8; 32];
     let mut prod_geom = false;
+    let mut full_transformer = false;
     let mut model_weights_path: Option<String> = None;
+    let mut reg_path: Option<String> = None;
+    let mut gpu_lib_path: Option<String> = std::env::var("Q4_ZK_GPU_LIB").ok();
 
     let mut i = 2;
     while i < args.len() {
@@ -257,9 +269,20 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "--production-geom" => {
                 prod_geom = true;
             }
+            "--full-transformer" => {
+                full_transformer = true;
+            }
             "--model-weights" => {
                 i += 1;
                 model_weights_path = Some(args[i].clone());
+            }
+            "--reg" => {
+                i += 1;
+                reg_path = Some(args[i].clone());
+            }
+            "--gpu-lib" => {
+                i += 1;
+                gpu_lib_path = Some(args[i].clone());
             }
             _ => {}
         }
@@ -281,12 +304,17 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             let t0 = Instant::now();
             let bundle = ZkJointBundle::plan(vars, cut_level, d_res)?;
-            let pad_layout = compute_unified_pad_layout(&bundle, geom)?;
+            let pad_layout = if full_transformer {
+                compute_full_transformer_pad_layout(&bundle, geom)?
+            } else {
+                compute_unified_pad_layout(&bundle, geom)?
+            };
             let (plan, _pad_params, _sigma, _harness) = bundle.build_zk_tail(&pad_layout)?;
             eprintln!(
-                "planned vars={vars:?} cut={cut_level} d_res={d_res} in {:.2}s: pads={}, ops={}, nu_z={}, sigma={}, z_linf={}",
+                "planned full_transformer={full_transformer} vars={vars:?} cut={cut_level} d_res={d_res} in {:.2}s: pads={}, aux={}, ops={}, nu_z={}, sigma={}, z_linf={}",
                 t0.elapsed().as_secs_f64(),
                 pad_layout.num_pads,
+                pad_layout.auxiliary.len(),
                 pad_layout.operand_pads.len(),
                 plan.projection.nu_z(),
                 plan.sigma,
@@ -532,10 +560,16 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 z_linf_bound: plan.z_linf_bound,
                 nu_z: plan.projection.nu_z() as usize,
                 prove_ms: timings.total_ms,
+                forward_ms: 0.0,
                 commit_ms: timings.commit_ms,
                 pad_commit_ms: timings.pad_commit_ms,
                 app_iop_ms: timings.app_iop_ms,
                 masked_prefix_ms: timings.masked_prefix_ms,
+                gpu_eval_mle_ms: 0.0,
+                gpu_pack_ms: 0.0,
+                gpu_fold_ms: 0.0,
+                gpu_pack_calls: 0,
+                gpu_fold_calls: 0,
                 sigma_ms: timings.sigma_ms,
                 completion_ms: timings.completion_ms,
                 sigma_attempts: timings.sigma_attempts,
@@ -566,27 +600,53 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 .as_deref()
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| std::path::PathBuf::from("work/weights.bin"));
+            let reg_file = reg_path
+                .as_deref()
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| std::path::PathBuf::from("work/registration.bin"));
+            let gpu_rt: Option<Arc<GpuZkRuntime>> = if let Some(ref so_p) = gpu_lib_path {
+                let rt = GpuZkRuntime::load(Path::new(so_p), &model_path, &reg_file)?;
+                Some(rt)
+            } else {
+                None
+            };
             let t_m = Instant::now();
             let model_table = read_i16_table(&model_path, 1usize << vars[2], 2);
             let model_read_ms = t_m.elapsed().as_secs_f64() * 1000.0;
             let t_mc = Instant::now();
-            let model_committed = commit_model_group(&bundle, &backend, &model_table)?;
+            let model_committed =
+                commit_model_group_with_gpu(&bundle, &backend, &model_table, gpu_rt.as_ref())?;
             let model_commit_ms = t_mc.elapsed().as_secs_f64() * 1000.0;
             eprintln!(
-                "batch_ready setup_ms={setup_ms:.1} model_read_ms={model_read_ms:.1} model_commit_ms={model_commit_ms:.1} vars={vars:?}"
+                "batch_ready gpu={} setup_ms={setup_ms:.1} model_read_ms={model_read_ms:.1} model_commit_ms={model_commit_ms:.1} vars={vars:?}",
+                gpu_rt.is_some(),
             );
 
-            let emb_table: Vec<E> = (0..(1usize << 18))
-                .map(|j| {
-                    E::new(
-                        F::from_u64((j as u64 * 17 + 3) % 1_000_003),
-                        F::from_u64((j as u64 * 31 + 7) % 1_000_003),
-                    )
-                })
-                .collect();
+            let emb_table: Vec<E> = if let Some(ref gpu) = gpu_rt {
+                // Real GPU-resident 4B W_emb projection!
+                let proj_vec: Vec<E> = (0..H)
+                    .map(|k| {
+                        E::new(
+                            F::from_u64((k as u64 * 13 + 5) % 1_000_003),
+                            F::from_u64((k as u64 * 29 + 11) % 1_000_003),
+                        )
+                    })
+                    .collect();
+                gpu.project_emb(&proj_vec)?
+            } else {
+                (0..(1usize << 18))
+                    .map(|j| {
+                        E::new(
+                            F::from_u64((j as u64 * 17 + 3) % 1_000_003),
+                            F::from_u64((j as u64 * 31 + 7) % 1_000_003),
+                        )
+                    })
+                    .collect()
+            };
             let model_pin = parse_hex32(PIN)?;
             let mut rng = ChaCha20Rng::from_seed(rng_seed);
             let mut results = serde_json::Map::new();
+            results.insert("gpu_enabled".into(), serde_json::json!(gpu_rt.is_some()));
             results.insert("setup_ms".into(), serde_json::json!(setup_ms));
             results.insert("model_read_ms".into(), serde_json::json!(model_read_ms));
             results.insert("model_commit_ms".into(), serde_json::json!(model_commit_ms));
@@ -620,39 +680,83 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 committer.verify_opening(&c_in, &o_in, job.edge_in, job.dim_log2)?;
                 committer.verify_opening(&c_out, &o_out, job.edge_out, job.dim_log2)?;
 
-                let edits = load_edits(wit_dir);
-                let jumps = load_jumps(wit_dir);
-                let mut shortlists = load_shortlists(wit_dir);
-                if shortlists.is_empty() {
-                    shortlists = req
-                        .response
-                        .iter()
-                        .enumerate()
-                        .map(|(k, &win)| PrivateShortlistEntry {
-                            pos: (first + k) as u16,
-                            win_id: win,
-                            win_raw: 12 << 22,
-                            cand_id: (win + 1) % (V as u32),
-                            cand_raw: 10 << 22,
-                        })
-                        .collect();
-                }
-                let mut cnt_bits = std::fs::read(wit_dir.join("cnt_bits.bin")).unwrap_or_default();
-                cnt_bits.resize(1usize << geom.bool_bits, 0);
-                for b in &mut cnt_bits {
-                    *b &= 1;
-                }
-                let late_table = read_i16_table(&wit_dir.join("late.i16"), 1usize << vars[0], 0);
-                let trace_table = read_i16_table(&wit_dir.join("trace.i16"), 1usize << vars[1], 1);
+                let (edits, jumps, shortlists, cnt_bits, late_table, trace_table, forward_ms) =
+                    if let Some(ref gpu) = gpu_rt {
+                        gpu.reset_counters();
+                        let req_bytes = qwen3_4b_proof::wire::input(&req);
+                        let req_words: Vec<u32> = req_bytes
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|&b| u32::from_le_bytes(b))
+                            .collect();
+                        let keep = if req.policy == Policy::Greedy { 1 } else { 20 };
+                        let ext = gpu.infer_and_extract(
+                            &req_words,
+                            req.live(),
+                            req.response.len(),
+                            keep,
+                            geom.bool_bits,
+                        )?;
+                        let late = gpu.download_group(0, 1usize << vars[0])?;
+                        let trace = gpu.download_group(1, 1usize << vars[1])?;
+                        (
+                            ext.edits,
+                            ext.jumps,
+                            ext.shortlists,
+                            ext.cnt_bits,
+                            late,
+                            trace,
+                            ext.forward_ms,
+                        )
+                    } else {
+                        let edits = load_edits(wit_dir);
+                        let jumps = load_jumps(wit_dir);
+                        let mut shortlists = load_shortlists(wit_dir);
+                        if shortlists.is_empty() {
+                            shortlists = req
+                                .response
+                                .iter()
+                                .enumerate()
+                                .map(|(k, &win)| PrivateShortlistEntry {
+                                    pos: (first + k) as u16,
+                                    win_id: win,
+                                    win_raw: 12 << 22,
+                                    cand_id: (win + 1) % (V as u32),
+                                    cand_raw: 10 << 22,
+                                })
+                                .collect();
+                        }
+                        let mut cnt_bits =
+                            std::fs::read(wit_dir.join("cnt_bits.bin")).unwrap_or_default();
+                        cnt_bits.resize(1usize << geom.bool_bits, 0);
+                        for b in &mut cnt_bits {
+                            *b &= 1;
+                        }
+                        let late_table =
+                            read_i16_table(&wit_dir.join("late.i16"), 1usize << vars[0], 0);
+                        let trace_table =
+                            read_i16_table(&wit_dir.join("trace.i16"), 1usize << vars[1], 1);
+                        (
+                            edits,
+                            jumps,
+                            shortlists,
+                            cnt_bits,
+                            late_table,
+                            trace_table,
+                            0.0,
+                        )
+                    };
                 let group_tables = [late_table, trace_table, Arc::clone(&model_table)];
 
                 let t_rcm = Instant::now();
-                let pre = commit_request_groups(
+                let pre = commit_request_groups_with_gpu(
                     &bundle,
                     &backend,
                     &group_tables[0],
                     &group_tables[1],
                     (model_committed.0.clone(), model_committed.1.clone()),
+                    gpu_rt.as_ref(),
                 )?;
                 let req_commit_ms = t_rcm.elapsed().as_secs_f64() * 1000.0;
 
@@ -676,7 +780,7 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     emb_table: &emb_table,
                 };
 
-                let (proof, mut timings) = prove_zk_inference_with_committed(
+                let (proof, mut timings) = prove_zk_inference_with_committed_and_gpu(
                     &bundle,
                     &backend,
                     pre,
@@ -687,10 +791,24 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     &stmt,
                     &wit,
                     &group_tables,
+                    gpu_rt.as_ref(),
                     &mut rng,
                 )?;
                 timings.commit_ms = req_commit_ms;
                 timings.total_ms += req_commit_ms;
+
+                let (gpu_eval_mle_ms, gpu_pack_ms, gpu_fold_ms, gpu_pack_calls, gpu_fold_calls) =
+                    if let Some(ref gpu) = gpu_rt {
+                        (
+                            gpu.eval_mle_ns.load(Ordering::Relaxed) as f64 / 1e6,
+                            gpu.pack_ns.load(Ordering::Relaxed) as f64 / 1e6,
+                            gpu.fold_ns.load(Ordering::Relaxed) as f64 / 1e6,
+                            gpu.pack_calls.load(Ordering::Relaxed),
+                            gpu.fold_calls.load(Ordering::Relaxed),
+                        )
+                    } else {
+                        (0.0, 0.0, 0.0, 0, 0)
+                    };
 
                 let wire_bytes = proof.to_bytes()?;
                 let breakdown = proof.size_breakdown()?;
@@ -782,10 +900,16 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     z_linf_bound: plan.z_linf_bound,
                     nu_z: plan.projection.nu_z() as usize,
                     prove_ms: timings.total_ms,
+                    forward_ms,
                     commit_ms: timings.commit_ms,
                     pad_commit_ms: timings.pad_commit_ms,
                     app_iop_ms: timings.app_iop_ms,
                     masked_prefix_ms: timings.masked_prefix_ms,
+                    gpu_eval_mle_ms,
+                    gpu_pack_ms,
+                    gpu_fold_ms,
+                    gpu_pack_calls,
+                    gpu_fold_calls,
                     sigma_ms: timings.sigma_ms,
                     completion_ms: timings.completion_ms,
                     sigma_attempts: timings.sigma_attempts,
@@ -795,13 +919,19 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     tamper_checks_passed: tamper_ok,
                 };
                 eprintln!(
-                    "[{}] prove={:.1}ms (req_cm={:.1} pad={:.1} iop={:.1} pref={:.1} sig={:.1} comp={:.1} att={}) verify={:.2}ms bytes={} tamper={}/3",
+                    "[{}] prove={:.1}ms (fwd={:.1} req_cm={:.1} pad={:.1} iop={:.1}[mle={:.1}] pref={:.1}[pack={:.1}/{} fold={:.1}/{}] sig={:.1} comp={:.1} att={}) verify={:.2}ms bytes={} tamper={}/3",
                     job.name,
                     rep.prove_ms,
+                    rep.forward_ms,
                     rep.commit_ms,
                     rep.pad_commit_ms,
                     rep.app_iop_ms,
+                    rep.gpu_eval_mle_ms,
                     rep.masked_prefix_ms,
+                    rep.gpu_pack_ms,
+                    rep.gpu_pack_calls,
+                    rep.gpu_fold_ms,
+                    rep.gpu_fold_calls,
                     rep.sigma_ms,
                     rep.completion_ms,
                     rep.sigma_attempts,

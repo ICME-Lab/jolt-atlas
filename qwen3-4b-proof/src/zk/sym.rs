@@ -137,6 +137,13 @@ impl Sub for Sym {
     }
 }
 
+impl Sub<&Sym> for Sym {
+    type Output = Self;
+    fn sub(self, rhs: &Sym) -> Self {
+        Self(self.0.add_scaled(&rhs.0, -E::one()))
+    }
+}
+
 impl Sub<&Sym> for &Sym {
     type Output = Sym;
     fn sub(self, rhs: &Sym) -> Sym {
@@ -146,6 +153,12 @@ impl Sub<&Sym> for &Sym {
 
 impl SubAssign<&Sym> for Sym {
     fn sub_assign(&mut self, rhs: &Sym) {
+        self.0 = self.0.add_scaled(&rhs.0, -E::one());
+    }
+}
+
+impl SubAssign<Sym> for Sym {
+    fn sub_assign(&mut self, rhs: Sym) {
         self.0 = self.0.add_scaled(&rhs.0, -E::one());
     }
 }

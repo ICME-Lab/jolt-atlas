@@ -330,37 +330,64 @@ where
     let mut cur = n;
     for _ in 0..n_vars {
         let half = cur / 2;
-        let mut v0 = E::zero();
-        let mut v1 = E::zero();
-        let mut vm1 = E::zero();
-        let mut v2 = E::zero();
-        for i in 0..half {
-            let (e0, e1) = (eq_poly[2 * i], eq_poly[2 * i + 1]);
-            let (b0, b1) = (b_poly[2 * i], b_poly[2 * i + 1]);
-            let eval_at = |e: E, b: E| e * b * (b - E::one());
-            v0 += eval_at(e0, b0);
-            v1 += eval_at(e1, b1);
-            let em1 = e0 + e0 - e1;
-            let bm1 = b0 + b0 - b1;
-            vm1 += eval_at(em1, bm1);
-            let e2 = e1 + e1 - e0;
-            let b2 = b1 + b1 - b0;
-            v2 += eval_at(e2, b2);
-        }
-        // Wire format matching `wire::evaluate`: msg = [f(0), c2, c3] where
-        // f(r) = f(0) + r*(f(1)-f(0)) + r*(r-1)*(c2 + (r+1)*c3)
-        // Wait: check at r=-1: f(-1) = f(0) - (f(1)-f(0)) + 2*c2 => c2 = (f(1)+f(-1))/2 - f(0)
-        // Check at r=2: f(2) = f(0) + 2*(f(1)-f(0)) + 2*(c2 + 3*c3)
-        //   => 6*c3 = f(2) - f(-1) + 3*(f(0) - f(1))
+        let [v0, v1, vm1, v2] = if half >= 4096 {
+            use rayon::prelude::*;
+            eq_poly[..cur]
+                .par_chunks_exact(2)
+                .zip(b_poly[..cur].par_chunks_exact(2))
+                .fold(
+                    || [E::zero(); 4],
+                    |mut acc, (ep, bp)| {
+                        let (e0, e1) = (ep[0], ep[1]);
+                        let (b0, b1) = (bp[0], bp[1]);
+                        let eval_at = |e: E, b: E| e * b * (b - E::one());
+                        acc[0] += eval_at(e0, b0);
+                        acc[1] += eval_at(e1, b1);
+                        acc[2] += eval_at(e0 + e0 - e1, b0 + b0 - b1);
+                        acc[3] += eval_at(e1 + e1 - e0, b1 + b1 - b0);
+                        acc
+                    },
+                )
+                .reduce(
+                    || [E::zero(); 4],
+                    |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]],
+                )
+        } else {
+            let mut acc = [E::zero(); 4];
+            for i in 0..half {
+                let (e0, e1) = (eq_poly[2 * i], eq_poly[2 * i + 1]);
+                let (b0, b1) = (b_poly[2 * i], b_poly[2 * i + 1]);
+                let eval_at = |e: E, b: E| e * b * (b - E::one());
+                acc[0] += eval_at(e0, b0);
+                acc[1] += eval_at(e1, b1);
+                acc[2] += eval_at(e0 + e0 - e1, b0 + b0 - b1);
+                acc[3] += eval_at(e1 + e1 - e0, b1 + b1 - b0);
+            }
+            acc
+        };
         let c2 = (v1 + vm1) * half_inv - v0;
         let c3 = (v2 - vm1 + scale(v0 - v1, 3)) * six_inv;
         let msg = [v0, c2, c3];
         let r = draw_coin(msg);
         msgs.push(msg);
         point.push(r);
-        for i in 0..half {
-            eq_poly[i] = eq_poly[2 * i] + (eq_poly[2 * i + 1] - eq_poly[2 * i]) * r;
-            b_poly[i] = b_poly[2 * i] + (b_poly[2 * i + 1] - b_poly[2 * i]) * r;
+        if half >= 4096 {
+            use rayon::prelude::*;
+            let next_eq: Vec<E> = eq_poly[..cur]
+                .par_chunks_exact(2)
+                .map(|ep| ep[0] + (ep[1] - ep[0]) * r)
+                .collect();
+            let next_b: Vec<E> = b_poly[..cur]
+                .par_chunks_exact(2)
+                .map(|bp| bp[0] + (bp[1] - bp[0]) * r)
+                .collect();
+            eq_poly[..half].copy_from_slice(&next_eq);
+            b_poly[..half].copy_from_slice(&next_b);
+        } else {
+            for i in 0..half {
+                eq_poly[i] = eq_poly[2 * i] + (eq_poly[2 * i + 1] - eq_poly[2 * i]) * r;
+                b_poly[i] = b_poly[2 * i] + (b_poly[2 * i + 1] - b_poly[2 * i]) * r;
+            }
         }
         cur = half;
     }

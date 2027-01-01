@@ -21,9 +21,11 @@
 //! masked prefix (`prove_masked_prefix`) closed by Whiteout's $\ell_2$ $\Sigma$-protocol and
 //! two-group clear completion (`CompletionFp64Z19`/`Z20` + `CompletionFp64Aux2`).
 
+pub mod gpu_source;
 pub mod schedule;
 pub mod sym;
 pub mod token_commit;
+pub mod transformer;
 pub mod zero_leak;
 
 use crate::model::{T, V};
@@ -469,6 +471,14 @@ pub fn compute_unified_pad_layout(
     })
 }
 
+pub(crate) fn absorb_zk_statement_pub<Tr: FieldTranscript<E>>(
+    tr: &mut Tr,
+    stmt: &ZkInferenceStatement,
+    group_commitments: &[CommittedGroup<F>],
+) {
+    absorb_zk_statement(tr, stmt, group_commitments);
+}
+
 fn absorb_zk_statement<Tr: FieldTranscript<E>>(
     tr: &mut Tr,
     stmt: &ZkInferenceStatement,
@@ -629,9 +639,33 @@ where
 {
     let n = 1usize << bits;
     let mut eq_v = crate::wire::eq(tau);
-    let mut inv_v: Vec<E> = (0..n)
-        .map(|i| (alpha - keys[i] - beta * vals[i]).inverse().expect("pole"))
-        .collect();
+    // Parallel chunked Montgomery batch inversion (replaces n inversions with n/4096 inversions).
+    let mut inv_v: Vec<E> = {
+        use rayon::prelude::*;
+        let denoms: Vec<E> = (0..n)
+            .into_par_iter()
+            .map(|i| alpha - keys[i] - beta * vals[i])
+            .collect();
+        let mut out = vec![E::zero(); n];
+        let chunk_sz = 4096usize.min(n).max(1);
+        denoms
+            .par_chunks(chunk_sz)
+            .zip(out.par_chunks_mut(chunk_sz))
+            .for_each(|(ds, os)| {
+                let mut pref = Vec::with_capacity(ds.len());
+                let mut prod = E::one();
+                for &d in ds {
+                    pref.push(prod);
+                    prod *= d;
+                }
+                let mut inv_prod = prod.inverse().expect("pole");
+                for i in (0..ds.len()).rev() {
+                    os[i] = inv_prod * pref[i];
+                    inv_prod *= ds[i];
+                }
+            });
+        out
+    };
     let mut k_v = keys.to_vec();
     let mut v_v = vals.to_vec();
     let mut m_v = mults.to_vec();
@@ -643,43 +677,93 @@ where
     let mut cur = n;
     for _ in 0..bits {
         let half = cur / 2;
-        let mut s = [E::zero(); 4];
-        for i in 0..half {
-            let interp = |v: &[E], k: usize| {
-                let (x0, x1) = (v[2 * i], v[2 * i + 1]);
-                match k {
-                    0 => x0,
-                    1 => x1,
-                    2 => x0 + x0 - x1,
-                    _ => x1 + x1 - x0,
+        let s = if half >= 4096 {
+            use rayon::prelude::*;
+            (0..half)
+                .into_par_iter()
+                .fold(
+                    || [E::zero(); 4],
+                    |mut acc, i| {
+                        let interp = |v: &[E], k: usize| {
+                            let (x0, x1) = (v[2 * i], v[2 * i + 1]);
+                            match k {
+                                0 => x0,
+                                1 => x1,
+                                2 => x0 + x0 - x1,
+                                _ => x1 + x1 - x0,
+                            }
+                        };
+                        for (k, slot) in acc.iter_mut().enumerate() {
+                            let ev = interp(&eq_v, k);
+                            let inv = interp(&inv_v, k);
+                            let kv = interp(&k_v, k);
+                            let vv = interp(&v_v, k);
+                            let mv = interp(&m_v, k);
+                            *slot +=
+                                ev * (inv * (alpha - kv - beta * vv) - E::one()) + gamma * mv * inv;
+                        }
+                        acc
+                    },
+                )
+                .reduce(
+                    || [E::zero(); 4],
+                    |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]],
+                )
+        } else {
+            let mut acc = [E::zero(); 4];
+            for i in 0..half {
+                let interp = |v: &[E], k: usize| {
+                    let (x0, x1) = (v[2 * i], v[2 * i + 1]);
+                    match k {
+                        0 => x0,
+                        1 => x1,
+                        2 => x0 + x0 - x1,
+                        _ => x1 + x1 - x0,
+                    }
+                };
+                for (k, slot) in acc.iter_mut().enumerate() {
+                    let ev = interp(&eq_v, k);
+                    let inv = interp(&inv_v, k);
+                    let kv = interp(&k_v, k);
+                    let vv = interp(&v_v, k);
+                    let mv = interp(&m_v, k);
+                    *slot += ev * (inv * (alpha - kv - beta * vv) - E::one()) + gamma * mv * inv;
                 }
-            };
-            for (k, slot) in s.iter_mut().enumerate() {
-                let ev = interp(&eq_v, k);
-                let inv = interp(&inv_v, k);
-                let kv = interp(&k_v, k);
-                let vv = interp(&v_v, k);
-                let mv = interp(&m_v, k);
-                let term = ev * (inv * (alpha - kv - beta * vv) - E::one()) + gamma * mv * inv;
-                *slot += term;
             }
-        }
+            acc
+        };
         let c2 = (s[1] + s[2]) * half_inv - s[0];
         let c3 = (s[3] - s[2] + crate::wire::scale(s[0] - s[1], 3)) * six_inv;
         let msg = [s[0], c2, c3];
         let r = draw_coin(msg);
         msgs.push(msg);
         pt.push(r);
-        let fold_arr = |v: &mut Vec<E>| {
-            for i in 0..half {
-                v[i] = v[2 * i] + (v[2 * i + 1] - v[2 * i]) * r;
-            }
-        };
-        fold_arr(&mut eq_v);
-        fold_arr(&mut inv_v);
-        fold_arr(&mut k_v);
-        fold_arr(&mut v_v);
-        fold_arr(&mut m_v);
+        if half >= 4096 {
+            use rayon::prelude::*;
+            let fold_par = |v: &mut Vec<E>| {
+                let next: Vec<E> = v[..cur]
+                    .par_chunks_exact(2)
+                    .map(|p| p[0] + (p[1] - p[0]) * r)
+                    .collect();
+                v[..half].copy_from_slice(&next);
+            };
+            fold_par(&mut eq_v);
+            fold_par(&mut inv_v);
+            fold_par(&mut k_v);
+            fold_par(&mut v_v);
+            fold_par(&mut m_v);
+        } else {
+            let fold_arr = |v: &mut Vec<E>| {
+                for i in 0..half {
+                    v[i] = v[2 * i] + (v[2 * i + 1] - v[2 * i]) * r;
+                }
+            };
+            fold_arr(&mut eq_v);
+            fold_arr(&mut inv_v);
+            fold_arr(&mut k_v);
+            fold_arr(&mut v_v);
+            fold_arr(&mut m_v);
+        }
         cur = half;
     }
     (msgs, pt, [inv_v[0], k_v[0], v_v[0]])
@@ -690,23 +774,32 @@ fn draw_ext<Tr: FieldTranscript<E>>(tr: &mut Tr) -> E {
 }
 
 /// Commit ONLY the static model group (`group 2`, e.g. `2^32` signed weights) once at
-/// registration/startup so its `(CommittedGroup, CommitmentHandle)` can be reused across
-/// arbitrarily many requests without re-committing the 4B weights.
-pub fn commit_model_group(
+/// registration/startup, optionally wrapping it in [`gpu_source::GpuSignedSource`] so
+/// `prove_masked_prefix` dispatches `pack` and `fold_csr` directly to the GPU-resident table.
+pub fn commit_model_group_with_gpu(
     bundle: &ZkJointBundle,
     backend: &CpuBackend<F, E>,
     model_table: &Arc<Vec<i16>>,
+    gpu: Option<&Arc<gpu_source::GpuZkRuntime>>,
 ) -> Result<(CommittedGroup<F>, CommitmentHandle<F, E>), ZkError> {
     let profiles = bundle_group_profiles(bundle);
     let pre = PrecommittedGroupProfiles::from_profiles(vec![profiles[0], profiles[1]])
         .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
-    let s2 = backend
-        .import_source(vec![SignedBlockPoly::shared_i16(
-            Arc::clone(model_table),
-            bundle.vars[2],
-        )
-        .map_err(|e| ZkError::Whiteout(Box::new(e)))?])
+    let poly = SignedBlockPoly::shared_i16(Arc::clone(model_table), bundle.vars[2])
         .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+    let s2 = if let Some(gpu_rt) = gpu {
+        backend
+            .import_source(vec![gpu_source::GpuSignedSource {
+                group_idx: 2,
+                inner: poly,
+                gpu: Arc::clone(gpu_rt),
+            }])
+            .map_err(|e| ZkError::Whiteout(Box::new(e)))?
+    } else {
+        backend
+            .import_source(vec![poly])
+            .map_err(|e| ZkError::Whiteout(Box::new(e)))?
+    };
     let c2 = backend
         .commit(
             &bundle.joint_catalog,
@@ -717,29 +810,57 @@ pub fn commit_model_group(
     Ok((c2.committed_group, c2.private_handle))
 }
 
+/// Commit ONLY the static model group (`group 2`, e.g. `2^32` signed weights) once at
+/// registration/startup so its `(CommittedGroup, CommitmentHandle)` can be reused across
+/// arbitrarily many requests without re-committing the 4B weights.
+pub fn commit_model_group(
+    bundle: &ZkJointBundle,
+    backend: &CpuBackend<F, E>,
+    model_table: &Arc<Vec<i16>>,
+) -> Result<(CommittedGroup<F>, CommitmentHandle<F, E>), ZkError> {
+    commit_model_group_with_gpu(bundle, backend, model_table, None)
+}
+
 /// Commit ONLY the per-request witness groups (`lookup_hist` group 0 and `trace` group 1),
-/// pairing them with an already-committed static `model` group 2.
-pub fn commit_request_groups(
+/// optionally wrapping them in [`gpu_source::GpuSignedSource`], pairing with an
+/// already-committed static `model` group 2.
+pub fn commit_request_groups_with_gpu(
     bundle: &ZkJointBundle,
     backend: &CpuBackend<F, E>,
     late_table: &Arc<Vec<i16>>,
     trace_table: &Arc<Vec<i16>>,
     model_committed: (CommittedGroup<F>, CommitmentHandle<F, E>),
+    gpu: Option<&Arc<gpu_source::GpuZkRuntime>>,
 ) -> Result<PrecommittedGroups, ZkError> {
-    let s0 = backend
-        .import_source(vec![SignedBlockPoly::shared_i16(
-            Arc::clone(late_table),
-            bundle.vars[0],
-        )
-        .map_err(|e| ZkError::Whiteout(Box::new(e)))?])
+    let p0 = SignedBlockPoly::shared_i16(Arc::clone(late_table), bundle.vars[0])
         .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
-    let s1 = backend
-        .import_source(vec![SignedBlockPoly::shared_i16(
-            Arc::clone(trace_table),
-            bundle.vars[1],
-        )
-        .map_err(|e| ZkError::Whiteout(Box::new(e)))?])
+    let p1 = SignedBlockPoly::shared_i16(Arc::clone(trace_table), bundle.vars[1])
         .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+    let (s0, s1) = if let Some(gpu_rt) = gpu {
+        let s0 = backend
+            .import_source(vec![gpu_source::GpuSignedSource {
+                group_idx: 0,
+                inner: p0,
+                gpu: Arc::clone(gpu_rt),
+            }])
+            .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+        let s1 = backend
+            .import_source(vec![gpu_source::GpuSignedSource {
+                group_idx: 1,
+                inner: p1,
+                gpu: Arc::clone(gpu_rt),
+            }])
+            .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+        (s0, s1)
+    } else {
+        let s0 = backend
+            .import_source(vec![p0])
+            .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+        let s1 = backend
+            .import_source(vec![p1])
+            .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+        (s0, s1)
+    };
     let c0 = backend
         .commit(
             &bundle.producer_catalogs[0],
@@ -758,6 +879,25 @@ pub fn commit_request_groups(
         commitments: [c0.committed_group, c1.committed_group, model_committed.0],
         handles: [c0.private_handle, c1.private_handle, model_committed.1],
     })
+}
+
+/// Commit ONLY the per-request witness groups (`lookup_hist` group 0 and `trace` group 1),
+/// pairing them with an already-committed static `model` group 2.
+pub fn commit_request_groups(
+    bundle: &ZkJointBundle,
+    backend: &CpuBackend<F, E>,
+    late_table: &Arc<Vec<i16>>,
+    trace_table: &Arc<Vec<i16>>,
+    model_committed: (CommittedGroup<F>, CommitmentHandle<F, E>),
+) -> Result<PrecommittedGroups, ZkError> {
+    commit_request_groups_with_gpu(
+        bundle,
+        backend,
+        late_table,
+        trace_table,
+        model_committed,
+        None,
+    )
 }
 
 /// Commit all 3 signed witness groups (`[lookup_hist, trace, model]`) with LHL hiding salts.
@@ -819,6 +959,39 @@ pub fn prove_zk_inference_with_committed<R: RngCore + CryptoRng>(
     stmt: &ZkInferenceStatement,
     witness: &ZkAppWitness<'_>,
     group_tables: &[Arc<Vec<i16>>; 3],
+    rng: &mut R,
+) -> Result<(ZkInferenceProof, ZkProveTimings), ZkError> {
+    prove_zk_inference_with_committed_and_gpu(
+        bundle,
+        backend,
+        committed,
+        pad_layout,
+        pad_params,
+        sigma,
+        harness,
+        stmt,
+        witness,
+        group_tables,
+        None,
+        rng,
+    )
+}
+
+/// Prove given already-committed 3 signed groups with optional [`gpu_source::GpuZkRuntime`]
+/// offloading `eval_signed_mle` + Akita root `pack`/`fold_csr` directly onto GPU-resident VRAM.
+#[allow(clippy::too_many_arguments)]
+pub fn prove_zk_inference_with_committed_and_gpu<R: RngCore + CryptoRng>(
+    bundle: &ZkJointBundle,
+    backend: &CpuBackend<F, E>,
+    committed: PrecommittedGroups,
+    pad_layout: &PadLayout,
+    pad_params: PadCommitmentParams,
+    sigma: SigmaParams,
+    harness: &Q64CompletionHarness,
+    stmt: &ZkInferenceStatement,
+    witness: &ZkAppWitness<'_>,
+    group_tables: &[Arc<Vec<i16>>; 3],
+    gpu: Option<&Arc<gpu_source::GpuZkRuntime>>,
     rng: &mut R,
 ) -> Result<(ZkInferenceProof, ZkProveTimings), ZkError> {
     use std::time::Instant;
@@ -1200,11 +1373,33 @@ pub fn prove_zk_inference_with_committed<R: RngCore + CryptoRng>(
     let p2: Vec<E> = (0..bundle.vars[2]).map(|_| draw_ext(&mut p_tr)).collect();
     let points = [p0, p1, p2];
 
-    let evals = [
-        eval_signed_mle(&group_tables[0], &points[0]),
-        eval_signed_mle(&group_tables[1], &points[1]),
-        eval_signed_mle(&group_tables[2], &points[2]),
-    ];
+    let evals = if let Some(gpu_rt) = gpu {
+        let mut ev = [E::zero(); 3];
+        for g in 0..3 {
+            let gpu_v = gpu_rt
+                .eval_mle(g, &points[g])
+                .map_err(|_| ZkError::InvalidRelation {
+                    reason: "q4_zk_gpu_eval_mle failed",
+                })?;
+            if gpu_rt.audit {
+                let cpu_v = eval_signed_mle(&group_tables[g], &points[g]);
+                if gpu_v != cpu_v {
+                    return Err(ZkError::InvalidRelation {
+                        reason: "GPU eval_mle audit mismatch against CPU reference",
+                    });
+                }
+                eprintln!("gpu_audit_ok eval_mle group={g} vars={}", points[g].len());
+            }
+            ev[g] = gpu_v;
+        }
+        ev
+    } else {
+        [
+            eval_signed_mle(&group_tables[0], &points[0]),
+            eval_signed_mle(&group_tables[1], &points[1]),
+            eval_signed_mle(&group_tables[2], &points[2]),
+        ]
+    };
     let g0 = emit_masked(&mut p_tr, &mut pads, evals[0])?;
     let g1 = emit_masked(&mut p_tr, &mut pads, evals[1])?;
     let g2 = emit_masked(&mut p_tr, &mut pads, evals[2])?;

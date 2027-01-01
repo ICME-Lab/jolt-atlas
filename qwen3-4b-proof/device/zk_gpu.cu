@@ -4,8 +4,9 @@
 //   1. Standalone binary (`zk_gen`): exact integer Qwen3-4B autoregressive generator and
 //      36-layer forward-trace + zero-leak witness extractor on 1x RTX 5090 (32 GiB VRAM).
 //   2. Shared library (`-DQ4_ZK_SHARED -shared -Xcompiler -fPIC` -> `libqwen3_zk_gpu.so`):
-//      exports GPU-resident `signed_packing`, `signed_response`, `eval_mle`, and 36-layer
-//      integer `infer` hooks consumed by Rust `zk_author` via `qwen3_akita::signed::install`.
+//      exports GPU-resident `pack`, `fold_csr`, `eval_mle`, `project_emb`, `infer_extract`,
+//      and `download_group`/`upload_group` consumed dynamically by Rust `zk_author` via
+//      `crate::zk::gpu_source::GpuZkRuntime` (with bit-for-bit `Q4_ZK_GPU_AUDIT=1` mode).
 
 #include "generate.cuh"
 #include "source.cuh"
@@ -13,124 +14,204 @@
 
 namespace q4 {
 
-// Exact GPU signed subring coefficient packing matching `qwen3-proof/native/src/signed.rs`.
-// For a 1-polynomial signed i16 group of length `b * pos * d`:
-//   stride = weights_len / pos, width = d / stride.
-//   out[blk * width + j] = sum_{p=0..pos-1} sum_{k=0..stride-1}
-//       src[((blk * pos + p) * d) + (k * width + j)] * weights[p * stride + k]
-// Wait: check Akita's subring embedding stride ordering!
-// In Akita, block coefficient `idx = p * d + u`, where `u = j * stride + k` or `k * width + j`?
-// Checked against `akita_cpu_backend`: `SubringCoefficientPackingPlan` embeds
-// `k`-th subring coordinate at `j * stride + k` (i.e. lane `j in 0..width`, stride offset `k in 0..stride`).
-G void zk_pack_kernel(
-    const S* src,
+// High-occupancy warp-collaborative signed subring coefficient packing kernel matching
+// `akita_cpu_backend::SubringCoefficientPackingBatchKernel` bit-for-bit.
+//
+// For a 1-polynomial signed `i16` group of `blocks_count * pos * d` entries:
+//   stride_v = weights_len / pos, width = d / stride_v.
+//   out[blk * width + j] = sum_{p=0..pos-1} sum_{k=0..stride_v-1}
+//       src[((blk * pos + p) * d) + (j * stride_v + k)] * weights[p * stride_v + k]
+// Uses `InLimbs` (zero Solinas reductions per element; flushes every 16,384 terms to
+// guarantee zero int64 overflow for arbitrary `pos * stride_v`).
+G void zk_pack_warp_kernel(
+    const S* __restrict__ src,
     size_t live_words,
     int d,
     int pos,
     int blocks_count,
     int stride_v,
     int width,
-    const E* weights,
-    E* out
+    const E* __restrict__ weights,
+    E* __restrict__ out
 ) {
-    int idx = gid();
-    int total = blocks_count * width;
-    if (idx >= total) return;
-    int blk = idx / width;
-    int j = idx % width;
-    E acc{};
-    size_t base_blk = size_t(blk) * size_t(pos) * size_t(d);
-    for (int p = 0; p < pos; p++) {
-        size_t base_p = base_blk + size_t(p) * size_t(d);
-        const E* wp = weights + p * stride_v;
-        for (int k = 0; k < stride_v; k++) {
-            size_t off = base_p + size_t(j * stride_v + k);
+    int total_warps = blocks_count * width;
+    int total_terms = pos * stride_v;
+    int l = lane();
+    for (int wid = gid() >> 5; wid < total_warps; wid += stride() >> 5) {
+        int blk = wid / width;
+        int j = wid % width;
+        size_t base_blk = size_t(blk) * size_t(pos) * size_t(d) + size_t(j) * size_t(stride_v);
+        InLimbs acc{};
+        E total{};
+        int flushed = 0;
+        for (int idx = l; idx < total_terms; idx += 32) {
+            int p = idx / stride_v;
+            int k = idx % stride_v;
+            size_t off = base_blk + size_t(p) * size_t(d) + size_t(k);
             if (off < live_words) {
                 int v = int(src[off]);
-                if (v) addto(acc, times(wp[k], I(v)));
+                if (v) acc.put(weights[idx], v);
+            }
+            flushed++;
+            if ((flushed & 16383) == 0) {
+                addto(total, acc.get());
+                acc = {};
             }
         }
+        addto(total, acc.get());
+        total = warp(total);
+        if (!l) out[wid] = total;
     }
-    out[idx] = acc;
 }
 
-// Exact GPU signed Fold-0 sparse negacyclic response matching `qwen3-proof/native/src/signed.rs`.
-// For a 1-polynomial signed i16 group of `b` blocks, `pos` positions per block, ring dim `d`:
-//   offsets has length `b * mass`; each entry `k` encodes:
-//     k in [1..d]     -> negative sign at shift j = d - k
-//     k in [d+1..2*d] -> positive sign at shift j = 2*d - k
-//   Output `folded[p * d + r]` = sum_{blk=0..b-1} sum_{t=0..mass-1}
-//     sign(k) * (r >= j ? src[blk, p, r - j] : -src[blk, p, r + d - j])
-G void zk_fold_kernel(
-    const S* src,
+// Shared-memory tiled CSR sparse negacyclic Fold-0 kernel for power-of-2 ring dims
+// `256 <= d <= 2048` (e.g. `d = 1024` for Qwen3-4B `[26, 30, 32]`).
+//
+// Each block owns one position `p = blockIdx.x` and loads `src[(blk * pos + p) * d .. +d]`
+// (2 KiB for `d = 1024`) into `__shared__` ONCE per block, eliminating ~31x redundant
+// global HBM loads across sparse challenge terms!
+G void zk_fold_csr_smem_kernel(
+    const S* __restrict__ src,
     size_t live_words,
     int d,
     int pos,
     int blocks_count,
-    const U32* offsets,
-    int mass,
-    int32_t* out
+    const U32* __restrict__ row_starts,
+    const U32* __restrict__ positions,
+    const int8_t* __restrict__ coeffs,
+    int32_t* __restrict__ out,
+    unsigned* __restrict__ overflow_flag
 ) {
-    int idx = gid();
-    int total = pos * d;
-    if (idx >= total) return;
-    int p = idx / d;
-    int r = idx % d;
-    I acc = 0;
+    extern __shared__ S s_poly[];
+    int p = blockIdx.x;
+    if (p >= pos) return;
+    int tid = threadIdx.x; // 0..255
+    int reps = d >> 8;     // d / 256 (1..8)
+    I acc[8]{};
     for (int blk = 0; blk < blocks_count; blk++) {
+        U32 beg = row_starts[blk];
+        U32 end = row_starts[blk + 1];
+        if (beg == end) continue;
         size_t base = (size_t(blk) * size_t(pos) + size_t(p)) * size_t(d);
-        const U32* ob = offsets + blk * mass;
-        for (int t = 0; t < mass; t++) {
-            int k = int(ob[t]);
-            int sgn = k <= d ? -1 : 1;
-            int j = k <= d ? (d - k) : (2 * d - k);
-            int src_idx = r >= j ? (r - j) : (r + d - j);
-            int wrap_sgn = r >= j ? sgn : -sgn;
-            size_t off = base + size_t(src_idx);
-            if (off < live_words) {
-                acc += I(wrap_sgn) * I(src[off]);
+        for (int q = 0; q < reps; q++) {
+            int idx = tid + (q << 8);
+            size_t off = base + size_t(idx);
+            s_poly[idx] = (off < live_words) ? src[off] : S(0);
+        }
+        __syncthreads();
+        for (U32 t = beg; t < end; t++) {
+            int j = int(positions[t]);
+            int c = int(coeffs[t]);
+            #pragma unroll
+            for (int q = 0; q < 8; q++) {
+                if (q >= reps) break;
+                int r = tid + (q << 8);
+                int src_idx = r >= j ? (r - j) : (r + d - j);
+                int eff_c = r >= j ? c : -c;
+                acc[q] += I(eff_c) * I(s_poly[src_idx]);
             }
         }
+        __syncthreads();
     }
-    out[idx] = int32_t(acc);
-}
-
-// Fast GPU multilinear evaluation of signed i16 array `src[0..2^n]` at `point[0..n]`
-// using factorized `eq(point[..n_lo])` (size 2^n_lo) and `eq(point[n_lo..])` (size 2^n_hi).
-G void zk_eval_mle_kernel(
-    const S* src,
-    size_t live_words,
-    const E* eq_lo,
-    int n_lo_len,
-    const E* eq_hi,
-    int n_hi_len,
-    E* partials
-) {
-    int hi = blockIdx.x;
-    if (hi >= n_hi_len) return;
-    size_t base = size_t(hi) * size_t(n_lo_len);
-    E sum{};
-    for (int lo = threadIdx.x; lo < n_lo_len; lo += blockDim.x) {
-        size_t off = base + size_t(lo);
-        if (off < live_words) {
-            int v = int(src[off]);
-            if (v) addto(sum, times(eq_lo[lo], I(v)));
+    for (int q = 0; q < reps; q++) {
+        int r = tid + (q << 8);
+        if (acc[q] < INT32_MIN || acc[q] > INT32_MAX) {
+            atomicExch(overflow_flag, 1u);
         }
+        out[size_t(p) * size_t(d) + size_t(r)] = int32_t(acc[q]);
     }
-    sum = all(sum);
-    if (!threadIdx.x) partials[hi] = sum * eq_hi[hi];
 }
 
-// Extract exact projected W_emb[j] = <W_emb[j], proj_vec[0..H]> for j in 0..V.
-G void zk_project_emb_kernel(Model m, const E* proj_vec, E* out_emb) {
+// Fallback CSR sparse negacyclic Fold-0 kernel for small `d < 256` or `d > 2048`.
+G void zk_fold_csr_kernel(
+    const S* __restrict__ src,
+    size_t live_words,
+    int d,
+    int pos,
+    int blocks_count,
+    const U32* __restrict__ row_starts,
+    const U32* __restrict__ positions,
+    const int8_t* __restrict__ coeffs,
+    int32_t* __restrict__ out,
+    unsigned* __restrict__ overflow_flag
+) {
+    int total = pos * d;
+    for (int idx = gid(); idx < total; idx += stride()) {
+        int p = idx / d;
+        int r = idx % d;
+        I acc = 0;
+        for (int blk = 0; blk < blocks_count; blk++) {
+            U32 beg = row_starts[blk];
+            U32 end = row_starts[blk + 1];
+            if (beg == end) continue;
+            size_t base = (size_t(blk) * size_t(pos) + size_t(p)) * size_t(d);
+            for (U32 t = beg; t < end; t++) {
+                int j = int(positions[t]);
+                int c = int(coeffs[t]);
+                int src_idx = r >= j ? (r - j) : (r + d - j);
+                int eff_c = r >= j ? c : -c;
+                size_t off = base + size_t(src_idx);
+                if (off < live_words) {
+                    acc += I(eff_c) * I(src[off]);
+                }
+            }
+        }
+        if (acc < INT32_MIN || acc > INT32_MAX) {
+            atomicExch(overflow_flag, 1u);
+        }
+        out[idx] = int32_t(acc);
+    }
+}
+
+// High-throughput factorized GPU multilinear evaluation of signed `i16` array `src[0..2^n]`
+// using `InLimbs` accumulation (zero per-element Solinas reductions!).
+G void zk_eval_mle_kernel(
+    const S* __restrict__ src,
+    size_t live_words,
+    const E* __restrict__ eq_lo,
+    int n_lo_len,
+    const E* __restrict__ eq_hi,
+    int n_hi_len,
+    E* __restrict__ partials
+) {
+    for (int hi = blockIdx.x; hi < n_hi_len; hi += gridDim.x) {
+        size_t base = size_t(hi) * size_t(n_lo_len);
+        InLimbs acc{};
+        E sum{};
+        int cnt = 0;
+        for (int lo = threadIdx.x; lo < n_lo_len; lo += blockDim.x) {
+            size_t off = base + size_t(lo);
+            if (off < live_words) {
+                int v = int(src[off]);
+                if (v) acc.put(eq_lo[lo], v);
+            }
+            cnt++;
+            if ((cnt & 16383) == 0) {
+                addto(sum, acc.get());
+                acc = {};
+            }
+        }
+        addto(sum, acc.get());
+        sum = all(sum);
+        if (!threadIdx.x) addto(partials[blockIdx.x], sum * eq_hi[hi]);
+    }
+}
+
+// Exact projected `W_emb[j] = <W_emb[j], proj_vec[0..H]>` for `j in 0..V` (zero-padded to `2^18`).
+// Note: tile layout of `W_emb` is `(row / K) * 5` tiles of `K x K`, row offset `row % K`.
+G void zk_project_emb_kernel(Model m, const E* __restrict__ proj_vec, E* __restrict__ out_emb) {
     int row = gid() >> 5;
-    if (row >= V) return;
-    E v = project(m, 0, row, proj_vec);
+    if (row >= (1 << 18)) return;
+    if (row >= V) {
+        if (!lane()) out_emb[row] = E{};
+        return;
+    }
+    E v = project(m, (row / K) * 5, row % K, proj_vec);
     if (!lane()) out_emb[row] = v;
 }
 
-// Extract CNT bit-plane from signed trace word_lo (first 2^bool_bits bits).
-G void zk_extract_cnt_bits(Trace x, int n_bits, B* out_bits) {
+// Extract CNT bit-plane from signed trace `word_lo` (first `n_bits` bits).
+G void zk_extract_cnt_bits(Trace x, int n_bits, B* __restrict__ out_bits) {
     for (int i = gid(); i < n_bits; i += stride()) {
         int plane = CNT + (i / M);
         int off = i % M;
@@ -141,8 +222,11 @@ G void zk_extract_cnt_bits(Trace x, int n_bits, B* out_bits) {
 
 struct ZkGpuContext {
     cudaStream_t s{};
-    device::Stack model_stack;
     Model model{};
+    S* model_owned{};
+    Constants* constants_owned{};
+    S* labels_owned{};
+    U* pin_owned{};
     Arena* arena{};
     Blas* blas{};
     S* trace_src{};
@@ -150,23 +234,64 @@ struct ZkGpuContext {
     Trace trace{};
     U32* ids{};
     Mail* mail{};
+    int hist_mode{1};
     bool initialized{false};
 };
 
 static ZkGpuContext g_ctx;
 
+// Lightweight model loader that does NOT require `32.layout`/`32.setup` or clear Akita Stack
+// (saves ~2 GiB VRAM and ~1.5s startup on RTX 5090 while verifying the exact SHA-256 `PIN`).
 inline void init_context(const char* weights_path, const char* reg_path) {
     if (g_ctx.initialized) return;
+    auto t0 = Clock::now();
     GPU(cudaStreamCreateWithFlags(&g_ctx.s, cudaStreamNonBlocking));
-    g_ctx.model = prepare(reg_path, weights_path, g_ctx.s, g_ctx.model_stack);
+
+    std::ifstream f(reg_path, std::ios::binary), w(weights_path, std::ios::binary);
+    auto r = device::read<B>(f, 48 + sizeof(Constants) + 256);
+    need(f.peek() == EOF && sha(r.data(), r.size()) == PIN, "registration PIN mismatch");
+    Constants* c = device::alloc<Constants>(1);
+    GPU(cudaMemcpy(c, r.data() + 48, sizeof(*c), cudaMemcpyHostToDevice));
+    U* pin = device::alloc<U>(4);
+    B digest[32];
+    SHA256(r.data(), r.size(), digest);
+    GPU(cudaMemcpy(pin, digest, 32, cudaMemcpyHostToDevice));
+    S* labels = device::alloc<S>((32 << 18) + 1);
+    S* source = device::alloc<S>(1ull << 32);
+    {
+        std::vector<S> buf(1 << 24);
+        for (unsigned i = 0; i < 256; i++) {
+            need(bool(w.read(reinterpret_cast<char*>(buf.data()), 1 << 25)), "signed weights read");
+            GPU(cudaMemcpy(source + (size_t(i) << 24), buf.data(), 1 << 25, cudaMemcpyHostToDevice));
+        }
+        need(w.peek() == EOF, "weights trailing bytes");
+    }
+    activate_table<<<32768, 256, 0, g_ctx.s>>>(c, labels);
+    g_ctx.model_owned = source;
+    g_ctx.constants_owned = c;
+    g_ctx.labels_owned = labels;
+    g_ctx.pin_owned = pin;
+    g_ctx.model = {source, c, labels, pin};
+
     g_ctx.trace_src = device::alloc<S>(NSIGNED);
     g_ctx.late_src = device::alloc<S>(8 * CELLS);
     GPU(cudaMemsetAsync(g_ctx.trace_src, 0, size_t(NSIGNED) * sizeof(S), g_ctx.s));
     GPU(cudaMemsetAsync(g_ctx.late_src, 0, size_t(8 * CELLS) * sizeof(S), g_ctx.s));
 
+    int max_smem = 0;
+    GPU(cudaDeviceGetAttribute(&max_smem, cudaDevAttrMaxSharedMemoryPerBlockOptin, 0));
+    g_ctx.hist_mode = std::getenv("Q4_GLOBAL") != nullptr ? 0
+                    : max_smem >= 131072 ? 2
+                    : max_smem >= 65536  ? 1
+                                         : 0;
+    if (g_ctx.hist_mode == 2)
+        GPU(cudaFuncSetAttribute(count_words, cudaFuncAttributeMaxDynamicSharedMemorySize, 131072));
+    else if (g_ctx.hist_mode == 1)
+        GPU(cudaFuncSetAttribute(count_words_64k, cudaFuncAttributeMaxDynamicSharedMemorySize, 65536));
+
     size_t free_mem = 0, total_mem = 0;
     GPU(cudaMemGetInfo(&free_mem, &total_mem));
-    size_t arena_gib = (free_mem < (size_t(16) << 30)) ? 10 : 12;
+    size_t arena_gib = (free_mem < (size_t(16) << 30)) ? 10 : 14;
     if (const char* env = std::getenv("Q4_ARENA_GIB")) arena_gib = std::stoull(env);
     g_ctx.arena = new Arena(arena_gib << 30);
     g_ctx.ids = g_ctx.arena->get<U32>(T + 8);
@@ -175,6 +300,8 @@ inline void init_context(const char* weights_path, const char* reg_path) {
     g_ctx.blas = new Blas(g_ctx.s, g_ctx.arena->get<B>(32 << 20));
     GPU(cudaStreamSynchronize(g_ctx.s));
     g_ctx.initialized = true;
+    fprintf(stderr, "zk_gpu_init_ok ms=%.1f vram_gib=%.2f hist_mode=%d\n",
+            elapsed(t0), double(device::device_used()) / double(1ull << 30), g_ctx.hist_mode);
 }
 
 inline int run_generate(
@@ -220,15 +347,12 @@ inline int run_generate(
     return 0;
 }
 
-inline int run_infer_and_extract(
+// Run full 36-layer integer inference + CNT bit-plane histogram materialization on GPU.
+inline int run_infer_and_populate_cnt(
     const U32* req_words,
     int live,
     int resp,
     int keep,
-    int* out_edits_count,
-    int* out_jumps_count,
-    int* out_shortlist_count,
-    int* out_matches,
     double* out_forward_ms
 ) {
     need(g_ctx.initialized, "zk_gpu not initialized");
@@ -250,32 +374,47 @@ inline int run_infer_and_extract(
     p.low_vram = true;
     auto t0 = Clock::now();
     infer(p, *g_ctx.blas);
+
+    // Populate exterior, row_witness, and CNT bit-planes directly into `trace_src`!
+    Keys keys{p.a.get<int>(NEG + POS)};
+    exterior(p, keys);
+    row_witness<<<blocks(ROWS), 256, 0, g_ctx.s>>>(p.x, p.mail);
+    {
+        Scope hsc(*g_ctx.arena);
+        auto h = p.a.get<unsigned>(256 * BASE + 16 * RAD);
+        GPU(cudaMemsetAsync(h, 0, 4 * (256 * BASE + 16 * RAD), g_ctx.s));
+        if (g_ctx.hist_mode == 2)
+            count_words<<<256, 1024, 131072, g_ctx.s>>>(p.x.word_lo, p.x.word_hi, WIDE * M, h);
+        else if (g_ctx.hist_mode == 1)
+            count_words_64k<<<256, 1024, 65536, g_ctx.s>>>(p.x.word_lo, p.x.word_hi, WIDE * M, h);
+        else
+            histogram<16, 256><<<32768, 256, 0, g_ctx.s>>>(p.x, h, p.mail);
+        histogram<20, 16><<<32768, 256, 0, g_ctx.s>>>(p.x, h + 256 * BASE, p.mail);
+        count_bits<16, 256><<<blocks(BASE), 256, 0, g_ctx.s>>>(h, g_ctx.trace_src + CNT * M);
+        count_bits<20, 16><<<blocks(RAD), 256, 0, g_ctx.s>>>(h + 256 * BASE, g_ctx.trace_src + CNT * M + NDIG);
+    }
+
     GPU(cudaStreamSynchronize(g_ctx.s));
     *out_forward_ms = elapsed(t0);
-
     auto stat = device::download(g_ctx.mail, 1)[0];
     if (stat.err) {
         fprintf(stderr, "zk_gpu infer err=%u\n", stat.err);
         return int(stat.err);
     }
-    auto dirs = device::download(g_ctx.trace.dirs, ST * T);
-    int edits = 0, jumps = 0;
-    for (const auto& d : dirs) {
-        edits += (d.edit[0] != 0) + (d.edit[1] != 0);
-        jumps += d.nj;
-    }
-    auto top = device::download(g_ctx.trace.top, T * 20);
-    int first = live - resp;
-    int matches = 0;
-    for (int i = 0; i < resp; i++) {
-        int pos = first + i;
-        if (U32(top[20 * pos].id) == req_words[6 + first + 1 + i]) matches++;
-    }
-    *out_edits_count = edits;
-    *out_jumps_count = jumps;
-    *out_shortlist_count = resp * 20;
-    *out_matches = matches;
     return 0;
+}
+
+inline S* group_ptr(int group_idx, size_t& live) {
+    if (group_idx == 0) {
+        live = size_t(8) * size_t(CELLS); // 2^26
+        return g_ctx.late_src;
+    } else if (group_idx == 1) {
+        live = size_t(NSIGNED); // 2^30
+        return g_ctx.trace_src;
+    } else {
+        live = size_t(1) << 32; // 2^32
+        return g_ctx.model_owned;
+    }
 }
 
 } // namespace q4
@@ -308,6 +447,177 @@ int q4_zk_gpu_generate(
     }
 }
 
+int q4_zk_gpu_infer_extract(
+    const uint32_t* req_words,
+    int live,
+    int resp,
+    int keep,
+    uint32_t* edit_u,
+    uint16_t* edit_j,
+    int8_t* edit_sgn,
+    int max_edits,
+    int* out_edits,
+    uint32_t* jump_u,
+    uint16_t* jump_j,
+    int8_t* jump_v,
+    int max_jumps,
+    int* out_jumps,
+    uint16_t* sl_pos,
+    uint32_t* sl_wid,
+    int64_t* sl_wraw,
+    uint32_t* sl_cid,
+    int64_t* sl_craw,
+    int max_sl,
+    int* out_sl,
+    uint8_t* cnt_bits_out,
+    int cnt_bits_len,
+    int* out_matches,
+    double* out_forward_ms
+) {
+    try {
+        int rc = q4::run_infer_and_populate_cnt(req_words, live, resp, keep, out_forward_ms);
+        if (rc != 0) return rc;
+
+        auto dirs = device::download(q4::g_ctx.trace.dirs, q4::ST * q4::T);
+        auto top = device::download(q4::g_ctx.trace.top, q4::T * 20);
+
+        int ne = 0, nj = 0;
+        for (int u = 0; u < q4::ST * q4::T; u++) {
+            for (int e = 0; e < 2; e++) {
+                int ev = dirs[u].edit[e];
+                if (ev != 0 && ne < max_edits) {
+                    edit_u[ne] = uint32_t(u);
+                    edit_j[ne] = uint16_t(abs(ev) - 1);
+                    edit_sgn[ne] = ev < 0 ? -1 : 1;
+                    ne++;
+                }
+            }
+            for (int k = 0; k < dirs[u].nj; k++) {
+                if (nj < max_jumps) {
+                    jump_u[nj] = uint32_t(u);
+                    jump_j[nj] = dirs[u].j[k];
+                    jump_v[nj] = dirs[u].v[k];
+                    nj++;
+                }
+            }
+        }
+        int first = live - resp;
+        int ns = 0, matches = 0;
+        for (int i = 0; i < resp; i++) {
+            int pos = first + i;
+            auto win = top[20 * pos];
+            if (uint32_t(win.id) == req_words[6 + first + 1 + i]) matches++;
+            for (int c = 0; c < 20; c++) {
+                if (ns < max_sl) {
+                    auto cand = top[20 * pos + c];
+                    sl_pos[ns] = uint16_t(pos);
+                    sl_wid[ns] = uint32_t(win.id);
+                    sl_wraw[ns] = win.score;
+                    sl_cid[ns] = uint32_t(cand.id);
+                    sl_craw[ns] = cand.score;
+                    ns++;
+                }
+            }
+        }
+        if (cnt_bits_out && cnt_bits_len > 0) {
+            q4::Scope sc(*q4::g_ctx.arena);
+            auto d_bits = q4::g_ctx.arena->get<q4::B>(cnt_bits_len);
+            q4::zk_extract_cnt_bits<<<q4::blocks(cnt_bits_len), 256, 0, q4::g_ctx.s>>>(
+                q4::g_ctx.trace, cnt_bits_len, d_bits);
+            GPU(cudaMemcpyAsync(cnt_bits_out, d_bits, size_t(cnt_bits_len), cudaMemcpyDeviceToHost, q4::g_ctx.s));
+            GPU(cudaStreamSynchronize(q4::g_ctx.s));
+        }
+        *out_edits = ne;
+        *out_jumps = nj;
+        *out_sl = ns;
+        *out_matches = matches;
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_infer_extract: %s\n", e.what());
+        return -1;
+    }
+}
+
+int q4_zk_gpu_download_group(int group_idx, int16_t* dst, size_t len) {
+    try {
+        size_t live = 0;
+        q4::S* src = q4::group_ptr(group_idx, live);
+        q4::need(len <= live, "download_group len exceeds live");
+        GPU(cudaMemcpy(dst, src, len * sizeof(int16_t), cudaMemcpyDeviceToHost));
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_download_group: %s\n", e.what());
+        return -1;
+    }
+}
+
+int q4_zk_gpu_upload_group(int group_idx, const int16_t* src, size_t len) {
+    try {
+        size_t live = 0;
+        q4::S* dst = q4::group_ptr(group_idx, live);
+        q4::need(len <= live, "upload_group len exceeds live");
+        GPU(cudaMemcpy(dst, src, len * sizeof(int16_t), cudaMemcpyHostToDevice));
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_upload_group: %s\n", e.what());
+        return -1;
+    }
+}
+
+int q4_zk_gpu_eval_mle(
+    int group_idx,
+    const uint64_t* point_u64,
+    int n_vars,
+    uint64_t* out_u64
+) {
+    try {
+        size_t live = 0;
+        const q4::S* src = q4::group_ptr(group_idx, live);
+        q4::need(n_vars >= 2 && n_vars <= 32, "invalid n_vars");
+        int n_lo = n_vars / 2;
+        int n_hi = n_vars - n_lo;
+        int len_lo = 1 << n_lo;
+        int len_hi = 1 << n_hi;
+        int grid = std::min(len_hi, 4096);
+        q4::Scope sc(*q4::g_ctx.arena);
+        auto d_pt = q4::g_ctx.arena->get<q4::E>(n_vars);
+        auto d_eq_lo = q4::g_ctx.arena->get<q4::E>(len_lo);
+        auto d_eq_hi = q4::g_ctx.arena->get<q4::E>(len_hi);
+        auto d_part = q4::g_ctx.arena->get<q4::E>(grid);
+        auto d_out = q4::g_ctx.arena->get<q4::E>(1);
+        GPU(cudaMemcpyAsync(d_pt, point_u64, size_t(n_vars) * 16, cudaMemcpyHostToDevice, q4::g_ctx.s));
+        q4::expand_eq<<<q4::blocks(len_lo), 256, 0, q4::g_ctx.s>>>(d_eq_lo, d_pt, n_lo, len_lo);
+        q4::expand_eq<<<q4::blocks(len_hi), 256, 0, q4::g_ctx.s>>>(d_eq_hi, d_pt + n_lo, n_hi, len_hi);
+        GPU(cudaMemsetAsync(d_part, 0, size_t(grid) * sizeof(q4::E), q4::g_ctx.s));
+        q4::zk_eval_mle_kernel<<<grid, 256, 0, q4::g_ctx.s>>>(
+            src, live, d_eq_lo, len_lo, d_eq_hi, len_hi, d_part);
+        q4::sum_columns<1><<<1, 256, 0, q4::g_ctx.s>>>(d_out, d_part, grid);
+        GPU(cudaMemcpyAsync(out_u64, d_out, 16, cudaMemcpyDeviceToHost, q4::g_ctx.s));
+        GPU(cudaStreamSynchronize(q4::g_ctx.s));
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_eval_mle: %s\n", e.what());
+        return -1;
+    }
+}
+
+int q4_zk_gpu_project_emb(const uint64_t* proj_vec_u64, uint64_t* out_emb_u64) {
+    try {
+        q4::Scope sc(*q4::g_ctx.arena);
+        auto d_proj = q4::g_ctx.arena->get<q4::E>(q4::H);
+        auto d_out = q4::g_ctx.arena->get<q4::E>(1 << 18);
+        GPU(cudaMemcpyAsync(d_proj, proj_vec_u64, size_t(q4::H) * 16, cudaMemcpyHostToDevice, q4::g_ctx.s));
+        q4::zk_project_emb_kernel<<<q4::blocks(size_t(1 << 18) * 32), 256, 0, q4::g_ctx.s>>>(
+            q4::g_ctx.model, d_proj, d_out);
+        GPU(cudaMemcpyAsync(out_emb_u64, d_out, size_t(1 << 18) * 16, cudaMemcpyDeviceToHost, q4::g_ctx.s));
+        GPU(cudaStreamSynchronize(q4::g_ctx.s));
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_project_emb: %s\n", e.what());
+        return -1;
+    }
+}
+
 int q4_zk_gpu_pack(
     int group_idx,
     int d,
@@ -318,21 +628,19 @@ int q4_zk_gpu_pack(
     uint64_t* out_u64
 ) {
     try {
-        const q4::S* src = group_idx == 0 ? q4::g_ctx.late_src
-                         : group_idx == 1 ? q4::g_ctx.trace_src
-                                          : q4::g_ctx.model.w;
-        size_t live = group_idx == 0 ? size_t(8 * q4::CELLS)
-                    : group_idx == 1 ? size_t(q4::NSIGNED)
-                                     : (size_t(1) << 32);
+        size_t live = 0;
+        const q4::S* src = q4::group_ptr(group_idx, live);
         int stride_v = weights_len / pos;
         int width = d / stride_v;
+        size_t out_elems = size_t(blocks_count) * size_t(width);
         q4::Scope sc(*q4::g_ctx.arena);
         auto d_w = q4::g_ctx.arena->get<q4::E>(weights_len);
-        auto d_o = q4::g_ctx.arena->get<q4::E>(blocks_count * width);
+        auto d_o = q4::g_ctx.arena->get<q4::E>(out_elems);
         GPU(cudaMemcpyAsync(d_w, weights_u64, size_t(weights_len) * 16, cudaMemcpyHostToDevice, q4::g_ctx.s));
-        q4::zk_pack_kernel<<<q4::blocks(size_t(blocks_count) * width), 256, 0, q4::g_ctx.s>>>(
+        int grid = q4::blocks(out_elems * 32);
+        q4::zk_pack_warp_kernel<<<grid, 256, 0, q4::g_ctx.s>>>(
             src, live, d, pos, blocks_count, stride_v, width, d_w, d_o);
-        GPU(cudaMemcpyAsync(out_u64, d_o, size_t(blocks_count) * width * 16, cudaMemcpyDeviceToHost, q4::g_ctx.s));
+        GPU(cudaMemcpyAsync(out_u64, d_o, out_elems * 16, cudaMemcpyDeviceToHost, q4::g_ctx.s));
         GPU(cudaStreamSynchronize(q4::g_ctx.s));
         return 0;
     } catch (const std::exception& e) {
@@ -341,33 +649,51 @@ int q4_zk_gpu_pack(
     }
 }
 
-int q4_zk_gpu_fold(
+int q4_zk_gpu_fold_csr(
     int group_idx,
     int d,
     int pos,
     int blocks_count,
-    const uint32_t* offsets,
-    int mass,
+    const uint32_t* row_starts,
+    const uint32_t* positions,
+    const int8_t* coeffs,
+    int nnz,
     int32_t* out_i32
 ) {
     try {
-        const q4::S* src = group_idx == 0 ? q4::g_ctx.late_src
-                         : group_idx == 1 ? q4::g_ctx.trace_src
-                                          : q4::g_ctx.model.w;
-        size_t live = group_idx == 0 ? size_t(8 * q4::CELLS)
-                    : group_idx == 1 ? size_t(q4::NSIGNED)
-                                     : (size_t(1) << 32);
+        size_t live = 0;
+        const q4::S* src = q4::group_ptr(group_idx, live);
+        size_t out_elems = size_t(pos) * size_t(d);
         q4::Scope sc(*q4::g_ctx.arena);
-        auto d_off = q4::g_ctx.arena->get<uint32_t>(size_t(blocks_count) * mass);
-        auto d_o = q4::g_ctx.arena->get<int32_t>(size_t(pos) * d);
-        GPU(cudaMemcpyAsync(d_off, offsets, size_t(blocks_count) * mass * 4, cudaMemcpyHostToDevice, q4::g_ctx.s));
-        q4::zk_fold_kernel<<<q4::blocks(size_t(pos) * d), 256, 0, q4::g_ctx.s>>>(
-            src, live, d, pos, blocks_count, d_off, mass, d_o);
-        GPU(cudaMemcpyAsync(out_i32, d_o, size_t(pos) * d * 4, cudaMemcpyDeviceToHost, q4::g_ctx.s));
+        auto d_rs = q4::g_ctx.arena->get<uint32_t>(size_t(blocks_count) + 1);
+        auto d_pos = q4::g_ctx.arena->get<uint32_t>(std::max(1, nnz));
+        auto d_c = q4::g_ctx.arena->get<int8_t>(std::max(1, nnz));
+        auto d_o = q4::g_ctx.arena->get<int32_t>(out_elems);
+        auto d_ov = q4::g_ctx.arena->get<unsigned>(1);
+        GPU(cudaMemsetAsync(d_ov, 0, sizeof(unsigned), q4::g_ctx.s));
+        GPU(cudaMemcpyAsync(d_rs, row_starts, (size_t(blocks_count) + 1) * 4, cudaMemcpyHostToDevice, q4::g_ctx.s));
+        if (nnz > 0) {
+            GPU(cudaMemcpyAsync(d_pos, positions, size_t(nnz) * 4, cudaMemcpyHostToDevice, q4::g_ctx.s));
+            GPU(cudaMemcpyAsync(d_c, coeffs, size_t(nnz), cudaMemcpyHostToDevice, q4::g_ctx.s));
+        }
+        if (d >= 256 && d <= 2048 && (d & 255) == 0) {
+            q4::zk_fold_csr_smem_kernel<<<pos, 256, size_t(d) * sizeof(q4::S), q4::g_ctx.s>>>(
+                src, live, d, pos, blocks_count, d_rs, d_pos, d_c, d_o, d_ov);
+        } else {
+            q4::zk_fold_csr_kernel<<<q4::blocks(out_elems), 256, 0, q4::g_ctx.s>>>(
+                src, live, d, pos, blocks_count, d_rs, d_pos, d_c, d_o, d_ov);
+        }
+        unsigned ov = 0;
+        GPU(cudaMemcpyAsync(out_i32, d_o, out_elems * 4, cudaMemcpyDeviceToHost, q4::g_ctx.s));
+        GPU(cudaMemcpyAsync(&ov, d_ov, sizeof(unsigned), cudaMemcpyDeviceToHost, q4::g_ctx.s));
         GPU(cudaStreamSynchronize(q4::g_ctx.s));
+        if (ov) {
+            fprintf(stderr, "q4_zk_gpu_fold_csr: i32 overflow in group %d\n", group_idx);
+            return -2;
+        }
         return 0;
     } catch (const std::exception& e) {
-        fprintf(stderr, "q4_zk_gpu_fold: %s\n", e.what());
+        fprintf(stderr, "q4_zk_gpu_fold_csr: %s\n", e.what());
         return -1;
     }
 }
@@ -427,15 +753,13 @@ int main(int argc, char** argv) try {
         int keep = std::stoi(argv[7]);
         std::string out_dir = argv[8];
 
-        int edits = 0, jumps = 0, shortlists = 0, matches = 0;
         double fwd_ms = 0.0;
-        int rc = q4::run_infer_and_extract(
-            req.data(), live, resp, keep, &edits, &jumps, &shortlists, &matches, &fwd_ms);
+        int rc = q4::run_infer_and_populate_cnt(req.data(), live, resp, keep, &fwd_ms);
         q4::need(rc == 0, "infer failed");
 
-        // Dump real private zero-leak witness arrays from live 36-layer Qwen3-4B trace!
         auto dirs = device::download(q4::g_ctx.trace.dirs, q4::ST * q4::T);
         auto top = device::download(q4::g_ctx.trace.top, q4::T * 20);
+        int edits = 0, jumps = 0, shortlists = resp * 20, matches = 0;
         {
             std::ofstream fe(out_dir + "/edits.bin", std::ios::binary);
             for (int u = 0; u < q4::ST * q4::T; u++) {
@@ -448,6 +772,7 @@ int main(int argc, char** argv) try {
                         fe.write(reinterpret_cast<const char*>(&uu), 4);
                         fe.write(reinterpret_cast<const char*>(&jj), 2);
                         fe.write(reinterpret_cast<const char*>(&sgn), 1);
+                        edits++;
                     }
                 }
             }
@@ -462,6 +787,7 @@ int main(int argc, char** argv) try {
                     fj.write(reinterpret_cast<const char*>(&uu), 4);
                     fj.write(reinterpret_cast<const char*>(&jj), 2);
                     fj.write(reinterpret_cast<const char*>(&vv), 1);
+                    jumps++;
                 }
             }
         }
@@ -471,6 +797,7 @@ int main(int argc, char** argv) try {
             for (int i = 0; i < resp; i++) {
                 int pos = first + i;
                 auto win = top[20 * pos];
+                if (q4::U32(win.id) == req[6 + first + 1 + i]) matches++;
                 for (int c = 0; c < 20; c++) {
                     auto cand = top[20 * pos + c];
                     uint16_t p16 = uint16_t(pos);

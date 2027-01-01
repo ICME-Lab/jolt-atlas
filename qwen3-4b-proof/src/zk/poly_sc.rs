@@ -106,7 +106,7 @@ where
     let mut point = Vec::with_capacity(bits);
     for _ in 0..bits {
         let half = cur / 2;
-        let round_evals: Vec<E> = if half >= 32 || (half >= 8 && n_polys >= 64) {
+        let round_evals: Vec<E> = if half >= 8 && half * degree * n_polys >= 16_384 {
             (0..half)
                 .into_par_iter()
                 .fold(

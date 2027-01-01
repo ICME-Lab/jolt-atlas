@@ -2403,6 +2403,7 @@ pub struct Stream2Witness<'a> {
     pub c_in_i16: &'a [i16],
     pub c_out_i16: &'a [i16],
     pub clear_terms: &'a ClearAdviceTerms,
+    pub gpu: Option<&'a std::sync::Arc<crate::zk::gpu_source::GpuZkRuntime>>,
 }
 
 /// Unified prover/verifier abstraction for Stream 2:
@@ -2450,7 +2451,7 @@ where
         let mut cur = 1usize << bits;
         for _ in 0..bits {
             let half = cur / 2;
-            let round_evals: Vec<E> = if half >= 32 || (half >= 8 && n_polys >= 64) {
+            let round_evals: Vec<E> = if half >= 8 && half * degree * n_polys >= 16_384 {
                 (0..half)
                     .into_par_iter()
                     .fold(
@@ -2536,7 +2537,7 @@ where
                         .collect();
                     p[..half].copy_from_slice(&next);
                 }
-            } else if n_polys >= 8 && half >= 16 {
+            } else if n_polys >= 8 && half * n_polys >= 4096 {
                 polys.par_iter_mut().for_each(|p| {
                     for i in 0..half {
                         p[i] = p[2 * i] + (p[2 * i + 1] - p[2 * i]) * r;
@@ -2567,6 +2568,366 @@ where
         let (pt, goal_sym) = sym_reduce_deg(&mut ad, init_goal, bits, degree)?;
         Ok((pt, goal_sym, None))
     }
+}
+
+/// GPU-accelerated 22-round degree-3 global Booleanity sumcheck on VRAM-resident `C_adv` (`slot 3`).
+/// Runs the 10 large rounds (`2^22 -> 2^12`) on GPU and finishes the final 12 tiny rounds on CPU.
+fn drive_adv_bool_gpu<D>(
+    drv: &mut D,
+    tau_bool: &[E],
+    gpu: &std::sync::Arc<crate::zk::gpu_source::GpuZkRuntime>,
+    c_adv_audit: &[i16],
+) -> Result<(Vec<E>, Sym, E), ZkError>
+where
+    D: Stream2Driver<Witness = Stream2Witness<'static>>,
+{
+    let t0 = std::time::Instant::now();
+    let (b0, b1, b2, b3a, b3b) = adv_bool_columns();
+    let mut packed = Vec::with_capacity(15_232);
+    // Sub0
+    {
+        let blk = (E::one() - tau_bool[20]) * (E::one() - tau_bool[21]);
+        let rw = eq(&tau_bool[..10]);
+        let cw = eq(&tau_bool[10..20]);
+        let mut scw = vec![E::zero(); 1024];
+        for c in b0 {
+            scw[c] = blk * cw[c];
+        }
+        packed.extend_from_slice(&rw);
+        packed.extend_from_slice(&scw);
+    }
+    // Sub1
+    {
+        let blk = tau_bool[20] * (E::one() - tau_bool[21]);
+        let rw = eq(&tau_bool[..12]);
+        let cw = eq(&tau_bool[12..20]);
+        let mut scw = vec![E::zero(); 256];
+        for c in b1 {
+            scw[c] = blk * cw[c];
+        }
+        packed.extend_from_slice(&rw);
+        packed.extend_from_slice(&scw);
+    }
+    // Sub2
+    {
+        let blk = (E::one() - tau_bool[20]) * tau_bool[21];
+        let rw = eq(&tau_bool[..12]);
+        let cw = eq(&tau_bool[12..20]);
+        let mut scw = vec![E::zero(); 256];
+        for c in b2 {
+            scw[c] = blk * cw[c];
+        }
+        packed.extend_from_slice(&rw);
+        packed.extend_from_slice(&scw);
+    }
+    // Sub3a
+    {
+        let blk = (E::one() - tau_bool[19]) * tau_bool[20] * tau_bool[21];
+        let rw = eq(&tau_bool[..8]);
+        let cw = eq(&tau_bool[8..19]);
+        let mut scw = vec![E::zero(); 2048];
+        for c in b3a {
+            scw[c] = blk * cw[c];
+        }
+        packed.extend_from_slice(&rw);
+        packed.extend_from_slice(&scw);
+    }
+    // Sub3b
+    {
+        let blk = (E::one() - tau_bool[18]) * tau_bool[19] * tau_bool[20] * tau_bool[21];
+        let rw = eq(&tau_bool[..7]);
+        let cw = eq(&tau_bool[7..18]);
+        let mut scw = vec![E::zero(); 2048];
+        for c in b3b {
+            scw[c] = blk * cw[c];
+        }
+        packed.extend_from_slice(&rw);
+        packed.extend_from_slice(&scw);
+    }
+    gpu.adv_bool_init(&packed)
+        .map_err(|_| ZkError::InvalidRelation {
+            reason: "GPU adv_bool_init failed",
+        })?;
+
+    let mut goal_sym = Sym::zero();
+    let mut pt = Vec::with_capacity(22);
+    let mut gpu_msgs: Vec<[E; 3]> = if gpu.audit {
+        Vec::with_capacity(22)
+    } else {
+        Vec::new()
+    };
+    let mut cur = 1usize << 22;
+    const GPU_ROUNDS: usize = 10; // 2^22 -> 2^12 (4096)
+    for _ in 0..GPU_ROUNDS {
+        let half = cur / 2;
+        let evals = gpu
+            .sc_round_deg3(half)
+            .map_err(|_| ZkError::InvalidRelation {
+                reason: "GPU sc_round_deg3 failed",
+            })?;
+        if gpu.audit {
+            gpu_msgs.push(evals);
+        }
+        let mut msg_syms = Vec::with_capacity(3);
+        for ev in evals {
+            msg_syms.push(drv.emit_field(|_| ev)?);
+        }
+        let r = drv.draw_coin();
+        pt.push(r);
+        goal_sym = crate::zk::poly_sc::sym_eval_univariate_deg(&goal_sym, &msg_syms, r);
+        gpu.sc_fold(half, r).map_err(|_| ZkError::InvalidRelation {
+            reason: "GPU sc_fold failed",
+        })?;
+        cur = half;
+    }
+    let (mut w_tail, mut a_tail) =
+        gpu.sc_download_tail(cur)
+            .map_err(|_| ZkError::InvalidRelation {
+                reason: "GPU sc_download_tail failed",
+            })?;
+    for _ in GPU_ROUNDS..22 {
+        let half = cur / 2;
+        let mut acc = [E::zero(); 3];
+        for i in 0..half {
+            let (w0, w1) = (w_tail[2 * i], w_tail[2 * i + 1]);
+            let (a0, a1) = (a_tail[2 * i], a_tail[2 * i + 1]);
+            if !a0.is_zero() {
+                acc[0] += w0 * a0 * (a0 - E::one());
+            }
+            let (dw, da) = (w1 - w0, a1 - a0);
+            let (w2, a2) = (w1 + dw, a1 + da);
+            if !a2.is_zero() {
+                acc[1] += w2 * a2 * (a2 - E::one());
+            }
+            let (w3, a3) = (w2 + dw, a2 + da);
+            if !a3.is_zero() {
+                acc[2] += w3 * a3 * (a3 - E::one());
+            }
+        }
+        if gpu.audit {
+            gpu_msgs.push(acc);
+        }
+        let mut msg_syms = Vec::with_capacity(3);
+        for ev in acc {
+            msg_syms.push(drv.emit_field(|_| ev)?);
+        }
+        let r = drv.draw_coin();
+        pt.push(r);
+        goal_sym = crate::zk::poly_sc::sym_eval_univariate_deg(&goal_sym, &msg_syms, r);
+        for i in 0..half {
+            w_tail[i] = w_tail[2 * i] + (w_tail[2 * i + 1] - w_tail[2 * i]) * r;
+            a_tail[i] = a_tail[2 * i] + (a_tail[2 * i + 1] - a_tail[2 * i]) * r;
+        }
+        cur = half;
+    }
+    gpu.stream2_gpu_ns.fetch_add(
+        t0.elapsed().as_nanos() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    if gpu.audit {
+        let mut round_idx = 0usize;
+        let (_pt_cpu, a_cpu) = prove_adv_booleanity(c_adv_audit, tau_bool, |ev| {
+            assert_eq!(
+                ev, &gpu_msgs[round_idx],
+                "GPU adv_bool audit MISMATCH at round {round_idx}"
+            );
+            let r = pt[round_idx];
+            round_idx += 1;
+            r
+        });
+        assert_eq!(a_tail[0], a_cpu, "GPU adv_bool final eval MISMATCH");
+        eprintln!("gpu_audit_ok stream2_adv_bool 22/22 rounds exact");
+    }
+    Ok((pt, goal_sym, a_tail[0]))
+}
+
+/// GPU-accelerated 22-round degree-2 `AdvBatchOpener` collapse sumcheck on VRAM-resident `C_adv`.
+fn drive_adv_open_gpu<D>(
+    drv: &mut D,
+    opener: &AdvBatchOpener,
+    betas: &[E],
+    init_goal: Sym,
+    gpu: &std::sync::Arc<crate::zk::gpu_source::GpuZkRuntime>,
+    c_adv_audit: &[i16],
+) -> Result<(Vec<E>, Sym, E), ZkError>
+where
+    D: Stream2Driver<Witness = Stream2Witness<'static>>,
+{
+    let t0 = std::time::Instant::now();
+    let mut n_full = 0usize;
+    let mut full_lo = Vec::new();
+    let mut full_shi = Vec::new();
+    let mut rw_pool = Vec::new();
+    let mut raw_stripes: Vec<(u32, u32, u32, E)> = Vec::new();
+
+    for (c, &beta) in opener.claims.iter().zip(betas) {
+        match c.region {
+            AdvRegion::Full22 => {
+                let lo = eq(&c.row_pt[..11]);
+                let hi = eq(&c.row_pt[11..]);
+                full_lo.extend_from_slice(&lo);
+                full_shi.extend(hi.into_iter().map(|h| beta * h));
+                n_full += 1;
+            }
+            region => {
+                let mut rw = eq(&c.row_pt);
+                if c.shifted_row {
+                    let n = rw.len();
+                    let mut shifted = vec![E::zero(); n];
+                    shifted[1..].copy_from_slice(&rw[..n - 1]);
+                    rw = shifted;
+                }
+                let rw_off = rw_pool.len() as u32;
+                rw_pool.extend_from_slice(&rw);
+                let (base, shift, len): (u32, u32, u32) = match region {
+                    AdvRegion::Sub0 => (0, 10, 1024),
+                    AdvRegion::Sub1 => (1 << 20, 12, 4096),
+                    AdvRegion::Sub2 => (2 << 20, 12, 4096),
+                    AdvRegion::Sub3a => (3 << 20, 8, 256),
+                    AdvRegion::Sub3b => ((3 << 20) + (1 << 19), 7, 128),
+                    AdvRegion::Full22 => unreachable!(),
+                };
+                for &(col, cw) in &c.cols {
+                    raw_stripes.push((base + ((col as u32) << shift), len, rw_off, beta * cw));
+                }
+            }
+        }
+    }
+    raw_stripes.sort_unstable_by_key(|&(off, len, _, _)| (off, len));
+    let mut grp_off = Vec::new();
+    let mut grp_len = Vec::new();
+    let mut grp_beg = Vec::new();
+    let mut grp_end = Vec::new();
+    let mut stripe_rw_off = Vec::with_capacity(raw_stripes.len());
+    let mut stripe_scale = Vec::with_capacity(raw_stripes.len());
+    let mut idx = 0usize;
+    while idx < raw_stripes.len() {
+        let (off, len, _, _) = raw_stripes[idx];
+        let beg = idx as u32;
+        while idx < raw_stripes.len() && raw_stripes[idx].0 == off && raw_stripes[idx].1 == len {
+            stripe_rw_off.push(raw_stripes[idx].2);
+            stripe_scale.push(raw_stripes[idx].3);
+            idx += 1;
+        }
+        grp_off.push(off);
+        grp_len.push(len);
+        grp_beg.push(beg);
+        grp_end.push(idx as u32);
+    }
+
+    gpu.adv_open_init(
+        n_full,
+        &full_lo,
+        &full_shi,
+        &grp_off,
+        &grp_len,
+        &grp_beg,
+        &grp_end,
+        &stripe_rw_off,
+        &stripe_scale,
+        &rw_pool,
+    )
+    .map_err(|_| ZkError::InvalidRelation {
+        reason: "GPU adv_open_init failed",
+    })?;
+
+    let mut goal_sym = init_goal;
+    let mut pt = Vec::with_capacity(22);
+    let mut gpu_msgs: Vec<[E; 2]> = if gpu.audit {
+        Vec::with_capacity(22)
+    } else {
+        Vec::new()
+    };
+    let mut cur = 1usize << 22;
+    const GPU_ROUNDS: usize = 10;
+    for _ in 0..GPU_ROUNDS {
+        let half = cur / 2;
+        let evals = gpu
+            .sc_round_deg2(half)
+            .map_err(|_| ZkError::InvalidRelation {
+                reason: "GPU sc_round_deg2 failed",
+            })?;
+        if gpu.audit {
+            gpu_msgs.push(evals);
+        }
+        let mut msg_syms = Vec::with_capacity(2);
+        for ev in evals {
+            msg_syms.push(drv.emit_field(|_| ev)?);
+        }
+        let r = drv.draw_coin();
+        pt.push(r);
+        goal_sym = crate::zk::poly_sc::sym_eval_univariate_deg(&goal_sym, &msg_syms, r);
+        gpu.sc_fold(half, r).map_err(|_| ZkError::InvalidRelation {
+            reason: "GPU sc_fold failed",
+        })?;
+        cur = half;
+    }
+    let (mut w_tail, mut a_tail) =
+        gpu.sc_download_tail(cur)
+            .map_err(|_| ZkError::InvalidRelation {
+                reason: "GPU sc_download_tail failed",
+            })?;
+    for _ in GPU_ROUNDS..22 {
+        let half = cur / 2;
+        let mut acc = [E::zero(); 2];
+        for i in 0..half {
+            let (w0, w1) = (w_tail[2 * i], w_tail[2 * i + 1]);
+            let (a0, a1) = (a_tail[2 * i], a_tail[2 * i + 1]);
+            acc[0] += w0 * a0;
+            let w2 = (w1 + w1) - w0;
+            let a2 = (a1 + a1) - a0;
+            acc[1] += w2 * a2;
+        }
+        if gpu.audit {
+            gpu_msgs.push(acc);
+        }
+        let mut msg_syms = Vec::with_capacity(2);
+        for ev in acc {
+            msg_syms.push(drv.emit_field(|_| ev)?);
+        }
+        let r = drv.draw_coin();
+        pt.push(r);
+        goal_sym = crate::zk::poly_sc::sym_eval_univariate_deg(&goal_sym, &msg_syms, r);
+        for i in 0..half {
+            w_tail[i] = w_tail[2 * i] + (w_tail[2 * i + 1] - w_tail[2 * i]) * r;
+            a_tail[i] = a_tail[2 * i] + (a_tail[2 * i + 1] - a_tail[2 * i]) * r;
+        }
+        cur = half;
+    }
+    gpu.stream2_gpu_ns.fetch_add(
+        t0.elapsed().as_nanos() as u64,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+    if gpu.audit {
+        let mut wf = vec![E::zero(); 1 << 22];
+        for (c, &b) in opener.claims.iter().zip(betas) {
+            c.add_to_weight_table(b, &mut wf);
+        }
+        let af: Vec<E> = c_adv_audit
+            .par_iter()
+            .map(|&v| if v == 0 { E::zero() } else { num(i64::from(v)) })
+            .collect();
+        let mut polys = [wf, af];
+        let mut round_idx = 0usize;
+        let (_pt_cpu, finals_cpu) = prove_generic_sumcheck(
+            22,
+            2,
+            &mut polys,
+            |v| v[0] * v[1],
+            |ev| {
+                assert_eq!(
+                    ev, &gpu_msgs[round_idx],
+                    "GPU adv_open audit MISMATCH at round {round_idx}"
+                );
+                let r = pt[round_idx];
+                round_idx += 1;
+                r
+            },
+        );
+        assert_eq!(a_tail[0], finals_cpu[1], "GPU adv_open final eval MISMATCH");
+        eprintln!("gpu_audit_ok stream2_adv_open 22/22 rounds exact");
+    }
+    Ok((pt, goal_sym, a_tail[0]))
 }
 
 /// Helper: emit/read a batch of committed column evaluations at `row_pt` in `region` and push
@@ -3231,30 +3592,40 @@ where
     // ========================================================================
     {
         let tau_bool: Vec<E> = (0..22).map(|_| drv.draw_coin()).collect();
-        let (pt_bool, final_bool, finals) = drive_sumcheck(
-            drv,
-            22,
-            3,
-            Sym::zero(),
-            |w| {
-                let wb = build_w_bool_table(&tau_bool);
-                let ae: Vec<E> = w
-                    .c_adv
-                    .par_iter()
-                    .map(|&v| if v == 0 { E::zero() } else { num(i64::from(v)) })
-                    .collect();
-                vec![wb, ae]
-            },
-            |v| {
-                let a = v[1];
-                if a.is_zero() {
-                    E::zero()
-                } else {
-                    v[0] * a * (a - E::one())
-                }
-            },
-        )?;
-        let a_eval = drv.emit_field(|_| finals.as_ref().unwrap()[1])?;
+        let gpu_opt = drv
+            .witness()
+            .and_then(|w| w.gpu.filter(|g| g.has_stream2_gpu()).cloned());
+        let (pt_bool, final_bool, a_eval_clear) = if let Some(gpu_rt) = gpu_opt {
+            let c_adv_ref = drv.witness().unwrap().c_adv;
+            let (pt, fin, ev) = drive_adv_bool_gpu(drv, &tau_bool, &gpu_rt, c_adv_ref)?;
+            (pt, fin, Some(ev))
+        } else {
+            let (pt, fin, finals) = drive_sumcheck(
+                drv,
+                22,
+                3,
+                Sym::zero(),
+                |w| {
+                    let wb = build_w_bool_table(&tau_bool);
+                    let ae: Vec<E> = w
+                        .c_adv
+                        .par_iter()
+                        .map(|&v| if v == 0 { E::zero() } else { num(i64::from(v)) })
+                        .collect();
+                    vec![wb, ae]
+                },
+                |v| {
+                    let a = v[1];
+                    if a.is_zero() {
+                        E::zero()
+                    } else {
+                        v[0] * a * (a - E::one())
+                    }
+                },
+            )?;
+            (pt, fin, finals.map(|f| f[1]))
+        };
+        let a_eval = drv.emit_field(|_| a_eval_clear.unwrap())?;
         let w_val = eval_w_bool_at(&tau_bool, &pt_bool);
         checks.assert_mul(
             a_eval.clone(),
@@ -5103,26 +5474,36 @@ where
             betas.push(b);
             goal.add_scaled_assign(&c.claim, b);
         }
-        let (p_adv, final_claim, finals) = drive_sumcheck(
-            drv,
-            22,
-            2,
-            goal,
-            |w| {
-                let mut wf = vec![E::zero(); 1 << 22];
-                for (c, &b) in opener.claims.iter().zip(&betas) {
-                    c.add_to_weight_table(b, &mut wf);
-                }
-                let af: Vec<E> = w
-                    .c_adv
-                    .par_iter()
-                    .map(|&v| if v == 0 { E::zero() } else { num(i64::from(v)) })
-                    .collect();
-                vec![wf, af]
-            },
-            |v| v[0] * v[1],
-        )?;
-        let adv_eval = drv.emit_field(|_| finals.as_ref().unwrap()[1])?;
+        let gpu_opt = drv
+            .witness()
+            .and_then(|w| w.gpu.filter(|g| g.has_stream2_gpu()).cloned());
+        let (p_adv, final_claim, adv_eval_clear) = if let Some(gpu_rt) = gpu_opt {
+            let c_adv_ref = drv.witness().unwrap().c_adv;
+            let (pt, fin, ev) = drive_adv_open_gpu(drv, &opener, &betas, goal, &gpu_rt, c_adv_ref)?;
+            (pt, fin, Some(ev))
+        } else {
+            let (pt, fin, finals) = drive_sumcheck(
+                drv,
+                22,
+                2,
+                goal,
+                |w| {
+                    let mut wf = vec![E::zero(); 1 << 22];
+                    for (c, &b) in opener.claims.iter().zip(&betas) {
+                        c.add_to_weight_table(b, &mut wf);
+                    }
+                    let af: Vec<E> = w
+                        .c_adv
+                        .par_iter()
+                        .map(|&v| if v == 0 { E::zero() } else { num(i64::from(v)) })
+                        .collect();
+                    vec![wf, af]
+                },
+                |v| v[0] * v[1],
+            )?;
+            (pt, fin, finals.map(|f| f[1]))
+        };
+        let adv_eval = drv.emit_field(|_| adv_eval_clear.unwrap())?;
         let cache = crate::zk::poly_sc::AdvEqCache::new(&p_adv);
         let mut w_pub = E::zero();
         for (c, &b) in opener.claims.iter().zip(&betas) {

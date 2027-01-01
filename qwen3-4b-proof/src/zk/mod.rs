@@ -794,11 +794,11 @@ pub fn commit_model_group_with_gpu(
         .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
     let s2 = if let Some(gpu_rt) = gpu {
         backend
-            .import_source(vec![gpu_source::GpuSignedSource {
-                group_idx: 2,
-                inner: poly,
-                gpu: Arc::clone(gpu_rt),
-            }])
+            .import_source(vec![gpu_source::GpuSignedSource::new(
+                2,
+                poly,
+                Arc::clone(gpu_rt),
+            )])
             .map_err(|e| ZkError::Whiteout(Box::new(e)))?
     } else {
         backend
@@ -843,18 +843,18 @@ pub fn commit_request_groups_with_gpu(
         .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
     let (s0, s1) = if let Some(gpu_rt) = gpu {
         let s0 = backend
-            .import_source(vec![gpu_source::GpuSignedSource {
-                group_idx: 0,
-                inner: p0,
-                gpu: Arc::clone(gpu_rt),
-            }])
+            .import_source(vec![gpu_source::GpuSignedSource::new(
+                0,
+                p0,
+                Arc::clone(gpu_rt),
+            )])
             .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
         let s1 = backend
-            .import_source(vec![gpu_source::GpuSignedSource {
-                group_idx: 1,
-                inner: p1,
-                gpu: Arc::clone(gpu_rt),
-            }])
+            .import_source(vec![gpu_source::GpuSignedSource::new(
+                1,
+                p1,
+                Arc::clone(gpu_rt),
+            )])
             .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
         (s0, s1)
     } else {

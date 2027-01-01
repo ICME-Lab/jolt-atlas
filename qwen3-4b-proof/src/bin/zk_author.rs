@@ -15,9 +15,9 @@ use qwen3_4b_proof::zk::adv_table::{
     pack_adv_table, pack_token_group_salted, ADV_GROUP_VARS, TOKEN_GROUP_VARS,
 };
 use qwen3_4b_proof::zk::full_36l::{
-    build_full_36l_verifier_setup, commit_model_group_6, commit_single_group,
-    compute_full_36l_pad_layout, prove_full_36l_zk, verify_full_36l_zk, Full36lProof,
-    Full36lSizeBreakdown, Full36lStatement,
+    build_full_36l_prover_setup, build_full_36l_verifier_setup, commit_model_group_6,
+    commit_single_group, compute_full_36l_pad_layout, prove_full_36l_zk_prepared,
+    verify_full_36l_zk, Full36lProof, Full36lSizeBreakdown, Full36lStatement,
 };
 use qwen3_4b_proof::zk::gpu_source::GpuZkRuntime;
 use qwen3_4b_proof::zk::schedule::{ZkJointBundle, ZkMultiBundle};
@@ -270,14 +270,30 @@ struct Full36lReceiptReport {
     stream1_gpu_ms: f64,
     commit_late_ms: f64,
     stream2_cpu_ms: f64,
+    stream2_gpu_ms: f64,
+    eval_mles_ms: f64,
     masked_prefix_ms: f64,
+    lower_relation_ms: f64,
+    gpu_commit_inner_ms: f64,
+    gpu_commit_inner_calls: u64,
     gpu_eval_mle_ms: f64,
     gpu_pack_ms: f64,
     gpu_fold_ms: f64,
     gpu_pack_calls: u64,
     gpu_fold_calls: u64,
     sigma_ms: f64,
+    sigma_sample_ms: f64,
+    sigma_map_ms: f64,
+    sigma_quad_ms: f64,
+    sigma_commit_ms: f64,
+    sigma_resp_ms: f64,
     completion_ms: f64,
+    comp_commit_ms: f64,
+    comp_proj_ms: f64,
+    comp_prod_sc_ms: f64,
+    comp_lin_w_ms: f64,
+    comp_fused_sc_ms: f64,
+    comp_akita_open_ms: f64,
     sigma_attempts: usize,
     prove_total_ms: f64,
     verify_ms: f64,
@@ -1082,7 +1098,21 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 sigma.clone(),
                 &harness,
             )?;
+            let prover_setup =
+                build_full_36l_prover_setup(&bundle, &pad_layout, pad_params, sigma, &harness)?;
             let backend = CpuBackend::<F, E>::new(bundle.pcs_setup.expanded.clone())?;
+            let opening_layout = akita_params::OpeningClaimsLayout::from_groups(
+                group_vars
+                    .iter()
+                    .map(|&v| akita_params::PolynomialGroupLayout::new(v, 1))
+                    .collect(),
+            )?;
+            let prefix_ids = akita_config::required_setup_prefix_slot_ids_for_schedule(
+                &bundle.schedule,
+                &opening_layout,
+            )?;
+            let prefixes =
+                backend.import_setup_prefixes(&bundle.pcs_setup.prefix_slots, &prefix_ids)?;
             let plan_ms = t_plan.elapsed().as_secs_f64() * 1000.0;
             eprintln!(
                 "full36l_plan_ok {:.1}ms groups={:?} cut={} d_res={} pads={} ops={} nu_z={} sigma={} z_linf={}",
@@ -1102,15 +1132,21 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             let gpu_init_ms = t_gpu.elapsed().as_secs_f64() * 1000.0;
 
             let t_m = Instant::now();
-            let model_table = read_i16_table(Path::new(w_path), 1usize << 32, 2);
+            let model_table = if !gpu_rt.has_commit_inner() || gpu_rt.audit {
+                Some(read_i16_table(Path::new(w_path), 1usize << 32, 2))
+            } else {
+                None
+            };
             let c_model_group =
                 commit_model_group_6(&bundle, &backend, model_table, Some(&gpu_rt))?;
             let c_model_bytes = qwen3_4b_proof::zk::encode_group_commitment(&c_model_group.0);
             let model_commit_ms = t_m.elapsed().as_secs_f64() * 1000.0;
             eprintln!(
-                "full36l_model_committed {:.1}ms gpu_init={:.1}ms c_model={}",
+                "full36l_model_committed {:.1}ms gpu_init={:.1}ms gpu_commit={} gpu_s2={} c_model={}",
                 model_commit_ms,
                 gpu_init_ms,
+                gpu_rt.has_commit_inner(),
+                gpu_rt.has_stream2_gpu(),
                 &to_hex(&c_model_bytes)[..16],
             );
 
@@ -1172,13 +1208,37 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 let c_adv_i16 = Arc::new(pack_adv_table(&req, &advice)?);
 
                 let t_cm = Instant::now();
-                let (c_in_cm, c_in_h) =
-                    commit_single_group(&bundle, &backend, 0, Arc::clone(&c_in_i16), None, None)?;
-                let (c_out_cm, c_out_h) =
-                    commit_single_group(&bundle, &backend, 1, Arc::clone(&c_out_i16), None, None)?;
-                let (c_adv_cm, c_adv_h) =
-                    commit_single_group(&bundle, &backend, 2, Arc::clone(&c_adv_i16), None, None)?;
-                let trace_table = gpu_rt.download_group(1, 1usize << 30)?;
+                let (c_in_cm, c_in_h) = commit_single_group(
+                    &bundle,
+                    &backend,
+                    0,
+                    Some(Arc::clone(&c_in_i16)),
+                    None,
+                    None,
+                )?;
+                let (c_out_cm, c_out_h) = commit_single_group(
+                    &bundle,
+                    &backend,
+                    1,
+                    Some(Arc::clone(&c_out_i16)),
+                    None,
+                    None,
+                )?;
+                // Upload C_adv (8 MiB) to GPU slot 3 for GPU commit_inner, Stream 2 sumchecks, pack, fold, eval_mle!
+                gpu_rt.upload_group(3, &c_adv_i16)?;
+                let (c_adv_cm, c_adv_h) = commit_single_group(
+                    &bundle,
+                    &backend,
+                    2,
+                    Some(Arc::clone(&c_adv_i16)),
+                    Some(&gpu_rt),
+                    Some(3),
+                )?;
+                let trace_table = if !gpu_rt.has_commit_inner() || gpu_rt.audit {
+                    Some(gpu_rt.download_group(1, 1usize << 30)?)
+                } else {
+                    None
+                };
                 let (c_trace_cm, c_trace_h) =
                     commit_single_group(&bundle, &backend, 4, trace_table, Some(&gpu_rt), Some(1))?;
                 let commit_adv_trace_ms = t_cm.elapsed().as_secs_f64() * 1000.0;
@@ -1194,13 +1254,12 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     c_model_bytes: c_model_bytes.clone(),
                 };
 
-                let (proof, mut timings) = prove_full_36l_zk(
+                let (proof, mut timings) = prove_full_36l_zk_prepared(
                     &bundle,
                     &backend,
+                    &prefixes,
                     &pad_layout,
-                    pad_params,
-                    sigma.clone(),
-                    &harness,
+                    &prover_setup,
                     &reg,
                     &stmt,
                     &req,
@@ -1218,11 +1277,15 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                                     reason: "GPU iop_phase1 failed",
                                 }
                             })?;
-                        let late_table = gpu_rt.download_group(0, 1usize << 26).map_err(|_| {
-                            jolt_zk::masking::ZkError::InvalidRelation {
-                                reason: "GPU download late failed",
-                            }
-                        })?;
+                        let late_table = if !gpu_rt.has_commit_inner() || gpu_rt.audit {
+                            Some(gpu_rt.download_group(0, 1usize << 26).map_err(|_| {
+                                jolt_zk::masking::ZkError::InvalidRelation {
+                                    reason: "GPU download late failed",
+                                }
+                            })?)
+                        } else {
+                            None
+                        };
                         let cm_late = commit_late_fn(late_table)?;
                         let (clear_fields, masked_fields, nonce22, _chain_end, _p2_ms) = gpu_rt
                             .iop_phase2(&cm_late)
@@ -1268,6 +1331,10 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                 timings.commit_adv_trace_ms = commit_adv_trace_ms;
                 let prove_total_ms = forward_ms + commit_adv_trace_ms + timings.total_ms;
 
+                let gpu_commit_inner_ms =
+                    gpu_rt.commit_inner_ns.load(Ordering::Relaxed) as f64 / 1e6;
+                let gpu_commit_inner_calls = gpu_rt.commit_inner_calls.load(Ordering::Relaxed);
+                let stream2_gpu_ms = gpu_rt.stream2_gpu_ns.load(Ordering::Relaxed) as f64 / 1e6;
                 let gpu_eval_mle_ms = gpu_rt.eval_mle_ns.load(Ordering::Relaxed) as f64 / 1e6;
                 let gpu_pack_ms = gpu_rt.pack_ns.load(Ordering::Relaxed) as f64 / 1e6;
                 let gpu_fold_ms = gpu_rt.fold_ns.load(Ordering::Relaxed) as f64 / 1e6;
@@ -1387,14 +1454,30 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     stream1_gpu_ms: timings.stream1_gpu_ms,
                     commit_late_ms: timings.commit_late_ms,
                     stream2_cpu_ms: timings.stream2_cpu_ms,
+                    stream2_gpu_ms,
+                    eval_mles_ms: timings.eval_mles_ms,
                     masked_prefix_ms: timings.masked_prefix_ms,
+                    lower_relation_ms: timings.lower_relation_ms,
+                    gpu_commit_inner_ms,
+                    gpu_commit_inner_calls,
                     gpu_eval_mle_ms,
                     gpu_pack_ms,
                     gpu_fold_ms,
                     gpu_pack_calls,
                     gpu_fold_calls,
                     sigma_ms: timings.sigma_ms,
+                    sigma_sample_ms: timings.sigma_sample_ms,
+                    sigma_map_ms: timings.sigma_map_ms,
+                    sigma_quad_ms: timings.sigma_quad_ms,
+                    sigma_commit_ms: timings.sigma_commit_ms,
+                    sigma_resp_ms: timings.sigma_resp_ms,
                     completion_ms: timings.completion_ms,
+                    comp_commit_ms: timings.comp_commit_ms,
+                    comp_proj_ms: timings.comp_proj_ms,
+                    comp_prod_sc_ms: timings.comp_prod_sc_ms,
+                    comp_lin_w_ms: timings.comp_lin_w_ms,
+                    comp_fused_sc_ms: timings.comp_fused_sc_ms,
+                    comp_akita_open_ms: timings.comp_akita_open_ms,
                     sigma_attempts: timings.sigma_attempts,
                     prove_total_ms,
                     verify_ms,
@@ -1403,22 +1486,38 @@ fn run_main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                     tamper_checks_passed: tamper_ok,
                 };
                 eprintln!(
-                    "[36L:{}] total={:.1}ms (fwd={:.1} cm_at={:.1} pad={:.1} s1_gpu={:.1} cm_l={:.1} s2_cpu={:.1} pref={:.1}[pack={:.1}/{} fold={:.1}/{}] sig={:.1} comp={:.1} att={}) verify={:.2}ms bytes={} tamper={}/4",
+                    "[36L:{}] total={:.1}ms (fwd={:.1} cm_at={:.1}[gpu_cm={:.1}/{}] pad={:.1} s1_gpu={:.1} cm_l={:.1} s2={:.1}[gpu={:.1}] mle={:.1} pref={:.1}[pack={:.1}/{} fold={:.1}/{}] low={:.1} sig={:.1}[samp={:.1} map={:.1} q={:.1} cm={:.1} r={:.1}] comp={:.1}[cm={:.1} prj={:.1} psc={:.1} lw={:.1} fsc={:.1} open={:.1}] att={}) verify={:.2}ms bytes={} tamper={}/4",
                     job.name,
                     rep.prove_total_ms,
                     rep.forward_ms,
                     rep.commit_adv_trace_ms,
+                    rep.gpu_commit_inner_ms,
+                    rep.gpu_commit_inner_calls,
                     rep.pad_commit_ms,
                     rep.stream1_gpu_ms,
                     rep.commit_late_ms,
                     rep.stream2_cpu_ms,
+                    rep.stream2_gpu_ms,
+                    rep.eval_mles_ms,
                     rep.masked_prefix_ms,
                     rep.gpu_pack_ms,
                     rep.gpu_pack_calls,
                     rep.gpu_fold_ms,
                     rep.gpu_fold_calls,
+                    rep.lower_relation_ms,
                     rep.sigma_ms,
+                    rep.sigma_sample_ms,
+                    rep.sigma_map_ms,
+                    rep.sigma_quad_ms,
+                    rep.sigma_commit_ms,
+                    rep.sigma_resp_ms,
                     rep.completion_ms,
+                    rep.comp_commit_ms,
+                    rep.comp_proj_ms,
+                    rep.comp_prod_sc_ms,
+                    rep.comp_lin_w_ms,
+                    rep.comp_fused_sc_ms,
+                    rep.comp_akita_open_ms,
                     rep.sigma_attempts,
                     rep.verify_ms,
                     rep.proof_bytes,

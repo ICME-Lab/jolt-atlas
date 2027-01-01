@@ -2012,26 +2012,38 @@ pub fn compute_full_36l_pad_layout(bundle: &ZkMultiBundle) -> Result<PadLayout, 
 
 /// Commit a single `ZkWord` group (`C_in`, `C_out`, `C_adv`, `C_late`, or `C_trace`) using
 /// its certified precommitted producer catalog (`group_idx in 0..5`).
+///
+/// When `gpu` and `gpu_slot` are provided and `gpu.has_commit_inner()` is true, `table` may
+/// be `None` for zero-download GPU-resident inner Ajtai commitment directly from VRAM.
+/// When `gpu.audit` is enabled and `table` is `Some`, replays the exact hiding randomness on
+/// CPU via `CpuBackend::recommit_hiding` to prove 100% bit-exact GPU/CPU parity.
 pub fn commit_single_group(
     bundle: &ZkMultiBundle,
     backend: &CpuBackend<F, E>,
     group_idx: usize,
-    table: Arc<Vec<i16>>,
+    table: Option<Arc<Vec<i16>>>,
     gpu: Option<&Arc<crate::zk::gpu_source::GpuZkRuntime>>,
     gpu_slot: Option<usize>,
 ) -> Result<(CommittedGroup<F>, CommitmentHandle<F, E>), ZkError> {
     assert!(group_idx < 5);
-    let poly = SignedBlockPoly::shared_i16(table, bundle.vars[group_idx])
-        .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+    let vars = bundle.vars[group_idx];
     let src = if let (Some(gpu_rt), Some(slot)) = (gpu, gpu_slot) {
+        let gsrc = if let Some(ref host_tbl) = table {
+            let poly = SignedBlockPoly::shared_i16(Arc::clone(host_tbl), vars)
+                .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+            crate::zk::gpu_source::GpuSignedSource::new(slot, poly, Arc::clone(gpu_rt))
+        } else {
+            crate::zk::gpu_source::GpuSignedSource::gpu_resident(slot, vars, Arc::clone(gpu_rt))
+        };
         backend
-            .import_source(vec![crate::zk::gpu_source::GpuSignedSource {
-                group_idx: slot,
-                inner: poly,
-                gpu: Arc::clone(gpu_rt),
-            }])
+            .import_source(vec![gsrc])
             .map_err(|e| ZkError::Whiteout(Box::new(e)))?
     } else {
+        let host_tbl = table.as_ref().cloned().ok_or(ZkError::InvalidRelation {
+            reason: "CPU commit_single_group requires host table",
+        })?;
+        let poly = SignedBlockPoly::shared_i16(host_tbl, vars)
+            .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
         backend
             .import_source(vec![poly])
             .map_err(|e| ZkError::Whiteout(Box::new(e)))?
@@ -2043,30 +2055,74 @@ pub fn commit_single_group(
             GroupContext::scheduler_without_precommitted_groups(),
         )
         .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+    if let (Some(gpu_rt), Some(slot)) = (gpu, gpu_slot) {
+        if gpu_rt.audit && gpu_rt.has_commit_inner() {
+            let audit_tbl = match table {
+                Some(t) => t,
+                None => gpu_rt.download_group(slot, 1usize << vars).map_err(|_| {
+                    ZkError::InvalidRelation {
+                        reason: "GPU audit download failed",
+                    }
+                })?,
+            };
+            let cpu_poly = SignedBlockPoly::shared_i16(audit_tbl, vars)
+                .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+            let cpu_src = backend
+                .import_source(vec![cpu_poly])
+                .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+            let hiding = out
+                .private_handle
+                .hiding_randomness()
+                .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+            backend
+                .recommit_hiding(
+                    &bundle.producer_catalogs[group_idx],
+                    &cpu_src,
+                    GroupContext::scheduler_without_precommitted_groups(),
+                    &hiding,
+                    out.committed_group.commitment(),
+                )
+                .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+            eprintln!("gpu_audit_ok commit_inner group={group_idx} slot={slot} vars={vars} exact");
+        }
+    }
     Ok((out.committed_group, out.private_handle))
 }
 
 /// Commit the static 4B `model` group (`group_idx = 5`, `vars = 32`) ONCE at startup!
+///
+/// When `gpu` is `Some` and `gpu.has_commit_inner()`, pass `model_table = None` to commit
+/// directly from GPU VRAM (`slot 2`) without reading 8 GiB `weights.bin` into CPU RAM!
 pub fn commit_model_group_6(
     bundle: &ZkMultiBundle,
     backend: &CpuBackend<F, E>,
-    model_table: Arc<Vec<i16>>,
+    model_table: Option<Arc<Vec<i16>>>,
     gpu: Option<&Arc<crate::zk::gpu_source::GpuZkRuntime>>,
 ) -> Result<(CommittedGroup<F>, CommitmentHandle<F, E>), ZkError> {
     let profiles = bundle.group_profiles();
     let pre = PrecommittedGroupProfiles::from_profiles(profiles[..5].to_vec())
         .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
-    let poly = SignedBlockPoly::shared_i16(model_table, bundle.vars[5])
-        .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+    let vars = bundle.vars[5];
     let src = if let Some(gpu_rt) = gpu {
+        let gsrc = if let Some(ref host_tbl) = model_table {
+            let poly = SignedBlockPoly::shared_i16(Arc::clone(host_tbl), vars)
+                .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+            crate::zk::gpu_source::GpuSignedSource::new(2, poly, Arc::clone(gpu_rt))
+        } else {
+            crate::zk::gpu_source::GpuSignedSource::gpu_resident(2, vars, Arc::clone(gpu_rt))
+        };
         backend
-            .import_source(vec![crate::zk::gpu_source::GpuSignedSource {
-                group_idx: 2,
-                inner: poly,
-                gpu: Arc::clone(gpu_rt),
-            }])
+            .import_source(vec![gsrc])
             .map_err(|e| ZkError::Whiteout(Box::new(e)))?
     } else {
+        let host_tbl = model_table
+            .as_ref()
+            .cloned()
+            .ok_or(ZkError::InvalidRelation {
+                reason: "CPU commit_model_group_6 requires host model table",
+            })?;
+        let poly = SignedBlockPoly::shared_i16(host_tbl, vars)
+            .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
         backend
             .import_source(vec![poly])
             .map_err(|e| ZkError::Whiteout(Box::new(e)))?
@@ -2078,7 +2134,65 @@ pub fn commit_model_group_6(
             GroupContext::scheduler_with_precommitted_groups(&pre),
         )
         .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+    if let Some(gpu_rt) = gpu {
+        if gpu_rt.audit && gpu_rt.has_commit_inner() {
+            if let Some(host_tbl) = model_table {
+                let cpu_poly = SignedBlockPoly::shared_i16(host_tbl, vars)
+                    .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+                let cpu_src = backend
+                    .import_source(vec![cpu_poly])
+                    .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+                let hiding = out
+                    .private_handle
+                    .hiding_randomness()
+                    .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+                backend
+                    .recommit_hiding(
+                        &bundle.joint_catalog,
+                        &cpu_src,
+                        GroupContext::scheduler_with_precommitted_groups(&pre),
+                        &hiding,
+                        out.committed_group.commitment(),
+                    )
+                    .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+                eprintln!("gpu_audit_ok commit_inner group=5 slot=2 vars={vars} exact");
+            }
+        }
+    }
     Ok((out.committed_group, out.private_handle))
+}
+
+/// Build and prewarm the reusable prover setup (`AkitaZkSetup` + CRT-NTT matrices) ONCE at startup.
+pub fn build_full_36l_prover_setup<'a>(
+    bundle: &ZkMultiBundle,
+    pad_layout: &PadLayout,
+    pad_params: PadCommitmentParams,
+    sigma: SigmaParams,
+    harness: &'a Q64CompletionHarness,
+) -> Result<
+    AkitaZkSetup<
+        Q64Ext2Profile,
+        impl akita_zk::completion::CompletionPcsProver<
+                F,
+                E,
+                Commitment = AkitaCompletionCommitment,
+                OpeningProof = AkitaCompletionProof,
+            > + 'a,
+    >,
+    ZkError,
+> {
+    let seed = bundle.pcs_setup.expanded.descriptor().setup_seed.clone();
+    let setup = AkitaZkSetup::<Q64Ext2Profile, _>::new_verifier_only(
+        seed,
+        pad_params,
+        pad_layout,
+        Some((bundle.geometry.clone(), bundle.w_k_len)),
+        sigma,
+        harness.prover_pcs(),
+    )
+    .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+    akita_zk::backend::prepare_prover(&setup);
+    Ok(setup)
 }
 
 /// Build the public-key-only verifier setup for `Full36lProof`.
@@ -2134,32 +2248,35 @@ pub struct Full36lProveTimings {
     pub stream1_gpu_ms: f64,
     pub commit_late_ms: f64,
     pub stream2_cpu_ms: f64,
+    pub eval_mles_ms: f64,
     pub masked_prefix_ms: f64,
+    pub lower_relation_ms: f64,
     pub sigma_ms: f64,
+    pub sigma_sample_ms: f64,
+    pub sigma_map_ms: f64,
+    pub sigma_quad_ms: f64,
+    pub sigma_commit_ms: f64,
+    pub sigma_resp_ms: f64,
     pub completion_ms: f64,
+    pub comp_commit_ms: f64,
+    pub comp_proj_ms: f64,
+    pub comp_prod_sc_ms: f64,
+    pub comp_lin_w_ms: f64,
+    pub comp_fused_sc_ms: f64,
+    pub comp_akita_open_ms: f64,
     pub total_ms: f64,
     pub sigma_attempts: usize,
 }
 
-/// Prover entry point for the zero-caveat full 36-layer 6-group Whiteout proof!
-///
-/// The caller provides `run_stream1(zk_init_seed, stream1_pads, commit_late_fn)`:
-/// 1. `prove_full_36l_zk` absorbs `(model_pin, C_in, C_out, C_model, C_adv, C_trace)` + `cm_pad`
-///    into Whiteout Spongefish and squeezes `zk_init_seed: [u8; 32]`.
-/// 2. Calls `run_stream1(zk_init_seed, &pads[0..7716], commit_late_fn)` which runs the 36-layer
-///    masked IOP (on RTX 5090 GPU or CPU), invoking `commit_late_fn(late_i16)` mid-protocol to
-///    obtain `cm_late_bytes: [u8; 256]`, and returns `(stream1_clear_fields, nonce24, nonce22)`.
-/// 3. Replays Stream 1, absorbs `chain_end[32]` + `cm_late`, executes Stream 2 in lockstep
-///    (`drive_stream2_zero_leak` + `close_stream1_with_stream2`), evaluates all 6 group MLEs,
-///    runs 6-group `prove_masked_prefix`, Whiteout $\Sigma$-protocol, and two-group completion!
+/// Prover entry point for the zero-caveat full 36-layer 6-group Whiteout proof using a
+/// prewarmed `prover_setup` and pre-imported `prefixes` (zero per-proof setup rebuild!).
 #[allow(clippy::too_many_arguments)]
-pub fn prove_full_36l_zk<R, FStream1, FEval>(
+pub fn prove_full_36l_zk_prepared<Pcs, R, FStream1, FEval>(
     bundle: &ZkMultiBundle,
     backend: &CpuBackend<F, E>,
+    prefixes: &akita_prover::SetupPrefixProverRegistry<F, CommitmentHandle<F, E>>,
     pad_layout: &PadLayout,
-    pad_params: PadCommitmentParams,
-    sigma: SigmaParams,
-    harness: &Q64CompletionHarness,
+    prover_setup: &AkitaZkSetup<Q64Ext2Profile, Pcs>,
     reg: &Registration,
     stmt: &Full36lStatement,
     req: &crate::policy::Request,
@@ -2175,26 +2292,21 @@ pub fn prove_full_36l_zk<R, FStream1, FEval>(
     rng: &mut R,
 ) -> Result<(Full36lProof, Full36lProveTimings), ZkError>
 where
+    Pcs: akita_zk::completion::CompletionPcsProver<
+        F,
+        E,
+        Commitment = AkitaCompletionCommitment,
+        OpeningProof = AkitaCompletionProof,
+    >,
     R: RngCore + CryptoRng,
     FStream1: FnOnce(
         [u8; 32],
         &[E],
-        &mut dyn FnMut(Arc<Vec<i16>>) -> Result<Vec<u8>, ZkError>,
+        &mut dyn FnMut(Option<Arc<Vec<i16>>>) -> Result<Vec<u8>, ZkError>,
     ) -> Result<(Vec<E>, u32, u32), ZkError>,
     FEval: FnOnce([&[E]; 3]) -> Result<[E; 3], ZkError>,
 {
     let t_total = Instant::now();
-    let seed = bundle.pcs_setup.expanded.descriptor().setup_seed.clone();
-    let prover_setup = AkitaZkSetup::<Q64Ext2Profile, _>::new_verifier_only(
-        seed,
-        pad_params,
-        pad_layout,
-        Some((bundle.geometry.clone(), bundle.w_k_len)),
-        sigma,
-        harness.prover_pcs(),
-    )
-    .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
-
     let c_adv_bytes = encode_group_commitment(&c_adv_group.0);
     let c_trace_bytes = encode_group_commitment(&c_trace_group.0);
 
@@ -2213,8 +2325,8 @@ where
     let mut commit_late_ms = 0.0f64;
     let t_s1 = Instant::now();
     let (stream1_clear, nonce24, nonce22) =
-        run_stream1(zk_init_seed, &stream1_pads, &mut |late_table: Arc<
-            Vec<i16>,
+        run_stream1(zk_init_seed, &stream1_pads, &mut |late_table: Option<
+            Arc<Vec<i16>>,
         >| {
             let tl = Instant::now();
             let (cm_l, h_l) = commit_single_group(bundle, backend, 3, late_table, gpu, Some(0))?;
@@ -2261,6 +2373,7 @@ where
         c_in_i16: &c_in_group.2,
         c_out_i16: &c_out_group.2,
         clear_terms: &clear_terms,
+        gpu,
     };
     // Safety: `ProverS2` lives strictly within this scope where `witness_ref` and its borrows are valid!
     let witness_static: &'static Stream2Witness<'static> =
@@ -2318,17 +2431,37 @@ where
     let stream2_cpu_ms = t_s2.elapsed().as_secs_f64() * 1000.0;
 
     // 4. Evaluate all 6 Akita group MLEs and run 6-group `prove_masked_prefix`!
-    let t_pref = Instant::now();
+    let t_mle = Instant::now();
     let e_in = crate::zk::eval_signed_mle(&c_in_group.2, &full_out.points[0]);
     let e_out = crate::zk::eval_signed_mle(&c_out_group.2, &full_out.points[1]);
-    let e_adv = crate::zk::eval_signed_mle(&c_adv_group.2, &full_out.points[2]);
+    let e_adv = if let Some(gpu_rt) = gpu {
+        let ev = gpu_rt
+            .eval_mle(3, &full_out.points[2])
+            .map_err(|_| ZkError::InvalidRelation {
+                reason: "GPU eval_mle adv failed",
+            })?;
+        if gpu_rt.audit {
+            let cpu_ev = crate::zk::eval_signed_mle(&c_adv_group.2, &full_out.points[2]);
+            if ev != cpu_ev {
+                return Err(ZkError::InvalidRelation {
+                    reason: "GPU eval_mle adv audit mismatch",
+                });
+            }
+            eprintln!("gpu_audit_ok eval_mle group=2 slot=3 exact");
+        }
+        ev
+    } else {
+        crate::zk::eval_signed_mle(&c_adv_group.2, &full_out.points[2])
+    };
     let [e_late, e_trace, e_model] = eval_large_groups([
         &full_out.points[3],
         &full_out.points[4],
         &full_out.points[5],
     ])?;
+    let eval_mles_ms = t_mle.elapsed().as_secs_f64() * 1000.0;
     let evals = [e_in, e_out, e_adv, e_late, e_trace, e_model];
 
+    let t_pref = Instant::now();
     let group_commitments = vec![
         c_in_group.0,
         c_out_group.0,
@@ -2360,14 +2493,6 @@ where
         &bundle.joint_catalog,
     )
     .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
-    let prefix_ids = akita_config::required_setup_prefix_slot_ids_for_schedule(
-        &bundle.schedule,
-        opening.opening_layout(),
-    )
-    .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
-    let prefixes = backend
-        .import_setup_prefixes(&bundle.pcs_setup.prefix_slots, &prefix_ids)
-        .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
     let residual_setup = prover_setup
         .residual_setup()
         .ok_or(ZkError::InvalidRelation {
@@ -2381,7 +2506,7 @@ where
         bundle.pcs_setup.expanded.descriptor(),
         &bundle.joint_catalog,
         backend,
-        &prefixes,
+        prefixes,
         opening,
         &masked_openings,
         &mut pads,
@@ -2395,6 +2520,7 @@ where
     })?;
     let masked_prefix_ms = t_pref.elapsed().as_secs_f64() * 1000.0;
 
+    let t_low = Instant::now();
     let app_aux = full_out.checks.compute_auxiliary(pads.pads())?;
     let mut all_aux = Vec::with_capacity(app_aux.len() + akita_aux.len());
     all_aux.extend_from_slice(&app_aux);
@@ -2413,7 +2539,7 @@ where
     let (relation, lowered_cm) = lower_full_36l_relation_on_channel(
         bundle,
         pad_layout,
-        &prover_setup,
+        prover_setup,
         reg,
         stmt,
         &pad_commitment,
@@ -2432,6 +2558,7 @@ where
             .unwrap_or_default(),
         &mut v_tr,
     )?;
+    let lower_relation_ms = t_low.elapsed().as_secs_f64() * 1000.0;
     let residual_cm = residual_commitment_from_opening(&residual_opening);
     if residual_cm != lowered_cm {
         return Err(ZkError::InvalidRelation {
@@ -2440,7 +2567,7 @@ where
     }
     let residual_wit = akita_zk_prover::ResidualWitness::from_residual_opening(residual_opening);
     let (akita_zk_proof, zk_timings): (_, AkitaZkProveTimingsNs) = prove_with_timings(
-        &prover_setup,
+        prover_setup,
         &relation,
         pads,
         Some(&residual_cm),
@@ -2455,15 +2582,30 @@ where
         + zk_timings.completion.linear_weights_ns
         + zk_timings.completion.fused_sumcheck_ns
         + zk_timings.completion.akita_opening_ns;
+    let sig_sample_ns =
+        zk_timings.sigma.coins_ns + zk_timings.sigma.cdt_ns + zk_timings.sigma.exp_ns;
     let timings = Full36lProveTimings {
         commit_adv_trace_ms: 0.0,
         pad_commit_ms,
         stream1_gpu_ms,
         commit_late_ms,
         stream2_cpu_ms,
+        eval_mles_ms,
         masked_prefix_ms,
+        lower_relation_ms,
         sigma_ms: zk_timings.sigma_ns as f64 / 1e6,
+        sigma_sample_ms: sig_sample_ns as f64 / 1e6,
+        sigma_map_ms: zk_timings.sigma.map_ns as f64 / 1e6,
+        sigma_quad_ms: zk_timings.sigma.quadratic_ns as f64 / 1e6,
+        sigma_commit_ms: (zk_timings.sigma.bin_ns + zk_timings.sigma.commit_ns) as f64 / 1e6,
+        sigma_resp_ms: zk_timings.sigma.response_ns as f64 / 1e6,
         completion_ms: comp_ns as f64 / 1e6,
+        comp_commit_ms: zk_timings.completion.commit_ns as f64 / 1e6,
+        comp_proj_ms: zk_timings.completion.projection_ns as f64 / 1e6,
+        comp_prod_sc_ms: zk_timings.completion.product_sumcheck_ns as f64 / 1e6,
+        comp_lin_w_ms: zk_timings.completion.linear_weights_ns as f64 / 1e6,
+        comp_fused_sc_ms: zk_timings.completion.fused_sumcheck_ns as f64 / 1e6,
+        comp_akita_open_ms: zk_timings.completion.akita_opening_ns as f64 / 1e6,
         total_ms: t_total.elapsed().as_secs_f64() * 1000.0,
         sigma_attempts: zk_timings.sigma_attempts,
     };
@@ -2483,6 +2625,78 @@ where
         },
         timings,
     ))
+}
+
+/// Convenience wrapper over [`prove_full_36l_zk_prepared`] that builds `prover_setup` and
+/// imports setup prefixes on the fly (prefer `prove_full_36l_zk_prepared` for batch proving).
+#[allow(clippy::too_many_arguments)]
+pub fn prove_full_36l_zk<R, FStream1, FEval>(
+    bundle: &ZkMultiBundle,
+    backend: &CpuBackend<F, E>,
+    pad_layout: &PadLayout,
+    pad_params: PadCommitmentParams,
+    sigma: SigmaParams,
+    harness: &Q64CompletionHarness,
+    reg: &Registration,
+    stmt: &Full36lStatement,
+    req: &crate::policy::Request,
+    advice: &crate::lead::Advice,
+    c_in_group: (CommittedGroup<F>, CommitmentHandle<F, E>, Arc<Vec<i16>>),
+    c_out_group: (CommittedGroup<F>, CommitmentHandle<F, E>, Arc<Vec<i16>>),
+    c_adv_group: (CommittedGroup<F>, CommitmentHandle<F, E>, Arc<Vec<i16>>),
+    c_trace_group: (CommittedGroup<F>, CommitmentHandle<F, E>),
+    c_model_group: (CommittedGroup<F>, CommitmentHandle<F, E>),
+    gpu: Option<&Arc<crate::zk::gpu_source::GpuZkRuntime>>,
+    run_stream1: FStream1,
+    eval_large_groups: FEval,
+    rng: &mut R,
+) -> Result<(Full36lProof, Full36lProveTimings), ZkError>
+where
+    R: RngCore + CryptoRng,
+    FStream1: FnOnce(
+        [u8; 32],
+        &[E],
+        &mut dyn FnMut(Option<Arc<Vec<i16>>>) -> Result<Vec<u8>, ZkError>,
+    ) -> Result<(Vec<E>, u32, u32), ZkError>,
+    FEval: FnOnce([&[E]; 3]) -> Result<[E; 3], ZkError>,
+{
+    let prover_setup = build_full_36l_prover_setup(bundle, pad_layout, pad_params, sigma, harness)?;
+    let opening_layout = akita_params::OpeningClaimsLayout::from_groups(
+        bundle
+            .vars
+            .iter()
+            .map(|&v| akita_params::PolynomialGroupLayout::new(v, 1))
+            .collect(),
+    )
+    .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+    let prefix_ids = akita_config::required_setup_prefix_slot_ids_for_schedule(
+        &bundle.schedule,
+        &opening_layout,
+    )
+    .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+    let prefixes = backend
+        .import_setup_prefixes(&bundle.pcs_setup.prefix_slots, &prefix_ids)
+        .map_err(|e| ZkError::Whiteout(Box::new(e)))?;
+    prove_full_36l_zk_prepared(
+        bundle,
+        backend,
+        &prefixes,
+        pad_layout,
+        &prover_setup,
+        reg,
+        stmt,
+        req,
+        advice,
+        c_in_group,
+        c_out_group,
+        c_adv_group,
+        c_trace_group,
+        c_model_group,
+        gpu,
+        run_stream1,
+        eval_large_groups,
+        rng,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2799,6 +3013,7 @@ mod tests {
             c_in_i16: &c_in_i16,
             c_out_i16: &c_out_i16,
             clear_terms: &clear_terms,
+            gpu: None,
         };
         let witness_static: &'static Stream2Witness<'static> =
             unsafe { std::mem::transmute(&witness_ref) };

@@ -11,6 +11,8 @@
 #include "generate.cuh"
 #include "source.cuh"
 #include "trace.cuh"
+#include "zk_crt_commit.cuh"
+#include "zk_stream2.cuh"
 
 namespace q4 {
 
@@ -64,12 +66,12 @@ G void zk_pack_warp_kernel(
     }
 }
 
-// Shared-memory tiled CSR sparse negacyclic Fold-0 kernel for power-of-2 ring dims
-// `256 <= d <= 2048` (e.g. `d = 1024` for Qwen3-4B `[26, 30, 32]`).
+// Shared-memory double-buffered branchless CSR sparse negacyclic Fold-0 kernel for
+// power-of-2 ring dims `256 <= d <= 2048` (e.g. `d = 1024` for Qwen3-4B).
 //
-// Each block owns one position `p = blockIdx.x` and loads `src[(blk * pos + p) * d .. +d]`
-// (2 KiB for `d = 1024`) into `__shared__` ONCE per block, eliminating ~31x redundant
-// global HBM loads across sparse challenge terms!
+// Stores `[-src[0..d], +src[0..d]]` as `int32_t` in shared memory (8 KiB for `d = 1024`),
+// turning every negacyclic rotation `r >= j ? +c*src[r-j] : -c*src[r+d-j]` into a single
+// branchless `int32_t` `IMAD`: `blk_acc[q] += c * s_poly[d + r - j]`.
 G void zk_fold_csr_smem_kernel(
     const S* __restrict__ src,
     size_t live_words,
@@ -82,7 +84,7 @@ G void zk_fold_csr_smem_kernel(
     int32_t* __restrict__ out,
     unsigned* __restrict__ overflow_flag
 ) {
-    extern __shared__ S s_poly[];
+    extern __shared__ int32_t s_poly[];
     int p = blockIdx.x;
     if (p >= pos) return;
     int tid = threadIdx.x; // 0..255
@@ -96,20 +98,26 @@ G void zk_fold_csr_smem_kernel(
         for (int q = 0; q < reps; q++) {
             int idx = tid + (q << 8);
             size_t off = base + size_t(idx);
-            s_poly[idx] = (off < live_words) ? src[off] : S(0);
+            int32_t v = (off < live_words) ? int32_t(src[off]) : 0;
+            s_poly[idx] = -v;
+            s_poly[d + idx] = v;
         }
         __syncthreads();
+        int32_t blk_acc[8]{};
         for (U32 t = beg; t < end; t++) {
-            int j = int(positions[t]);
-            int c = int(coeffs[t]);
+            int off_j = d - int(positions[t]);
+            int32_t c = int32_t(coeffs[t]);
             #pragma unroll
             for (int q = 0; q < 8; q++) {
                 if (q >= reps) break;
                 int r = tid + (q << 8);
-                int src_idx = r >= j ? (r - j) : (r + d - j);
-                int eff_c = r >= j ? c : -c;
-                acc[q] += I(eff_c) * I(s_poly[src_idx]);
+                blk_acc[q] += c * s_poly[off_j + r];
             }
+        }
+        #pragma unroll
+        for (int q = 0; q < 8; q++) {
+            if (q >= reps) break;
+            acc[q] += I(blk_acc[q]);
         }
         __syncthreads();
     }
@@ -251,6 +259,7 @@ struct ZkGpuContext {
     Blas* blas{};
     S* trace_src{};
     S* late_src{};
+    S* adv_src{};
     Trace trace{};
     U32* ids{};
     Mail* mail{};
@@ -296,8 +305,10 @@ inline void init_context(const char* weights_path, const char* reg_path) {
 
     g_ctx.trace_src = device::alloc<S>(NSIGNED);
     g_ctx.late_src = device::alloc<S>(8 * CELLS);
+    g_ctx.adv_src = device::alloc<S>(1 << 22);
     GPU(cudaMemsetAsync(g_ctx.trace_src, 0, size_t(NSIGNED) * sizeof(S), g_ctx.s));
     GPU(cudaMemsetAsync(g_ctx.late_src, 0, size_t(8 * CELLS) * sizeof(S), g_ctx.s));
+    GPU(cudaMemsetAsync(g_ctx.adv_src, 0, (size_t(1) << 22) * sizeof(S), g_ctx.s));
 
     int max_smem = 0;
     GPU(cudaDeviceGetAttribute(&max_smem, cudaDevAttrMaxSharedMemoryPerBlockOptin, 0));
@@ -434,9 +445,12 @@ inline S* group_ptr(int group_idx, size_t& live) {
     } else if (group_idx == 1) {
         live = size_t(NSIGNED); // 2^30
         return g_ctx.trace_src;
-    } else {
+    } else if (group_idx == 2) {
         live = size_t(1) << 32; // 2^32
         return g_ctx.model_owned;
+    } else {
+        live = size_t(1) << 22; // 2^22
+        return g_ctx.adv_src;
     }
 }
 
@@ -1043,7 +1057,7 @@ int q4_zk_gpu_fold_csr(
             GPU(cudaMemcpyAsync(d_c, coeffs, size_t(nnz), cudaMemcpyHostToDevice, q4::g_ctx.s));
         }
         if (d >= 256 && d <= 2048 && (d & 255) == 0) {
-            q4::zk_fold_csr_smem_kernel<<<pos, 256, size_t(d) * sizeof(q4::S), q4::g_ctx.s>>>(
+            q4::zk_fold_csr_smem_kernel<<<pos, 256, size_t(2 * d) * sizeof(int32_t), q4::g_ctx.s>>>(
                 src, live, d, pos, blocks_count, d_rs, d_pos, d_c, d_o, d_ov);
         } else {
             q4::zk_fold_csr_kernel<<<q4::blocks(out_elems), 256, 0, q4::g_ctx.s>>>(
@@ -1060,6 +1074,130 @@ int q4_zk_gpu_fold_csr(
         return 0;
     } catch (const std::exception& e) {
         fprintf(stderr, "q4_zk_gpu_fold_csr: %s\n", e.what());
+        return -1;
+    }
+}
+
+int q4_zk_gpu_commit_inner(
+    int group_idx,
+    int ring_d,
+    int n_a,
+    int pos_per_block,
+    int row_width,
+    int live_blocks,
+    const uint64_t* a_coeffs_u64,
+    uint64_t* out_coeffs_u64
+) {
+    try {
+        size_t live = 0;
+        const q4::S* src = q4::group_ptr(group_idx, live);
+        q4::zk_crt::run_commit_inner_i16(
+            src,
+            live,
+            static_cast<uint32_t>(ring_d),
+            static_cast<uint32_t>(n_a),
+            static_cast<uint32_t>(pos_per_block),
+            static_cast<uint32_t>(row_width),
+            static_cast<uint32_t>(live_blocks),
+            a_coeffs_u64,
+            out_coeffs_u64,
+            *q4::g_ctx.arena,
+            q4::g_ctx.s
+        );
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_commit_inner(group=%d): %s\n", group_idx, e.what());
+        return -1;
+    }
+}
+
+int q4_zk_gpu_adv_bool_init(const uint64_t* packed_tables_u64) {
+    try {
+        q4::zk_s2::init_bool(q4::g_ctx.adv_src, packed_tables_u64, *q4::g_ctx.arena, q4::g_ctx.s);
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_adv_bool_init: %s\n", e.what());
+        return -1;
+    }
+}
+
+int q4_zk_gpu_adv_open_init(
+    int n_full,
+    const uint64_t* full_lo_u64,
+    const uint64_t* full_shi_u64,
+    int n_groups,
+    const uint32_t* grp_off,
+    const uint32_t* grp_len,
+    const uint32_t* grp_beg,
+    const uint32_t* grp_end,
+    int n_stripes,
+    const uint32_t* stripe_rw_off,
+    const uint64_t* stripe_scale_u64,
+    int rw_pool_len,
+    const uint64_t* rw_pool_u64
+) {
+    try {
+        q4::zk_s2::init_open(
+            q4::g_ctx.adv_src,
+            n_full,
+            full_lo_u64,
+            full_shi_u64,
+            n_groups,
+            grp_off,
+            grp_len,
+            grp_beg,
+            grp_end,
+            n_stripes,
+            stripe_rw_off,
+            stripe_scale_u64,
+            rw_pool_len,
+            rw_pool_u64,
+            *q4::g_ctx.arena,
+            q4::g_ctx.s
+        );
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_adv_open_init: %s\n", e.what());
+        return -1;
+    }
+}
+
+int q4_zk_gpu_sc_round_deg3(int half, uint64_t* out3_u64) {
+    try {
+        q4::zk_s2::round_deg3(half, out3_u64, q4::g_ctx.s);
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_sc_round_deg3: %s\n", e.what());
+        return -1;
+    }
+}
+
+int q4_zk_gpu_sc_round_deg2(int half, uint64_t* out2_u64) {
+    try {
+        q4::zk_s2::round_deg2(half, out2_u64, q4::g_ctx.s);
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_sc_round_deg2: %s\n", e.what());
+        return -1;
+    }
+}
+
+int q4_zk_gpu_sc_fold(int half, const uint64_t* r_u64) {
+    try {
+        q4::zk_s2::fold(half, r_u64, q4::g_ctx.s);
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_sc_fold: %s\n", e.what());
+        return -1;
+    }
+}
+
+int q4_zk_gpu_sc_download_tail(int cur_len, uint64_t* out_w_u64, uint64_t* out_a_u64) {
+    try {
+        q4::zk_s2::download_tail_and_end(cur_len, out_w_u64, out_a_u64, *q4::g_ctx.arena, q4::g_ctx.s);
+        return 0;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "q4_zk_gpu_sc_download_tail: %s\n", e.what());
         return -1;
     }
 }

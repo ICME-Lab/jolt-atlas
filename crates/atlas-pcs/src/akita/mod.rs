@@ -1,353 +1,650 @@
-//! Convert Atlas witness polynomials to Jolt's Akita commitment and opening API.
+//! Direct `akita-pcs` / `akita-verifier` adapter for Atlas signed base-4 witnesses (`[-2, 1]`).
 
-use atlas_algebra::{
-    field::{akita::AkitaField, Ring},
-    poly::multilinear::{MultilinearPolynomial, PolynomialBinding},
-};
-use jolt_akita::{
-    AkitaBackendFlavor, AkitaField as Native, AkitaNativeBatching, AKITA_ONE_HOT_K16,
-    AKITA_ONE_HOT_K256,
-};
-pub use jolt_akita::{
-    AkitaBatchProof, AkitaCommitment, AkitaProverHint, AkitaProverSetup, AkitaScheduleArtifacts,
-    AkitaScheme, AkitaSetupParams, AkitaVerifierSetup,
-};
-pub use jolt_openings::CommitmentScheme;
-use jolt_openings::{BatchOpeningScheme, EvaluationClaim, OpeningsError, VerifierOpeningClaim};
-use jolt_poly::{MultilinearPoly, OneHotPolynomial, Polynomial};
-use jolt_transcript::FieldTranscript;
-pub use jolt_transcript::{protocol_tag, prover_transcript, verifier_transcript, Keccak};
-use rayon::prelude::*;
-use std::borrow::Cow;
-
-mod grouping;
+mod config;
 mod schedules;
-pub use grouping::{plan_groups_with_padding, PlannedGroup};
-pub use schedules::schedule_artifacts;
 
-/// Arity and coordinate order of an Atlas polynomial group.
+pub use config::{AtlasSigned2, ATLAS_SIGNED2_CHUNKING};
+pub use schedules::{schedule_artifacts, AkitaScheduleArtifacts};
+
+use akita_config::{CommitmentConfig, TrustedScheduleCatalog};
+use akita_error::AkitaError;
+use akita_params::{
+    BasisMode, OpeningClaimsLayout, OpeningScheduleSelection, PolynomialGroupLayout,
+    ScheduleLookupKey, SetupMode,
+};
+use akita_serialization::{AkitaDeserialize, AkitaSerialize, Compress, Valid, Validate};
+use akita_types::{
+    derive_public_matrix_prefix, sample_akita_setup_seed, AkitaExpandedSetup, AkitaSetupDescriptor,
+    AkitaVerifierSetup as RawVerifierSetup, CommittedGroup, GroupBatchStatement, OpeningClaims,
+    PolynomialGroupClaims, SetupPrefixVerifierRegistry,
+};
+use akita_verifier::{AkitaVerifier, SetupPolicy};
+use atlas_algebra::field::akita::AkitaField;
+use rayon::prelude::*;
+use std::{
+    fmt::{Display, Formatter},
+    sync::Arc,
+};
+
+#[cfg(feature = "akita")]
+use akita_config::SetupRequirements;
+#[cfg(feature = "akita")]
+use akita_cpu_backend::{
+    custom_source::{SignedBlockDecoder, SignedBlockPoly},
+    AkitaProverSetup as RawProverSetup, CommitmentHandle, CpuBackend, GroupContext,
+};
+#[cfg(feature = "akita")]
+use akita_pcs::{AkitaCommitmentScheme, SelectedProverOpeningData};
+
+type Native = <AtlasSigned2 as CommitmentConfig>::Field;
+
+/// Errors surfaced at the Atlas–Akita adapter boundary.
+#[derive(Debug, Clone)]
+pub enum AkitaAdapterError {
+    /// Setup or catalog error.
+    InvalidSetup(String),
+    /// Invalid polynomial layout, opening point, or proof payload.
+    InvalidBatch(String),
+    /// Akita commitment or verification error.
+    Backend(String),
+}
+
+impl Display for AkitaAdapterError {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidSetup(msg) => write!(f, "Akita setup error: {msg}"),
+            Self::InvalidBatch(msg) => write!(f, "invalid Akita batch: {msg}"),
+            Self::Backend(msg) => write!(f, "Akita error: {msg}"),
+        }
+    }
+}
+
+impl std::error::Error for AkitaAdapterError {}
+
+impl From<AkitaError> for AkitaAdapterError {
+    fn from(error: AkitaError) -> Self {
+        Self::Backend(error.to_string())
+    }
+}
+
+/// Arity of a single packed `AtlasSigned2` super-polynomial.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct GroupLayout {
-    one_hot_width: Option<usize>,
     num_vars: usize,
 }
 
 impl GroupLayout {
-    /// Determine the layout the Akita adapter would use for an Atlas witness.
-    pub fn for_polynomial(
-        polynomial: &MultilinearPolynomial<AkitaField>,
-    ) -> Result<Self, OpeningsError> {
-        witness_layout(polynomial)
+    /// Construct the layout for a packed super-polynomial of `num_vars` variables.
+    pub fn new(num_vars: usize) -> Result<Self, AkitaAdapterError> {
+        if num_vars == 0 || num_vars >= usize::BITS as usize {
+            return Err(AkitaAdapterError::InvalidBatch(
+                "invalid Akita polynomial arity".into(),
+            ));
+        }
+        Ok(Self { num_vars })
     }
 
-    /// The number of variables in the committed polynomial.
+    /// Number of variables in the committed super-polynomial.
     pub fn num_vars(self) -> usize {
         self.num_vars
     }
 
-    /// The column count of a native one-hot polynomial.
-    pub fn one_hot_width(self) -> Option<usize> {
-        self.one_hot_width
-    }
-
-    /// Extend a witness to its commitment domain, using empty rows or zero coefficients.
-    pub fn pad_polynomial(
-        self,
-        polynomial: &MultilinearPolynomial<AkitaField>,
-    ) -> Result<Cow<'_, MultilinearPolynomial<AkitaField>>, OpeningsError> {
-        let original = Self::for_polynomial(polynomial)?;
-        if original == self {
-            return Ok(Cow::Borrowed(polynomial));
-        }
-        match (self.one_hot_width, polynomial) {
-            (None, _) if original.one_hot_width.is_none() && self.num_vars > original.num_vars => {
-                let mut coefficients = polynomial.coeffs();
-                coefficients.resize(1 << self.num_vars, AkitaField::default());
-                Ok(Cow::Owned(MultilinearPolynomial::from(coefficients)))
-            }
-            (Some(k), MultilinearPolynomial::OneHot(poly))
-                if original.one_hot_width == Some(k) && self.num_vars > original.num_vars =>
-            {
-                let mut indices = poly.nonzero_indices.to_vec();
-                indices.resize(1 << (self.num_vars - k.ilog2() as usize), None);
-                Ok(Cow::Owned(MultilinearPolynomial::OneHot(
-                    atlas_algebra::poly::one_hot::OneHotPolynomial::from_indices(indices, k),
-                )))
-            }
-            _ => Err(OpeningsError::InvalidBatch(
-                "polynomial cannot be padded to the Akita group layout".into(),
-            )),
-        }
-    }
-
-    /// Construct the layout used by the prover and verifier for one group.
-    pub fn new(num_vars: usize, one_hot_width: Option<usize>) -> Result<Self, OpeningsError> {
-        if num_vars >= usize::BITS as usize
-            || one_hot_width.is_some_and(|width| {
-                !matches!(width, AKITA_ONE_HOT_K16 | AKITA_ONE_HOT_K256)
-                    || width.trailing_zeros() as usize > num_vars
-            })
-        {
-            return Err(OpeningsError::InvalidBatch(
-                "invalid Akita polynomial group layout".into(),
-            ));
-        }
-        Ok(Self {
-            num_vars,
-            one_hot_width,
-        })
-    }
-
-    fn point(self, point: &[AkitaField]) -> Result<Vec<Native>, OpeningsError> {
+    /// Convert an Atlas big-endian evaluation point to Akita's little-endian Lagrange point.
+    fn native_point(self, point: &[AkitaField]) -> Result<Vec<Native>, AkitaAdapterError> {
         if point.len() != self.num_vars {
-            return Err(OpeningsError::InvalidBatch(
-                "opening point does not match the Akita group arity".into(),
+            return Err(AkitaAdapterError::InvalidBatch(
+                "opening point does not match Akita group arity".into(),
             ));
         }
-        // Atlas uses address-major indexing. Jolt's sparse commitment takes row-major indices.
-        // A dense conversion keeps the original coefficient order, even for a gather.
-        let address_vars = self
-            .one_hot_width
-            .map_or(0, |width| width.trailing_zeros() as usize);
-        let (address, row) = point.split_at(address_vars);
-        Ok(row
+        Ok(point
             .iter()
-            .chain(address)
+            .rev()
             .copied()
             .map(AkitaField::into_native)
             .collect())
     }
+}
 
-    fn statement(
-        self,
-        commitment: &AkitaCommitment,
-        point: &[AkitaField],
-        evaluations: &[AkitaField],
-    ) -> Result<Vec<VerifierOpeningClaim<Native, AkitaCommitment>>, OpeningsError> {
-        let flavor = if self.one_hot_width.is_some() {
-            AkitaBackendFlavor::OneHot
-        } else {
-            AkitaBackendFlavor::Dense
-        };
-        if commitment.backend_flavor() != flavor
-            || commitment.one_hot_k() != self.one_hot_width.unwrap_or(0)
-            || commitment.num_vars() != self.num_vars
-            || commitment.poly_count() != evaluations.len()
-        {
-            return Err(OpeningsError::InvalidBatch(
-                "commitment does not match the Akita opening layout".into(),
-            ));
+/// Parameters selecting a single-row Akita setup for one packed super-polynomial group.
+#[derive(Clone)]
+pub struct AkitaSetupParams {
+    num_vars: usize,
+    layout_digest: [u8; 32],
+    artifacts: Arc<AkitaScheduleArtifacts>,
+}
+
+impl AkitaSetupParams {
+    /// Create setup parameters for one packed `AtlasSigned2` super-polynomial of `num_vars` vars.
+    pub fn signed2(
+        num_vars: usize,
+        layout_digest: [u8; 32],
+        artifacts: Arc<AkitaScheduleArtifacts>,
+    ) -> Self {
+        Self {
+            num_vars,
+            layout_digest,
+            artifacts,
         }
-        let point = self.point(point)?;
-        Ok(evaluations
-            .iter()
-            .map(|value| VerifierOpeningClaim {
-                commitment: commitment.clone(),
-                evaluation: EvaluationClaim::new(point.clone(), value.into_native()),
-            })
-            .collect())
+    }
+
+    /// The committed super-polynomial arity.
+    pub fn num_vars(&self) -> usize {
+        self.num_vars
+    }
+
+    /// The domain-separating layout digest.
+    pub fn layout_digest(&self) -> [u8; 32] {
+        self.layout_digest
     }
 }
 
-enum Polynomials {
-    Dense(Vec<Polynomial<Native>>),
-    OneHot(Vec<OneHotPolynomial>),
+/// Commitment to one packed `AtlasSigned2` super-polynomial.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AkitaCommitment {
+    layout_digest: [u8; 32],
+    num_vars: usize,
+    inner: CommittedGroup<Native>,
 }
 
-/// A group of witness polynomials in Jolt's commitment representation, in Atlas column order.
+impl AkitaCommitment {
+    /// The layout digest bound to this commitment.
+    pub fn layout_digest(&self) -> [u8; 32] {
+        self.layout_digest
+    }
+
+    /// Number of variables of the committed polynomial.
+    pub fn num_vars(&self) -> usize {
+        self.num_vars
+    }
+
+    /// Encode this commitment with an explicit frame length header.
+    pub fn encode(&self) -> Result<Vec<u8>, AkitaAdapterError> {
+        let mut payload = Vec::new();
+        self.inner
+            .serialize_compressed(&mut payload)
+            .map_err(|e| AkitaAdapterError::InvalidBatch(e.to_string()))?;
+        let payload_len = u32::try_from(payload.len())
+            .map_err(|_| AkitaAdapterError::InvalidBatch("Akita commitment too large".into()))?;
+        let num_vars = u32::try_from(self.num_vars)
+            .map_err(|_| AkitaAdapterError::InvalidBatch("invalid Akita arity".into()))?;
+        let mut out = Vec::with_capacity(32 + 4 + 4 + payload.len());
+        out.extend_from_slice(&self.layout_digest);
+        out.extend_from_slice(&num_vars.to_le_bytes());
+        out.extend_from_slice(&payload_len.to_le_bytes());
+        out.extend_from_slice(&payload);
+        Ok(out)
+    }
+
+    /// Decode one length-framed commitment from the front of `bytes`, returning `(commitment, used)`.
+    pub fn decode_framed(bytes: &[u8]) -> Result<(Self, usize), AkitaAdapterError> {
+        let Some((digest_bytes, rest)) = bytes.split_at_checked(32) else {
+            return Err(AkitaAdapterError::InvalidBatch(
+                "truncated Akita commitment digest".into(),
+            ));
+        };
+        let Some((vars_bytes, rest)) = rest.split_at_checked(4) else {
+            return Err(AkitaAdapterError::InvalidBatch(
+                "truncated Akita commitment arity".into(),
+            ));
+        };
+        let Some((len_bytes, rest)) = rest.split_at_checked(4) else {
+            return Err(AkitaAdapterError::InvalidBatch(
+                "truncated Akita commitment length".into(),
+            ));
+        };
+        let mut layout_digest = [0u8; 32];
+        layout_digest.copy_from_slice(digest_bytes);
+        let num_vars =
+            u32::from_le_bytes([vars_bytes[0], vars_bytes[1], vars_bytes[2], vars_bytes[3]])
+                as usize;
+        let payload_len =
+            u32::from_le_bytes([len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3]]) as usize;
+        let Some((payload, _)) = rest.split_at_checked(payload_len) else {
+            return Err(AkitaAdapterError::InvalidBatch(
+                "truncated Akita commitment payload".into(),
+            ));
+        };
+        let mut cursor = payload;
+        let inner = CommittedGroup::<Native>::deserialize_with_mode(
+            &mut cursor,
+            Compress::Yes,
+            Validate::Yes,
+            &(),
+        )
+        .map_err(|e| AkitaAdapterError::InvalidBatch(e.to_string()))?;
+        if !cursor.is_empty() {
+            return Err(AkitaAdapterError::InvalidBatch(
+                "trailing bytes inside Akita commitment frame".into(),
+            ));
+        }
+        Ok((
+            Self {
+                layout_digest,
+                num_vars,
+                inner,
+            },
+            40 + payload_len,
+        ))
+    }
+}
+
+/// Serialized Akita opening proof for one packed super-polynomial.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AkitaBatchProof {
+    layout_digest: [u8; 32],
+    bytes: Vec<u8>,
+}
+
+impl AkitaBatchProof {
+    /// The layout digest bound to this proof.
+    pub fn layout_digest(&self) -> [u8; 32] {
+        self.layout_digest
+    }
+
+    /// Encode this opening proof with an explicit length prefix.
+    pub fn encode(&self) -> Result<Vec<u8>, AkitaAdapterError> {
+        let len = u32::try_from(self.bytes.len())
+            .map_err(|_| AkitaAdapterError::InvalidBatch("Akita proof too large".into()))?;
+        let mut out = Vec::with_capacity(32 + 4 + self.bytes.len());
+        out.extend_from_slice(&self.layout_digest);
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&self.bytes);
+        Ok(out)
+    }
+
+    /// Decode an opening proof, rejecting truncated or trailing bytes.
+    pub fn decode_exact(bytes: &[u8]) -> Result<Self, AkitaAdapterError> {
+        let Some((digest_bytes, rest)) = bytes.split_at_checked(32) else {
+            return Err(AkitaAdapterError::InvalidBatch(
+                "truncated Akita proof digest".into(),
+            ));
+        };
+        let Some((len_bytes, payload)) = rest.split_at_checked(4) else {
+            return Err(AkitaAdapterError::InvalidBatch(
+                "truncated Akita proof length".into(),
+            ));
+        };
+        let len =
+            u32::from_le_bytes([len_bytes[0], len_bytes[1], len_bytes[2], len_bytes[3]]) as usize;
+        if payload.len() != len {
+            return Err(AkitaAdapterError::InvalidBatch(
+                "Akita proof length does not match frame".into(),
+            ));
+        }
+        let mut layout_digest = [0u8; 32];
+        layout_digest.copy_from_slice(digest_bytes);
+        Ok(Self {
+            layout_digest,
+            bytes: payload.to_vec(),
+        })
+    }
+}
+
+/// Precomputed verifier state for one packed `AtlasSigned2` super-polynomial.
+pub struct AkitaVerifierSetup {
+    num_vars: usize,
+    layout_digest: [u8; 32],
+    selection: OpeningScheduleSelection,
+    verifier: AkitaVerifier<AtlasSigned2>,
+}
+
+/// Extract a single-row catalog for `num_vars` so setup only allocates matrices for that row.
+fn single_row_catalog(
+    artifacts: &AkitaScheduleArtifacts,
+    num_vars: usize,
+) -> Result<
+    (
+        TrustedScheduleCatalog<AtlasSigned2>,
+        OpeningScheduleSelection,
+    ),
+    AkitaAdapterError,
+> {
+    let layout = PolynomialGroupLayout::singleton(num_vars);
+    let key = ScheduleLookupKey::single(layout);
+    let row = artifacts
+        .catalog()
+        .resolve_key(&key)
+        .map_err(AkitaAdapterError::from)?;
+    let selection = row.selection();
+    let policy = akita_config::policy_of::<AtlasSigned2>(ATLAS_SIGNED2_CHUNKING);
+    let single = akita_schedules::ValidatedScheduleCatalog::try_new(
+        AtlasSigned2::schedule_family_name(),
+        vec![(row.profiles().clone(), row.schedule().clone())],
+        &policy,
+        AtlasSigned2::ring_challenge_config,
+    )
+    .map_err(AkitaAdapterError::from)?;
+    let catalog = TrustedScheduleCatalog::<AtlasSigned2>::new(single, ATLAS_SIGNED2_CHUNKING)
+        .map_err(AkitaAdapterError::from)?;
+    Ok((catalog, selection))
+}
+
+fn build_verifier_setup(
+    params: &AkitaSetupParams,
+) -> Result<AkitaVerifierSetup, AkitaAdapterError> {
+    let (catalog, selection) = single_row_catalog(&params.artifacts, params.num_vars)?;
+    let layout = PolynomialGroupLayout::singleton(params.num_vars);
+    let key = ScheduleLookupKey::single(layout);
+    let row = catalog.resolve_key(&key).map_err(AkitaAdapterError::from)?;
+    let root_layout =
+        OpeningClaimsLayout::new(params.num_vars, 1).map_err(AkitaAdapterError::from)?;
+    let capacity = akita_params::verifier_setup_matrix_capacity_for_schedule(
+        row.schedule(),
+        &root_layout,
+        SetupMode::Check,
+    )
+    .map_err(AkitaAdapterError::from)?;
+    let seed = sample_akita_setup_seed();
+    let descriptor = AkitaSetupDescriptor {
+        max_num_vars: params.num_vars,
+        max_num_batched_polys: 1,
+        num_field_elements: capacity.num_field_elements,
+        setup_seed: seed.clone(),
+    };
+    descriptor
+        .check()
+        .map_err(|e| AkitaAdapterError::InvalidSetup(e.to_string()))?;
+    let matrix = derive_public_matrix_prefix::<Native>(capacity.num_field_elements, &seed);
+    let expanded =
+        Arc::new(AkitaExpandedSetup::from_trusted_seed_derived_parts_unchecked(descriptor, matrix));
+    let prefix_slots = SetupPrefixVerifierRegistry::new(seed);
+    let raw =
+        RawVerifierSetup::from_parts(expanded, prefix_slots).map_err(AkitaAdapterError::from)?;
+    let verifier = AkitaVerifier::new(raw, catalog).map_err(AkitaAdapterError::from)?;
+    Ok(AkitaVerifierSetup {
+        num_vars: params.num_vars,
+        layout_digest: params.layout_digest,
+        selection,
+        verifier,
+    })
+}
+
+/// Precomputed prover state (expanded matrix + prepared CPU backend) for one super-polynomial.
+#[cfg(feature = "akita")]
+pub struct AkitaProverSetup {
+    num_vars: usize,
+    layout_digest: [u8; 32],
+    scheme: AkitaCommitmentScheme<AtlasSigned2>,
+    setup: RawProverSetup<Native>,
+    backend: CpuBackend<Native, Native>,
+}
+
+/// Opaque prover commitment hint retained between `commit` and `prove_opening`.
+#[cfg(feature = "akita")]
+pub struct AkitaProverHint {
+    handle: CommitmentHandle<Native, Native>,
+}
+
+/// Entry points for deriving Akita prover and verifier setups.
+pub struct AkitaScheme;
+
+impl AkitaScheme {
+    /// Build a verifier-only setup without requiring prover crates or prover matrix capacity.
+    pub fn verifier_setup_from_params(
+        params: &AkitaSetupParams,
+    ) -> Result<AkitaVerifierSetup, AkitaAdapterError> {
+        build_verifier_setup(params)
+    }
+
+    /// Build both prover and verifier setups from a single matrix expansion.
+    #[cfg(feature = "akita")]
+    pub fn setup(
+        params: AkitaSetupParams,
+    ) -> Result<(AkitaProverSetup, AkitaVerifierSetup), AkitaAdapterError> {
+        let (catalog, selection) = single_row_catalog(&params.artifacts, params.num_vars)?;
+        let scheme = AkitaCommitmentScheme::<AtlasSigned2>::new(catalog.clone());
+        let requirements =
+            SetupRequirements::from_catalog::<AtlasSigned2>(&catalog, params.num_vars, 1)
+                .map_err(AkitaAdapterError::from)?;
+        let setup = akita_pcs::new_prover_setup::<Native>(&requirements)
+            .map_err(AkitaAdapterError::from)?;
+        let backend = CpuBackend::<Native, Native>::new(setup.expanded.clone())
+            .map_err(AkitaAdapterError::from)?;
+        let layout = PolynomialGroupLayout::singleton(params.num_vars);
+        let row = catalog
+            .resolve_key(&ScheduleLookupKey::single(layout))
+            .map_err(AkitaAdapterError::from)?;
+        let root_layout =
+            OpeningClaimsLayout::new(params.num_vars, 1).map_err(AkitaAdapterError::from)?;
+        let raw_verifier_setup = scheme
+            .setup_verifier_for_schedule(&setup, row.schedule(), &root_layout)
+            .map_err(AkitaAdapterError::from)?;
+        let verifier = scheme
+            .verifier(raw_verifier_setup)
+            .map_err(AkitaAdapterError::from)?;
+        let prover_setup = AkitaProverSetup {
+            num_vars: params.num_vars,
+            layout_digest: params.layout_digest,
+            scheme,
+            setup,
+            backend,
+        };
+        let verifier_setup = AkitaVerifierSetup {
+            num_vars: params.num_vars,
+            layout_digest: params.layout_digest,
+            selection,
+            verifier,
+        };
+        Ok((prover_setup, verifier_setup))
+    }
+}
+
+fn opening_session(tag: &[u8], layout_digest: &[u8; 32], seed: &[u8; 32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(tag.len() + 64);
+    out.extend_from_slice(tag);
+    out.extend_from_slice(layout_digest);
+    out.extend_from_slice(seed);
+    out
+}
+
+/// Zero-copy decoder sharing an `Arc<Vec<i8>>` witness prefix with `akita-cpu-backend`.
+#[cfg(feature = "akita")]
+struct ArcI8Decoder {
+    coeffs: Arc<Vec<i8>>,
+    live_len: usize,
+    extrema: (i8, i8),
+}
+
+#[cfg(feature = "akita")]
+impl SignedBlockDecoder for ArcI8Decoder {
+    fn decode_i8(&self, start: usize, out: &mut [i8]) {
+        let avail = self.live_len.saturating_sub(start).min(out.len());
+        if avail > 0 {
+            out[..avail].copy_from_slice(&self.coeffs[start..start + avail]);
+        }
+        if avail < out.len() {
+            out[avail..].fill(0);
+        }
+    }
+
+    fn exact_extrema_i8(&self, len: usize) -> Option<(i8, i8)> {
+        (len == self.live_len).then_some(self.extrema)
+    }
+}
+
+/// A single packed `AtlasSigned2` super-polynomial with coefficients in `[-2, 1]`.
+#[cfg(feature = "akita")]
 pub struct Group {
     layout: GroupLayout,
-    polynomials: Polynomials,
+    poly: SignedBlockPoly,
 }
 
+#[cfg(feature = "akita")]
 impl Group {
-    /// Convert a group of unbound, equally sized Atlas witness polynomials.
-    ///
-    /// Supported one-hot widths use Jolt's sparse format. Other widths use the same coefficient
-    /// table via the bounded dense path. A group must have a single representation.
-    pub fn new(polynomials: &[&MultilinearPolynomial<AkitaField>]) -> Result<Self, OpeningsError> {
-        let layouts = polynomials
-            .iter()
-            .map(|poly| witness_layout(poly))
-            .collect::<Result<Vec<_>, _>>()?;
-        let Some(&layout) = layouts.first() else {
-            return Err(OpeningsError::InvalidBatch("empty Akita group".into()));
-        };
-        if layouts.iter().any(|&other| other != layout) {
-            return Err(OpeningsError::InvalidBatch(
-                "mixed Akita group layouts".into(),
-            ));
-        }
-        let polynomials = match layout.one_hot_width {
-            Some(width) => Polynomials::OneHot(
-                polynomials
-                    .iter()
-                    .map(|poly| {
-                        let MultilinearPolynomial::OneHot(poly) = poly else {
-                            unreachable!("the validated group consists of one-hot polynomials")
-                        };
-                        let indices = if poly.nonzero_indices.len() >= 16384 {
-                            poly.nonzero_indices
-                                .par_iter()
-                                .map(|&index| index.map(u8::try_from).transpose())
-                                .collect::<Result<Vec<_>, _>>()
-                        } else {
-                            poly.nonzero_indices
-                                .iter()
-                                .map(|&index| index.map(u8::try_from).transpose())
-                                .collect::<Result<Vec<_>, _>>()
-                        }
-                        .map_err(|error| OpeningsError::InvalidBatch(error.to_string()))?;
-                        Ok(OneHotPolynomial::new(width, indices))
-                    })
-                    .collect::<Result<_, OpeningsError>>()?,
-            ),
-            None => Polynomials::Dense(
-                polynomials
-                    .iter()
-                    .map(|poly| {
-                        let coeffs = poly.coeffs();
-                        let native = if coeffs.len() >= 16384 {
-                            coeffs
-                                .into_par_iter()
-                                .map(AkitaField::into_native)
-                                .collect()
-                        } else {
-                            coeffs.into_iter().map(AkitaField::into_native).collect()
-                        };
-                        Polynomial::new(native)
-                    })
-                    .collect(),
-            ),
-        };
-        Ok(Self {
-            layout,
-            polynomials,
-        })
-    }
-
-    /// Construct a single-polynomial native one-hot group directly from compact `u8` row indices.
-    pub fn from_one_hot_indices(
-        one_hot_width: usize,
-        indices: Vec<Option<u8>>,
-    ) -> Result<Self, OpeningsError> {
-        if !matches!(one_hot_width, AKITA_ONE_HOT_K16 | AKITA_ONE_HOT_K256)
-            || !indices.len().is_power_of_two()
-        {
-            return Err(OpeningsError::InvalidBatch(
-                "invalid native Akita one-hot group".into(),
-            ));
-        }
-        let invalid = if indices.len() >= 16384 {
-            indices
-                .par_iter()
-                .flatten()
-                .any(|&index| usize::from(index) >= one_hot_width)
-        } else {
-            indices
-                .iter()
-                .flatten()
-                .any(|&index| usize::from(index) >= one_hot_width)
-        };
-        if invalid {
-            return Err(OpeningsError::InvalidBatch(
-                "one-hot index out of range for Akita group".into(),
-            ));
-        }
-        let num_vars = one_hot_width.ilog2() as usize + indices.len().ilog2() as usize;
-        let layout = GroupLayout::new(num_vars, Some(one_hot_width))?;
-        Ok(Self {
-            layout,
-            polynomials: Polynomials::OneHot(vec![OneHotPolynomial::new(one_hot_width, indices)]),
-        })
-    }
-
-    /// Construct a single-polynomial dense group directly from compact `u8` coefficients,
-    /// avoiding intermediate `Vec<AkitaField>` materialization and cloning.
-    pub fn from_dense_u8(coeffs: &[u8]) -> Result<Self, OpeningsError> {
-        if !coeffs.len().is_power_of_two() {
-            return Err(OpeningsError::InvalidBatch(
-                "dense u8 group length must be a power of two".into(),
+    /// Construct a single-polynomial signed group directly from `i8` values in `[-2, 1]`.
+    pub fn from_signed_i8(coeffs: Vec<i8>) -> Result<Self, AkitaAdapterError> {
+        if coeffs.is_empty() || !coeffs.len().is_power_of_two() {
+            return Err(AkitaAdapterError::InvalidBatch(
+                "signed group length must be a power of two".into(),
             ));
         }
         let num_vars = coeffs.len().ilog2() as usize;
-        let layout = GroupLayout::new(num_vars, None)?;
-        let native = if coeffs.len() >= 16384 {
-            coeffs
-                .par_iter()
-                .map(|&v| AkitaField::from_u64(u64::from(v)).into_native())
-                .collect()
-        } else {
-            coeffs
-                .iter()
-                .map(|&v| AkitaField::from_u64(u64::from(v)).into_native())
-                .collect()
-        };
-        Ok(Self {
-            layout,
-            polynomials: Polynomials::Dense(vec![Polynomial::new(native)]),
-        })
+        let layout = GroupLayout::new(num_vars)?;
+        let poly = SignedBlockPoly::i8(coeffs, num_vars).map_err(AkitaAdapterError::from)?;
+        Ok(Self { layout, poly })
     }
 
-    /// The layout used to construct and verify this group's opening statement.
+    /// Construct a single-polynomial signed group backed by a shared `Arc<Vec<i8>>` prefix of
+    /// length `live_len <= 2^num_vars`, zero-extended to `2^num_vars` without cloning.
+    pub fn from_signed_arc(
+        coeffs: Arc<Vec<i8>>,
+        live_len: usize,
+        num_vars: usize,
+        extrema: (i8, i8),
+    ) -> Result<Self, AkitaAdapterError> {
+        let layout = GroupLayout::new(num_vars)?;
+        let domain = 1usize
+            .checked_shl(num_vars as u32)
+            .ok_or_else(|| AkitaAdapterError::InvalidBatch("Akita arity overflow".into()))?;
+        if live_len > domain || live_len > coeffs.len() {
+            return Err(AkitaAdapterError::InvalidBatch(
+                "signed group live prefix exceeds domain or backing buffer".into(),
+            ));
+        }
+        let decoder = Arc::new(ArcI8Decoder {
+            coeffs,
+            live_len,
+            extrema,
+        });
+        let poly = SignedBlockPoly::decoded_i8(decoder, live_len, num_vars)
+            .map_err(AkitaAdapterError::from)?;
+        Ok(Self { layout, poly })
+    }
+
+    /// The arity layout of this packed group.
     pub fn layout(&self) -> GroupLayout {
         self.layout
     }
 
-    /// Commit the group's polynomials with a shape-matched Jolt setup.
+    /// Commit to this super-polynomial using the precomputed `setup`.
     pub fn commit(
-        &self,
+        self,
         setup: &AkitaProverSetup,
-        layout_digest: [u8; 32],
-    ) -> Result<(AkitaCommitment, AkitaProverHint), OpeningsError> {
-        match &self.polynomials {
-            Polynomials::Dense(polys) => AkitaScheme::commit_group(setup, layout_digest, polys),
-            Polynomials::OneHot(polys) => {
-                AkitaScheme::commit_one_hot_group(setup, layout_digest, polys)
-            }
+    ) -> Result<(AkitaCommitment, AkitaProverHint), AkitaAdapterError> {
+        if setup.num_vars != self.layout.num_vars {
+            return Err(AkitaAdapterError::InvalidBatch(
+                "Akita setup arity does not match group".into(),
+            ));
         }
-    }
-
-    /// Prove an opening of every column at the supplied Atlas evaluation point.
-    pub fn prove_opening(
-        &self,
-        setup: &AkitaProverSetup,
-        commitment: &AkitaCommitment,
-        hint: AkitaProverHint,
-        point: &[AkitaField],
-        evaluations: &[AkitaField],
-        transcript: &mut impl FieldTranscript<Native>,
-    ) -> Result<AkitaBatchProof, OpeningsError> {
-        let statement = self.layout.statement(commitment, point, evaluations)?;
-        AkitaNativeBatching::prove_batch(setup, statement, self.polynomials(), hint, transcript)
-    }
-
-    fn polynomials(&self) -> Vec<&dyn MultilinearPoly<Native>> {
-        match &self.polynomials {
-            Polynomials::Dense(polys) => polys
-                .iter()
-                .map(|poly| poly as &dyn MultilinearPoly<Native>)
-                .collect(),
-            Polynomials::OneHot(polys) => polys
-                .iter()
-                .map(|poly| poly as &dyn MultilinearPoly<Native>)
-                .collect(),
-        }
+        let imported = setup
+            .backend
+            .import_source(vec![self.poly])
+            .map_err(AkitaAdapterError::from)?;
+        let output = setup
+            .backend
+            .commit(
+                setup.scheme.schedules(),
+                &imported,
+                GroupContext::scheduler_without_precommitted_groups(),
+            )
+            .map_err(AkitaAdapterError::from)?;
+        Ok((
+            AkitaCommitment {
+                layout_digest: setup.layout_digest,
+                num_vars: self.layout.num_vars,
+                inner: output.committed_group,
+            },
+            AkitaProverHint {
+                handle: output.private_handle,
+            },
+        ))
     }
 }
 
-/// Verify the given evaluations against a group commitment using Jolt's standalone Akita proof.
+/// Produce an opening proof for one committed super-polynomial at `point` (Atlas big-endian).
+#[cfg(feature = "akita")]
+#[allow(clippy::too_many_arguments)]
+pub fn prove_opening(
+    setup: &AkitaProverSetup,
+    layout: GroupLayout,
+    commitment: &AkitaCommitment,
+    hint: AkitaProverHint,
+    point: &[AkitaField],
+    evaluation: AkitaField,
+    tag: &[u8],
+    seed: &[u8; 32],
+) -> Result<AkitaBatchProof, AkitaAdapterError> {
+    if commitment.num_vars != layout.num_vars
+        || commitment.num_vars != setup.num_vars
+        || commitment.layout_digest != setup.layout_digest
+    {
+        return Err(AkitaAdapterError::InvalidBatch(
+            "commitment does not match Akita prover setup".into(),
+        ));
+    }
+    let native_point = layout.native_point(point)?;
+    let group = PolynomialGroupClaims::new(
+        native_point,
+        vec![evaluation.into_native()],
+        commitment.inner.clone(),
+    )
+    .map_err(AkitaAdapterError::from)?;
+    let claims = OpeningClaims::from_groups(vec![group]).map_err(AkitaAdapterError::from)?;
+    let data = SelectedProverOpeningData::from_committed_claims::<AtlasSigned2>(
+        claims,
+        vec![hint.handle],
+        setup.scheme.schedules(),
+    )
+    .map_err(AkitaAdapterError::from)?;
+    let session = opening_session(tag, &setup.layout_digest, seed);
+    let bytes = setup
+        .scheme
+        .batched_prove(
+            &setup.setup,
+            data,
+            &setup.backend,
+            &session,
+            BasisMode::Lagrange,
+        )
+        .map_err(AkitaAdapterError::from)?;
+    Ok(AkitaBatchProof {
+        layout_digest: setup.layout_digest,
+        bytes,
+    })
+}
+
+/// Verify an opening proof for one committed super-polynomial at `point` (Atlas big-endian).
+#[allow(clippy::too_many_arguments)]
 pub fn verify_opening(
     setup: &AkitaVerifierSetup,
     layout: GroupLayout,
     commitment: &AkitaCommitment,
     point: &[AkitaField],
-    evaluations: &[AkitaField],
+    evaluation: AkitaField,
     proof: &AkitaBatchProof,
-    transcript: &mut impl FieldTranscript<Native>,
-) -> Result<(), OpeningsError> {
-    let statement = layout.statement(commitment, point, evaluations)?;
-    AkitaNativeBatching::verify_batch(setup, &statement, proof, transcript)
+    tag: &[u8],
+    seed: &[u8; 32],
+) -> Result<(), AkitaAdapterError> {
+    if commitment.num_vars != layout.num_vars
+        || commitment.num_vars != setup.num_vars
+        || commitment.layout_digest != setup.layout_digest
+        || proof.layout_digest != setup.layout_digest
+    {
+        return Err(AkitaAdapterError::InvalidBatch(
+            "commitment or proof does not match Akita verifier setup".into(),
+        ));
+    }
+    let native_point = layout.native_point(point)?;
+    let group = PolynomialGroupClaims::new(
+        native_point,
+        vec![evaluation.into_native()],
+        &commitment.inner,
+    )
+    .map_err(AkitaAdapterError::from)?;
+    let claims = OpeningClaims::from_groups(vec![group]).map_err(AkitaAdapterError::from)?;
+    let statement =
+        GroupBatchStatement::new(setup.selection, claims).map_err(AkitaAdapterError::from)?;
+    let session = opening_session(tag, &setup.layout_digest, seed);
+    setup
+        .verifier
+        .batched_verify(
+            &proof.bytes,
+            &session,
+            statement,
+            BasisMode::Lagrange,
+            SetupPolicy::Check(None),
+        )
+        .map_err(AkitaAdapterError::from)
 }
 
 /// Inputs for verifying one independent Akita group opening.
@@ -358,10 +655,10 @@ pub struct OpeningVerification<'a> {
     pub layout: GroupLayout,
     /// Group commitment.
     pub commitment: &'a AkitaCommitment,
-    /// Opening point in Atlas coordinate order.
+    /// Opening point in Atlas big-endian coordinate order.
     pub point: &'a [AkitaField],
-    /// Claimed evaluations.
-    pub evaluations: &'a [AkitaField],
+    /// Claimed evaluation at `point`.
+    pub evaluation: AkitaField,
     /// Opening proof.
     pub proof: &'a AkitaBatchProof,
     /// Transcript seed bound to the outer Fiat-Shamir state.
@@ -369,22 +666,21 @@ pub struct OpeningVerification<'a> {
 }
 
 /// Verify one or more independent Akita openings, in parallel when there are multiple groups.
-pub fn verify_openings(tag: &[u8], tasks: &[OpeningVerification<'_>]) -> Result<(), OpeningsError> {
-    let tag = protocol_tag(tag);
-    let verify_one = |task: &OpeningVerification<'_>| -> Result<(), OpeningsError> {
-        let mut opening = verifier_transcript::<Keccak>(&tag, &task.seed, &[]);
+pub fn verify_openings(
+    tag: &[u8],
+    tasks: &[OpeningVerification<'_>],
+) -> Result<(), AkitaAdapterError> {
+    let verify_one = |task: &OpeningVerification<'_>| -> Result<(), AkitaAdapterError> {
         verify_opening(
             task.setup,
             task.layout,
             task.commitment,
             task.point,
-            task.evaluations,
+            task.evaluation,
             task.proof,
-            &mut opening,
-        )?;
-        opening
-            .check_eof()
-            .map_err(|error| OpeningsError::InvalidBatch(error.to_string()))
+            tag,
+            &task.seed,
+        )
     };
     if tasks.len() <= 1 {
         tasks.iter().try_for_each(verify_one)
@@ -393,35 +689,5 @@ pub fn verify_openings(tag: &[u8], tasks: &[OpeningVerification<'_>]) -> Result<
     }
 }
 
-fn witness_layout(poly: &MultilinearPolynomial<AkitaField>) -> Result<GroupLayout, OpeningsError> {
-    let is_bound = match poly {
-        MultilinearPolynomial::OneHot(hot) => hot.num_variables_bound != 0,
-        MultilinearPolynomial::S128Scalars(dense) => dense.is_bound(),
-        _ => poly.is_bound(),
-    };
-    if is_bound {
-        return Err(OpeningsError::InvalidBatch(
-            "expected an unbound Atlas polynomial".into(),
-        ));
-    }
-    let MultilinearPolynomial::OneHot(hot) = poly else {
-        return GroupLayout::new(poly.get_num_vars(), None);
-    };
-    if !hot.K.is_power_of_two()
-        || !hot.nonzero_indices.len().is_power_of_two()
-        || hot
-            .nonzero_indices
-            .iter()
-            .flatten()
-            .any(|&index| usize::from(index) >= hot.K)
-    {
-        return Err(OpeningsError::InvalidBatch(
-            "invalid Atlas one-hot polynomial".into(),
-        ));
-    }
-    let native_width = matches!(hot.K, AKITA_ONE_HOT_K16 | AKITA_ONE_HOT_K256).then_some(hot.K);
-    GroupLayout::new(poly.get_num_vars(), native_width)
-}
-
-#[cfg(test)]
+#[cfg(all(test, feature = "akita"))]
 mod tests;

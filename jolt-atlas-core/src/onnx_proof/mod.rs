@@ -21,7 +21,7 @@ use atlas_transcript::{ProvingTranscript, VerifyingTranscript};
 
 #[cfg(feature = "akita")]
 pub mod akita;
-#[cfg(feature = "akita")]
+#[cfg(all(feature = "akita", test))]
 mod coefficient_checks;
 pub mod fused_rebase;
 #[cfg(any(test, feature = "fuzz"))]

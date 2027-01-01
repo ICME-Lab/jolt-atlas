@@ -5,7 +5,7 @@ edition = "2021"
 description = "The jolt-atlas proof and its verifier, with no prover dependency."
 
 [features]
-akita = ["atlas-pcs/akita", "atlas-sumcheck/akita", "dep:bincode", "dep:blake3"]
+akita = ["atlas-pcs/akita-verifier", "atlas-sumcheck/akita", "dep:bincode", "dep:blake3"]
 # `&mut` accessors to the verifier's accumulator and transcript for tests. Inert unless called.
 test-util = []
 

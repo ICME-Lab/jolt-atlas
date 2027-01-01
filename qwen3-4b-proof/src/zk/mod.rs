@@ -477,11 +477,11 @@ fn absorb_zk_statement<Tr: FieldTranscript<E>>(
     tr.append(&stmt.model_pin);
     tr.append_bytes(&stmt.c_in.bytes);
     tr.append_bytes(&stmt.c_out.bytes);
-    tr.append(&[stmt.padded_dim_log2]);
-    tr.append(&(stmt.app_geometry.bool_bits as u32).to_le_bytes());
-    tr.append(&(stmt.app_geometry.edit_bits as u32).to_le_bytes());
-    tr.append(&(stmt.app_geometry.jump_bits as u32).to_le_bytes());
-    tr.append(&(stmt.app_geometry.shortlist_bits as u32).to_le_bytes());
+    tr.append(&u64::from(stmt.padded_dim_log2).to_le_bytes());
+    tr.append(&(stmt.app_geometry.bool_bits as u64).to_le_bytes());
+    tr.append(&(stmt.app_geometry.edit_bits as u64).to_le_bytes());
+    tr.append(&(stmt.app_geometry.jump_bits as u64).to_le_bytes());
+    tr.append(&(stmt.app_geometry.shortlist_bits as u64).to_le_bytes());
     for cm in group_commitments {
         for coeff in cm.rows().coeffs() {
             tr.append(&coeff.to_canonical_u64().to_le_bytes());

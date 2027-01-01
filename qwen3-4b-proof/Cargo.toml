@@ -46,3 +46,4 @@ libm = "=0.2.16"
 
 [profile.test]
 opt-level = 3
+debug = "line-tables-only"

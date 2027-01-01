@@ -3,8 +3,10 @@
 mod plan;
 mod wire;
 pub use plan::{
-    collect_group_openings, rho_powers, CommitmentGroup, CommitmentPlan,
-    PackedGroupOpeningVerifier, PackedOpeningClaim, PackedSegment, WitnessShape,
+    collect_group_openings, eq_bits_mle, rho_powers, CommitmentGroup, CommitmentPlan,
+    PackedClaimKind, PackedGroupOpeningVerifier, PackedOpeningClaim, PackedSegment,
+    SegmentEncoding, SuperOneHotBooleanityVerifier, SuperOneHotRowWeightVerifier, WitnessShape,
+    I32_NIBBLE_OFFSET,
 };
 use wire::{decode_commitment, decode_opening_proof};
 
@@ -19,8 +21,7 @@ use atlas_algebra::{
     utils::errors::ProofVerifyError,
 };
 use atlas_pcs::akita::{
-    protocol_tag, schedule_artifacts, verifier_transcript, verify_opening, AkitaScheduleArtifacts,
-    Keccak,
+    schedule_artifacts, verify_openings, AkitaScheduleArtifacts, OpeningVerification,
 };
 use atlas_sumcheck::{
     opening_proof::SumcheckId,
@@ -49,23 +50,59 @@ pub struct Preprocessing<'a> {
     model_hash: blake3::Hash,
     schedule: Schedule<AkitaField>,
     artifacts: Arc<AkitaScheduleArtifacts>,
+    static_plan: Option<Arc<CommitmentPlan>>,
     plans: Mutex<BTreeMap<WitnessShapes, Arc<CommitmentPlan>>>,
 }
 
 impl<'a> Preprocessing<'a> {
-    /// Load the bundled catalogs and compile the verification schedule once.
+    /// Load the bundled catalogs, compile the verification schedule, and pre-build the
+    /// static commitment plan and Akita verifier setups once.
     pub fn new(model: &'a Model) -> Result<Self, ProofVerifyError> {
+        let preprocessing = Self::new_unwarmed(model)?;
+        if let Some(plan) = &preprocessing.static_plan {
+            for group in &plan.groups {
+                group.verifier_setup()?;
+            }
+        }
+        Ok(preprocessing)
+    }
+
+    /// Build the preprocessing and static commitment plan without yet decoding the Akita
+    /// verifier setup catalogs (used by `ProverPreprocessing::new`, which obtains both prover
+    /// and verifier setups in one `AkitaScheme::setup` pass).
+    pub fn new_unwarmed(model: &'a Model) -> Result<Self, ProofVerifyError> {
         check_akita_model(model)?;
         let mut model_hash = blake3::Hasher::new();
         bincode::serde::encode_into_std_write(model, &mut model_hash, bincode::config::standard())
             .map_err(opening_error)?;
+        let schedule = Schedule::compile(model)?;
+        let artifacts = schedule_artifacts().map_err(opening_error)?;
+        let mut plans = BTreeMap::new();
+        let static_plan = match WitnessShape::static_shapes(model, &schedule).and_then(|shapes| {
+            Ok((
+                shapes.clone(),
+                Arc::new(CommitmentPlan::new(&shapes, artifacts.clone())?),
+            ))
+        }) {
+            Ok((shapes, plan)) => {
+                plans.insert(shapes, plan.clone());
+                Some(plan)
+            }
+            Err(_) => None,
+        };
         Ok(Self {
             model,
             model_hash: model_hash.finalize(),
-            schedule: Schedule::compile(model)?,
-            artifacts: schedule_artifacts().map_err(opening_error)?,
-            plans: Mutex::default(),
+            schedule,
+            artifacts,
+            static_plan,
+            plans: Mutex::new(plans),
         })
+    }
+
+    /// The precomputed static commitment plan for this model, if available.
+    pub fn static_plan(&self) -> Option<Arc<CommitmentPlan>> {
+        self.static_plan.clone()
     }
 
     /// The model bound to this preprocessing.
@@ -234,27 +271,74 @@ fn verify_preprocessed(
         return Err(opening_error("trailing Akita commitments"));
     }
 
-    let checks = plan.coefficient_checks()?;
-    if !checks.is_empty() {
-        let verifiers: Vec<_> = checks
-            .into_iter()
-            .map(|check| {
-                let setup = check.draw(&mut verifier.transcript);
-                check.into_verifier(setup)
-            })
-            .collect();
-        let instances: Vec<&dyn DynRelationVerifier<AkitaField, Blake2bVerifier>> = verifiers
-            .iter()
-            .map(|v| v as &dyn DynRelationVerifier<AkitaField, Blake2bVerifier>)
-            .collect();
+    // 1. Batched super-polynomial Booleanity + RowWeight checks on OneHot groups,
+    //    plus any legacy per-polynomial checks on fallback dense groups.
+    let dense_checks = plan.dense_coefficient_checks()?;
+    let mut super_bool_verifiers = Vec::new();
+    let mut super_rw_verifiers = Vec::new();
+    for (group_index, group) in plan.groups.iter().enumerate() {
+        if group.layout.one_hot_width().is_some() {
+            super_bool_verifiers.push(SuperOneHotBooleanityVerifier::draw(
+                group_index,
+                group,
+                &mut verifier.transcript,
+            ));
+            if group.needs_row_weight() {
+                super_rw_verifiers.push(SuperOneHotRowWeightVerifier::draw(
+                    group_index,
+                    group,
+                    &mut verifier.transcript,
+                ));
+            }
+        }
+    }
+    let dense_verifiers: Vec<_> = dense_checks
+        .into_iter()
+        .map(|check| {
+            let setup = check.draw(&mut verifier.transcript);
+            check.into_verifier(setup)
+        })
+        .collect();
+    if !super_bool_verifiers.is_empty()
+        || !super_rw_verifiers.is_empty()
+        || !dense_verifiers.is_empty()
+    {
+        let mut instances: Vec<&dyn DynRelationVerifier<AkitaField, Blake2bVerifier>> =
+            Vec::with_capacity(
+                super_bool_verifiers.len() + super_rw_verifiers.len() + dense_verifiers.len(),
+            );
+        for v in &super_bool_verifiers {
+            instances.push(v);
+        }
+        for v in &super_rw_verifiers {
+            instances.push(v);
+        }
+        for v in &dense_verifiers {
+            instances.push(v);
+        }
         verify_relation_batch(
             instances,
             &mut verifier.accumulator,
             &mut verifier.transcript,
         )?;
     }
+
     if plan.groups.is_empty() {
         return verifier.transcript.finish();
+    }
+
+    let mut extra_by_group: Vec<Vec<PackedOpeningClaim>> = vec![Vec::new(); plan.groups.len()];
+    for v in &super_bool_verifiers {
+        let bucket = extra_by_group
+            .get_mut(v.group_index())
+            .ok_or_else(|| opening_error("invalid super-bool group index"))?;
+        bucket.push(v.opening_claim()?);
+    }
+    for v in &super_rw_verifiers {
+        let bucket = extra_by_group
+            .get_mut(v.group_index())
+            .ok_or_else(|| opening_error("invalid super-row-weight group index"))?;
+        bucket.push(v.opening_claim()?);
     }
 
     let rho: AkitaField = verifier.transcript.challenge_scalar();
@@ -262,7 +346,8 @@ fn verify_preprocessed(
         .groups
         .iter()
         .enumerate()
-        .map(|(group_index, group)| {
+        .zip(extra_by_group)
+        .map(|((group_index, group), extra)| {
             let claims = collect_group_openings(
                 &plan,
                 group_index,
@@ -271,12 +356,9 @@ fn verify_preprocessed(
                     .openings()
                     .iter()
                     .map(|(id, (point, claim))| (id, point.r.as_slice(), *claim)),
+                extra,
             )?;
-            Ok(PackedGroupOpeningVerifier::new(
-                group.layout.num_vars(),
-                &claims,
-                rho,
-            ))
+            Ok(PackedGroupOpeningVerifier::new(group, claims, rho))
         })
         .collect::<Result<_, ProofVerifyError>>()?;
     let instances: Vec<&dyn DynRelationVerifier<AkitaField, Blake2bVerifier>> = group_verifiers
@@ -289,29 +371,56 @@ fn verify_preprocessed(
         &mut verifier.transcript,
     )?;
 
-    let tag = protocol_tag(OPENING_TAG);
-    for ((group, commitment), group_verifier) in
-        plan.groups.iter().zip(&commitments).zip(&group_verifiers)
-    {
-        let value = group_verifier
-            .reduced_claim()
-            .ok_or_else(|| opening_error("missing reduced evaluation for packed Akita group"))?;
-        let seed = opening_seed(&mut verifier.transcript);
-        let AkitaMessage(bytes) = verifier.transcript.read_serializable()?;
-        let proof = decode_opening_proof(&bytes)?;
-        let setup = group.verifier_setup()?;
-        let mut opening = verifier_transcript::<Keccak>(&tag, &seed, &[]);
-        verify_opening(
-            &setup,
-            group.layout,
-            commitment,
-            group.point(&r_sumcheck)?,
-            &[value],
-            &proof,
-            &mut opening,
+    // Draw all opening seeds upfront so multi-group verification runs in parallel.
+    let seeds: Vec<[u8; 32]> = (0..plan.groups.len())
+        .map(|_| opening_seed(&mut verifier.transcript))
+        .collect();
+    let proofs: Vec<_> = (0..plan.groups.len())
+        .map(|_| {
+            let AkitaMessage(bytes) = verifier.transcript.read_serializable()?;
+            decode_opening_proof(&bytes)
+        })
+        .collect::<Result<_, _>>()?;
+    let setups: Vec<_> = plan
+        .groups
+        .iter()
+        .map(CommitmentGroup::verifier_setup)
+        .collect::<Result<_, _>>()?;
+    let values: Vec<[AkitaField; 1]> = group_verifiers
+        .iter()
+        .map(|gv| {
+            gv.reduced_claim()
+                .map(|v| [v])
+                .ok_or_else(|| opening_error("missing reduced evaluation for packed Akita group"))
+        })
+        .collect::<Result<_, _>>()?;
+    let points: Vec<&[AkitaField]> = plan
+        .groups
+        .iter()
+        .map(|group| group.point(&r_sumcheck))
+        .collect::<Result<_, _>>()?;
+    let tasks: Vec<OpeningVerification<'_>> = setups
+        .iter()
+        .zip(&plan.groups)
+        .zip(&commitments)
+        .zip(&points)
+        .zip(&values)
+        .zip(&proofs)
+        .zip(&seeds)
+        .map(
+            |((((((setup, group), commitment), &point), evaluations), proof), &seed)| {
+                OpeningVerification {
+                    setup,
+                    layout: group.layout,
+                    commitment,
+                    point,
+                    evaluations,
+                    proof,
+                    seed,
+                }
+            },
         )
-        .map_err(opening_error)?;
-        opening.check_eof().map_err(opening_error)?;
-    }
+        .collect();
+    verify_openings(OPENING_TAG, &tasks).map_err(opening_error)?;
     verifier.transcript.finish()
 }

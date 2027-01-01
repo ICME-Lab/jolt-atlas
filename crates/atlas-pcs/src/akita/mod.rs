@@ -1,7 +1,7 @@
 //! Convert Atlas witness polynomials to Jolt's Akita commitment and opening API.
 
 use atlas_algebra::{
-    field::akita::AkitaField,
+    field::{akita::AkitaField, Ring},
     poly::multilinear::{MultilinearPolynomial, PolynomialBinding},
 };
 use jolt_akita::{
@@ -17,6 +17,7 @@ use jolt_openings::{BatchOpeningScheme, EvaluationClaim, OpeningsError, Verifier
 use jolt_poly::{MultilinearPoly, OneHotPolynomial, Polynomial};
 use jolt_transcript::FieldTranscript;
 pub use jolt_transcript::{protocol_tag, prover_transcript, verifier_transcript, Keccak};
+use rayon::prelude::*;
 use std::borrow::Cow;
 
 mod grouping;
@@ -185,14 +186,19 @@ impl Group {
                         let MultilinearPolynomial::OneHot(poly) = poly else {
                             unreachable!("the validated group consists of one-hot polynomials")
                         };
-                        Ok(OneHotPolynomial::new(
-                            width,
+                        let indices = if poly.nonzero_indices.len() >= 16384 {
+                            poly.nonzero_indices
+                                .par_iter()
+                                .map(|&index| index.map(u8::try_from).transpose())
+                                .collect::<Result<Vec<_>, _>>()
+                        } else {
                             poly.nonzero_indices
                                 .iter()
                                 .map(|&index| index.map(u8::try_from).transpose())
-                                .collect::<Result<_, _>>()
-                                .map_err(|error| OpeningsError::InvalidBatch(error.to_string()))?,
-                        ))
+                                .collect::<Result<Vec<_>, _>>()
+                        }
+                        .map_err(|error| OpeningsError::InvalidBatch(error.to_string()))?;
+                        Ok(OneHotPolynomial::new(width, indices))
                     })
                     .collect::<Result<_, OpeningsError>>()?,
             ),
@@ -200,12 +206,16 @@ impl Group {
                 polynomials
                     .iter()
                     .map(|poly| {
-                        Polynomial::new(
-                            poly.coeffs()
-                                .into_iter()
+                        let coeffs = poly.coeffs();
+                        let native = if coeffs.len() >= 16384 {
+                            coeffs
+                                .into_par_iter()
                                 .map(AkitaField::into_native)
-                                .collect(),
-                        )
+                                .collect()
+                        } else {
+                            coeffs.into_iter().map(AkitaField::into_native).collect()
+                        };
+                        Polynomial::new(native)
                     })
                     .collect(),
             ),
@@ -213,6 +223,69 @@ impl Group {
         Ok(Self {
             layout,
             polynomials,
+        })
+    }
+
+    /// Construct a single-polynomial native one-hot group directly from compact `u8` row indices.
+    pub fn from_one_hot_indices(
+        one_hot_width: usize,
+        indices: Vec<Option<u8>>,
+    ) -> Result<Self, OpeningsError> {
+        if !matches!(one_hot_width, AKITA_ONE_HOT_K16 | AKITA_ONE_HOT_K256)
+            || !indices.len().is_power_of_two()
+        {
+            return Err(OpeningsError::InvalidBatch(
+                "invalid native Akita one-hot group".into(),
+            ));
+        }
+        let invalid = if indices.len() >= 16384 {
+            indices
+                .par_iter()
+                .flatten()
+                .any(|&index| usize::from(index) >= one_hot_width)
+        } else {
+            indices
+                .iter()
+                .flatten()
+                .any(|&index| usize::from(index) >= one_hot_width)
+        };
+        if invalid {
+            return Err(OpeningsError::InvalidBatch(
+                "one-hot index out of range for Akita group".into(),
+            ));
+        }
+        let num_vars = one_hot_width.ilog2() as usize + indices.len().ilog2() as usize;
+        let layout = GroupLayout::new(num_vars, Some(one_hot_width))?;
+        Ok(Self {
+            layout,
+            polynomials: Polynomials::OneHot(vec![OneHotPolynomial::new(one_hot_width, indices)]),
+        })
+    }
+
+    /// Construct a single-polynomial dense group directly from compact `u8` coefficients,
+    /// avoiding intermediate `Vec<AkitaField>` materialization and cloning.
+    pub fn from_dense_u8(coeffs: &[u8]) -> Result<Self, OpeningsError> {
+        if !coeffs.len().is_power_of_two() {
+            return Err(OpeningsError::InvalidBatch(
+                "dense u8 group length must be a power of two".into(),
+            ));
+        }
+        let num_vars = coeffs.len().ilog2() as usize;
+        let layout = GroupLayout::new(num_vars, None)?;
+        let native = if coeffs.len() >= 16384 {
+            coeffs
+                .par_iter()
+                .map(|&v| AkitaField::from_u64(u64::from(v)).into_native())
+                .collect()
+        } else {
+            coeffs
+                .iter()
+                .map(|&v| AkitaField::from_u64(u64::from(v)).into_native())
+                .collect()
+        };
+        Ok(Self {
+            layout,
+            polynomials: Polynomials::Dense(vec![Polynomial::new(native)]),
         })
     }
 
@@ -275,6 +348,49 @@ pub fn verify_opening(
 ) -> Result<(), OpeningsError> {
     let statement = layout.statement(commitment, point, evaluations)?;
     AkitaNativeBatching::verify_batch(setup, &statement, proof, transcript)
+}
+
+/// Inputs for verifying one independent Akita group opening.
+pub struct OpeningVerification<'a> {
+    /// Verifier setup for this group's shape.
+    pub setup: &'a AkitaVerifierSetup,
+    /// Group layout.
+    pub layout: GroupLayout,
+    /// Group commitment.
+    pub commitment: &'a AkitaCommitment,
+    /// Opening point in Atlas coordinate order.
+    pub point: &'a [AkitaField],
+    /// Claimed evaluations.
+    pub evaluations: &'a [AkitaField],
+    /// Opening proof.
+    pub proof: &'a AkitaBatchProof,
+    /// Transcript seed bound to the outer Fiat-Shamir state.
+    pub seed: [u8; 32],
+}
+
+/// Verify one or more independent Akita openings, in parallel when there are multiple groups.
+pub fn verify_openings(tag: &[u8], tasks: &[OpeningVerification<'_>]) -> Result<(), OpeningsError> {
+    let tag = protocol_tag(tag);
+    let verify_one = |task: &OpeningVerification<'_>| -> Result<(), OpeningsError> {
+        let mut opening = verifier_transcript::<Keccak>(&tag, &task.seed, &[]);
+        verify_opening(
+            task.setup,
+            task.layout,
+            task.commitment,
+            task.point,
+            task.evaluations,
+            task.proof,
+            &mut opening,
+        )?;
+        opening
+            .check_eof()
+            .map_err(|error| OpeningsError::InvalidBatch(error.to_string()))
+    };
+    if tasks.len() <= 1 {
+        tasks.iter().try_for_each(verify_one)
+    } else {
+        tasks.par_iter().try_for_each(verify_one)
+    }
 }
 
 fn witness_layout(poly: &MultilinearPolynomial<AkitaField>) -> Result<GroupLayout, OpeningsError> {

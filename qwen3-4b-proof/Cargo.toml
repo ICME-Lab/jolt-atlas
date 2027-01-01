@@ -43,3 +43,6 @@ postcard = { version = "1", features = ["alloc"] }
 libm = "=0.2.16"
 
 [workspace]
+
+[profile.test]
+opt-level = 3

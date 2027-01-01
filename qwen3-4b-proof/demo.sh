@@ -55,6 +55,25 @@ case "${1:-check}" in
         nvcc -arch="$arch" -std=c++17 -O3 --expt-relaxed-constexpr -I"$app/build/cuda" \
             "$app/device/main.cu" "$app/build/cuda/$lib" -lcublas -l:libcrypto.so.3 -o "$plan/author"
         ;;
+    cuda-zk)
+        arch="${CUDA_ARCH:-sm_90}"
+        cuda_major=$(nvcc --version | sed -n 's/.*release \([0-9][0-9]*\)\..*/\1/p' | head -n1)
+        if [[ -z "$cuda_major" || "$cuda_major" -lt 13 ]]; then
+            echo "error: qwen3-4b-proof requires CUDA Toolkit 13.0 or newer (found $(nvcc --version | tail -n1))" >&2
+            exit 1
+        fi
+        lib="build/$arch/libakita_cuda.a"
+        make -C "$app/build/cuda" -j"${JOBS:-4}" CUDA_ARCH="$arch" "$lib"
+        nvcc -arch="$arch" -std=c++17 -O3 --expt-relaxed-constexpr -I"$app/build/cuda" \
+            "$app/device/zk_gpu.cu" "$app/build/cuda/$lib" -lcublas -l:libcrypto.so.3 -o "$plan/zk_gen"
+        ;;
+    zk-build)
+        "$app/../qwen3-proof/build.sh" --manifest-path "$app/Cargo.toml" --bin zk_author --bin zk_plan
+        ;;
+    zk-test)
+        cd "$app"
+        cargo +1.99.1 test --release --lib zk -- --nocapture
+        ;;
     prove|prove-pair)
         if (( $# != 4 )); then echo "demo.sh $1 WEIGHTS REQUEST OUTPUT" >&2; exit 2; fi
         work=$(mktemp -d)

@@ -13,6 +13,7 @@ pub mod ranges;
 pub mod rows;
 pub mod screen;
 pub mod wire;
+pub mod zk;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 pub fn check(test: bool, message: &'static str) -> Result<()> {
     if !test {

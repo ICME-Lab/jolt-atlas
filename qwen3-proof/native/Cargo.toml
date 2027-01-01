@@ -18,10 +18,18 @@ akita-schedules = { path = "../build/akita/crates/akita-schedules" }
 akita-types = { path = "../build/akita/crates/akita-types" }
 akita-verifier = { path = "../build/akita/crates/akita-verifier" }
 akita-transcript = { path = "../build/akita/crates/akita-transcript", features = ["prover"] }
-jolt-field = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699", default-features = false, features = ["asm", "solinas"] }
+akita-zk = { path = "../build/akita/crates/akita-zk", features = ["prover"], optional = true }
+akita-zk-common = { path = "../build/akita/crates/akita-zk-common", optional = true }
+akita-zk-prover = { path = "../build/akita/crates/akita-zk-prover", optional = true }
+akita-zk-verifier = { path = "../build/akita/crates/akita-zk-verifier", optional = true }
+jolt-field = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "b30f2fe485b0fa5a581363569b4272229729a257", default-features = false, features = ["asm", "solinas"] }
 akita-serialization = { path = "../build/akita/crates/akita-serialization" }
-jolt-transcript = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "25d87ba68bde9f4a85ac986f5487b2e7b7db2699", default-features = false, features = ["solinas"] }
+jolt-transcript = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "b30f2fe485b0fa5a581363569b4272229729a257", default-features = false, features = ["solinas"] }
+jolt-zk = { version = "=0.1.0", git = "https://github.com/a16z/jolt", rev = "b30f2fe485b0fa5a581363569b4272229729a257", default-features = false, features = ["masking-prover"], optional = true }
+rand_chacha = { version = "0.3", optional = true }
+rand_core = { version = "0.6", optional = true }
 spongefish = { version = "=0.8.0", default-features = false }
 
 [features]
 joint = []
+whiteout = ["dep:akita-zk", "dep:akita-zk-common", "dep:akita-zk-prover", "dep:akita-zk-verifier", "dep:jolt-zk", "dep:rand_chacha", "dep:rand_core"]
